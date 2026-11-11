@@ -122,6 +122,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'oauth_client.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'oauth_client.activated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'oauth_client.deactivated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'oauth_client.preview_callback_added': { category: 'settings', severity: 'notice', write: 'strict' },
+  'oauth_client.preview_callback_removed': { category: 'settings', severity: 'notice', write: 'strict' },
   'system_health.test_run': { category: 'settings', severity: 'info', write: 'bestEffort' },
 
   'user.email.verified': { category: 'identity', severity: 'info', write: 'bestEffort' },

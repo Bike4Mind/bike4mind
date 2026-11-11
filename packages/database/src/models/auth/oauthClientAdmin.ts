@@ -257,3 +257,66 @@ export async function addOAuthClientOptInScopes(clientId: string, scopes: readon
   }
   return toOAuthClientView(doc);
 }
+
+export type OAuthCallbackMutation = {
+  clientDbId: string;
+  clientId: string;
+  present: boolean;
+  changed: boolean;
+};
+
+export async function getOAuthCallbackPresence(clientId: string, callbackUri: string): Promise<boolean> {
+  const doc = await OAuthClientModel.findOne(
+    { clientId, isActive: true },
+    { _id: 1, redirectUris: { $elemMatch: { $eq: callbackUri } } }
+  )
+    .read('primary')
+    .lean()
+    .exec();
+  if (!doc) throw new NotFoundError('OAuth client not found');
+  return (doc.redirectUris?.length ?? 0) > 0;
+}
+
+export async function mutateOAuthCallbackMembership(
+  clientId: string,
+  callbackUri: string,
+  operation: 'put' | 'delete',
+  session: mongoose.mongo.ClientSession
+): Promise<OAuthCallbackMutation> {
+  if (!session.inTransaction()) throw new Error('Callback mutation requires a transaction');
+  const doc = await OAuthClientModel.findOne({ clientId, isActive: true })
+    .select('_id clientId redirectUris updatedAt')
+    .session(session)
+    .lean()
+    .exec();
+  if (!doc) throw new NotFoundError('OAuth client not found');
+
+  const prior = doc.redirectUris;
+  const present = prior.includes(callbackUri);
+  const changed = operation === 'put' ? !present : present;
+  const resultingCount = prior.length + (changed ? (operation === 'put' ? 1 : -1) : 0);
+  if (new Set(prior).size !== prior.length || resultingCount < 1 || resultingCount > 20) {
+    throw new ConflictError('OAuth callback capacity conflict');
+  }
+  if (operation === 'put' && changed) {
+    const parsed = oauthRedirectUriSchema.safeParse(callbackUri);
+    if (!parsed.success || parsed.data !== callbackUri) throw new BadRequestError('Invalid OAuth callback URI');
+  }
+
+  // Even an audited no-op must contend with opposing edits. Advance by at least 1ms for same-tick calls.
+  const updatedAt = new Date(Math.max(Date.now(), (doc.updatedAt?.getTime() ?? 0) + 1));
+  const write = await OAuthClientModel.updateOne(
+    { _id: doc._id, clientId, isActive: true, redirectUris: prior },
+    {
+      $set: { updatedAt },
+      ...(operation === 'put'
+        ? { $addToSet: { redirectUris: callbackUri } }
+        : { $pull: { redirectUris: callbackUri } }),
+    },
+    { session, timestamps: false }
+  ).exec();
+  if (write.matchedCount !== 1 || write.modifiedCount !== 1) {
+    throw new ConflictError('OAuth client changed while saving');
+  }
+  return { clientDbId: String(doc._id), clientId: doc.clientId, present: operation === 'put', changed };
+}

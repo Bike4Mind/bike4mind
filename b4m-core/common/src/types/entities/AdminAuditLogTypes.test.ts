@@ -45,3 +45,16 @@ describe('ADMIN_AUDIT_CATALOGUE', () => {
     }
   );
 });
+
+describe('preview callback audit actions', () => {
+  it.each(['oauth_client.preview_callback_added', 'oauth_client.preview_callback_removed'])(
+    '%s requires strict audit',
+    action => {
+      expect(ADMIN_AUDIT_CATALOGUE[action as keyof typeof ADMIN_AUDIT_CATALOGUE]).toEqual({
+        category: 'settings',
+        severity: 'notice',
+        write: 'strict',
+      });
+    }
+  );
+});
