@@ -497,6 +497,12 @@ export const NON_MINTABLE_API_KEY_SCOPES: ReadonlySet<ApiKeyScope> = new Set([
 
 const HAND_WRITTEN_ADMIN_ONLY_API_KEY_SCOPES: ApiKeyScopeOption[] = [
   {
+    value: ApiKeyScope.OAUTH_CALLBACKS_WRITE,
+    label: 'OAuth Callbacks: Write',
+    description: 'Observe and manage preview callback membership for one bound OAuth client',
+    endpoints: [],
+  },
+  {
     value: ApiKeyScope.OVERWATCH_INGEST_WRITE,
     label: 'Overwatch: Ingest',
     description: 'Can send analytics events into Overwatch, server to server',

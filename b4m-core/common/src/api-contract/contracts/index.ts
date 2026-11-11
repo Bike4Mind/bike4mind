@@ -30,6 +30,11 @@ import {
 } from './files.contract';
 import { createEmbeddingsContract, listEmbeddingModelsContract } from './embeddings.contract';
 import { postSlackMessageContract } from './slackMessages.contract';
+import {
+  getPreviewOAuthCallbackContract,
+  putPreviewOAuthCallbackContract,
+  deletePreviewOAuthCallbackContract,
+} from './previewOAuthCallbacks.contract';
 import { createTextRefinementContract } from './textRefinement.contract';
 import { createDecisionContract, listDecisionModelsContract } from './decisions.contract';
 import { getQuestContract, listQuestFilesContract } from './quest.contract';
@@ -262,4 +267,11 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listSkillMarketReviewQueueContract,
   reviewSkillMarketVersionContract,
   postSlackMessageContract,
+];
+
+// Admin-provisioned contracts stay outside the public API reference.
+export const PREVIEW_OAUTH_CALLBACK_CONTRACTS: readonly EndpointContract[] = [
+  getPreviewOAuthCallbackContract,
+  putPreviewOAuthCallbackContract,
+  deletePreviewOAuthCallbackContract,
 ];

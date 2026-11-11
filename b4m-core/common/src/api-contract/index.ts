@@ -33,6 +33,11 @@ export {
 } from './contracts/files.contract';
 export { createEmbeddingsContract, listEmbeddingModelsContract } from './contracts/embeddings.contract';
 export { postSlackMessageContract } from './contracts/slackMessages.contract';
+export {
+  getPreviewOAuthCallbackContract,
+  putPreviewOAuthCallbackContract,
+  deletePreviewOAuthCallbackContract,
+} from './contracts/previewOAuthCallbacks.contract';
 export { createTextRefinementContract } from './contracts/textRefinement.contract';
 export { createDecisionContract, listDecisionModelsContract } from './contracts/decisions.contract';
 export { getQuestContract, listQuestFilesContract } from './contracts/quest.contract';
@@ -143,4 +148,4 @@ export {
   listSkillMarketReviewQueueContract,
   reviewSkillMarketVersionContract,
 } from './contracts/skillMarketReview.contract';
-export { CONTRACTS } from './contracts';
+export { CONTRACTS, PREVIEW_OAUTH_CALLBACK_CONTRACTS } from './contracts';

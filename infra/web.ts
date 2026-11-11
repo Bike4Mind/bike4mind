@@ -497,6 +497,7 @@ export const web = new sst.aws.Nextjs(
       // default) enforces every declared gate. Declared here so the lever is
       // greppable from infra; see docs/architecture/api-key-scope-rollout.md.
       API_KEY_SCOPE_STAGING: process.env.API_KEY_SCOPE_STAGING || '',
+      OAUTH_CALLBACK_POLICIES_JSON: $app.stage === 'staging' ? process.env.OAUTH_CALLBACK_POLICIES_JSON || '' : '',
       // Grant-enforcement lever for the federated AI-token exchange (apps/client/pages/api/oauth/
       // ai-token.ts). Defaults to 'true' on production, dev and preview stages; empty (grace mode)
       // elsewhere. The env var is checked first so an explicit value (e.g. 'false') acts as a kill

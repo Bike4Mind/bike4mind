@@ -10,6 +10,28 @@ vi.mock('../premium-generated/premiumApiKeyScopes.generated', () => ({
 
 const NONE = new Set<string>();
 
+describe('callback scope confinement', () => {
+  const scope = 'oauth-callbacks:write';
+
+  it('denies scope-less and unrelated routes, including staging windows', () => {
+    expect(decideScopeGate(undefined, [scope], NONE)).toEqual({ outcome: 'deny' });
+    for (const required of [ApiKeyScope.ADMIN, ApiKeyScope.AI_CHAT, 'unknown:write']) {
+      expect(decideScopeGate([required], [scope], new Set([required]))).toEqual({ outcome: 'deny' });
+    }
+    expect(decideScopeGate([scope], [scope], NONE)).toEqual({ outcome: 'allow' });
+    for (const held of [[], [ApiKeyScope.ADMIN], ['unknown:write']]) {
+      expect(decideScopeGate([scope], held, NONE)).toEqual({ outcome: 'deny' });
+    }
+  });
+
+  it('cannot be staged and does not turn an unknown staged scope into access', () => {
+    const { staged, rejected } = parseStagedScopes(`${scope},unknown:write`);
+    expect([...staged]).toEqual([]);
+    expect(rejected).toEqual([scope, 'unknown:write']);
+    expect(decideScopeGate([scope], [ApiKeyScope.ADMIN], staged)).toEqual({ outcome: 'deny' });
+  });
+});
+
 describe('parseStagedScopes', () => {
   it('treats an unset or empty list as "nothing is staged"', () => {
     for (const raw of [undefined, '', '  ', ',,']) {

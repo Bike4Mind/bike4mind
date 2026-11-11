@@ -11,6 +11,7 @@ export * from './openai';
 export * from './password';
 export * from './username';
 export * from './oauthClient';
+export * from './previewOAuthCallback';
 export * from './partnerSignupRule';
 export * from './query';
 export * from './subscriptionQueryFilter';

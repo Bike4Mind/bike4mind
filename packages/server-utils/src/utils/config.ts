@@ -1,5 +1,6 @@
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
+import { resolvePreviewOAuthCallbackPolicy } from '../oauth/previewOAuthCallbackPolicy';
 
 /**
  * Safe read for a manifest-optional secret (see b4m-core/resource manifest.ts
@@ -136,6 +137,11 @@ const Config = {
   STAGE: Resource.App.stage,
 } as const;
 
+const previewOAuthCallbackPolicy = resolvePreviewOAuthCallbackPolicy(
+  process.env.OAUTH_CALLBACK_POLICIES_JSON || '',
+  Config.STAGE
+);
+
 const isProduction = () => Resource.App.stage === 'production';
 
 // True only for local development, never in deployed environments.
@@ -161,7 +167,7 @@ const isE2EEnabled = () => {
   return isDevelopment();
 };
 
-export { Config, isProduction, isDevelopment, isDeployedStage, isE2EEnabled };
+export { Config, previewOAuthCallbackPolicy, isProduction, isDevelopment, isDeployedStage, isE2EEnabled };
 
 // Overlay-declared secrets: read by name, never as a typed Resource.<x> field.
 export { readContributedSecret, registerContributedSecrets } from './contributedSecrets';

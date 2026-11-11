@@ -196,3 +196,57 @@ describe('isE2EEnabled', () => {
     expect(isE2EEnabled()).toBe(true);
   });
 });
+
+describe('preview OAuth callback configuration', () => {
+  const client = {
+    clientId: 'b4m_sample_1234abcd',
+    ownerUserId: '0123456789abcdef01234567',
+    hostPrefix: 'sample-pr-',
+    hostSuffix: '.apps.example.test',
+    callbackPath: '/api/auth/callback/provider',
+  };
+  const enabled = JSON.stringify({ version: 1, enabled: true, clients: [client] });
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('OAUTH_CALLBACK_POLICIES_JSON', undefined);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, '', 'null', '{', 'not-configured', 'x'.repeat(4097)])(
+    'keeps missing, unlinked, and invalid configuration closed without breaking other reads case %#',
+    async raw => {
+      mockResourceWithUnlinked({ App: { stage: 'staging' } });
+      vi.stubEnv('OAUTH_CALLBACK_POLICIES_JSON', raw);
+      const warn = mockWarn();
+      const { Config, previewOAuthCallbackPolicy } = await import('./config');
+      expect(previewOAuthCallbackPolicy).toBeNull();
+      expect(Config.MONGODB_URI).toBe('mongodb://localhost/test');
+      if (raw) expect(warn.mock.calls.flat().join(' ')).not.toContain(raw);
+    }
+  );
+
+  it('resolves the enabled policy only from the server env and trusted staging resource', async () => {
+    mockResourceWithUnlinked({ App: { stage: 'staging' } });
+    vi.stubEnv('OAUTH_CALLBACK_POLICIES_JSON', enabled);
+    const { Config, previewOAuthCallbackPolicy } = await import('./config');
+    expect(Config.STAGE).toBe('staging');
+    expect(previewOAuthCallbackPolicy).toEqual(client);
+  });
+
+  it.each(['production', 'preview', 'local', 'test'])('denies supplied policy on trusted stage %j', async stage => {
+    mockResourceWithUnlinked({ App: { stage } });
+    vi.stubEnv('OAUTH_CALLBACK_POLICIES_JSON', enabled);
+    vi.stubEnv('STAGE', 'staging');
+    const { previewOAuthCallbackPolicy } = await import('./config');
+    expect(previewOAuthCallbackPolicy).toBeNull();
+  });
+
+  it('denies a disabled policy even with an entry configured', async () => {
+    mockResourceWithUnlinked({ App: { stage: 'staging' } });
+    vi.stubEnv('OAUTH_CALLBACK_POLICIES_JSON', JSON.stringify({ version: 1, enabled: false, clients: [client] }));
+    const { previewOAuthCallbackPolicy } = await import('./config');
+    expect(previewOAuthCallbackPolicy).toBeNull();
+  });
+});

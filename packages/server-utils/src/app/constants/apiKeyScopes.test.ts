@@ -144,6 +144,14 @@ describe('apiKeyScopes catalog', () => {
     expect(userValues).not.toContain(ApiKeyScope.RELEASE_NOTES_WRITE);
   });
 
+  it('confines callback automation and offers it only for admin provisioning', () => {
+    expect(ApiKeyScope.OAUTH_CALLBACKS_WRITE).toBe('oauth-callbacks:write');
+    expect(CONFINED_API_KEY_SCOPES).toContain('oauth-callbacks:write');
+    expect(ADMIN_ONLY_API_KEY_SCOPES.map(s => s.value)).toContain('oauth-callbacks:write');
+    expect(userValues).not.toContain('oauth-callbacks:write');
+    expect(GENERIC_MODAL_API_KEY_SCOPES.map(s => s.value)).not.toContain('oauth-callbacks:write');
+  });
+
   it('keeps the Overwatch read scope distinct from the ingest write scope', () => {
     // Not a read/write pair: the ingest scope is a per-product credential bound to one
     // productId that can write that product's stats, and is admin-provisioned only.

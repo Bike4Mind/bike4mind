@@ -166,6 +166,8 @@ export enum ApiKeyScope {
    * key: it reaches only the routes that name it, and those still require a platform-admin owner.
    */
   RELEASE_NOTES_WRITE = 'release-notes:write',
+  /** Admin-provisioned callback membership for one bound OAuth client. */
+  OAUTH_CALLBACKS_WRITE = 'oauth-callbacks:write',
   /**
    * Read the key owner's own Bob results: single-site reads, two-site comparisons and
    * re-checks, the recent-reports list, and how many runs are left. It starts nothing and
@@ -244,6 +246,7 @@ export const CONFINED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.QA_INGEST,
   ApiKeyScope.SKILLS_READ,
   ApiKeyScope.RELEASE_NOTES_WRITE,
+  ApiKeyScope.OAUTH_CALLBACKS_WRITE,
   ApiKeyScope.REWARDS_GRANT,
   ApiKeyScope.SLACK_POST,
 ];
