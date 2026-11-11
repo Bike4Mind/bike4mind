@@ -399,5 +399,6 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'PATCH /api/admin/release-notes/:id',
     'POST /api/files/createFabFile',
   ],
+  [ApiKeyScope.OAUTH_CALLBACKS_WRITE]: ['GET|PUT|DELETE /api/v1/preview-oauth/callbacks/:prNumber'],
   [ApiKeyScope.SLACK_POST]: ['POST /api/v1/slack/messages'],
 };

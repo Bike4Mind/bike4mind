@@ -15,7 +15,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { ApiKeyScope, CONTRACTS, isBuiltInApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, CONTRACTS, PREVIEW_OAUTH_CALLBACK_CONTRACTS, isBuiltInApiKeyScope } from '@bike4mind/common';
 import * as agentScopes from '@server/agents/agentScopes';
 import * as dataLakeScopes from '@server/dataLakes/dataLakeScopes';
 import * as fileScopes from '@bike4mind/server-utils/files/fileScopes';
@@ -23,6 +23,9 @@ import * as projectScopes from '@server/projects/projectScopes';
 
 export const CLIENT_DIR = path.resolve(__dirname, '..');
 export const PAGES_DIR = path.join(CLIENT_DIR, 'pages');
+
+// Internal routes participate in scope reachability without entering the public API reference.
+const ROUTE_CONTRACTS = [...CONTRACTS, ...PREVIEW_OAUTH_CALLBACK_CONTRACTS];
 
 // Routes this repo serves outside pages/ (CloudFront sends them to the chat-completion container;
 // see infra/chatCompletion.ts), keyed by `METHOD /path`, valued by the source file that handles them.
@@ -268,7 +271,7 @@ export function resolvePageFile(routePath: string): string | undefined {
 export type RouteGates = { key: string; doors: Gate[]; gates: Gate[] } | { key?: undefined; problem: string };
 
 export function gatesForRoute(method: string, routePath: string): RouteGates {
-  const contract = CONTRACTS.find(
+  const contract = ROUTE_CONTRACTS.find(
     c => c.method.toUpperCase() === method && normalizePath(c.path) === normalizePath(routePath)
   );
   const offPages = OFF_PAGES_ROUTES[`${method} ${routePath}`];
@@ -311,7 +314,7 @@ export function pageRouteFiles(dir = path.join(PAGES_DIR, 'api')): string[] {
 /** Every `METHOD /path` this repo serves: contracts, pages/ routes by the verbs they serve, and off-pages routes. */
 export function listRoutes(): { method: string; path: string }[] {
   const routes = new Map<string, { method: string; path: string }>();
-  for (const c of CONTRACTS) {
+  for (const c of ROUTE_CONTRACTS) {
     const p = c.path.replace(/\{(\w+)\}/g, ':$1');
     routes.set(`${c.method.toUpperCase()} ${normalizePath(p)}`, { method: c.method.toUpperCase(), path: p });
   }
