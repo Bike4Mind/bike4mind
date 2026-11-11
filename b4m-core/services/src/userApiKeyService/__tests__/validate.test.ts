@@ -24,6 +24,7 @@ function makeSyncedRepo() {
       return Promise.resolve(stored);
     }),
     update: vi.fn().mockResolvedValue(undefined),
+    findById: vi.fn().mockImplementation(() => Promise.resolve(stored)),
     findActiveByKeyPrefix: vi
       .fn()
       .mockImplementation((prefix: string) => Promise.resolve(stored?.keyPrefix === prefix ? stored : null)),
@@ -556,5 +557,62 @@ describe('validation admin provisioning provenance', () => {
   it('leaves self-service keys without an admin exemption', async () => {
     const { key, adapters } = await mintLegacyKey();
     expect((await validateUserApiKey(key, adapters)).createdByUserId).toBeUndefined();
+  });
+});
+
+describe('callback stored-record coherence', () => {
+  const base = {
+    id: 'callback-key',
+    userId: 'owner',
+    keyDigest: sha256('b4m_live_callback'),
+    scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+    oauthCallbackClientId: 'b4m_sample_1234abcd',
+    billingOwnerType: CreditHolderType.User,
+    expiresAt: new Date(Date.now() + 60_000),
+    status: ApiKeyStatus.ACTIVE,
+    metadata: { createdFrom: 'dashboard' },
+  };
+  it('validation preserves binding', async () => {
+    const { repo, setStored } = makeSyncedRepo();
+    setStored(base as unknown as IUserApiKeyDocument);
+    await expect(
+      validateUserApiKeyById(base.id, {
+        db: { userApiKeys: repo as unknown as Parameters<typeof validateUserApiKeyById>[1]['db']['userApiKeys'] },
+      })
+    ).resolves.toMatchObject({
+      isValid: true,
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+    });
+  });
+  it.each([
+    { oauthCallbackClientId: undefined },
+    { oauthCallbackClientId: '' },
+    { oauthCallbackClientId: 'a/b' },
+    { scopes: [] },
+    { scopes: [ApiKeyScope.READ_NOTEBOOKS] },
+    { scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE, ApiKeyScope.READ_NOTEBOOKS] },
+    { expiresAt: undefined },
+    { expiresAt: new Date(NaN) },
+    { billingOwnerType: undefined },
+    { billingOwnerType: CreditHolderType.Organization },
+    { organizationId: '' },
+    { productId: 'product' },
+    { preauthorizedLakeIds: [] },
+    { agentId: 'agent' },
+    { allowedOrigins: [] },
+    { identifiedClientIds: [] },
+    { metadata: { createdFrom: 'oauth-exchange' } },
+    { metadata: { oauthClientId: 'client' } },
+  ])('rejects malformed callback record %j before projecting context', async patch => {
+    const { repo, setStored } = makeSyncedRepo();
+    setStored({ ...base, ...patch } as unknown as IUserApiKeyDocument);
+    await expect(
+      validateUserApiKeyById(base.id, {
+        db: { userApiKeys: repo as unknown as Parameters<typeof validateUserApiKeyById>[1]['db']['userApiKeys'] },
+      })
+    ).resolves.toMatchObject({
+      isValid: false,
+    });
+    expect(repo.updateLastUsed).not.toHaveBeenCalled();
   });
 });

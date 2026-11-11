@@ -446,6 +446,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
     // No index: the only read is by the key's own id (already indexed), never a bulk lookup by
     // lake. `default: undefined` so an ordinary key does not materialize an empty array.
     preauthorizedLakeIds: { type: [String], default: undefined },
+    oauthCallbackClientId: { type: String, default: undefined, immutable: true },
     branding: {
       type: new mongoose.Schema<IEmbedBranding>(
         {

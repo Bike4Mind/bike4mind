@@ -1073,3 +1073,66 @@ describe('API-key creation metric', () => {
     expect(info).not.toHaveBeenCalled();
   });
 });
+
+describe('callback key binding', () => {
+  const policy = { clientId: 'b4m_sample_1234abcd', ownerUserId: 'owner' };
+  const params = {
+    name: 'callback',
+    scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+    oauthCallbackClientId: policy.clientId,
+    expiresAt: new Date(Date.now() + 60_000),
+    metadata: { createdFrom: 'dashboard' as const },
+  };
+  const invoke = (patch = {}, adapterPatch = {}, owner = 'owner') => {
+    const repo = makeRepo();
+    const promise = createUserApiKey(
+      owner,
+      { ...params, ...patch } as Parameters<typeof createUserApiKey>[1],
+      {
+        db: {
+          userApiKeys: repo as unknown as IUserApiKeyRepository,
+          agents: {} as Parameters<typeof createUserApiKey>[2]['db']['agents'],
+        },
+        trust: TRUSTED,
+        callbackMintPolicy: policy,
+        ...adapterPatch,
+      } as Parameters<typeof createUserApiKey>[2]
+    );
+    return { repo, promise };
+  };
+  it('preserves a policy-approved binding', async () => {
+    const { repo, promise } = invoke();
+    await expect(promise).resolves.toMatchObject({ oauthCallbackClientId: policy.clientId });
+    expect(repo.createIfUnderCap).toHaveBeenCalledWith(
+      expect.objectContaining({ oauthCallbackClientId: policy.clientId }),
+      expect.any(Number),
+      expect.any(String)
+    );
+  });
+  it.each([
+    [{ scopes: [] }, {}, 'owner'],
+    [{ scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE, ApiKeyScope.READ_NOTEBOOKS] }, {}, 'owner'],
+    [{ scopes: ['unknown:scope'] }, {}, 'owner'],
+    [{ oauthCallbackClientId: undefined }, {}, 'owner'],
+    [{ oauthCallbackClientId: '' }, {}, 'owner'],
+    [{ oauthCallbackClientId: 'other_client' }, {}, 'owner'],
+    [{}, { callbackMintPolicy: undefined }, 'owner'],
+    [{}, {}, 'other-owner'],
+    [{ expiresAt: undefined }, {}, 'owner'],
+    [{ expiresAt: new Date(0) }, {}, 'owner'],
+    [{ expiresAt: new Date(NaN) }, {}, 'owner'],
+    [{ billingOwnerType: CreditHolderType.Organization, organizationId: 'org' }, {}, 'owner'],
+    [{ productId: 'product' }, {}, 'owner'],
+    [{ preauthorizedLakeIds: [] }, {}, 'owner'],
+    [{ metadata: { createdFrom: 'dashboard', oauthClientId: 'other' } }, {}, 'owner'],
+    [{ scopes: [ApiKeyScope.READ_NOTEBOOKS] }, {}, 'owner'],
+  ])(
+    'callback_binding_requires_sole_scope_personal_billing_approved_owner_and_finite_expiry %j',
+    async (patch, adapters, owner) => {
+      const { repo, promise } = invoke(patch, adapters, owner);
+      await expect(promise).rejects.toThrow();
+      expect(repo.create).not.toHaveBeenCalled();
+      expect(repo.createIfUnderCap).not.toHaveBeenCalled();
+    }
+  );
+});

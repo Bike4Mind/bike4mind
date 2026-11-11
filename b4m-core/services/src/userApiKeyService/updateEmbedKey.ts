@@ -74,6 +74,9 @@ export const updateEmbedKey = async (
   adapters: UpdateEmbedKeyAdapters
 ): Promise<UpdateEmbedKeyResult> => {
   const { db } = adapters;
+  if (Object.prototype.hasOwnProperty.call(parameters, 'oauthCallbackClientId')) {
+    throw new BadRequestError('Callback key bindings are immutable');
+  }
   const params = secureParameters(parameters, updateEmbedKeySchema);
 
   const apiKey = await resolveOwnedApiKey(userId, params.keyId, { db });

@@ -477,3 +477,12 @@ describe('PATCH /api/user-api-keys/[id] - analytics is best effort', () => {
     expect(logEventSafe).toHaveBeenCalledWith(expect.anything(), expect.anything(), req.logger);
   });
 });
+
+describe('callback binding update refusal', () => {
+  it('rejects a binding piggybacked onto an otherwise valid update', async () => {
+    updateEmbedKey.mockClear();
+    const { req, res } = patch('key-1', { agentId: 'agent-1', oauthCallbackClientId: 'b4m_sample_1234abcd' });
+    await expect(mockRefs.patchHandler!(req, res)).rejects.toThrow(/immutable/);
+    expect(updateEmbedKey).not.toHaveBeenCalled();
+  });
+});

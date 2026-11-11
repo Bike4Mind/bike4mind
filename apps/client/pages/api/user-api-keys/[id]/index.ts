@@ -24,6 +24,9 @@ interface UpdateEmbedKeyRequest {
 const handler = baseApi()
   .patch(
     asyncHandler<{}, unknown, UpdateEmbedKeyRequest, { id: string }>(async (req, res) => {
+      if (Object.prototype.hasOwnProperty.call(req.body, 'oauthCallbackClientId')) {
+        throw new BadRequestError('Callback key bindings are immutable');
+      }
       const userId = req.user?.id;
       const keyId = req.query.id;
       const { agentId, allowedOrigins, branding, identifiedClientIds } = req.body;

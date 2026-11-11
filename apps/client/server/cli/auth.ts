@@ -53,8 +53,10 @@ export interface ApiKeyInfo {
   billingOwnerType?: ApiKeyBillingOwnerType;
   /** Organization whose pool this key bills, present iff billingOwnerType is Organization. */
   organizationId?: string;
+  expiresAt?: Date;
   /** Agent an embed key is bound to, present iff scopes include `embed:chat`. */
   agentId?: string;
+  oauthCallbackClientId?: string;
   /** Origins an embed key may be used from (defense-in-depth); embed keys only. */
   allowedOrigins?: string[];
   /** OAuth clients allowed to mint identified sessions on this embed key. */
@@ -212,7 +214,9 @@ function toApiKeyInfo(v: {
   rateLimit?: { requestsPerMinute: number; requestsPerDay: number };
   billingOwnerType?: ApiKeyBillingOwnerType;
   organizationId?: string;
+  expiresAt?: Date;
   agentId?: string;
+  oauthCallbackClientId?: string;
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
   branding?: IEmbedBranding;
@@ -227,7 +231,9 @@ function toApiKeyInfo(v: {
     rateLimit: v.rateLimit!,
     billingOwnerType: v.billingOwnerType,
     organizationId: v.organizationId,
+    expiresAt: v.expiresAt,
     agentId: v.agentId,
+    oauthCallbackClientId: v.oauthCallbackClientId,
     allowedOrigins: v.allowedOrigins,
     identifiedClientIds: v.identifiedClientIds,
     branding: v.branding,

@@ -443,3 +443,74 @@ describe('rotateUserApiKey - realtime connections', () => {
     expect(result.key).toMatch(/^b4m_live_/);
   });
 });
+
+describe('callback key rotation', () => {
+  it('rotation_cannot_reown_callback_key', async () => {
+    const key = {
+      id: 'key-1',
+      userId: 'owner',
+      scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: 'org',
+    };
+    const repo = {
+      findByUserIdAndId: vi.fn().mockResolvedValue(null),
+      findByOrganizationIdsAndId: vi.fn().mockResolvedValue(key),
+      update: vi.fn(),
+    };
+    const organizations = { findIdsAdministeredBy: vi.fn().mockResolvedValue(['org']) };
+    await expect(
+      rotateUserApiKey(
+        'other',
+        { keyId: 'key-1' },
+        {
+          db: {
+            userApiKeys: repo as unknown as Parameters<typeof rotateUserApiKey>[2]['db']['userApiKeys'],
+            organizations,
+          },
+        }
+      )
+    ).rejects.toThrow(/callback key/);
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(key.userId).toBe('owner');
+  });
+  it('same-owner rotation preserves binding, expiry and scope and invalidates the old secret', async () => {
+    const { repo, getStored } = makeSyncedRepo();
+    const adapters = {
+      db: {
+        userApiKeys: repo as unknown as Parameters<typeof rotateUserApiKey>[2]['db']['userApiKeys'],
+        agents: {} as Parameters<typeof createUserApiKey>[2]['db']['agents'],
+        organizations: { findIdsAdministeredBy: vi.fn() },
+      },
+      trust: { status: 'trusted' as const },
+      callbackMintPolicy: { clientId: 'b4m_sample_1234abcd', ownerUserId: 'owner' },
+    };
+    const expiresAt = new Date(Date.now() + 60_000);
+    const original = await createUserApiKey(
+      'owner',
+      {
+        name: 'callback',
+        scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+        oauthCallbackClientId: 'b4m_sample_1234abcd',
+        expiresAt,
+        metadata: { createdFrom: 'dashboard' },
+      },
+      adapters
+    );
+    const rotated = await rotateUserApiKey('owner', { keyId: original.id }, adapters);
+    expect(getStored()).toMatchObject({
+      id: original.id,
+      userId: 'owner',
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+      scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+      expiresAt,
+    });
+    await expect(validateUserApiKey(original.key, adapters)).resolves.toMatchObject({ isValid: false });
+    await expect(validateUserApiKey(rotated.key, adapters)).resolves.toMatchObject({
+      isValid: true,
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+      expiresAt,
+    });
+  });
+});

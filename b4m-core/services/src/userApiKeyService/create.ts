@@ -22,6 +22,7 @@ import { encryptAtRest } from '@bike4mind/utils/security';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { KEY_PREFIX_LENGTH } from './constants';
+import { isCoherentCallbackKey } from './callbackBinding';
 import { API_KEY_RATE_LIMIT_DEFAULTS, apiKeyRateLimitSchema } from './rateLimit';
 import { assertNoScopeEscalation } from './assertNoScopeEscalation';
 import { generateCallbackSigningSecret } from './callbackSigningSecret';
@@ -76,6 +77,7 @@ const createUserApiKeySchema = z.object({
     // Tags a key minted by the federated AI-token exchange to its (user, client) pair.
     oauthClientId: z.string().optional(),
   }),
+  oauthCallbackClientId: z.string().optional(),
   productId: z.string().optional(),
   productName: z.string().optional(),
   // Billing target. Organization keys route usage to `organizationId`'s credit
@@ -123,6 +125,7 @@ interface CreateUserApiKeyAdapters {
     agents: Pick<IAgentRepository, 'findById'>;
   };
   systemUserId?: string;
+  callbackMintPolicy?: { clientId: string; ownerUserId: string };
   /**
    * Scopes of the API key making the request, when the caller authenticated with one.
    * Undefined for a browser/JWT caller. Same no-escalation contract as rotate
@@ -175,6 +178,7 @@ export interface CreateUserApiKeyResult {
   branding?: IEmbedBranding;
   spendCap?: number;
   preauthorizedLakeIds?: string[];
+  oauthCallbackClientId?: string;
   createdAt: Date;
 }
 
@@ -223,7 +227,27 @@ const mintUserApiKey = async (
   const schema = adapters.isKnownScope
     ? createUserApiKeySchema.extend({ scopes: scopeListSchema(adapters.isKnownScope) })
     : createUserApiKeySchema;
+  if (
+    (parameters.scopes?.includes(ApiKeyScope.OAUTH_CALLBACKS_WRITE) ||
+      parameters.oauthCallbackClientId !== undefined) &&
+    Object.prototype.hasOwnProperty.call(parameters, 'identifiedClientIds')
+  ) {
+    throw new BadRequestError('Callback keys cannot carry unrelated client bindings');
+  }
   const params = secureParameters(parameters, schema);
+
+  const callbackScope = params.scopes.includes(ApiKeyScope.OAUTH_CALLBACKS_WRITE);
+  if (!isCoherentCallbackKey({ ...params, billingOwnerType: params.billingOwnerType ?? CreditHolderType.User })) {
+    throw new BadRequestError('Invalid callback key binding');
+  }
+  if (
+    callbackScope &&
+    (!adapters.callbackMintPolicy ||
+      adapters.callbackMintPolicy.clientId !== params.oauthCallbackClientId ||
+      adapters.callbackMintPolicy.ownerUserId !== userId)
+  ) {
+    throw new ForbiddenError('Callback key minting requires the approved client and owner policy');
+  }
 
   // No escalation by minting: otherwise a leaked narrow key bootstraps a broad one for
   // the same owner.
@@ -385,6 +409,7 @@ const mintUserApiKey = async (
     branding: params.branding,
     spendCap: params.spendCap,
     preauthorizedLakeIds: params.preauthorizedLakeIds,
+    oauthCallbackClientId: params.oauthCallbackClientId,
   };
 
   let apiKeyDocument: IUserApiKeyDocument;
@@ -430,6 +455,7 @@ const mintUserApiKey = async (
     branding: apiKeyDocument.branding,
     spendCap: apiKeyDocument.spendCap,
     preauthorizedLakeIds: apiKeyDocument.preauthorizedLakeIds,
+    oauthCallbackClientId: apiKeyDocument.oauthCallbackClientId,
     createdAt: apiKeyDocument.createdAt,
   };
 };

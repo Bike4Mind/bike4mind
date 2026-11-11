@@ -128,6 +128,13 @@ export const rotateUserApiKey = async (
     );
   }
 
+  if (
+    reOwned &&
+    (apiKey.oauthCallbackClientId !== undefined || apiKey.scopes?.includes(ApiKeyScope.OAUTH_CALLBACKS_WRITE))
+  ) {
+    throw new ForbiddenError('Cannot rotate a callback key to a new owner');
+  }
+
   const { key, keyPrefix, keyDigest } = generateNewApiKey();
 
   apiKey.keyDigest = keyDigest;

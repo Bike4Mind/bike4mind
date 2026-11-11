@@ -34,6 +34,7 @@ import { Request } from 'express';
 interface CreateApiKeyRequest {
   name: string;
   scopes: string[];
+  oauthCallbackClientId?: string;
   expiresAt?: string;
   rateLimit?: {
     requestsPerMinute: number;
@@ -147,6 +148,9 @@ const handler = baseApi()
   })
   .post(async (req: Request<{}, unknown, CreateApiKeyRequest>, res) => {
     const userId = req.user?.id;
+    if (Object.prototype.hasOwnProperty.call(req.body, 'oauthCallbackClientId')) {
+      throw new BadRequestError('Callback key bindings require admin provisioning');
+    }
     const { name, scopes, expiresAt, rateLimit, organizationId, agentId, allowedOrigins, branding, spendCap } =
       req.body;
 

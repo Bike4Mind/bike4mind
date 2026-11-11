@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
 /**
@@ -122,6 +122,13 @@ vi.mock('@server/entitlements/apiKeyScopeAccess', () => ({
   })),
 }));
 
+const callbackConfig = vi.hoisted(() => ({ policy: null as null | { clientId: string; ownerUserId: string } }));
+vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/config')>()),
+  get previewOAuthCallbackPolicy() {
+    return callbackConfig.policy;
+  },
+}));
 import '../generate-api-key';
 import { BadRequestError } from '@bike4mind/utils';
 
@@ -894,5 +901,64 @@ describe('POST /api/admin/users/:userId/generate-api-key - delegated admins', ()
     const { req, res } = post(body, { isAdmin: false, adminPermissions: both });
     await expect(guarded(req, res)).rejects.toThrow(/Only full administrators can create API keys/);
     expect(mockCreateKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('admin callback key mint', () => {
+  const body = {
+    name: 'callback',
+    scopes: ['oauth-callbacks:write'],
+    oauthCallbackClientId: 'b4m_sample_1234abcd',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    reason: 'Preview callback automation',
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    callbackConfig.policy = { clientId: 'b4m_sample_1234abcd', ownerUserId: 'target-user' };
+    mockUserFind.mockResolvedValue({ id: 'target-user', username: 'target', isAdmin: true });
+    mockCreateKey.mockResolvedValue({ id: 'k1', name: 'callback', keyPrefix: 'prefix', scopes: body.scopes });
+  });
+  it('mints only with trusted policy and includes binding in strict audit', async () => {
+    const { req, res } = post(body);
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(mockCreateKey).toHaveBeenCalledWith(
+      'target-user',
+      expect.objectContaining({ oauthCallbackClientId: body.oauthCallbackClientId }),
+      expect.objectContaining({ callbackMintPolicy: callbackConfig.policy })
+    );
+    expect(mockRecordAdminAction).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        details: expect.objectContaining({ oauthCallbackClientId: body.oauthCallbackClientId }),
+      })
+    );
+  });
+  it.each([
+    { policy: null },
+    { policy: { clientId: 'b4m_other_1234abcd', ownerUserId: 'target-user' } },
+    { policy: { clientId: 'b4m_sample_1234abcd', ownerUserId: 'other' } },
+    { targetAdmin: false },
+    { actorAdmin: false },
+    { patch: { reason: '' } },
+    { patch: { expiresAt: undefined } },
+    { patch: { expiresAt: 'invalid' } },
+    { patch: { expiresAt: '2000-01-01' } },
+    { patch: { oauthCallbackClientId: undefined } },
+    { patch: { scopes: ['oauth-callbacks:write', 'notebooks:read'] } },
+    { patch: { scopes: ['notebooks:read'] } },
+    { patch: { organizationId: 'org' } },
+    { patch: { preauthorizedLakeIds: [] } },
+    { patch: { callbackMintPolicy: {} } },
+  ])('full_admin_reason_and_enabled_policy_required %j', async test => {
+    if ('policy' in test) callbackConfig.policy = test.policy!;
+    if ('targetAdmin' in test)
+      mockUserFind.mockResolvedValue({ id: 'target-user', username: 'target', isAdmin: false });
+    const { req, res } = post({ ...body, ...test.patch }, { isAdmin: test.actorAdmin ?? true });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow();
+    expect(mockCreateKey).not.toHaveBeenCalled();
+  });
+  afterEach(() => {
+    callbackConfig.policy = null;
   });
 });

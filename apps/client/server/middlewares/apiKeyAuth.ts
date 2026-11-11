@@ -219,6 +219,7 @@ export const apiKeyAuth = (requiredScopes?: ApiKeyScopeValue[], alsoRequiredScop
         billingOwnerType: validation.billingOwnerType,
         organizationId: validation.organizationId,
         preauthorizedLakeIds: validation.preauthorizedLakeIds,
+        oauthCallbackClientId: validation.oauthCallbackClientId,
       };
 
       // Create CASL ability for the user

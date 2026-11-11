@@ -237,6 +237,15 @@ describe('apiKeyAuth preauthorizedLakeIds binding', () => {
     expect(bindingOf(req)).toEqual(['lake-a']);
   });
 
+  it('preserves the callback binding on Express context', async () => {
+    validateUserApiKeyMock.mockResolvedValue(
+      validation({ scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE], oauthCallbackClientId: 'b4m_sample_1234abcd' })
+    );
+    const req = makeReq();
+    expect((await run([ApiKeyScope.OAUTH_CALLBACKS_WRITE], req)).passed).toBe(true);
+    expect(req.apiKeyInfo?.oauthCallbackClientId).toBe('b4m_sample_1234abcd');
+  });
+
   it('leaves the binding undefined for a key that carries none', async () => {
     validateUserApiKeyMock.mockResolvedValue(validation());
     const req = makeReq();

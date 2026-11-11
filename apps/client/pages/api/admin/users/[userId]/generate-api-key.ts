@@ -1,3 +1,4 @@
+import { previewOAuthCallbackPolicy } from '@bike4mind/server-utils/utils/config';
 import { userApiKeyService, dataLakeService } from '@bike4mind/services';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import {
@@ -63,6 +64,7 @@ interface RequestQuery {
 interface CreateApiKeyBody {
   name: string;
   scopes: string[];
+  oauthCallbackClientId?: string;
   expiresAt?: string;
   rateLimit?: {
     requestsPerMinute: number;
@@ -223,6 +225,7 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
         expiresAt,
         rateLimit,
         preauthorizedLakeIds,
+        oauthCallbackClientId,
         reason: rawReason,
       } = req.body as CreateApiKeyBody;
 
@@ -231,6 +234,37 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
       const invalidScopes = requestedScopes.filter(s => !ADMIN_ENDPOINT_MINTABLE_SCOPES.has(s));
       if (invalidScopes.length > 0) {
         throw new BadRequestError(`Scope not allowed: ${invalidScopes.join(', ')}`);
+      }
+      const isCallbackKey = requestedScopes.includes(ApiKeyScope.OAUTH_CALLBACKS_WRITE);
+      if (isCallbackKey || oauthCallbackClientId !== undefined) {
+        if (
+          !isCallbackKey ||
+          requestedScopes.length !== 1 ||
+          !isFullAdmin(req.user) ||
+          !previewOAuthCallbackPolicy ||
+          targetUserId !== previewOAuthCallbackPolicy.ownerUserId ||
+          !isFullAdmin(targetUser) ||
+          oauthCallbackClientId !== previewOAuthCallbackPolicy.clientId ||
+          !expiresAt ||
+          !Number.isFinite(new Date(expiresAt).getTime()) ||
+          new Date(expiresAt).getTime() <= Date.now() ||
+          preauthorizedLakeIds !== undefined ||
+          [
+            'organizationId',
+            'billingOwnerType',
+            'agentId',
+            'allowedOrigins',
+            'identifiedClientIds',
+            'branding',
+            'spendCap',
+            'productId',
+            'productName',
+            'metadata',
+            'callbackMintPolicy',
+          ].some(field => Object.prototype.hasOwnProperty.call(req.body, field))
+        ) {
+          throw new ForbiddenError('Callback key minting requires an enabled policy and approved full-admin owner');
+        }
       }
       // The release-note routes keep their isAdmin check, so this key is useless on anyone else.
       if (requestedScopes.includes(ApiKeyScope.RELEASE_NOTES_WRITE) && !targetUser.isAdmin) {
@@ -272,6 +306,7 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
           expiresAt: expiresAt ? new Date(expiresAt) : undefined,
           rateLimit,
           preauthorizedLakeIds: lakeBinding,
+          ...(isCallbackKey ? { oauthCallbackClientId } : {}),
           metadata: {
             clientIP: req.ip,
             userAgent: req.headers['user-agent'],
@@ -287,6 +322,13 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
             agents: agentRepository,
           },
           isKnownScope: isKnownApiKeyScope,
+          ...(isCallbackKey
+            ? {
+                callbackMintPolicy: previewOAuthCallbackPolicy!,
+                callerScopes: req.apiKeyInfo?.scopes,
+                callerExpiresAt: req.apiKeyInfo?.expiresAt,
+              }
+            : {}),
           // An admin minting for the user has already vouched for the account.
           trust: { status: 'exempt' },
         }
@@ -308,6 +350,7 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
             scopes: newApiKey.scopes,
             expiresAt: newApiKey.expiresAt?.toISOString(),
             preauthorizedLakeIds: lakeBinding,
+            ...(isCallbackKey ? { oauthCallbackClientId } : {}),
           },
         });
       } catch (error) {
@@ -339,6 +382,7 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
             createdByUserId: req.user.id,
             createdByUsername: req.user.username,
             preauthorizedLakeIds: lakeBinding,
+            ...(isCallbackKey ? { oauthCallbackClientId } : {}),
           },
         },
         { ability: req.ability },

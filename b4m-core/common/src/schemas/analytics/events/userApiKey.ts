@@ -37,6 +37,7 @@ export interface IUserApiKeyCreatedEvent extends IBaseEvent {
      * invisible on the lake side - so this is where a lake's bindings are discoverable.
      */
     preauthorizedLakeIds?: string[];
+    oauthCallbackClientId?: string;
   };
 }
 

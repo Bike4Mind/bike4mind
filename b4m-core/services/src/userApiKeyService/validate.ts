@@ -10,6 +10,7 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import { KEY_PREFIX_LENGTH, LEGACY_KEY_PREFIX_LENGTH } from './constants';
+import { isCoherentCallbackKey } from './callbackBinding';
 import { computeKeyDigest, keyDigestMatches } from './keyDigest';
 
 interface ValidateUserApiKeyAdapters {
@@ -29,6 +30,7 @@ export interface ValidationResult {
   };
   expiresAt?: Date;
   productId?: string;
+  oauthCallbackClientId?: string;
   /** Billing target of the key. Organization -> usage bills `organizationId`'s pool. */
   billingOwnerType?: ApiKeyBillingOwnerType;
   /** Organization the key bills, present iff billingOwnerType is Organization. */
@@ -49,7 +51,7 @@ export interface ValidationResult {
   currentSpend?: number;
   /** The admin who provisioned the key for its owner (admin generate-api-key route only). */
   createdByUserId?: string;
-  reason?: 'not_found' | 'invalid_hash' | 'expired' | 'disabled' | 'rate_limited';
+  reason?: 'invalid_binding' | 'not_found' | 'invalid_hash' | 'expired' | 'disabled' | 'rate_limited';
 }
 
 /**
@@ -77,6 +79,7 @@ async function matchStoredSecret(key: string, apiKey: IUserApiKeyDocument): Prom
  * path and silently skip the other.
  */
 function finalizeApiKeyValidation(apiKey: IUserApiKeyDocument, db: ValidateUserApiKeyAdapters['db']): ValidationResult {
+  if (!isCoherentCallbackKey(apiKey)) return { isValid: false, reason: 'invalid_binding' };
   if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
     return { isValid: false, reason: 'expired' };
   }
@@ -97,6 +100,7 @@ function finalizeApiKeyValidation(apiKey: IUserApiKeyDocument, db: ValidateUserA
     rateLimit: apiKey.rateLimit,
     expiresAt: apiKey.expiresAt,
     productId: apiKey.productId,
+    oauthCallbackClientId: apiKey.oauthCallbackClientId,
     billingOwnerType: apiKey.billingOwnerType,
     organizationId: apiKey.organizationId,
     agentId: apiKey.agentId,

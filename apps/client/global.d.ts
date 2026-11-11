@@ -33,6 +33,7 @@ declare global {
        * the underlying user could otherwise manage that lake.
        */
       preauthorizedLakeIds?: string[];
+      oauthCallbackClientId?: string;
     }
 
     interface ApiKeyUsageInfo {

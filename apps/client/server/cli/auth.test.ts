@@ -598,6 +598,21 @@ describe('api-key account-state gates (mirrors apiKeyAuth)', () => {
     vi.mocked(User.findById).mockReset();
   });
 
+  it('preserves callback binding and expiry on CLI context', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    vi.mocked(User.findById).mockResolvedValue({ id: 'u1', isBanned: false });
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      ...validKey,
+      scopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE],
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+      expiresAt,
+    });
+    await expect(verifyApiKey({}, { requiredScopes: [ApiKeyScope.OAUTH_CALLBACKS_WRITE] })).resolves.toMatchObject({
+      oauthCallbackClientId: 'b4m_sample_1234abcd',
+      expiresAt,
+    });
+  });
+
   it('admits a key whose owner is in good standing', async () => {
     vi.mocked(User.findById).mockResolvedValue({ id: 'u1', isBanned: false });
     await expect(verifyApiKey({})).resolves.toMatchObject({ keyId: 'k1' });

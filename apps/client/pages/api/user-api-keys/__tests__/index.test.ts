@@ -852,3 +852,16 @@ describe('POST /api/user-api-keys - paid-only access switch', () => {
     );
   });
 });
+
+describe('self-service callback mint', () => {
+  it.each([
+    { scopes: ['oauth-callbacks:write'] },
+    { scopes: ['notebooks:read'], oauthCallbackClientId: 'b4m_sample_1234abcd' },
+    { scopes: ['notebooks:read'], oauthCallbackClientId: null },
+  ])('self_service_callback_mint_is_denied %j', async patch => {
+    createUserApiKey.mockClear();
+    const { req, res } = post({ name: 'callback', ...patch });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow();
+    expect(createUserApiKey).not.toHaveBeenCalled();
+  });
+});

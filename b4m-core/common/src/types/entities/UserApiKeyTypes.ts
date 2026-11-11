@@ -448,6 +448,7 @@ export interface IUserApiKey {
    * request, this only narrows which lakes that authority may be exercised for.
    */
   preauthorizedLakeIds?: string[];
+  oauthCallbackClientId?: string;
   /** Optional white-label config for an embed key (see {@link IEmbedBranding}). */
   branding?: IEmbedBranding;
   /**
