@@ -55,6 +55,66 @@ describe('math_evaluate', () => {
     });
   });
 
+  describe('plain arithmetic routing', () => {
+    const failure = async (expression: string): Promise<Error> => {
+      const error = await evaluate({ expression }).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(Error);
+      return error as Error;
+    };
+
+    it('evaluates a lone assignment directly', async () => {
+      expect(await evaluate({ expression: 'x = 5' })).toBe('5');
+      expect(await evaluate({ expression: 'a=3' })).toBe('3');
+      expect(await evaluate({ expression: 'r = 2 * (3 + 4)' })).toBe('14');
+    });
+
+    it('evaluates comparisons directly', async () => {
+      expect(await evaluate({ expression: '2 == 2' })).toBe('true');
+      expect(await evaluate({ expression: '2 == 3' })).toBe('false');
+      expect(await evaluate({ expression: '2 <= 3' })).toBe('true');
+      expect(await evaluate({ expression: '2 >= 3' })).toBe('false');
+      expect(await evaluate({ expression: '2 != 3' })).toBe('true');
+    });
+
+    it('evaluates newline-separated assignments without semicolons', async () => {
+      expect(await evaluate({ expression: 'a = 3\nb = 4\na + b' })).toBe('7');
+    });
+
+    it('checks a symbol-free equality instead of trying to solve it', async () => {
+      expect(await evaluate({ expression: '1 + 1 = 2' })).toBe('true');
+      expect(await evaluate({ expression: '1 + 1 = 3' })).toBe('false');
+    });
+
+    it('still solves real equations and solve() calls', async () => {
+      const quadratic = await evaluate({ expression: 'x^2 - 4 = 0' });
+      expect(quadratic).toContain('2');
+      expect(quadratic).toContain('-2');
+      const viaSolve = await evaluate({ expression: 'solve(x^2 - 9 = 0, x)' });
+      expect(viaSolve).toContain('3');
+      expect(viaSolve).toContain('-3');
+    });
+
+    it('rejects an incomplete or chained equation with a clear message', async () => {
+      expect((await failure('x^2 =')).message).toContain('Incomplete equation');
+      expect((await failure('x^2 = 4 = 4')).message).toContain('more than one equals sign');
+    });
+
+    it('rejects double quotes and backslashes in an equation instead of interpolating them', async () => {
+      for (const expression of ['x" + 1 + "y = 0', 'x^2 = "4"', 'x^2 - 4\\ = 0']) {
+        const error = await failure(expression);
+        expect(error).toBeInstanceOf(ExpectedToolError);
+        expect(error.message).toContain('double quotes or backslashes');
+      }
+    });
+
+    it('does not reject quotes in a directly evaluable string assignment', async () => {
+      expect(await evaluate({ expression: 's = "a"' })).toBe('"a"');
+    });
+  });
+
   describe('precision', () => {
     it('should respect custom precision', async () => {
       const result = await evaluate({ expression: 'pi', precision: 5 });

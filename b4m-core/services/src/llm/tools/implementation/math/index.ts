@@ -70,6 +70,28 @@ function evaluateInput<T>(evaluate: () => T): T {
   }
 }
 
+/**
+ * Evaluate an `=`-bearing expression without the solver when mathjs can: a single assignment or a
+ * comparison ("x = 5", "2 == 2"), or an equality of two symbol-free sides ("1 + 1 = 2"). Returns
+ * null when a side has an unknown symbol or is not plain arithmetic, so it falls to the solver.
+ */
+function evaluateWithoutSolver(math: MathJsInstance, expression: string): { value: unknown } | null {
+  try {
+    const value = math.evaluate(expression, {});
+    return { value: math.typeOf(value) === 'ResultSet' ? value.entries[value.entries.length - 1] : value };
+  } catch {
+    // not a valid assignment or comparison as written
+  }
+  const sides = expression.split('=');
+  if (sides.length !== 2 || sides.some(side => side.trim() === '')) return null;
+  try {
+    const [left, right] = sides.map(side => math.evaluate(side, {}));
+    return { value: math.equal(left, right) };
+  } catch {
+    return null;
+  }
+}
+
 async function evaluateMath(params: MathParams): Promise<string> {
   Logger.globalInstance.log('🔢 Math Tool: Starting evaluation of expression:', params.expression);
 
@@ -123,8 +145,11 @@ async function evaluateMath(params: MathParams): Promise<string> {
       return formatResult(math, result, params.precision);
     }
 
+    const hasSolveCall = /solve\s*\(/.test(expression);
+    const direct = expression.includes('=') && !hasSolveCall ? evaluateWithoutSolver(math, expression) : null;
+
     // Handle different equation formats that LLMs might generate
-    if (expression.includes('=') || expression.match(/solve\s*\(/)) {
+    if (!direct && (expression.includes('=') || hasSolveCall)) {
       Logger.globalInstance.log('🔢 Math Tool: Detected equation, processing...');
 
       // Extract equation from various solve() formats
@@ -137,7 +162,24 @@ async function evaluateMath(params: MathParams): Promise<string> {
 
       // Handle direct equations (e.g., "5x² + 6x + 1 = 0")
       if (expression.includes('=')) {
-        const [leftSide, rightSide] = expression.split('=').map(s => s.trim());
+        const sides = expression.split('=').map(s => s.trim());
+        if (sides.length > 2) {
+          throw new MathEvaluationError(
+            `Cannot solve "${params.expression}": it has more than one equals sign. Write a single equation such as "x^2 - 4 = 0".`
+          );
+        }
+        const [leftSide, rightSide] = sides;
+        if (!leftSide || !rightSide) {
+          throw new MathEvaluationError(
+            `Incomplete equation "${params.expression}": both sides of the equals sign need an expression.`
+          );
+        }
+        // The sides are embedded in a double-quoted solve("...") string below.
+        if (/["\\]/.test(expression)) {
+          throw new MathEvaluationError(
+            `Cannot solve "${params.expression}": equations cannot contain double quotes or backslashes.`
+          );
+        }
 
         // Detect variable in the equation
         const variableMatch = leftSide.match(/([a-zA-Z])/);
@@ -201,7 +243,7 @@ async function evaluateMath(params: MathParams): Promise<string> {
 
     // Regular expression evaluation
     Logger.globalInstance.log('🔢 Math Tool: Evaluating expression...');
-    const result = evaluateInput(() => math.evaluate(expression));
+    const result = direct ? direct.value : evaluateInput(() => math.evaluate(expression));
     Logger.globalInstance.log('🔢 Math Tool: Raw result:', result);
 
     if (math.typeOf(result) === 'Matrix') {
