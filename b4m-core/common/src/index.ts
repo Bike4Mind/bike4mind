@@ -201,6 +201,7 @@ export * from './utils/answerDiagnosis';
 export * from './utils/requestId';
 export * from './utils/randomUuid';
 export * from './apiKeyRateLimitHeaders';
+export * from './freeTierDailyCreditHeaders';
 export * from './utils/inviteToken';
 export * from './utils/artifactPublishSlug';
 export * from './utils/anonymousSessionId';
