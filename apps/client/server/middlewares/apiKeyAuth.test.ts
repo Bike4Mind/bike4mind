@@ -16,6 +16,7 @@ import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 const {
   validateUserApiKeyMock,
   findOwnerOfDisabledUserApiKeyMock,
+  isExpiredExplicitScopeOnlyKeyMock,
   findByIdMock,
   resolveUntrustedKeyLimitsMock,
   isApiKeyAccessAllowedMock,
@@ -25,6 +26,7 @@ const {
   recordSideAppRefusalMock: vi.fn(),
   validateUserApiKeyMock: vi.fn(),
   findOwnerOfDisabledUserApiKeyMock: vi.fn(),
+  isExpiredExplicitScopeOnlyKeyMock: vi.fn(async () => false),
   findByIdMock: vi.fn(),
   resolveUntrustedKeyLimitsMock: vi.fn(async (_owner: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -40,6 +42,7 @@ vi.mock('@server/organizations/orgApiKeyReach', () => ({ resolveOrgApiKeyReach: 
 vi.mock('@bike4mind/services/userApiKeyService/validate', () => ({
   validateUserApiKey: validateUserApiKeyMock,
   findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
+  isExpiredExplicitScopeOnlyKey: isExpiredExplicitScopeOnlyKeyMock,
 }));
 vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
   userApiKeyRepository: {},
@@ -765,6 +768,44 @@ describe('apiKeyAuth suspended owner', () => {
     await run([ApiKeyScope.AI_CHAT], makeReq());
 
     expect(findOwnerOfDisabledUserApiKeyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('apiKeyAuth with an expired MCP key', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    validateUserApiKeyMock.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    findOwnerOfDisabledUserApiKeyMock.mockResolvedValue(null);
+    isExpiredExplicitScopeOnlyKeyMock.mockResolvedValue(false);
+  });
+
+  it('answers a matching expired MCP key with api_key_expired and a renewal link', async () => {
+    isExpiredExplicitScopeOnlyKeyMock.mockResolvedValue(true);
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    try {
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect(passed).toBe(false);
+      expect(error).toBeInstanceOf(UnauthorizedError);
+      expect(error?.message).toBe('API key expired');
+      expect((error as UnauthorizedError).additionalInfo).toEqual({
+        code: 'api_key_expired',
+        renew_url: 'https://app.example.com/profile?tab=api-keys',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps the generic 401 for any other unknown key', async () => {
+    const { error } = await run([ApiKeyScope.ME_READ], makeReq());
+    expect(error).toBeInstanceOf(UnauthorizedError);
+    expect(error?.message).toBe('Invalid API key');
+  });
+
+  it('keeps the generic 401 when the lookup fails', async () => {
+    isExpiredExplicitScopeOnlyKeyMock.mockRejectedValue(new Error('db down'));
+    const { error } = await run([ApiKeyScope.ME_READ], makeReq());
+    expect(error?.message).toBe('Invalid API key');
   });
 });
 
