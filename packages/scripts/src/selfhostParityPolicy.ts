@@ -363,11 +363,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap('function:infra/mcp.ts:mcpHandler', 'b106329f68d1d3225ec735b12aff58943f1bdf1ae1b87d2c21fb8b2ac57d921e'),
   hostedOnly(
-    'function:infra/reactArtifactTranspiler.ts:reactArtifactTranspiler',
-    '8a8a3b6b8eac01bb2b72ba2df5e00ab76139d7588b5d0211e7f3069bde78dbb6',
-    'Keeps @babel/standalone out of the hosted server function; self-host runs the same publish transpiler in-process when no transpiler function is named.'
-  ),
-  hostedOnly(
     'function:infra/remoteMcp.ts:remoteMcpHandler',
     '69d7d937077e31281f43012e903c58d74513036fd50296b764855fc6c90e1b70',
     'Isolates hosted custom-MCP egress outside the VPC; self-host runs the same RemoteMcpClient in-process by design.'
@@ -773,9 +768,8 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:callableFunctionCallQueue',
-    '3a4962ab3bd5c171403f265dd43d7d0e0775752b9ceaa320d6fa0f706189f38c',
-    'Asynchronous function calls are not wired on self-host: the broker declares the queue but nothing consumes it, so an async invoke answers 503 and a synchronous call still runs.',
-    ['lambda:InvokeFunction']
+    '167794254bb0e6d0e3ee82478574e2130cd7a61461d9bcfc0b7e1a97fe59bc95',
+    'Asynchronous function calls are not wired on self-host: the broker declares the queue but nothing consumes it, so an async invoke answers 503 and a synchronous call still runs.'
   ),
   gapBecause(
     'queue:infra/queues.ts:callableFunctionCallQueueDLQ',
@@ -990,6 +984,15 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
       source: 'apps/workers/src/selfhost/apiKeyBaselineCalculation.ts',
       symbol: 'registerApiKeyBaselineCalculation',
       fingerprint: '0c849457ddc4e06c07e6ad9a52d4098359838ad885f25824720da1795e75e606',
+    }
+  ),
+  wired(
+    'schedule:infra/cron.ts:apiKeyExpiryReminder',
+    'e90902997d38724d53671831dcc60c404ad7aca5af21be82e2a0a05ca8c6ec71',
+    {
+      source: 'apps/workers/src/selfhost/apiKeyExpiryReminder.ts',
+      symbol: 'registerApiKeyExpiryReminder',
+      fingerprint: '88f92b22b4d4bed4a56a77257f26d61a3117bdaad6a396a730a3b4133ecc8bea',
     }
   ),
   hostedOnly(
