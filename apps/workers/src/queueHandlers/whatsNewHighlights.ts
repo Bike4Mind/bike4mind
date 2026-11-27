@@ -19,7 +19,15 @@ import {
   formatHighlightsForSlack,
 } from '@bike4mind/server-utils/whatsNew/whatsNewHighlights.prompt';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
+import {
+  getAvailableModels,
+  getLlmByModel,
+  federatedSharedKeyProviders,
+  withFederatedSharedKeys,
+  isLlmTimeoutError,
+  SafetyRefusalError,
+  type CompletionInfo,
+} from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { apiKeyService } from '@bike4mind/services';
 import { ChatModels, CHAT_MODELS } from '@bike4mind/common';
@@ -225,14 +233,17 @@ async function processHighlightsGeneration(
 
   const dbAdapters = { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames };
   const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
-  const apiKeyTable = {
-    openai: coreKeys.openai || undefined,
-    anthropic: coreKeys.anthropic || undefined,
-    gemini: coreKeys.gemini || undefined,
-    bfl: coreKeys.bfl || undefined,
-    ollama: coreKeys.ollama || undefined,
-    xai: coreKeys.xai || undefined,
-  };
+  const apiKeyTable = withFederatedSharedKeys(
+    {
+      openai: coreKeys.openai || undefined,
+      anthropic: coreKeys.anthropic || undefined,
+      gemini: coreKeys.gemini || undefined,
+      bfl: coreKeys.bfl || undefined,
+      ollama: coreKeys.ollama || undefined,
+      xai: coreKeys.xai || undefined,
+    },
+    apiKeyService.sharedAdminKeyProviders(coreKeys)
+  );
 
   const models = await getAvailableModels(apiKeyTable);
   let modelInfo = models.find(m => m.id === llmModel);
@@ -250,6 +261,19 @@ async function processHighlightsGeneration(
     llmModel = DEFAULT_LLM_MODEL;
   }
 
+  const directProvider = modelInfo.backend === 'openai' || modelInfo.backend === 'anthropic';
+  const supportedFamily =
+    !modelInfo.adapterFamily ||
+    (modelInfo.backend === 'openai' && ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)) ||
+    (modelInfo.backend === 'anthropic' && modelInfo.adapterFamily === 'anthropic-messages');
+  if (
+    !directProvider ||
+    !supportedFamily ||
+    federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
+  ) {
+    throw new Error(`Highlights model ${llmModel} does not support cancellable single-attempt completion`);
+  }
+
   const llm = getLlmByModel(apiKeyTable, {
     modelInfo,
     logger,
@@ -263,35 +287,72 @@ async function processHighlightsGeneration(
   logger.log('Calling LLM for highlights generation...');
 
   let responseText = '';
+  const usage: CompletionInfo = {};
+  const captureUsage = (info?: CompletionInfo) => {
+    if (!info) return;
+    for (const field of [
+      'inputTokens',
+      'outputTokens',
+      'cacheReadInputTokens',
+      'cacheCreationInputTokens',
+      'cacheWrite1hInputTokens',
+    ] as const) {
+      if (info[field] !== undefined) usage[field] = info[field];
+    }
+    if (info.turnUsage) usage.turnUsage = structuredClone(info.turnUsage);
+    if (info.stopReason !== undefined) usage.stopReason = info.stopReason;
+  };
   const messages = [{ role: 'user' as const, content: prompt }];
+  const controller = new AbortController();
+  const timeoutError = new Error(`LLM timeout after ${LLM_TIMEOUT_MS}ms`);
+  const deadline = setTimeout(() => controller.abort(timeoutError), LLM_TIMEOUT_MS);
+  let failed = false;
+  let completed = false;
 
   try {
-    await Promise.race([
-      llm.complete(
-        llmModel,
-        messages,
-        {
-          temperature: 0.7,
-          maxTokens: 4000,
-          stream: false,
-        },
-        async texts => {
-          if (texts && texts.length > 0) {
-            const chunk = texts.join('');
-            if (responseText.length + chunk.length > MAX_RESPONSE_SIZE) {
-              throw new Error(`LLM response exceeded maximum size limit of ${MAX_RESPONSE_SIZE} characters`);
-            }
-            responseText += chunk;
-          }
+    await llm.complete(
+      llmModel,
+      messages,
+      {
+        temperature: 0.7,
+        maxTokens: 4000,
+        stream: false,
+        retryMode: 'single-attempt',
+        abortSignal: controller.signal,
+      },
+      async (texts, info) => {
+        if (completed) return;
+        captureUsage(info);
+        if (controller.signal.aborted || !texts?.length) return;
+        const chunk = texts.join('');
+        if (responseText.length + chunk.length > MAX_RESPONSE_SIZE) {
+          const error = new Error(`LLM response exceeded maximum size limit of ${MAX_RESPONSE_SIZE} characters`);
+          controller.abort(error);
+          throw error;
         }
-      ),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`LLM timeout after ${LLM_TIMEOUT_MS}ms`)), LLM_TIMEOUT_MS)
-      ),
-    ]);
+        responseText += chunk;
+      }
+    );
+    controller.signal.throwIfAborted();
   } catch (error) {
-    logger.error('LLM generation failed', { error: error instanceof Error ? error.message : String(error) });
-    throw error;
+    failed = true;
+    if ((isLlmTimeoutError(error) || error instanceof SafetyRefusalError) && error.usage) {
+      captureUsage({ ...error.usage, turnUsage: error.usage.turnUsage?.slice() });
+    }
+    if (error instanceof SafetyRefusalError) usage.stopReason = 'refusal';
+    const failure = controller.signal.aborted ? controller.signal.reason : error;
+    logger.error('LLM generation failed', { error: failure instanceof Error ? failure.message : String(failure) });
+    throw failure;
+  } finally {
+    completed = true;
+    clearTimeout(deadline);
+    logger.log('Highlights provider completion finished', {
+      model: modelInfo.id,
+      provider: modelInfo.backend,
+      failed,
+      aborted: controller.signal.aborted,
+      usage: structuredClone(usage),
+    });
   }
 
   logger.log('LLM generation successful', {

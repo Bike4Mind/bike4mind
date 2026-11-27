@@ -17,7 +17,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: vi.fn() },
+  apiKeyService: { sharedAdminKeyProviders: vi.fn(), getEffectiveLLMApiKeys: vi.fn() },
 }));
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
@@ -76,7 +76,7 @@ describe('whatsNewHighlights configured model validation', () => {
     (apiKeyService.getEffectiveLLMApiKeys as any).mockResolvedValue({});
     // Both ids are listed, so only the servable-model check can send the snapshot to the default.
     (getAvailableModels as any).mockResolvedValue(
-      [configured, 'gpt-4o-mini'].map(id => ({ id, name: id, backend: 'test', type: 'text' }))
+      [configured, 'gpt-4o-mini'].map(id => ({ id, name: id, backend: 'openai', type: 'text' }))
     );
     const complete = vi.fn().mockImplementation(async (_id, _messages, _options, callback) => {
       await callback(['highlights']);

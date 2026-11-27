@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Context, SQSEvent } from 'aws-lambda';
 import { dispatch } from './whatsNewJob';
 import { AdminSettings, releaseNoteRepository, slackDevWorkspaceRepository } from '@bike4mind/database';
-import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
+import { getAvailableModels, getLlmByModel, SafetyRefusalError } from '@bike4mind/llm-adapters';
 import { ChatModels } from '@bike4mind/common';
+import { apiKeyService } from '@bike4mind/services';
+import { Logger } from '@bike4mind/observability';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { loadReleaseNotesConfig } from '@bike4mind/server-utils/releaseNotes/adminReleaseNotes';
 
@@ -20,7 +22,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({ openai: 'sk-test' }) },
+  apiKeyService: {
+    sharedAdminKeyProviders: vi.fn(),
+    getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({ openai: 'sk-test' }),
+  },
 }));
 
 vi.mock('@bike4mind/observability', () => {
@@ -136,7 +141,7 @@ describe('whatsNewHighlights queue handler', () => {
     vi.mocked(slackDevWorkspaceRepository.findBySlackTeamIdWithToken).mockResolvedValue({
       slackBotToken: 'enc-token',
     } as never);
-    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI }] as never);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI, backend: 'openai' }] as never);
     complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
       await onChunk(['## Highlights\n', '- Faster uploads']);
     });
@@ -146,6 +151,8 @@ describe('whatsNewHighlights queue handler', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -281,6 +288,199 @@ describe('whatsNewHighlights queue handler', () => {
       name: 'HighlightsFailure',
       dimensions: { environment: 'dev', errorType: 'Error' },
     });
+  });
+
+  it('uses one cancellable provider attempt and clears its deadline after success', async () => {
+    vi.useFakeTimers();
+    mockNotes([note]);
+    await dispatch(eventFor({ ...basePayload, slackChannelId: undefined, slackTeamId: undefined }), context);
+
+    expect(complete).toHaveBeenCalledOnce();
+    expect(complete.mock.calls[0][2]).toMatchObject({ retryMode: 'single-attempt', stream: false });
+    expect(complete.mock.calls[0][2].abortSignal).toBeInstanceOf(AbortSignal);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('aborts at its deadline and waits for provider cleanup before failing the job', async () => {
+    vi.useFakeTimers();
+    mockNotes([note]);
+    let finishProvider!: () => void;
+    let started!: () => void;
+    const providerStarted = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    complete.mockImplementation(async (_model, _messages, options, onChunk) => {
+      started();
+      await new Promise<void>(resolve => {
+        finishProvider = resolve;
+      });
+      await onChunk(['late text'], { inputTokens: 12, outputTokens: 0, cacheWrite1hInputTokens: 0 });
+      options.abortSignal.throwIfAborted();
+    });
+    let settled = false;
+    const run = dispatch(eventFor(basePayload), context).finally(() => {
+      settled = true;
+    });
+    const rejection = expect(run).rejects.toThrow('LLM timeout after 120000ms');
+    await providerStarted;
+    await vi.advanceTimersByTimeAsync(120000);
+
+    expect(complete.mock.calls[0][2].abortSignal.aborted).toBe(true);
+    expect(settled).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(AdminSettings.findOneAndUpdate).not.toHaveBeenCalled();
+    finishProvider();
+    await rejection;
+    expect(complete).toHaveBeenCalledOnce();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
+    expect(vi.getTimerCount()).toBe(0);
+    const logger = vi.mocked(Logger).mock.results.at(-1)?.value;
+    expect(logger.log).toHaveBeenCalledWith(
+      'Highlights provider completion finished',
+      expect.objectContaining({
+        failed: true,
+        aborted: true,
+        usage: { inputTokens: 12, outputTokens: 0, cacheWrite1hInputTokens: 0 },
+      })
+    );
+  });
+
+  it('aborts on an oversized response and joins cleanup without another paid call', async () => {
+    mockNotes([note]);
+    let finishProvider!: () => void;
+    let callbackFailed!: () => void;
+    const failedCallback = new Promise<void>(resolve => {
+      callbackFailed = resolve;
+    });
+    complete.mockImplementation(async (_model, _messages, options, onChunk) => {
+      try {
+        await onChunk(['x'.repeat(100001)], { inputTokens: 10, outputTokens: 20 });
+      } catch {
+        callbackFailed();
+        await new Promise<void>(resolve => {
+          finishProvider = resolve;
+        });
+      }
+      expect(options.abortSignal.aborted).toBe(true);
+    });
+    let settled = false;
+    const run = dispatch(eventFor(basePayload), context).finally(() => {
+      settled = true;
+    });
+    const rejection = expect(run).rejects.toThrow('maximum size limit');
+    await failedCallback;
+    expect(settled).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    finishProvider();
+    await rejection;
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it('ignores callbacks after the provider boundary has completed', async () => {
+    mockNotes([note]);
+    let callback!: (...args: unknown[]) => Promise<void>;
+    complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
+      callback = onChunk;
+      await onChunk(['original'], { inputTokens: 0, outputTokens: 2 });
+    });
+    await dispatch(eventFor({ ...basePayload, slackChannelId: undefined, slackTeamId: undefined }), context);
+    await callback(['late'], { inputTokens: 999, outputTokens: 999 });
+    expect(lastStatusUpdate()?.['settingValue.lastHighlights']).toBe('original');
+    const logger = vi.mocked(Logger).mock.results.at(-1)?.value;
+    expect(logger.log).toHaveBeenCalledWith(
+      'Highlights provider completion finished',
+      expect.objectContaining({
+        usage: { inputTokens: 0, outputTokens: 2 },
+      })
+    );
+  });
+
+  it('captures cumulative usage snapshots without retaining provider-owned mutable arrays', async () => {
+    mockNotes([note]);
+    const turnUsage = [{ model: ChatModels.GPT4o_MINI, inputTokens: 17, outputTokens: 4 }];
+    complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
+      await onChunk(['first'], { inputTokens: 17, cacheReadInputTokens: 0, turnUsage });
+      turnUsage[0].inputTokens = 999;
+      await onChunk(['second'], { outputTokens: 4, cacheCreationInputTokens: 2, cacheWrite1hInputTokens: 1 });
+    });
+    await dispatch(eventFor({ ...basePayload, slackChannelId: undefined, slackTeamId: undefined }), context);
+    const logger = vi.mocked(Logger).mock.results.at(-1)?.value;
+    expect(logger.log).toHaveBeenCalledWith(
+      'Highlights provider completion finished',
+      expect.objectContaining({
+        failed: false,
+        usage: {
+          inputTokens: 17,
+          outputTokens: 4,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 2,
+          cacheWrite1hInputTokens: 1,
+          turnUsage: [{ model: ChatModels.GPT4o_MINI, inputTokens: 17, outputTokens: 4 }],
+        },
+      })
+    );
+  });
+
+  it('retains refusal usage without a replacement inference', async () => {
+    mockNotes([note]);
+    const error = new SafetyRefusalError(ChatModels.GPT4o_MINI, { inputTokens: 9, outputTokens: 0 });
+    complete.mockRejectedValue(error);
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toBe(error);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const logger = vi.mocked(Logger).mock.results.at(-1)?.value;
+    expect(logger.log).toHaveBeenCalledWith(
+      'Highlights provider completion finished',
+      expect.objectContaining({
+        failed: true,
+        usage: { inputTokens: 9, outputTokens: 0, stopReason: 'refusal' },
+      })
+    );
+  });
+
+  it('keeps callback-reported usage when the provider later fails', async () => {
+    mockNotes([note]);
+    const error = new Error('failed after usage');
+    complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
+      await onChunk([], { inputTokens: 6, outputTokens: 3 });
+      throw error;
+    });
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toBe(error);
+    expect(complete).toHaveBeenCalledOnce();
+    const logger = vi.mocked(Logger).mock.results.at(-1)?.value;
+    expect(logger.log).toHaveBeenCalledWith(
+      'Highlights provider completion finished',
+      expect.objectContaining({
+        failed: true,
+        usage: { inputTokens: 6, outputTokens: 3 },
+      })
+    );
+  });
+
+  it.each([
+    ['gemini', undefined],
+    ['openai', 'gemini'],
+    ['anthropic', 'bedrock-anthropic'],
+  ])('rejects unsupported transport %s/%s before constructing the backend', async (backend, adapterFamily) => {
+    mockNotes([note]);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI, backend, adapterFamily }] as never);
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
+      'does not support cancellable single-attempt'
+    );
+    expect(getLlmByModel).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('preserves federation provenance and refuses the unsupported shared transport before sending', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    mockNotes([note]);
+    vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
+      'does not support cancellable single-attempt'
+    );
+    expect(getLlmByModel).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 
   it('rejects a payload that fails schema validation', async () => {
