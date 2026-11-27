@@ -13,6 +13,7 @@ import {
 import type { IAdminRoleRepository } from '@bike4mind/database';
 import { parseAdminActionReason, type AdminAuditWriter } from '@bike4mind/server-utils/utils/adminAudit';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
+import { assertListedForExplicitOnly, fenceExplicitOnlyPermissions } from '@server/admin/creditGrants/seniorGranters';
 
 /**
  * Admin role CRUD (pages/api/admin/admin-roles). Reads are open to support:read; every write is
@@ -27,6 +28,8 @@ export type AdminRolesDeps = {
   roles: IAdminRoleRepository;
   /** Users holding each role; a role nobody holds may be missing from the map. */
   memberCounts: (roleIds: readonly string[]) => Promise<Map<string, number>>;
+  /** Ids of the users holding the role. */
+  memberIds: (roleId: string) => Promise<string[]>;
   /** Drops the role from any user still holding it (an assignment that raced the delete); returns how many. */
   removeFromMembers: (roleId: string) => Promise<number>;
   audit: AdminAuditWriter;

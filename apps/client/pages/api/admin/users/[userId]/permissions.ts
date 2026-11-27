@@ -17,6 +17,7 @@ import { requireStepUp } from '@server/auth/stepUp';
 import { adminApi } from '@server/middlewares/adminApi';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
 import { noteSubject } from '@server/users/adminUserNotes';
+import { assertListedForExplicitOnly, fenceExplicitOnlyPermissions } from '@server/admin/creditGrants/seniorGranters';
 import {
   denySelfAdminAction,
   isSelfOrImpersonator,
