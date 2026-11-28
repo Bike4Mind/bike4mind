@@ -98,6 +98,7 @@ import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/a
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
 import { missionChatTools, MISSION_CHAT_TOOL_NAMES } from '@workers/deepAgent/missionChatTools';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { coreTutorialTurns } from '@bike4mind/server-utils/tutorials/chatTurns';
 import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSessionSettings.generated';
 import {
@@ -120,6 +121,7 @@ import {
 import { usdToCreditsStochastic } from '@bike4mind/utils';
 import {
   buildSharedTools,
+  UrlProvenance,
   resolveToolAvailability,
   ServerAgentStore,
   ServerSubagentOrchestrator,
@@ -846,7 +848,7 @@ function withOrgToolPolicy<T extends { toolSchema: { name: string } }>(
   const { tools: kept, stripped } = applyOrgToolPolicy(
     tools,
     readOrgModelPolicy(organization?.modelPolicy),
-    new Set(Object.keys(premiumLlmTools))
+    premiumLlmToolNames
   );
   if (stripped.length > 0) {
     logger.info('[OrgToolPolicy] stripped tools the organization does not allow', { tools: stripped });
@@ -2132,7 +2134,9 @@ async function runExecution(
     const inlinedAttachmentIds: string[] = [];
     const fullyInlinedAttachmentIds: string[] = [];
 
+    const urlProvenance = new UrlProvenance();
     const toolDeps: ToolBuilderDeps = {
+      urlProvenance,
       userId: execution.userId,
       user: user as IUserDocument,
       getEntitlements: () => getUserEntitlements(user),
@@ -2627,7 +2631,7 @@ async function runExecution(
       // `atlassian__jira_create_issue` could not reach it either. Both sets are pure subtraction,
       // so unioning them cannot widen what this agent is offered.
       orgToolPolicy: orgModelPolicy,
-      contributedToolNames: new Set(Object.keys(premiumLlmTools)),
+      contributedToolNames: premiumLlmToolNames,
       sessionDisabledTools: mcpSessionDisabledTools(
         sessionDeniedTools(session),
         orchestrationProfile?.deniedTools,
@@ -2731,6 +2735,7 @@ async function runExecution(
     // Restore from checkpoint if continuing
     if (!isNewExecution && execution.checkpoint) {
       agent.fromCheckpoint(execution.checkpoint as AgentCheckpoint);
+      urlProvenance.recordMessages((execution.checkpoint as AgentCheckpoint).messages ?? []);
       logger.info('[Checkpoint] Restored agent from checkpoint', {
         iteration: (execution.checkpoint as AgentCheckpoint).iteration,
       });
@@ -3582,6 +3587,8 @@ async function runExecution(
           ? composeFirstIterationMessage(firstIterationQuery, materialized)
           : firstIterationQuery;
 
+      urlProvenance.recordMessages(previousMessages);
+      urlProvenance.recordText([firstIterationMessage, systemContext]);
       resetLastIterationConfidence();
       // The watchdog above only checks BETWEEN iterations, so a single iteration whose LLM
       // call runs longer than the remaining Lambda time would otherwise be hard-killed
@@ -4788,7 +4795,11 @@ async function processSubagentDispatch(
       ),
       deniedTools: child.deniedTools ?? [],
     };
+    // A subagent's task is written by its parent model, so its URLs are the root run's.
+    const urlProvenance = new UrlProvenance();
+    urlProvenance.recordMessages((mediaRoot?.checkpoint as AgentCheckpoint | undefined)?.messages ?? []);
     const toolDeps: ToolBuilderDeps = {
+      urlProvenance,
       userId: child.userId,
       user: user as IUserDocument,
       getEntitlements: () => getUserEntitlements(user),
@@ -5096,7 +5107,7 @@ async function processSubagentDispatch(
       getAbortSignal: () => abortController.signal,
       config: subagentToolConfig,
       orgToolPolicy: orgModelPolicy,
-      contributedToolNames: new Set(Object.keys(premiumLlmTools)),
+      contributedToolNames: premiumLlmToolNames,
       sessionDisabledTools: [...sessionDeniedTools(session), ...(child.scopeDeniedTools ?? [])],
       mcpToolsByServer,
       // Empty on purpose: buildSharedTools RETURNS only `tools` (agent-only MCP
