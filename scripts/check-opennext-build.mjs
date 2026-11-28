@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 // Runs the OpenNext build that sst.aws.Nextjs runs for apps/client, then fails if
-// any Lambda bundle it emits is over Lambda's 250 MiB unzipped limit.
+// any Lambda bundle it emits is over Lambda's 250 MiB unzipped limit, or if a file
+// the route traces list did not reach the server function.
 //
 // A deploy is otherwise the first thing to run this build, inside `sst deploy`,
 // after every infra resource the Nextjs component depends on has been created.
@@ -23,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packagedRouteFiles } from '../apps/client/scripts/pruneServerTrace.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(repoRoot, 'apps/client');
@@ -116,6 +118,29 @@ export function findOversized(sizes, limit = LAMBDA_UNZIPPED_LIMIT_BYTES) {
   return sizes.filter(({ bytes }) => bytes > limit);
 }
 
+// What OpenNext leaves out of a server function whatever the traces say: EXCLUDED_PACKAGES and the
+// non-Linux platform filter in its build/copyTracedFiles.ts, as of the version infra/web.ts pins.
+const OPEN_NEXT_NEVER_COPIES = [
+  /\/node_modules\/(?:caniuse-lite|sharp|@img|typescript|next\/dist\/compiled\/(?:babel|babel-packages|amphtml-validator))(?:\/|$)/,
+  /\/node_modules\/(?:@[^/]+\/)?(?:[^/]+-)?(?:darwin|win32|freebsd)-[^/]+\//,
+];
+
+// `files` are traced paths relative to the app's .next directory, and may climb out of it.
+// The postbuild trace prune keeps each traced file in one route trace only, which is safe while
+// OpenNext reads every route trace into this one function. A file listed here and absent from the
+// bundle means that stopped being true, and the route that needs it would fail at request time.
+export function missingTracedFiles({ files, standaloneNextDir, bundleNextDir }) {
+  const missing = [];
+  for (const file of files) {
+    if (OPEN_NEXT_NEVER_COPIES.some(pattern => pattern.test(`/${file}`))) continue;
+    // OpenNext copies from the standalone tree and skips what is not a file or link there.
+    const source = fs.lstatSync(path.join(standaloneNextDir, file), { throwIfNoEntry: false });
+    if (!source || source.isDirectory()) continue;
+    if (!fs.lstatSync(path.join(bundleNextDir, file), { throwIfNoEntry: false })) missing.push(file);
+  }
+  return missing;
+}
+
 const mib = bytes => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
 // Returns the process exit code so every outcome leaves through the one exit below.
@@ -178,6 +203,26 @@ function main() {
     return 1;
   }
   console.log(`\nOK: every bundle is under ${mib(LAMBDA_UNZIPPED_LIMIT_BYTES)} unzipped`);
+
+  const packagePath = path.relative(repoRoot, appDir);
+  const standaloneNextDir = path.join(appDir, '.next/standalone', packagePath, '.next');
+  const traced = packagedRouteFiles(path.join(appDir, '.next'), standaloneNextDir);
+  const missing = missingTracedFiles({
+    files: traced,
+    standaloneNextDir,
+    bundleNextDir: path.join(appDir, sizes.find(({ name }) => name === 'default').bundle, packagePath, '.next'),
+  });
+  if (missing.length) {
+    console.error(
+      `\nERROR: ${missing.length} of ${traced.size} files the route traces list are not in the default server function, e.g.:\n` +
+        missing
+          .slice(0, 10)
+          .map(file => `  ${file}`)
+          .join('\n')
+    );
+    return 1;
+  }
+  console.log(`OK: all ${traced.size} files the route traces list are in the default server function`);
   return 0;
 }
 

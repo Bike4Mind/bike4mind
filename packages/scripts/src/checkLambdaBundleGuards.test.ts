@@ -94,6 +94,13 @@ describe('the hosted build prunes test routes via postbuild', () => {
     expect(pkg.scripts.postbuild).toContain('pruneServerTrace.mjs --if-standalone .next');
   });
 
+  it('points the trace prune at the same standalone tree the route prune edits', () => {
+    const pkg = JSON.parse(read('apps/client/package.json')) as { scripts: Record<string, string> };
+    const standaloneNext = '.next/standalone/apps/client/.next';
+    expect(pkg.scripts.postbuild).toContain(`pruneTestRoutes.mjs --if-standalone ${standaloneNext} `);
+    expect(pkg.scripts.postbuild).toContain(`--standalone-next=${standaloneNext}`);
+  });
+
   it('enables pre/post lifecycle scripts, or postbuild above never fires', () => {
     const npmrc = read('.npmrc');
     expect(npmrc).toMatch(/^enable-pre-post-scripts=true$/m);
