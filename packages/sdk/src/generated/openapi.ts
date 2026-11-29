@@ -4468,6 +4468,8 @@ export interface components {
             name: string;
             arguments?: string;
             id?: string;
+            /** @description Gemini only, and only when the model returned one. A client that runs the tool itself sends it back unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later never see that call or its result. */
+            thought_signature?: string;
           }[];
           usage?: {
             inputTokens?: number;
@@ -4706,6 +4708,7 @@ export interface components {
                   input: {
                     [key: string]: unknown;
                   };
+                  thought_signature?: string;
                 } & {
                   [key: string]: unknown;
                 })
