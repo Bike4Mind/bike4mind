@@ -1,5 +1,10 @@
-import { bedrockClientCredentials, isPlaceholderApiKey, type IAdminSettings } from '@bike4mind/common';
-import { getEffectiveLLMApiKeys, type GetEffectiveLLMApiKeysAdapters } from '@bike4mind/auth/apiKeyService';
+import { bedrockClientCredentials, type IAdminSettings } from '@bike4mind/common';
+import {
+  EXPIRED_API_KEY,
+  getEffectiveLLMApiKeys,
+  usableApiKey,
+  type GetEffectiveLLMApiKeysAdapters,
+} from '@bike4mind/auth/apiKeyService';
 import type { DiscoveryCredentials, DiscoveryEnv } from './types';
 
 /**
@@ -7,7 +12,7 @@ import type { DiscoveryCredentials, DiscoveryEnv } from './types';
  * a source that fetches with the literal string earns a 401 and raises a false
  * source-failure alarm, so it is normalized to "unconfigured" here (sec 5.7).
  */
-export const EXPIRED_KEY_SENTINEL = 'expired';
+export const EXPIRED_KEY_SENTINEL = EXPIRED_API_KEY;
 
 /** ElevenLabs is absent from getEffectiveLLMApiKeys and has its own admin setting. */
 const ELEVENLABS_SETTING: IAdminSettings['settingName'] = 'elevenLabsServerApiKey';
@@ -32,7 +37,7 @@ export const DISCOVERY_ENV_KEYS = {
  * Providers whose hosted key is the admin-setting platform key, never the stage
  * secret. Their env value counts on self-host only (.env.selfhost).
  */
-const PLATFORM_KEY_PROVIDERS = ['openai', 'anthropic'] as const;
+export const PLATFORM_KEY_PROVIDERS = ['openai', 'anthropic'] as const;
 
 export type LLMKeyResolver = typeof getEffectiveLLMApiKeys;
 
@@ -46,20 +51,11 @@ export interface DiscoveryCredentialAdapters extends GetEffectiveLLMApiKeysAdapt
 }
 
 /**
- * A value that is absent, blank, the expiry sentinel, or any recognized
- * placeholder is not a credential. The placeholder matters most on the env tier:
- * the hosted env keys (gemini, xai, kimi, deepseek) are live, so on a stage
- * where `sst secret set` never ran the placeholder would beat the AdminSettings key and every request
- * would go out as `Bearer not-configured`. isPlaceholderApiKey rather than
- * isPlaceholderValue: it is the repo's documented superset, and the values a
- * half-filled .env actually carries (your-api-key, REPLACE_ME, dummy) are in the
- * superset only. Sending one upstream buys a 401 and a false SourceFailures alarm.
+ * Placeholders matter most on the env tier: the hosted env keys (gemini, xai, kimi, deepseek) are
+ * live, so on a stage where `sst secret set` never ran the placeholder would beat the AdminSettings
+ * key and every request would go out as `Bearer not-configured`. See usableApiKey for what counts.
  */
-const usable = (value: string | null | undefined): string | null => {
-  const trimmed = value?.trim();
-  if (!trimmed || trimmed === EXPIRED_KEY_SENTINEL || isPlaceholderApiKey(trimmed)) return null;
-  return trimmed;
-};
+const usable = usableApiKey;
 
 /**
  * Resolve the credentials a discovery run fetches with. No code path here passes

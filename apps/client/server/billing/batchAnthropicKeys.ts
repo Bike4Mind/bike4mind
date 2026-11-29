@@ -1,10 +1,8 @@
-import { isPlaceholderApiKey } from '@bike4mind/common';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { usableApiKey } from '@bike4mind/auth/apiKeyService';
 import { apiKeyService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
-
-const usableKey = (key: unknown): key is string => typeof key === 'string' && !isPlaceholderApiKey(key);
 
 /** The platform key platform completions resolve (the admin setting, or the self-host environment). A user's own key is never used. */
 async function platformAnthropicKey(): Promise<string | undefined> {
@@ -12,7 +10,7 @@ async function platformAnthropicKey(): Promise<string | undefined> {
     db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
     getSettingsByNames,
   });
-  return usableKey(platform.anthropic) ? platform.anthropic : undefined;
+  return usableApiKey(platform.anthropic) ?? undefined;
 }
 
 /** The key a new batch is submitted under: the platform key only. */
@@ -27,7 +25,7 @@ export async function batchSubmitKey(): Promise<string | undefined> {
  */
 export async function batchPollKeys(): Promise<string[]> {
   const platform = await platformAnthropicKey();
-  return [...new Set([platform, Config.ANTHROPIC_API_KEY].filter(usableKey))];
+  return [...new Set([platform, usableApiKey(Config.ANTHROPIC_API_KEY)].filter((key): key is string => !!key))];
 }
 
 /** Anthropic's answer for a batch id that the key's workspace does not hold. */

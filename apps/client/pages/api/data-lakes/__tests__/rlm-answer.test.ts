@@ -226,16 +226,17 @@ describe('POST /api/data-lakes/rlm-answer - in-REPL retrieval credential', () =>
 
       const res = await call({ authorization: 'Bearer caller.jwt.token' });
 
-      expect(res.statusCode).toBe(500);
+      expect(res.statusCode).toBe(503);
       expect(mockBuildDataLakeTools).not.toHaveBeenCalled();
     });
 
-    it('refuses the expired marker for a user key past its expiry', async () => {
+    it('answers a user key past its expiry with a 403 that names the expired key', async () => {
       mockGetEffectiveLLMApiKeys.mockResolvedValue({ anthropic: 'expired' });
 
       const res = await call({ authorization: 'Bearer caller.jwt.token' });
 
-      expect(res.statusCode).toBe(500);
+      expect(res.statusCode).toBe(403);
+      expect(JSON.stringify(res.body)).toContain('expired');
       expect(mockBuildDataLakeTools).not.toHaveBeenCalled();
     });
 
@@ -244,7 +245,7 @@ describe('POST /api/data-lakes/rlm-answer - in-REPL retrieval credential', () =>
 
       const res = await call({ authorization: 'Bearer caller.jwt.token' });
 
-      expect(res.statusCode).toBe(500);
+      expect(res.statusCode).toBe(503);
     });
   });
 

@@ -4,7 +4,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { EXPIRED_API_KEY } from '@bike4mind/auth/apiKeyService';
+import { EXPIRED_API_KEY, usableApiKey } from '@bike4mind/auth/apiKeyService';
 import { apiKeyService } from '@bike4mind/services';
 import {
   ReActAgent,
@@ -14,14 +14,7 @@ import {
   recordReplSandboxUnavailable,
 } from '@bike4mind/agents';
 import { getSettingsByNames } from '@bike4mind/utils';
-import {
-  BadRequestError,
-  ForbiddenError,
-  getTextModelCost,
-  isPlaceholderApiKey,
-  type IMessage,
-  type ModelInfo,
-} from '@bike4mind/common';
+import { BadRequestError, ForbiddenError, getTextModelCost, type IMessage, type ModelInfo } from '@bike4mind/common';
 import { estimateInputTokens } from '@bike4mind/services/cliCompletions';
 import {
   geminiThinkingOutputCap,
@@ -206,9 +199,12 @@ async function handleRlmAnswer(req: Request, res: Response) {
   };
   const userId = req.user?.id || 'system';
   const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(userId, dbAdapters);
-  const subLlmAnthropicKey = apiKeyTable?.anthropic;
-  if (!subLlmAnthropicKey || subLlmAnthropicKey === EXPIRED_API_KEY || isPlaceholderApiKey(subLlmAnthropicKey)) {
-    return res.status(500).json({
+  if (apiKeyTable?.anthropic === EXPIRED_API_KEY) {
+    return res.status(403).json({ error: 'Your Anthropic API key has expired. Update it in your API key settings.' });
+  }
+  const subLlmAnthropicKey = usableApiKey(apiKeyTable?.anthropic);
+  if (!subLlmAnthropicKey) {
+    return res.status(503).json({
       error:
         'No Anthropic API key available for sub-LLM calls. ' +
         'Configure a user key or the platform Anthropic key in admin settings.',
