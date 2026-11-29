@@ -448,6 +448,26 @@ function buildClaudeCacheStrategy(
   };
 }
 
+/** A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it. */
+function withoutForeignThoughtSignatures(messages: IMessage[], backend: ModelBackend | undefined): IMessage[] {
+  if (backend === ModelBackend.Gemini) return messages;
+  return messages.map(message => {
+    if (
+      !Array.isArray(message.content) ||
+      !message.content.some(b => b?.type === 'tool_use' && 'thought_signature' in b)
+    )
+      return message;
+    return {
+      ...message,
+      content: message.content.map(block => {
+        if (block?.type !== 'tool_use' || !('thought_signature' in block)) return block;
+        const { thought_signature: _geminiOnly, ...rest } = block;
+        return rest;
+      }),
+    } as IMessage;
+  });
+}
+
 /**
  * A first round's messages with the breakpoints the server's Claude cache strategy will place
  * (system prompt, history anchor; see AnthropicCachingAdapter) marked as if the client had flagged
@@ -1394,7 +1414,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       : llm;
   try {
     if (!params.evaluation) await params.onReady?.();
-    await completionLlm.complete(runModel, messages, completionOptions, wrappedOnChunk);
+    await completionLlm.complete(
+      runModel,
+      withoutForeignThoughtSignatures(messages, modelInfo?.backend),
+      completionOptions,
+      wrappedOnChunk
+    );
     if (stoppedForCredits) finalStopReason = 'max_tokens';
     const heldText = reasoningWithholder?.flush();
     if (heldText) await onChunk([heldText]);
