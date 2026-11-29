@@ -193,6 +193,7 @@ if (isMonitoredStage) {
     threshold: 3,
     treatMissingData: 'notBreaching',
     alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
     tags: {
       Application: 'Analytics',
       Severity: 'Medium',
