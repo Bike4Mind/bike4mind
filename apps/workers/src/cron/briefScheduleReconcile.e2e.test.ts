@@ -125,7 +125,7 @@ const run = (publisher: ScheduledBriefDeps['publishCompose'] = publishCompose, a
               await Promise.all(EMAIL_TRIAGE_KINDS.map(kind => emailTriageItemRepository.listPending(id, end, 1, kind)))
             ).some(items => items.length > 0),
           publishCompose: publisher,
-          now: () => new Date(),
+          now: () => at,
         }),
       startBlockBrief: (userId, block) =>
         startBlockBrief(userId, block, {
