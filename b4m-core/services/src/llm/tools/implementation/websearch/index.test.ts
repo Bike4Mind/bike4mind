@@ -1290,13 +1290,47 @@ describe('searchResearchPages', () => {
     expect(search.mock.calls[0]).toEqual(['q', 30, { recencyDays: 7 }]);
   });
 
-  it('stops on a short page', async () => {
+  it('keeps paging after a short page', async () => {
+    const { provider, search } = pagedProvider(100, 9);
+
+    const outcome = await searchResearchPages(provider, null, 'q', 30);
+
+    expect(search).toHaveBeenCalledTimes(3);
+    expect(outcome.results).toHaveLength(27);
+  });
+
+  it('stops on an empty page', async () => {
     const { provider, search } = pagedProvider(14);
 
     const outcome = await searchResearchPages(provider, null, 'q', 30);
 
     expect(outcome.results).toHaveLength(14);
-    expect(search).toHaveBeenCalledTimes(2);
+    expect(search).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks for page numbers and the remaining count on later pages, with offsets still tracking raw hits', async () => {
+    const { provider, search } = pagedProvider(500, 25);
+
+    const outcome = await searchResearchPages(provider, null, 'q', 50);
+
+    expect(search.mock.calls.map(c => c[2]?.pageIndex)).toEqual([undefined, 2]);
+    expect(search.mock.calls.map(c => c[2]?.pageOffset)).toEqual([undefined, 25]);
+    expect(search.mock.calls[1][1]).toBe(25);
+    expect(outcome.results).toHaveLength(50);
+  });
+
+  it('stops after a few new URLs per full page once the call budget is spent', async () => {
+    // Every page repeats 7 of the previous page's URLs and adds 3 new ones.
+    const search = vi.fn(async (_q: string, _n?: number, options?: { pageOffset?: number }) =>
+      hits(Math.floor((options?.pageOffset ?? 0) / 10) * 3, 10)
+    );
+    const provider = { name: 'serpapi', search } as unknown as WebSearchProvider;
+
+    const outcome = await searchResearchPages(provider, null, 'q', 50);
+
+    expect(search).toHaveBeenCalledTimes(5);
+    expect(outcome.calls).toBe(5);
+    expect(outcome.results).toHaveLength(22);
   });
 
   it('stops when a page adds no new URLs', async () => {

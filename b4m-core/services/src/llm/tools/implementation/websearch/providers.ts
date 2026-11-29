@@ -52,10 +52,12 @@ export interface WebSearchOptions {
   /** Caps SerpAPI's organic attempts (default SERPAPI_MAX_ATTEMPTS). Used to bound a hedged backup. */
   maxAttempts?: number;
   /**
-   * Skip this many results (SerpAPI `start`; SearXNG `pageno`, assuming ~10 per page). Absent or 0
-   * sends the same request as before. Only the lake research search pages through results.
+   * Skip this many results (SerpAPI `start`). Absent or 0 sends the same request as before. Only
+   * the lake research search pages through results.
    */
   pageOffset?: number;
+  /** 1-based page number (SearXNG `pageno`), which a provider's page size cannot be derived into. Absent or 1 is page one. */
+  pageIndex?: number;
 }
 
 /**
@@ -934,7 +936,7 @@ export function createSearxngProvider(baseUrl: string): WebSearchProvider {
       // SearXNG names the same four buckets directly, so no mapping table is needed here.
       const bucket = recencyBucket(options?.recencyDays);
       if (bucket) params.set('time_range', bucket);
-      const pageno = options?.pageOffset && options.pageOffset > 0 ? Math.floor(options.pageOffset / 10) + 1 : 1;
+      const pageno = options?.pageIndex && options.pageIndex > 1 ? options.pageIndex : 1;
       if (pageno > 1) params.set('pageno', String(pageno));
       url.search = params.toString();
 

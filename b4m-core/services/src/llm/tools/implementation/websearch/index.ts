@@ -280,8 +280,9 @@ export const RESEARCH_SEARCH_PAGE_SIZE = 10;
 
 /**
  * Lake research search: `searchWithHedge` for page one (identical request to a single call), then
- * further pages from the provider that answered, until `maxResults` distinct URLs, a short page, a
- * page with nothing new, or ceil(maxResults / 10) calls. A failed later page ends paging and keeps
+ * further pages from the provider that answered, until `maxResults` distinct URLs, a page with
+ * nothing new (an empty page included), or ceil(maxResults / 10) calls. A short page does not stop
+ * it: a provider can return fewer than a full page and still have more. A failed later page ends paging and keeps
  * what was found. Chat web search does not use this and stays one call.
  */
 export async function searchResearchPages(
@@ -296,15 +297,15 @@ export async function searchResearchPages(
   const seen = new Set(first.results.map(hit => hit.url));
   const results = [...first.results];
   let rawSeen = first.results.length;
-  let lastPageSize = first.results.length;
   let calls = 1;
-  while (calls < maxCalls && results.length < maxResults && lastPageSize >= RESEARCH_SEARCH_PAGE_SIZE) {
+  while (calls < maxCalls && results.length < maxResults) {
     let page: WebSearchProviderResult[];
     try {
-      page = await first.servedBy.search(query, RESEARCH_SEARCH_PAGE_SIZE, {
+      page = await first.servedBy.search(query, maxResults - results.length, {
         ...searchOptions,
         throwOnError: true,
         pageOffset: rawSeen,
+        pageIndex: calls + 1,
       });
     } catch (error) {
       Logger.globalInstance.warn('WebSearch Tool: research page failed; keeping earlier pages', {
@@ -316,7 +317,6 @@ export async function searchResearchPages(
     }
     calls += 1;
     rawSeen += page.length;
-    lastPageSize = page.length;
     const fresh = page.filter(hit => !seen.has(hit.url));
     if (fresh.length === 0) break;
     for (const hit of fresh) seen.add(hit.url);
