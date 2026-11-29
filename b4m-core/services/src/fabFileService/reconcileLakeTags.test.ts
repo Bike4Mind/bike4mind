@@ -575,6 +575,51 @@ describe('reconcileLakeTags', () => {
       expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
     });
 
+    it('refuses a prefix-arm join into a read-only lake even for a manager', async () => {
+      const adapters = withPrefixLakes([], [lake({ id: DATA_LAKES[0].id, createdByUserId: 'owner' })]);
+
+      await expect(run(adapters, [], [tag('lk:invoices', 1)])).rejects.toThrow('read-only');
+      expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+    });
+
+    it('drops the joining tag instead of refusing when dropRefusedPrefixArmJoins is set', async () => {
+      const adapters = withPrefixLakes([], [lake({ createdByUserId: 'owner' })]);
+      const warn = vi.fn();
+
+      const result = await reconcileLakeTags(
+        { userId: 'not-the-owner', isAdmin: false },
+        'f1',
+        ['keep'],
+        [tag('keep'), tag('lk:invoices', 1)],
+        { ...adapters, logger: { warn }, dropRefusedPrefixArmJoins: true } as never
+      );
+      await result.commit();
+
+      expect(result.tagsToPersist).toEqual([tag('keep')]);
+      expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('lk:invoices'), 'f1');
+    });
+
+    it('does not join an allowed lake whose only signal was dropped for a refused lake sharing its prefix', async () => {
+      const managed = lake({ id: 'managed', datalakeTag: 'datalake:managed', createdByUserId: 'owner' });
+      const transferred = lake({ id: 'moved', datalakeTag: 'datalake:moved', createdByUserId: 'owner' });
+      const adapters = withPrefixLakes([], [managed, transferred]);
+      (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {
+        listActiveByLakes: vi
+          .fn()
+          .mockResolvedValue([{ dataLakeId: 'moved', principalType: 'user', principalId: 'new-owner', role: 'owner' }]),
+      };
+
+      const result = await reconcileLakeTags(owner, 'f1', [], [tag('lk:invoices', 1)], {
+        ...adapters,
+        dropRefusedPrefixArmJoins: true,
+      } as never);
+      await result.commit();
+
+      expect(result.tagsToPersist).toEqual([]);
+      expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+    });
+
     it('refuses a prefix-arm join by the creator once ownership has moved to someone else', async () => {
       const adapters = withPrefixLakes([], [lake({ createdByUserId: 'owner' })]);
       (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {

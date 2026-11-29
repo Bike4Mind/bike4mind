@@ -1,6 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   ConflictError,
+  DATA_LAKES,
   SettingScopeLevel,
   type IDataLakeDocument,
   type IScopedSetting,
@@ -734,6 +735,16 @@ describe('toggleTags - prefix-arm-only membership (no meta-tag on the file)', ()
     );
     expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
     expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+  });
+
+  it('refuses a prefix-arm join into a read-only lake even for a manager', async () => {
+    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }]);
+    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ id: DATA_LAKES[0].id, createdByUserId: 'owner' })]);
+
+    await expect(toggleTags('owner', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'read-only'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
   });
 
   it('refuses a prefix-arm join by the creator once ownership has moved to someone else', async () => {

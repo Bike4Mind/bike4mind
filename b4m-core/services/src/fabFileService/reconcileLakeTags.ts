@@ -71,6 +71,12 @@ interface ReconcileLakeTagsAdapters extends LakeConfigAuditAdapters, LakeMembers
    * same convention as `assertDataLakeWriteScope` letting through a caller with no `apiKeyInfo`.
    */
   assertWriteScope?: () => void;
+  /**
+   * Drop the newly added content tags behind a refused prefix-arm join instead of throwing. For a
+   * caller carrying tags forward rather than acting on a user's request (session summarization),
+   * where a deterministic refusal would fail every retry of an otherwise valid write.
+   */
+  dropRefusedPrefixArmJoins?: boolean;
 }
 
 export interface LakeTagReconciliation {
@@ -110,12 +116,11 @@ const isMetaTag = (name: string): boolean => name.toLowerCase().startsWith(DATAL
  * have DROPPED are force-carried too - see the `unmanagedPreservedLakes` and
  * `unmanagedDroppedPrefixNames` force-carries below. Without that, a mere file-share recipient
  * could use this whole-array door to strip another user's lake's content tags despite having no
- * rights over the lake itself. This protection is asymmetric by design and only covers REMOVAL:
- * adding a new content tag under a lake's prefix, or resending an existing one at a different
- * strength, stays ungated for any actor - that already was, and remains, today's "automatic
- * membership" model for content tags (see the mirror-case comment below). An unmanaged "rename"
- * (old name dropped, new name added) is therefore only half-blocked: the old tag is force-carried
- * back rather than lost, but the new one is still added alongside it.
+ * rights over the lake itself. A content tag that newly makes the file a prefix-arm member is a
+ * join and is gated on manage rights (see the mirror-case comment below). Adding another tag
+ * under a prefix the file already satisfies, or resending one at a different strength, is not a
+ * join and stays ungated, so an unmanaged "rename" (old name dropped, new name added) is only
+ * half-blocked: the old tag is force-carried back, but the new one is still added alongside it.
  *
  * Because a JOIN needs no write beyond persisting the array itself (the caller's `tagsToPersist`
  * already carries the canonical meta-tag or content tag), `commit()` only ever recomputes stats -
@@ -153,7 +158,14 @@ export const reconcileLakeTags = async (
   fabFileId: string,
   currentTagNames: string[],
   desiredTags: { name: string; strength: number }[],
-  { db, logger, fileOwnerUserId, fileChunkedPassageTokenTarget, assertWriteScope }: ReconcileLakeTagsAdapters
+  {
+    db,
+    logger,
+    fileOwnerUserId,
+    fileChunkedPassageTokenTarget,
+    assertWriteScope,
+    dropRefusedPrefixArmJoins,
+  }: ReconcileLakeTagsAdapters
 ): Promise<LakeTagReconciliation> => {
   // `primaryTag` (a separate string field on the route, gated there against `datalake:*` meta-tags
   // alongside `tags`) is deliberately absent from `ordinaryTags`: no lake read arm consults
@@ -259,7 +271,7 @@ export const reconcileLakeTags = async (
   ];
   // previousTags only needs names: the tagger reads nothing else off it, and the departed-lake
   // set it computes is what the doc comment above notes never actually finds anything to retract.
-  const reconciledTags = await reconcileDataLakeFallbackTags(tagsToPersist, {
+  let reconciledTags = await reconcileDataLakeFallbackTags(tagsToPersist, {
     db,
     logger,
     previousTags: currentTagNames.map(name => ({ name })),
@@ -299,10 +311,29 @@ export const reconcileLakeTags = async (
   // Prime grants for the prefix-arm lakes (the unmanaged-dropped-prefix check further down
   // consults them), reusing the cached meta-tag lakes.
   await grantResolver.prime([...prefixArmJoins.map(j => j.lake), ...prefixArmCandidateLakes]);
+  const allowedPrefixArmJoins: typeof prefixArmJoins = [];
+  const refusedSignalTags = new Set<string>();
   for (const j of prefixArmJoins) {
     const mayJoin = canManage(j.lake) && canColdAddFileToLake(j.lake, actor, grantResolver.get(j.lake.id), owner);
-    if (!mayJoin) throw new BadRequestError('You do not have permission to add files to this data lake');
-    joins.push(j.lake);
+    if (mayJoin) {
+      assertLakeWritable(j.lake);
+      allowedPrefixArmJoins.push(j);
+      continue;
+    }
+    if (!dropRefusedPrefixArmJoins)
+      throw new BadRequestError('You do not have permission to add files to this data lake');
+    for (const name of j.signalTags) refusedSignalTags.add(name);
+  }
+  if (refusedSignalTags.size > 0) {
+    logger?.warn?.(
+      `reconcileLakeTags: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refusedSignalTags].join(', ')}`,
+      fabFileId
+    );
+    reconciledTags = reconciledTags.filter(tag => !refusedSignalTags.has(tag.name));
+  }
+  // Two lakes can share a prefix, so a dropped tag may have been an allowed lake's only signal too.
+  for (const j of allowedPrefixArmJoins) {
+    if (j.signalTags.some(name => !refusedSignalTags.has(name))) joins.push(j.lake);
   }
 
   // The admission contract (#1680) over EVERY lake this write joins - meta-tag and prefix-arm,

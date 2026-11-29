@@ -259,6 +259,7 @@ export const toggleTags = async (
         if (!canManageLake(lake, actor, grants) || !canColdAddFileToLake(lake, actor, grants, file.userId)) {
           throw new BadRequestError('You do not have permission to add files to this data lake');
         }
+        assertLakeWritable(lake);
       }
     }
 
@@ -286,9 +287,8 @@ export const toggleTags = async (
   const touchedTags = new Set<string>();
   const lakesByTag = new Map<string, Promise<MembershipLake>>();
   // Every lake this call's membership writes touched, meta-tag and prefix-arm alike - all of them
-  // need a stats recompute (see finalizePrefixArmLeaves). There is no longer a manage-gated
-  // "activation" split here: recomputeLakeStats never publishes a lake on its own, so
-  // there is nothing left to withhold from an unmanaged prefix-arm join.
+  // need a stats recompute (see finalizePrefixArmLeaves). Every prefix-arm join reaching here
+  // already passed the manage gate in the pre-write pass above.
   const touchedLakes = new Map<string, MembershipLake>();
   // One tagger for the whole request: it memoizes the lake lookup per meta-tag, so a bulk toggle
   // into one lake costs a single extra read, not one per file.
@@ -430,8 +430,8 @@ export const toggleTags = async (
     // addFileToLake and removeFileFromLake throw their manage-rights gate's BadRequestError
     // before any write, and that throw exits this function before reaching here - so a rejected
     // meta-tag toggle never recomputes stats for a lake it did not actually move. (A prefix-arm
-    // join below needs no such gate: membership there is granted by the read-side predicate alone,
-    // and a recompute writes nothing but the counts.)
+    // join is gated in the pre-write pass instead, since its membership is written by the tag
+    // itself.)
     touchedLakes.set(lake.id, lake);
   };
 
