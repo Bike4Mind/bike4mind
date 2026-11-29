@@ -802,6 +802,14 @@ describe('edit modal scopes and federated trust', () => {
     );
   });
 
+  it('describes the unpaid-accounts toggle without tying it to the paid-only switch', async () => {
+    api.fetchOAuthClients.mockResolvedValue([federatedClient]);
+    await openEdit();
+    const helper = screen.getByTestId('oauth-client-edit-unpaid-accounts-switch-helper');
+    expect(helper).toHaveTextContent('whatever the API key access setting');
+    expect(helper).not.toHaveTextContent('paid-only API key switch');
+  });
+
   it('shows the toggle off for a stored opt-out', async () => {
     api.fetchOAuthClients.mockResolvedValue([{ ...federatedClient, unpaidAccountsAllowed: false }]);
     await openEdit();

@@ -372,6 +372,51 @@ describe('federated exchange keys', () => {
   });
 });
 
+describe('federated exchange keys under open access', () => {
+  const EXCHANGE = { oauthExchangeClientId: 'client-1' };
+  const clientRow = (doc: Record<string, unknown> | undefined) =>
+    findByClientIds.mockResolvedValue(new Map(doc ? [['client-1', doc]] : []));
+
+  beforeEach(() => setMode('all'));
+
+  it('refuses an unpaid owner when the client opted out', async () => {
+    clientRow({ clientId: 'client-1', unpaidAccountsAllowed: false });
+    expect(await gate.isApiKeyAccessAllowed(USER, EXCHANGE)).toBe(false);
+  });
+
+  it('admits purchased credits and a paid subscription when the client opted out', async () => {
+    clientRow({ clientId: 'client-1', unpaidAccountsAllowed: false });
+    expect(await gate.isApiKeyAccessAllowed(CREDIT_BUYER, EXCHANGE)).toBe(true);
+    findActiveUserSubscriptions.mockResolvedValue([{ priceId: plans.TEAM_PLAN.priceId }]);
+    expect(await gate.isApiKeyAccessAllowed(USER, EXCHANGE)).toBe(true);
+  });
+
+  it('admits an unpaid owner when the client has not opted out', async () => {
+    clientRow({ clientId: 'client-1' });
+    expect(await gate.isApiKeyAccessAllowed(USER, EXCHANGE)).toBe(true);
+  });
+
+  it('does no client or subscription read for a key without an exchange client', async () => {
+    expect(await gate.isApiKeyAccessAllowed(USER, {})).toBe(true);
+    expect(await gate.isApiKeyAccessAllowed(USER)).toBe(true);
+    expect(findByClientIds).not.toHaveBeenCalled();
+    expect(findActiveUserSubscriptions).not.toHaveBeenCalled();
+    expect(findActiveSubscriptionsByOwners).not.toHaveBeenCalled();
+  });
+
+  it('keeps the admin, developer and provisioned-key bypass with an opted-out client', async () => {
+    clientRow({ clientId: 'client-1', unpaidAccountsAllowed: false });
+    expect(await gate.isApiKeyAccessAllowed(ADMIN, EXCHANGE)).toBe(true);
+    expect(await gate.isApiKeyAccessAllowed({ ...USER, tags: ['developer'] }, EXCHANGE)).toBe(true);
+    expect(await gate.isApiKeyAccessAllowed(USER, { ...EXCHANGE, createdByUserId: 'admin-1' })).toBe(true);
+  });
+
+  it('propagates a client lookup failure', async () => {
+    findByClientIds.mockRejectedValue(new Error('db down'));
+    await expect(gate.isApiKeyAccessAllowed(USER, EXCHANGE)).rejects.toThrow('db down');
+  });
+});
+
 describe('describeApiKeyAccess', () => {
   it.each(['all', 'paid', 'disabled'] as const)('reports the %s mode with an admin bypass', async mode => {
     setMode(mode);
