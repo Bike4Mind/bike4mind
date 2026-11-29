@@ -18,6 +18,7 @@ on:
       pr_eligible_only:   { type: boolean, required: false, default: false }
       e2e_test_id:        { type: string,  required: false, default: '' }
       gate_run:           { type: string,  required: false, default: 'false' }
+      tested_sha:         { type: string,  required: false, default: '' }
       playwright_args:    { type: string,  required: true }
       status_context:     { type: string,  required: true }
       suite_name:         { type: string,  required: false, default: '' }
@@ -139,10 +140,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEV_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Capture the SHA currently live on staging BEFORE the suite runs, so a mid-
-      # run staging redeploy can't mislabel it. Source of truth = the newest main
-      # commit whose `staging/deploy` status is success (the same signal the
-      # console's staging gate reads) - resolved via GITHUB_TOKEN, no AWS/SSM.
+      # Capture the SHA under test BEFORE the suite runs, so a mid-run staging redeploy
+      # can't mislabel it. A given tested_sha is used when it carries a successful
+      # `staging/deploy` status; otherwise the newest main commit with one (the signal
+      # the console's staging gate reads), via GITHUB_TOKEN, no AWS/SSM.
       # Only the full-suite dev/staging run stamps the promotable frontier (P0-2):
       # skip previews and scoped single-project dispatches. Best-effort by design.
       - name: Resolve tested SHA for e2e status
@@ -152,20 +153,11 @@ jobs:
         uses: actions/github-script@v8
         env:
           STATUS_CONTEXT: ${{ inputs.status_context }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
         with:
           github-token: ${{ github.token }}
           script: |
-            const owner = 'Bike4Mind', repo = 'bike4mind';
-            const { data: commits } = await github.rest.repos.listCommits({ owner, repo, sha: 'main', per_page: 20 });
-            for (const c of commits) {
-              const { data: st } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: c.sha });
-              if (st.statuses.some(s => s.context === 'staging/deploy' && s.state === 'success')) {
-                core.setOutput('sha', c.sha);
-                core.info(`Tested staging SHA = ${c.sha} (newest with staging/deploy=success)`);
-                return;
-              }
-            }
-            core.warning(`No recent main commit has staging/deploy=success; ${process.env.STATUS_CONTEXT} status will be skipped.`);
+            await require('./.github/scripts/e2e-tested-sha.cjs').resolve({ github, core, testedSha: process.env.TESTED_SHA, statusContext: process.env.STATUS_CONTEXT });
 
       - name: Install Playwright Chromium
         timeout-minutes: 12
