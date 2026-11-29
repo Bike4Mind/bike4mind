@@ -53,7 +53,3 @@ export const spacesViewToSearch = (view: SpacesView): Omit<SpacesSearch, typeof 
   [SPACES_LIMIT_PARAM]: view.limit === DEFAULT_SPACES_VIEW.limit ? undefined : view.limit,
   [SPACES_SORT_PARAM]: view.sort === DEFAULT_SPACES_VIEW.sort ? undefined : view.sort,
 });
-
-/** The admin console URL that opens one Space's detail. */
-export const adminSpaceHref = (spaceId: string): string =>
-  `/admin?${new URLSearchParams({ tab: ADMIN_SPACES_TAB_SLUG, [SPACES_ID_PARAM]: spaceId })}`;

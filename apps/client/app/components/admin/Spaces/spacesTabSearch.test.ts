@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adminSpaceHref,
   DEFAULT_SPACES_VIEW,
   SPACES_SEARCH_PARSERS,
   spacesViewFromSearch,
@@ -27,9 +26,5 @@ describe('spacesTabSearch', () => {
 
   it('has no param for the search text', () => {
     expect(Object.keys(SPACES_SEARCH_PARSERS)).not.toContain('spacesSearch');
-  });
-
-  it('builds a link that opens one Space', () => {
-    expect(adminSpaceHref('650000000000000000000aaa')).toBe('/admin?tab=spaces&spaceId=650000000000000000000aaa');
   });
 });

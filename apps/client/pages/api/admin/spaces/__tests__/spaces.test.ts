@@ -185,7 +185,11 @@ describe('admin Space routes', () => {
       expect(mocks.txRuns).toBe(1);
       expect(mocks.audit).toHaveBeenCalledWith(
         expect.anything(),
-        expect.objectContaining({ action: 'space.member.removed' })
+        expect.objectContaining({
+          action: 'space.member.removed',
+          target: expect.objectContaining({ kind: 'user', id: MEMBER }),
+          details: { spaceId: SPACE, spaceName: expect.any(String), role: 'member' },
+        })
       );
     });
 

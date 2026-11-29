@@ -46,7 +46,7 @@ const SpacesTab: React.FC = () => {
         <AdminSearchInput
           value={search}
           onChange={handleSearchChange}
-          label="Search by name, owner email or username"
+          label="Search by name, exact owner email or username"
           data-testid="admin-spaces-search-input"
         />
       </Stack>

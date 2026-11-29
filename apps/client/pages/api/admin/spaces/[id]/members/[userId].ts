@@ -35,12 +35,13 @@ const handler = adminApi({
       { db: { spaces: spaceRepository, invites: inviteRepository, users: userRepository } }
     );
     const role = space.members.find(member => member.userId === userId)?.role;
+    const target = await userAuditTarget(userId);
     await recordAdminActionFromRequest(req, {
       action: 'space.member.removed',
-      target: { kind: 'space', id: space.id, displayName: space.name },
-      summary: `removed ${(await userAuditTarget(userId)).displayName} from Space ${space.name}`,
+      target,
+      summary: `removed ${target.displayName} from Space ${space.name}`,
       reason,
-      details: { userId, role, spaceName: space.name },
+      details: { spaceId: space.id, spaceName: space.name, role },
     });
   });
 

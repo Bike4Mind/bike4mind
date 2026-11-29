@@ -267,7 +267,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.spaces'],
     settings: [],
     howTo: [
-      'Use "Search by name, owner email or username" to find a Space; sort by name or created date.',
+      'Use "Search by name, exact owner email or username" to find a Space; sort by name or created date.',
       'Click a row to open it. The members table has a row menu with "Remove from Space"; the header menu has "Delete Space".',
       'Both actions need a reason. Deleting also needs the Space name typed, revokes its invites and links, releases its verified domains and tells the owner. The owner cannot be removed.',
     ],
