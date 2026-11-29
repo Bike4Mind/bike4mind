@@ -1595,7 +1595,7 @@ export interface paths {
     put?: never;
     /**
      * Create a research config
-     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules recurring runs.
+     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are rejected with 422. A `cadence` other than `off` schedules recurring runs.
      */
     post: operations['createDataLakeResearchConfig'];
     delete?: never;
