@@ -21,6 +21,8 @@ vi.mock('@bike4mind/llm-adapters', () => ({
     { id: 'gemini-model', type: 'text', backend: 'gemini' },
     { id: 'openai-model', type: 'text', backend: 'openai' },
     { id: 'anthropic-model', type: 'text', backend: 'anthropic' },
+    { id: 'gemini-family-model', type: 'text', backend: 'openai', adapterFamily: 'gemini' },
+    { id: 'openai-family-model', type: 'text', backend: 'gemini', adapterFamily: 'openai-chat' },
   ]),
   getLlmByModel: vi.fn(() => ({
     currentModel: '',
@@ -87,14 +89,17 @@ beforeEach(() => {
 });
 
 describe('executeCompletion - echoed Gemini thought_signature', () => {
-  it('passes it to a Gemini backend unchanged', async () => {
-    expect(await sentToolUse('gemini-model')).toEqual(toolUse);
+  it.each(['gemini-model', 'gemini-family-model'])('passes it to %s unchanged', async model => {
+    expect(await sentToolUse(model)).toEqual(toolUse);
   });
 
-  it.each(['openai-model', 'anthropic-model'])('strips it from the request to %s', async model => {
-    const { thought_signature: _geminiOnly, ...rest } = toolUse;
-    const sent = await sentToolUse(model);
-    expect(sent).toEqual(rest);
-    expect(sent).not.toHaveProperty('thought_signature');
-  });
+  it.each(['openai-model', 'anthropic-model', 'openai-family-model'])(
+    'strips it from the request to %s',
+    async model => {
+      const { thought_signature: _geminiOnly, ...rest } = toolUse;
+      const sent = await sentToolUse(model);
+      expect(sent).toEqual(rest);
+      expect(sent).not.toHaveProperty('thought_signature');
+    }
+  );
 });

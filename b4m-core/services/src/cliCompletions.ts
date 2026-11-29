@@ -448,9 +448,18 @@ function buildClaudeCacheStrategy(
   };
 }
 
-/** A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it. */
-function withoutForeignThoughtSignatures(messages: IMessage[], backend: ModelBackend | undefined): IMessage[] {
-  if (backend === ModelBackend.Gemini) return messages;
+/**
+ * A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it.
+ * Routes like getLlmByModel (@bike4mind/llm-adapters): a catalog adapterFamily wins over the backend.
+ */
+function withoutForeignThoughtSignatures(
+  messages: IMessage[],
+  modelInfo: Pick<ModelInfo, 'backend' | 'adapterFamily'> | undefined
+): IMessage[] {
+  const routesToGemini = modelInfo?.adapterFamily
+    ? modelInfo.adapterFamily === 'gemini'
+    : modelInfo?.backend === ModelBackend.Gemini;
+  if (routesToGemini) return messages;
   return messages.map(message => {
     if (
       !Array.isArray(message.content) ||
@@ -1416,7 +1425,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     if (!params.evaluation) await params.onReady?.();
     await completionLlm.complete(
       runModel,
-      withoutForeignThoughtSignatures(messages, modelInfo?.backend),
+      withoutForeignThoughtSignatures(messages, modelInfo),
       completionOptions,
       wrappedOnChunk
     );
