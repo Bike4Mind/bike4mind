@@ -15,6 +15,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest-m
     name: Deploy
+    # The deploy roles trust these environment names, not the repository as a
+    # whole, so the job must declare one to assume a role.
+    environment: ${{ github.event_name == 'push' && 'staging' || 'preview' }}
     concurrency:
       group: deploy-${{ github.ref_name }}
       cancel-in-progress: false
@@ -135,15 +138,6 @@ jobs:
       - name: Install dependencies
         run: |
           pnpm install --frozen-lockfile --recursive
-
-      - name: Cache Next.js build
-        uses: actions/cache@v4
-        with:
-          path: |
-            packages/client/.next/cache
-          key: ${{ runner.os }}-nextjs-${{ hashFiles('packages/client/**/package-lock.json', 'packages/client/**/pnpm-lock.yaml') }}-${{ hashFiles('packages/client/**/*.js', 'packages/client/**/*.jsx', 'packages/client/**/*.ts', 'packages/client/**/*.tsx') }}
-          restore-keys: |
-            ${{ runner.os }}-nextjs-${{ hashFiles('packages/client/**/package-lock.json', 'packages/client/**/pnpm-lock.yaml') }}-
 
       - name: Generate SST types
         # Specify a stage explicitlt to avoid questions during CI:
@@ -269,6 +263,7 @@ jobs:
 
   cleanup-preview:
     runs-on: ubuntu-latest-m
+    environment: preview
     concurrency:
       group: cleanup-${{ github.ref_name }}
       cancel-in-progress: false

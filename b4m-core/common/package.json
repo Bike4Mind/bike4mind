@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/common",
-  "version": "31.0.0",
+  "version": "31.4.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -69,6 +69,16 @@
         "default": "./dist/modelHub/index.cjs"
       }
     },
+    "./status": {
+      "import": {
+        "types": "./dist/status/index.d.mts",
+        "default": "./dist/status/index.mjs"
+      },
+      "require": {
+        "types": "./dist/status/index.d.cts",
+        "default": "./dist/status/index.cjs"
+      }
+    },
     "./types/entities/RapidReplyTypes": {
       "import": {
         "types": "./dist/types/entities/RapidReplyTypes.d.mts",
@@ -98,9 +108,8 @@
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
     "dev": "tsdown --watch",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit --types node",
-    "typecheck:fast": "tsgo --noEmit --types node || tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck":"tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest",
     "openapi:generate": "tsx src/openapi/generate.ts",

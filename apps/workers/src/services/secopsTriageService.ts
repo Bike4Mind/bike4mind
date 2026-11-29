@@ -24,7 +24,8 @@ import {
   getAvailableModels,
   resolveDeprecatedModelId,
   federatedSharedKeyProviders,
-  withFederatedSharedKeys,
+  withProviderCredentialPlan,
+  parseProviderCredentialMode,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -215,7 +216,12 @@ async function initializeLLM(
     throw new PlatformCompletionAccountingError('invalid_operation');
   const dbAdapters = { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames };
   const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
-  const apiKeyTable = withFederatedSharedKeys(
+  const credentialSettings = await getSettingsByNames(
+    ['openaiCredentialMode', 'anthropicCredentialMode'],
+    { adminSettings: adminSettingsRepository },
+    { logger }
+  );
+  const apiKeyTable = withProviderCredentialPlan(
     {
       openai: coreKeys.openai || undefined,
       anthropic: coreKeys.anthropic || undefined,
@@ -224,7 +230,15 @@ async function initializeLLM(
       ollama: coreKeys.ollama || undefined,
       xai: coreKeys.xai || undefined,
     },
-    apiKeyService.sharedAdminKeyProviders(coreKeys)
+    {
+      platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+      userKeys: apiKeyService.userKeyProviders(coreKeys),
+      modes: {
+        openai: parseProviderCredentialMode(credentialSettings.openaiCredentialMode),
+        anthropic: parseProviderCredentialMode(credentialSettings.anthropicCredentialMode),
+      },
+      logger,
+    }
   );
 
   const resolvedModelId = resolveDeprecatedModelId(modelId, 'secopsTriageService');

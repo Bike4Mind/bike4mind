@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   ARTIFACT_EMISSION_PROMPT,
   settingsMap,
+  SettingKeySchema,
   stageHiddenSettingKeys,
   publicSafeSettingKeys,
   userReadableSettingKeys,
@@ -1575,6 +1576,19 @@ describe('spend monitor settings', () => {
     expect(settingsMap.spendMonitorMarginWindowHours.schema.safeParse(1.5).success).toBe(false);
   });
 
+  it.each([
+    ['openaiCredentialMode', API_SERVICE_GROUPS.OPENAI],
+    ['anthropicCredentialMode', API_SERVICE_GROUPS.ANTHROPIC],
+  ] as const)('%s defaults to static, accepts only static or federated, and stays admin-only', (key, group) => {
+    expect(settingsMap[key].defaultValue).toBe('static');
+    expect(group.settings.some(entry => entry.key === key)).toBe(true);
+    expect(SettingKeySchema.safeParse(key).success).toBe(true);
+    const schema = settingsMap[key].schema;
+    for (const mode of ['static', 'federated']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('oidc').success).toBe(false);
+    expect(new Set(userReadableSettingKeys()).has(key as never)).toBe(false);
+  });
+
   it('defaults the automatic pause to shadow mode and accepts only the known modes', () => {
     expect(settingsMap.spendMonitorAutoPauseMode.defaultValue).toBe('shadow');
     expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === 'spendMonitorAutoPauseMode')).toBe(true);
@@ -1630,6 +1644,24 @@ describe('young-account spend alarm override settings', () => {
       expect(setting.schema.parse(undefined)).toBe(0);
       expect(setting.schema.parse('2.5')).toBe(2.5);
       expect(setting.schema.safeParse(-1).success).toBe(false);
+      expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === key)).toBe(true);
+      expect(new Set<string>(userReadableSettingKeys()).has(key)).toBe(false);
+    }
+  );
+});
+
+describe('provider spend alarm override settings', () => {
+  it.each(['providerSpendOpenaiUsdPerHour', 'providerSpendAnthropicUsdPerHour'] as const)(
+    '%s defaults to 0, reads numeric strings, rejects negatives and junk, and stays admin-only',
+    key => {
+      const setting = settingsMap[key];
+      expect(setting.schema.parse(undefined)).toBe(0);
+      expect(setting.schema.parse('')).toBe(0);
+      expect(setting.schema.parse('0')).toBe(0);
+      expect(setting.schema.parse('50')).toBe(50);
+      expect(setting.schema.parse('45.5')).toBe(45.5);
+      expect(setting.schema.safeParse(-1).success).toBe(false);
+      expect(setting.schema.safeParse('abc').success).toBe(false);
       expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === key)).toBe(true);
       expect(new Set<string>(userReadableSettingKeys()).has(key)).toBe(false);
     }

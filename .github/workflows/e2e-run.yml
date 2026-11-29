@@ -183,10 +183,9 @@ jobs:
       # out. dev/staging only (a preview has its own env). Best-effort: warns +
       # proceeds on timeout so a stuck status can't hang the job forever.
       - name: Wait for staging deploy to settle (no deploy in flight)
-        # Decoupled from stamp_promotable: every dev/staging run (any scoped manual
-        # dispatch too) should wait out an in-flight deploy, but only the promotable
-        # frontier stamps a status. Callers pass `pr_number == ''` to restore the
-        # original per-file wait semantics.
+        # Decoupled from stamp_promotable: the caller decides via wait_for_deploy.
+        # Manual core dispatch waits out an in-flight deploy; the deploy-triggered
+        # gate run does not, since it starts after its deploy job finished.
         if: ${{ inputs.wait_for_deploy }}
         continue-on-error: true
         uses: actions/github-script@v8
@@ -241,6 +240,21 @@ jobs:
         with:
           script: |
             await require('./.github/scripts/preview-e2e.cjs').verify({ github, context });
+
+      # Weekend-scaled previews run zero tasks; wake one before the suite instead of letting
+      # every test time out. Its own budget, outside execution_timeout_minutes.
+      - name: Wake a sleeping preview before testing
+        if: inputs.pr_number != '' && inputs.preview_deploy_id != ''
+        timeout-minutes: 10
+        env:
+          API_URL: ${{ steps.config.outputs.api_url }}
+          E2E_PREVIEW_SEED: ${{ secrets.E2E_CLEANUP_SECRET_PREVIEW }}
+          E2E_WAF_BYPASS_TOKEN: ${{ secrets.E2E_WAF_BYPASS_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SST_STAGE: ${{ steps.config.outputs.stage }}
+        run: |
+          . .github/scripts/derive-preview-e2e-secret.sh "$SST_STAGE"
+          node .github/scripts/preview-e2e.cjs
 
       - name: Resolve E2E test ID
         id: testid
@@ -331,7 +345,9 @@ jobs:
       - name: Upload Playwright report
         # Nothing to upload on a skip; without this the upload emits a "No files were
         # found" warning that reads like the run lost its report.
-        if: always() && steps.e2e.outputs.preview_skipped != 'true' && steps.scrub.outcome == 'success'
+        # Private repositories only: an artifact is readable by everyone who can read the repo.
+        # Elsewhere the report is reached through the QA ingest below.
+        if: always() && steps.e2e.outputs.preview_skipped != 'true' && steps.scrub.outcome == 'success' && github.repository_visibility == 'private'
         uses: actions/upload-artifact@v6
         with:
           name: playwright-report${{ inputs.artifact_suffix && format('-{0}', inputs.artifact_suffix) || '' }}-${{ steps.config.outputs.stage }}${{ inputs.e2e_test_id && format('-{0}', inputs.e2e_test_id) || '' }}
@@ -502,8 +518,8 @@ jobs:
                   "elements": [
                     {
                       "type": "button",
-                      "text": { "type": "plain_text", "text": "${{ steps.e2e.outputs.preview_skipped == 'true' && 'View Run' || 'View Report' }}" },
-                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ steps.e2e.outputs.preview_skipped != 'true' && '#artifacts' || '' }}"
+                      "text": { "type": "plain_text", "text": "${{ steps.e2e.outputs.preview_skipped != 'true' && github.repository_visibility == 'private' && 'View Report' || 'View Run' }}" },
+                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ steps.e2e.outputs.preview_skipped != 'true' && github.repository_visibility == 'private' && '#artifacts' || '' }}"
                     }
                   ]
                 }

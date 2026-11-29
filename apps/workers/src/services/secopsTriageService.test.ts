@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { getSettingsByNames } from '@bike4mind/utils';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,7 @@ vi.mock('@bike4mind/slack', () => ({
 // Spread the actual @bike4mind/utils so non-migrated symbols (MAX_DESCRIPTION_LENGTH, etc.) remain real.
 vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
-  return { ...actual };
+  return { ...actual, getSettingsByNames: vi.fn().mockResolvedValue({}) };
 });
 
 // Logger moved to @bike4mind/observability - mock it here so the service sees the spy.
@@ -75,6 +76,7 @@ vi.mock('@bike4mind/services', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services')>()),
   apiKeyService: {
     sharedAdminKeyProviders: vi.fn(),
+    userKeyProviders: vi.fn(() => new Set<never>()),
     getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({
       anthropic: 'sk-ant-test',
     }),
@@ -187,6 +189,9 @@ describe('createSecopsTriageService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getSettingsByNames).mockResolvedValue({});
+    vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue(undefined);
+    vi.mocked(apiKeyService.userKeyProviders).mockReturnValue(new Set<never>());
     service = createSecopsTriageService(logger, context());
     accounting.settle.mockResolvedValue(undefined);
     accounting.claimDispatch.mockResolvedValue(true);
@@ -1195,6 +1200,7 @@ describe('createSecopsTriageService', () => {
         vi.mocked(getAvailableModels).mockResolvedValueOnce([model as never]);
         if (transport === 'federated') {
           vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+          vi.mocked(getSettingsByNames).mockResolvedValueOnce({ anthropicCredentialMode: 'federated' });
           vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValueOnce({ anthropic: true, openai: false });
         }
         try {
@@ -1209,6 +1215,38 @@ describe('createSecopsTriageService', () => {
         }
       }
     );
+
+    it.each([
+      ['static mode on a capable deploy', 'federated', 'static', false],
+      ['federated mode without deploy capability', 'static', 'federated', false],
+      ['a user key on a capable deploy', 'federated', 'federated', true],
+    ] as const)('keeps direct enrichment for %s', async (_label, capability, mode, userKey) => {
+      vi.stubEnv('B4M_PROVIDER_AUTH', capability);
+      vi.mocked(getSettingsByNames).mockResolvedValue({ anthropicCredentialMode: mode });
+      vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue({ anthropic: true, openai: false });
+      vi.mocked(apiKeyService.userKeyProviders).mockReturnValue(new Set<'anthropic'>(userKey ? ['anthropic'] : []));
+      successfulResponses();
+      try {
+        expect(await service.prepare(config)).toBe(true);
+        await service.run(makePayload([makeHighFinding('direct')]), mockGitHubService as never, config);
+        expect(getLlmByModel).toHaveBeenCalledOnce();
+        expect(mockLlmComplete).toHaveBeenCalled();
+        expect(accounting.register).toHaveBeenCalled();
+        expect(mockGitHubService.createIssue).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('continues deterministic triage without provider dispatch when credential settings cannot be read', async () => {
+      vi.mocked(getSettingsByNames).mockRejectedValueOnce(new Error('credential settings unavailable'));
+      expect(await service.prepare(config)).toBe(false);
+      await service.run(makePayload([makeHighFinding('no-settings')]), mockGitHubService as never, config);
+      expect(getLlmByModel).not.toHaveBeenCalled();
+      expect(mockLlmComplete).not.toHaveBeenCalled();
+      expect(accounting.register).not.toHaveBeenCalled();
+      expect(mockGitHubService.createIssue).toHaveBeenCalledOnce();
+    });
 
     it('rejects attribution for another operation before a provider send', async () => {
       const wrong = context();

@@ -18,6 +18,7 @@ final class AppServices {
     let cache: FileSessionListCache
     let transcriptCache: SettledTranscriptCache
     let media: MediaClient
+    let artifacts: ArtifactsClient
     let studio: StudioClient
     let capture: CaptureStack
     let account: AccountClient
@@ -56,6 +57,8 @@ final class AppServices {
   let busyBlocks: any BusyBlocksAPI
   let busyBlockReader: any BusyBlockReader
   let busyBlockSyncer: BusyBlockSyncer
+  /// Which run updates stay quiet after a busy block.
+  let interruptionFeedback: any InterruptionFeedbackAPI
   /// Re-syncs busy blocks from a system background refresh while the app is not opened.
   let busyBlockRefresh: BusyBlockBackgroundRefresh
   /// Answers a brief's single decision from a notification button.
@@ -158,19 +161,35 @@ final class AppServices {
       #endif
       return BriefScheduleClient(baseURL: auth.environment.baseURL, tokens: auth)
     }
-    let busyBlocksAPI = ForwardingBusyBlocksAPI {
+    #if DEBUG
+      let fixtureBusySessionID = UUID()
+    #endif
+    let busySession: @MainActor @Sendable () -> BusyBlockSession = {
       #if DEBUG
-        if FixtureServices.isEnabled { return FixtureServices.busyBlocks }
+        if FixtureServices.isEnabled {
+          return BusyBlockSession(id: fixtureBusySessionID, api: FixtureServices.busyBlocks, isCurrent: { true })
+        }
       #endif
-      return BusyBlocksClient(baseURL: auth.environment.baseURL, tokens: auth)
+      return BusyBlocksClient.session(for: auth)
     }
+    let busyBlocksAPI = ForwardingBusyBlocksAPI { busySession().api }
     busyBlocks = busyBlocksAPI
     busyBlockReader = EventKitBusyBlockReader()
-    let syncer = BusyBlockSyncer(api: busyBlocksAPI, reader: busyBlockReader)
+    let syncer = BusyBlockSyncer(api: busyBlocksAPI, reader: busyBlockReader, sessionFactory: busySession)
     busyBlockSyncer = syncer
+    interruptionFeedback = ForwardingInterruptionFeedbackAPI {
+      #if DEBUG
+        if FixtureServices.isEnabled { return FixtureServices.interruptionFeedback }
+      #endif
+      return InterruptionFeedbackClient(baseURL: auth.environment.baseURL, tokens: auth)
+    }
     busyBlockRefresh = BusyBlockBackgroundRefresh(
-      identifier: SystemBackgroundRefreshScheduler.busyBlockIdentifier, scheduler: SystemBackgroundRefreshScheduler()
-    ) { await syncer.syncJoiningInFlight() }
+      identifier: SystemBackgroundRefreshScheduler.busyBlockIdentifier, scheduler: SystemBackgroundRefreshScheduler(),
+      prepareSync: {
+        let admission = syncer.captureAdmission()
+        return { await syncer.syncJoiningInFlight(admission: admission) }
+      }
+    )
     accountProfiles = AccountProfileStore(
       resolveScope: {
         #if DEBUG
@@ -280,7 +299,37 @@ final class AppServices {
     await auth.signOut(reason: reason)
   }
 
+  /// Session end, whether the user signed out or the server ended it: Studio tiles and queued captures belong
+  /// to the account that made them, so the next one must not see or send them.
+  func discardAccountContent() async {
+    studioTrackerState?.tracker.reset()
+    studioTrackerState = nil
+    UserDefaultsGenerationStore(environment: auth.environment).save([])
+    await capture.signOut()
+  }
+
   var sessionListCache: any SessionListCache { current.cache }
+
+  @ObservationIgnored private var sessionsState: (environment: ServerEnvironment, model: SessionsViewModel)?
+
+  /// The one sessions list the drawer and the Notebooks screen share, so a rename or delete in one shows in
+  /// the other. One per server.
+  var sessionsModel: SessionsViewModel {
+    let environment = auth.environment
+    if let sessionsState, sessionsState.environment == environment { return sessionsState.model }
+    let widgets = widgets
+    let model = SessionsViewModel(
+      api: api, cache: sessionListCache,
+      onDeleted: { [weak self] sessionID in
+        self?.transcriptCache.remove(sessionID: sessionID)
+        await widgets.recordDeleted(sessionID: sessionID)
+      },
+      onRenamed: { sessionID, name in
+        await widgets.recordRename(sessionID: sessionID, title: name)
+      })
+    sessionsState = (environment, model)
+    return model
+  }
   var transcriptCache: SettledTranscriptCache { current.transcriptCache }
   var sessionHandoff: SessionHandoffClient {
     SessionHandoffClient(baseURL: auth.environment.baseURL, tokens: auth)
@@ -291,6 +340,26 @@ final class AppServices {
       if FixtureServices.isEnabled { return FixtureServices.media }
     #endif
     return current.media
+  }
+
+  var artifacts: any ArtifactsAPI {
+    #if DEBUG
+      if FixtureServices.isEnabled { return FixtureServices.artifacts }
+    #endif
+    return current.artifacts
+  }
+
+  /// `features.artifacts` for the signed-in server; the drawer shows its Artifacts row only while this is on.
+  private(set) var artifactsFeatureEnabled = false
+  @ObservationIgnored private var artifactsFeatureEnvironment: ServerEnvironment?
+
+  func refreshArtifactsFeature() async {
+    let environment = auth.environment
+    // A different server has its own flag, so the last answer must not carry over.
+    if artifactsFeatureEnvironment != environment { artifactsFeatureEnabled = false }
+    guard let enabled = try? await artifacts.artifactsEnabled() else { return }
+    artifactsFeatureEnvironment = environment
+    artifactsFeatureEnabled = enabled
   }
 
   var studio: any StudioAPI {
@@ -455,6 +524,7 @@ final class AppServices {
       cache: FileSessionListCache(directory: FileSessionListCache.defaultDirectory(), environment: environment),
       transcriptCache: transcriptCache,
       media: MediaClient(baseURL: environment.baseURL, tokens: auth),
+      artifacts: ArtifactsClient(baseURL: environment.baseURL, tokens: auth),
       studio: StudioClient(baseURL: environment.baseURL, tokens: auth),
       capture: .live(
         baseURL: environment.baseURL, tokens: auth, ownIdentifier: BackgroundSessionIdentifier.app,
@@ -529,6 +599,18 @@ struct ForwardingBusyBlocksAPI: BusyBlocksAPI {
 
   func save(enabled: Bool, blocks: [BusyBlock]) async throws -> BusyBlocksState {
     try await provider().save(enabled: enabled, blocks: blocks)
+  }
+}
+
+struct ForwardingInterruptionFeedbackAPI: InterruptionFeedbackAPI {
+  let provider: @MainActor @Sendable () -> any InterruptionFeedbackAPI
+
+  func feedback() async throws -> InterruptionFeedback {
+    try await provider().feedback()
+  }
+
+  func save(_ patch: InterruptionFeedback) async throws -> InterruptionFeedback {
+    try await provider().save(patch)
   }
 }
 
