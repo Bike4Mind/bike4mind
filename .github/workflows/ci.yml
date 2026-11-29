@@ -387,7 +387,8 @@ jobs:
     needs: core-build
     # MEDIUM, not the 2-core tier: typed linting (b4m/no-raw-entity-response) holds the client
     # TypeScript program, so ESLint needs 3-4 GB of heap - past Node's RAM-derived default on a
-    # 2-core runner. The heap is pinned in the root lint:* scripts, not inherited from the runner.
+    # 2-core runner. The heap is pinned in the Lint step's env (as in the root lint:* scripts), not
+    # inherited from the runner.
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: Lint
     timeout-minutes: 15
@@ -448,8 +449,21 @@ jobs:
 
       # Uncached on purpose: ESLint's cache keys on the linted file, not the core types the type-aware
       # b4m/no-raw-entity-response rule reads, and node_modules (cache dir included) is restored above.
+      # The same files as `pnpm lint:ci`, in two concurrent processes over complementary halves: the
+      # typed-lint directory alone, and the rest on worker threads. Threading the whole tree makes each
+      # worker build its own TypeScript program, which ran out of memory on this runner's 16 GB.
+      # ciLintTypedDir.test.ts keeps every type-aware config block inside TYPED_LINT_DIR.
       - name: Lint (errors only)
-        run: pnpm lint:ci
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+          TYPED_LINT_DIR: apps/client/pages/api
+        run: |
+          status=0
+          pnpm exec eslint --quiet "$TYPED_LINT_DIR" &
+          typed=$!
+          pnpm exec eslint . --quiet --ignore-pattern "$TYPED_LINT_DIR/**" --concurrency=3 || status=$?
+          wait "$typed" || status=$?
+          exit "$status"
 
   # OpenAPI contract gate: the spec is generated from the same Zod schemas that
   # validate requests at runtime, so it cannot drift silently - UNLESS a schema
