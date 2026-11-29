@@ -19333,6 +19333,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -19490,11 +19496,17 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. */
+      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21414,6 +21426,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21528,6 +21546,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21576,6 +21600,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21679,6 +21709,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
