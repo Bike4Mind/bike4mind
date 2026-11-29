@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -283,6 +283,53 @@ describe('SideAppsDashboard', () => {
       renderDashboard();
       expect(mockNavigate).not.toHaveBeenCalled();
       expect(mockUseSideAppUsers).toHaveBeenLastCalledWith('app-a', 30);
+    });
+
+    const rerenderDashboard = (rerender: ReturnType<typeof renderDashboard>['rerender']) =>
+      rerender(
+        <TestWrapper>
+          <SideAppsDashboard />
+        </TestWrapper>
+      );
+
+    it('opens a handed-over app that has no activity in the window and puts it in the URL', () => {
+      useCreditAnalysisStore.setState({ sideAppClientId: 'quiet-app' });
+      mockUseSideApps.mockReturnValue(ready({ ...response, apps: [] }));
+      const { rerender } = renderDashboard();
+      expect(navigatedSearch(0)).toEqual({ tab: 'credit-analytics', creditTab: 'side-apps', sideApp: 'quiet-app' });
+
+      mockSearch = { creditTab: 'side-apps', sideApp: 'quiet-app' };
+      rerenderDashboard(rerender);
+      expect(screen.getByTestId('side-apps-drilldown')).toBeInTheDocument();
+      expect(mockUseSideAppUsers).toHaveBeenLastCalledWith('quiet-app', 30);
+
+      act(() => useCreditAnalysisStore.setState({ sideAppClientId: null }));
+      expect(screen.getByTestId('side-apps-drilldown')).toBeInTheDocument();
+    });
+
+    it('keeps an open drill-down open when the window changes to one without activity for the app', () => {
+      mockSearch = { creditTab: 'side-apps', sideApp: 'app-a' };
+      mockUseSideAppUsers.mockReturnValue(ready(usersResponse));
+      const { rerender } = renderDashboard();
+      expect(screen.getByTestId('side-apps-drilldown')).toBeInTheDocument();
+
+      mockUseSideApps.mockReturnValue(ready({ ...response, apps: [] }));
+      rerenderDashboard(rerender);
+      expect(screen.getByTestId('side-apps-drilldown')).toBeInTheDocument();
+      expect(mockUseSideAppUsers).toHaveBeenLastCalledWith('app-a', 30);
+    });
+
+    it('does not reopen a stale store selection after an unknown param leaves the URL', () => {
+      useCreditAnalysisStore.setState({ sideAppClientId: 'app-a' });
+      mockSearch = { creditTab: 'side-apps', sideApp: 'unknown-app' };
+      mockUseSideAppUsers.mockReturnValue(ready(usersResponse));
+      const { rerender } = renderDashboard();
+      expect(screen.queryByTestId('side-apps-drilldown')).toBeNull();
+
+      mockSearch = { creditTab: 'side-apps' };
+      rerenderDashboard(rerender);
+      expect(screen.queryByTestId('side-apps-drilldown')).toBeNull();
+      expect(useCreditAnalysisStore.getState().sideAppClientId).toBeNull();
     });
 
     it('closes the drill-down when the param disappears (browser back)', () => {

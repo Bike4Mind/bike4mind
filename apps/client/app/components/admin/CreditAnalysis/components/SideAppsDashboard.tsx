@@ -130,7 +130,12 @@ export const SideAppsDashboard: React.FC = () => {
 
   const { data, isLoading, isFetching, error, refetch } = useSideApps(days);
   const urlClientKnown = !!urlClientId && !!data?.apps.some(app => app.clientId === urlClientId);
-  const clientId = urlClientId ? (urlClientKnown || urlClientId === handedOverId ? urlClientId : null) : storeClientId;
+  // The store follows the URL, so a drill-down already open stays open when the window has no activity for it.
+  const clientId = urlClientId
+    ? urlClientKnown || urlClientId === handedOverId || urlClientId === storeClientId
+      ? urlClientId
+      : null
+    : storeClientId;
 
   const writeClientId = useCallback(
     (next: string | null, replace = false) =>
@@ -160,8 +165,11 @@ export const SideAppsDashboard: React.FC = () => {
     } else if (!urlClientId && urlSeen.current) {
       urlSeen.current = false;
       setStoreClientId(null);
+    } else if (urlClientId && !clientId && data) {
+      // Unknown URL id: drop a stale selection so it cannot reopen once the param leaves the URL.
+      setStoreClientId(null);
     }
-  }, [clientId, urlClientId, setStoreClientId]);
+  }, [clientId, urlClientId, data, setStoreClientId]);
 
   const selectClient = (next: string | null) => {
     setStoreClientId(next);
