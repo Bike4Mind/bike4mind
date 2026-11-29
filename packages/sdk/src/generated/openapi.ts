@@ -14234,6 +14234,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14272,6 +14274,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -14296,6 +14302,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14330,6 +14338,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14387,6 +14399,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14421,6 +14435,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14457,6 +14475,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14535,6 +14557,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email] --> C[Done]"
@@ -14569,6 +14593,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14608,6 +14636,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14646,6 +14676,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
