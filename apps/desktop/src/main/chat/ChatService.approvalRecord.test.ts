@@ -501,6 +501,12 @@ describe('ChatService approval record', () => {
 
   /** Every card Approve for me or Ask shows names why in the log, so no ask reads as unexplained. */
   describe('names the reason for every ask outside Full access', () => {
+    const scanOf = async (command: string) => {
+      const scan = await shellScanner.scanShell(command, root, [root]);
+      if (!scan) throw new Error(`could not scan ${command}`);
+      return scan;
+    };
+
     it("records the tool's own check that stopped Approve for me", async () => {
       await run('auto', 'cp notes.txt .claude/settings.json');
       const { entry } = await askedAndLogged('c1');
@@ -576,6 +582,14 @@ describe('ChatService approval record', () => {
       expect(entry.askedFor).toContain('git-unlisted');
       expect(entry.askedFor).not.toContain('outbound');
       expect(entry.reasonCodes).toContain('outbound');
+    });
+
+    it('logs git-signing, not a generic stop, for a signing stop no part carries', async () => {
+      const real = await scanOf('ls notes.txt');
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue({ ...real, gitSigningRisk: true });
+      await run('auto', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['git-signing']);
     });
 
     it('logs only the Full access stops in askedFor, not context codes', async () => {

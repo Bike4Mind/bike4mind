@@ -70,8 +70,15 @@ function isEntry(value: unknown): value is ApprovalLogEntry {
     typeof approval === 'object' &&
     approval !== null &&
     typeof approval.asked === 'boolean' &&
-    typeof approval.decidedBy === 'object'
+    typeof approval.decidedBy === 'object' &&
+    isOptionalStringArray(entry.askedFor) &&
+    isOptionalStringArray(entry.reasonCodes)
   );
+}
+
+/** A line with a malformed code list is skipped like a cut-short line, not allowed to fail the whole summary. */
+function isOptionalStringArray(value: unknown): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string'));
 }
 
 /** Words that open or close a block rather than name a program; `do echo x` is an `echo`. */
@@ -125,19 +132,23 @@ function reasonLabel(entry: ApprovalLogEntry): string {
   return legacyReasonLabel(entry);
 }
 
-/** For entries logged before `askedFor`: `untrusted content (web_fetch)`, `ask rule`, ... */
+/**
+ * For entries logged before `askedFor`: `untrusted content (web_fetch)`, `ask-rule`, ... Where a legacy reason
+ * has a code (`ask-rule`, `loop`, `ask-mode`) it is labelled with it, so a log spanning the upgrade counts one row.
+ * `full access stop` and `tool check` name no single code, so they stay as they were.
+ */
 function legacyReasonLabel(entry: ApprovalLogEntry): string {
   const because = entry.approval.askedBecause;
   if (!because) return "the tool's own check (outside folder, outbound, .env, ...) or ask mode";
   const reasons: string[] = [];
   const source = /read content from[^(]*\((\w+)\)/.exec(because);
   if (source) reasons.push(`untrusted content (${source[1]})`);
-  if (/because of the rule/.test(because)) reasons.push('ask rule');
-  if (/repeated \d+ times/.test(because)) reasons.push('repeated call');
+  if (/because of the rule/.test(because)) reasons.push('ask-rule');
+  if (/repeated \d+ times/.test(because)) reasons.push('loop');
   // Prefixes kept in step with FULL_ACCESS_ASK_PREFIX, AUTO_ASK_PREFIX and ASK_MODE_REASON in ChatService.
   if (/Asked in Full access because:/.test(because)) reasons.push('full access stop');
   if (/Asked in Approve for me because:/.test(because)) reasons.push('tool check');
-  if (/is in Ask mode/.test(because)) reasons.push('ask mode');
+  if (/is in Ask mode/.test(because)) reasons.push('ask-mode');
   return reasons.length > 0 ? reasons.join(' + ') : 'other';
 }
 

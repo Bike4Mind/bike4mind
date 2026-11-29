@@ -14,6 +14,7 @@ export const APPROVAL_REASON_CODES = [
   'git-hooks-changed',
   'git-program',
   'git-path-unplaced',
+  'git-signing',
   'remote-clone',
   'protected-location',
   'unfollowable',

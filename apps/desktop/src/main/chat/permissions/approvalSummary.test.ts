@@ -132,6 +132,24 @@ describe('summarizeApprovals', () => {
     ]);
   });
 
+  it('counts a legacy line and a coded line for the same reason in one row', () => {
+    const legacy = (askedBecause: string, mode: ApprovalLogEntry['mode'] = 'auto') =>
+      entry({ mode, approval: { asked: true, askedBecause } });
+    const summary = summarizeApprovals([
+      legacy('Asked because the same call was repeated 3 times in a row.'),
+      entry({ askedFor: ['loop'], approval: { asked: true } }),
+      legacy('Asked because the conversation is in Ask mode, which asks before every call.', 'ask'),
+      entry({ askedFor: ['ask-mode'], mode: 'ask', approval: { asked: true } }),
+      legacy('Asked because of the rule Bash(rm:*).'),
+      entry({ askedFor: ['ask-rule'], approval: { asked: true } }),
+    ]);
+    expect(summary.reasons).toEqual([
+      { reason: 'ask-mode', count: 2 },
+      { reason: 'ask-rule', count: 2 },
+      { reason: 'loop', count: 2 },
+    ]);
+  });
+
   it('groups prompts by tool, pattern and project folder name, and picks the always-allowed ones', () => {
     const summary = summarizeApprovals(entries);
     expect(summary.prompted[0]).toEqual({
@@ -169,5 +187,20 @@ describe('readApprovalLog', () => {
     await writeFile(current, `${JSON.stringify(entry({ ts: 'b' }))}\n\n${JSON.stringify({ ts: 'c' })}\n`);
     const read = await readApprovalLog([rotated, current, join(directory, 'missing.jsonl')]);
     expect(read.map(item => item.ts)).toEqual(['a', 'b']);
+  });
+
+  it('skips a line whose askedFor or reasonCodes is not a list of strings, and keeps the rest', async () => {
+    const file = join(directory, 'approval-log.jsonl');
+    const lines = [
+      JSON.stringify(entry({ ts: 'ok', askedFor: ['loop'], reasonCodes: ['loop', 'outbound'] })),
+      JSON.stringify({ ...entry({ ts: 'string-asked' }), askedFor: 'loop' }),
+      JSON.stringify({ ...entry({ ts: 'number-in-list' }), askedFor: ['loop', 3] }),
+      JSON.stringify({ ...entry({ ts: 'object-codes' }), reasonCodes: { 0: 'loop' } }),
+      JSON.stringify(entry({ ts: 'none' })),
+    ];
+    await writeFile(file, lines.join('\n'));
+    const read = await readApprovalLog([file]);
+    expect(read.map(item => item.ts)).toEqual(['ok', 'none']);
+    expect(() => summarizeApprovals(read)).not.toThrow();
   });
 });
