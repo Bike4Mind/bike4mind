@@ -75,6 +75,7 @@ export default $config({
     const { resolveDefaultLogging } = await import('@bike4mind/infra');
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
     const { consoleRedactionBanner } = await import('./infra/consoleRedactionBanner');
+    await import('./infra/previewProbe');
     const CONSOLE_REDACTION_BANNER = consoleRedactionBanner($cli.paths.root);
     $transform(sst.aws.Function, args => {
       args.nodejs = $output(args.nodejs).apply(nodejs => {
