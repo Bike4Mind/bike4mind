@@ -40,6 +40,8 @@ function legsFor(changedFiles) {
 }
 
 const clientLegs = ['client 1/3', 'client 2/3', 'client 3/3'];
+const clientIntegrationLegs = ['client-integration 1/2', 'client-integration 2/2'];
+const dataLegs = ['data 1/2', 'data 2/2'];
 
 describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', () => {
   it.each([
@@ -59,21 +61,37 @@ describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', ()
   });
 
   it('reads every leg of the matrix', () => {
-    expect(readLegs().map(leg => leg.name)).toEqual(expect.arrayContaining([...clientLegs, 'misc']));
+    expect(readLegs().map(leg => leg.name)).toEqual(
+      expect.arrayContaining([...clientLegs, ...clientIntegrationLegs, ...dataLegs, 'misc'])
+    );
   });
 
   it('skips every client leg and the client integration lane for a desktop-only diff', () => {
     const legs = legsFor(['apps/desktop/src/main/index.ts']);
     for (const name of clientLegs) expect(legs[name], name).toMatchObject({ unitFilter: '', setup: false });
-    expect(legs['client-integration'].integrationFilter).toBe('');
+    for (const name of clientIntegrationLegs) {
+      expect(legs[name], name).toMatchObject({ unitFilter: '', integrationFilter: '', setup: false });
+    }
     expect(legs.desktop.unitFilter).toBe('--filter @bike4mind/desktop');
   });
 
   it('runs the client legs and workers (which reads apps/client) for a client server change', () => {
     const legs = legsFor(['apps/client/server/utils/foo.ts']);
     for (const name of clientLegs) expect(legs[name].unitFilter, name).toBe('--filter @bike4mind/client');
-    expect(legs['client-integration'].integrationFilter).toBe('--filter @bike4mind/client');
+    for (const name of clientIntegrationLegs) {
+      expect(legs[name], name).toMatchObject({
+        unitFilter: '',
+        integrationFilter: '--filter @bike4mind/client',
+        setup: true,
+      });
+    }
     expect(legs['cli-workers'].unitFilter).toContain('--filter @bike4mind/workers');
+  });
+
+  it('runs both data shards on the packages a database change reaches', () => {
+    const legs = legsFor(['packages/database/src/index.ts']);
+    for (const name of dataLegs)
+      expect(legs[name], name).toMatchObject({ unitFilter: '--filter @bike4mind/database', setup: true });
   });
 
   it('runs every dependent of b4m-core/common', () => {
