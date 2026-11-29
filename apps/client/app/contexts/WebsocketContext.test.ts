@@ -71,6 +71,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => {
 
 import {
   LIVENESS_PROBE_TIMEOUT_MS,
+  RESUBSCRIBE_JITTER_MS,
   SLEEP_CHECK_INTERVAL_MS,
   SLEEP_GAP_THRESHOLD_MS,
   shouldProbeOnFailedWsConnect,
@@ -78,6 +79,7 @@ import {
   WebsocketProvider,
 } from './WebsocketContext';
 import { WS_CHUNK_TTL_MS } from '@client/app/utils/wsChunkReassembler';
+import { REAUTH_LEAD_MAX_MS, REAUTH_LEAD_MIN_MS } from '@client/app/utils/wsReauthScheduler';
 
 const base = { openedThisAttempt: false, accessToken: 'tok', mfaPending: false, pathname: '/new' };
 
@@ -807,6 +809,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
     React.createElement(WebsocketProvider, { url: 'wss://example/ws' }, React.createElement(Sender));
 
   beforeEach(() => {
+    vi.useFakeTimers();
     h.sendJsonMessage.mockReset();
     h.queryClient.invalidateQueries.mockReset();
     h.readyState = 1;
@@ -814,6 +817,24 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
     h.accessTokenState.mfaPending = false;
     stubVisibility('visible');
   });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // The server's answer to a reauth, then the whole window its re-sends are spread over.
+  const resubscribeRequired = () => {
+    act(() => {
+      h.capturedOptions.current.onMessage({ data: JSON.stringify({ action: 'resubscribe_required' }) });
+    });
+  };
+  const resubscribeRequiredAndSettle = () => {
+    resubscribeRequired();
+    act(() => {
+      vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS);
+    });
+  };
 
   const refreshTo = async (rendered: ReturnType<typeof render>, token: string | null) => {
     h.accessTokenState.accessToken = token;
@@ -863,9 +884,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
     await refreshTo(rendered, 'tok-2');
     h.sendJsonMessage.mockClear();
 
-    act(() => {
-      h.capturedOptions.current.onMessage({ data: JSON.stringify({ action: 'resubscribe_required' }) });
-    });
+    resubscribeRequiredAndSettle();
 
     expect(h.sendJsonMessage).toHaveBeenCalledTimes(1);
     expect(h.sendJsonMessage).toHaveBeenCalledWith(
@@ -901,9 +920,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
       });
       h.sendJsonMessage.mockClear();
 
-      act(() => {
-        h.capturedOptions.current.onMessage({ data: JSON.stringify({ action: 'resubscribe_required' }) });
-      });
+      resubscribeRequiredAndSettle();
 
       expect(subscribeSends('s1')).toHaveLength(1);
       expect(subscribeSends('s2')).toHaveLength(1);
@@ -925,9 +942,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
       });
       h.sendJsonMessage.mockClear();
 
-      act(() => {
-        h.capturedOptions.current.onMessage({ data: JSON.stringify({ action: 'resubscribe_required' }) });
-      });
+      resubscribeRequiredAndSettle();
 
       expect(subscribeSends('s1')).toHaveLength(1);
       expect(subscribeSends('s2')).toHaveLength(1);
@@ -944,9 +959,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
       });
       h.sendJsonMessage.mockClear();
 
-      act(() => {
-        h.capturedOptions.current.onMessage({ data: JSON.stringify({ action: 'resubscribe_required' }) });
-      });
+      resubscribeRequiredAndSettle();
       expect(subscribeSends('s1')).toHaveLength(0);
       expect(subscribeSends('s2')).toHaveLength(0);
 
@@ -995,6 +1008,14 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
       h.apiPost.mockResolvedValue(ticketResponse('tok'));
     });
 
+    const open = async (rendered: ReturnType<typeof render>) => {
+      h.readyState = 1;
+      await act(async () => {
+        h.capturedOptions.current.onOpen({});
+        rendered.rerender(element());
+      });
+    };
+
     it('sends reauth_connection on open when the token changed after the ticket was minted', async () => {
       h.readyState = 0;
       const rendered = render(element());
@@ -1005,9 +1026,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
       await refreshTo(rendered, 'tok-2');
       expect(h.sendJsonMessage).not.toHaveBeenCalled();
 
-      act(() => {
-        h.capturedOptions.current.onOpen({});
-      });
+      await open(rendered);
 
       expect(h.sendJsonMessage).toHaveBeenCalledTimes(1);
       expect(h.sendJsonMessage).toHaveBeenCalledWith({ action: 'reauth_connection', accessToken: 'tok-2' });
@@ -1028,9 +1047,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
         rendered.rerender(element());
       });
 
-      act(() => {
-        h.capturedOptions.current.onOpen({});
-      });
+      await open(rendered);
 
       expect(h.sendJsonMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'reauth_connection' }));
     });
@@ -1049,9 +1066,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
         rendered.rerender(element());
       });
 
-      act(() => {
-        h.capturedOptions.current.onOpen({});
-      });
+      await open(rendered);
 
       expect(h.sendJsonMessage).toHaveBeenCalledTimes(1);
       expect(h.sendJsonMessage).toHaveBeenCalledWith({ action: 'reauth_connection', accessToken: 'tok-2' });
@@ -1059,16 +1074,216 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
 
     it('does not send reauth on open when the token is unchanged since the ticket was minted', async () => {
       h.readyState = 0;
-      render(element());
+      const rendered = render(element());
       await act(async () => {
         await (h.capturedUrl.current as () => Promise<string>)();
       });
 
-      act(() => {
-        h.capturedOptions.current.onOpen({});
-      });
+      await open(rendered);
 
       expect(h.sendJsonMessage).not.toHaveBeenCalled();
+    });
+  });
+  describe('re-sends after resubscribe_required are spread over time', () => {
+    const MANY = 60;
+    const subscribe = (subscriptionId: string) =>
+      ({ action: 'subscribe_query', subscriptionId, collectionName: 'quests', query: {} }) as unknown as Parameters<
+        typeof send
+      >[0];
+    const subscribeSends = () =>
+      h.sendJsonMessage.mock.calls.filter(([message]) => message.action === 'subscribe_query');
+    const mountWithMany = () => {
+      render(element());
+      act(() => {
+        for (let i = 0; i < MANY; i++) send(subscribe(`s${i}`));
+      });
+      h.sendJsonMessage.mockClear();
+      // Subscription i waits i/MANY of the window.
+      let draw = 0;
+      vi.spyOn(Math, 'random').mockImplementation(() => (draw++ % MANY) / MANY);
+    };
+
+    it('sends none of many subscriptions in the same tick as the answer', () => {
+      mountWithMany();
+      resubscribeRequired();
+
+      expect(subscribeSends()).toHaveLength(0);
+    });
+
+    it('sends each of many subscriptions exactly once, across the window rather than at once', () => {
+      mountWithMany();
+      resubscribeRequired();
+
+      act(() => {
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS / 2);
+      });
+      const halfway = subscribeSends().length;
+      expect(halfway).toBeGreaterThan(MANY / 4);
+      expect(halfway).toBeLessThan((MANY * 3) / 4);
+
+      act(() => {
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS / 2);
+      });
+      const ids = subscribeSends().map(([message]) => message.subscriptionId);
+      expect(ids).toHaveLength(MANY);
+      expect(new Set(ids).size).toBe(MANY);
+    });
+
+    it('refetches once, after the last re-send', () => {
+      mountWithMany();
+      resubscribeRequired();
+
+      act(() => {
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS / 2);
+      });
+      expect(h.queryClient.invalidateQueries).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS / 2);
+      });
+      expect(subscribeSends()).toHaveLength(MANY);
+      expect(h.queryClient.invalidateQueries.mock.calls.filter(([arg]) => arg.queryKey[0] === 'invites')).toHaveLength(
+        1
+      );
+    });
+
+    it('does not re-send a subscription that was dropped while its re-send waited', () => {
+      mountWithMany();
+      resubscribeRequired();
+      act(() => {
+        send({ action: 'unsubscribe_query', subscriptionId: `s${MANY - 1}` } as unknown as Parameters<typeof send>[0]);
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS);
+      });
+
+      const ids = subscribeSends().map(([message]) => message.subscriptionId);
+      expect(ids).toHaveLength(MANY - 1);
+      expect(ids).not.toContain(`s${MANY - 1}`);
+    });
+
+    it('still sends each subscription once when a second answer arrives mid-window', () => {
+      mountWithMany();
+      resubscribeRequired();
+      act(() => {
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS / 2);
+      });
+      const beforeSecond = subscribeSends().length;
+      h.sendJsonMessage.mockClear();
+
+      resubscribeRequiredAndSettle();
+
+      const ids = subscribeSends().map(([message]) => message.subscriptionId);
+      expect(beforeSecond).toBeLessThan(MANY);
+      expect(ids).toHaveLength(MANY);
+      expect(new Set(ids).size).toBe(MANY);
+    });
+
+    it('sends nothing left over once the socket closes', () => {
+      mountWithMany();
+      resubscribeRequired();
+      act(() => {
+        h.capturedOptions.current.onClose({ code: 1006, reason: '' });
+        vi.advanceTimersByTime(RESUBSCRIBE_JITTER_MS);
+      });
+
+      expect(subscribeSends()).toHaveLength(0);
+    });
+  });
+
+  describe('a token from the same session does not reauth a connection that does not need it', () => {
+    const NOW = Date.UTC(2026, 0, 1);
+    const TTL_MS = 30 * 60_000;
+    const token = (expMs: number, sid = 'session-1') =>
+      ['h', btoa(JSON.stringify({ sid, exp: Math.floor(expMs / 1000) })).replace(/=+$/, ''), 's'].join('.');
+    const reauthSends = () =>
+      h.sendJsonMessage.mock.calls.filter(([message]) => message.action === 'reauth_connection');
+
+    beforeEach(() => {
+      vi.setSystemTime(NOW);
+      h.accessTokenState.accessToken = token(NOW + TTL_MS);
+    });
+
+    it('sends no reauth for tokens that arrive while the connection is far from expiry', async () => {
+      const rendered = render(element());
+
+      for (let i = 1; i <= 8; i++) await refreshTo(rendered, token(NOW + TTL_MS + i * 1000));
+
+      expect(reauthSends()).toHaveLength(0);
+    });
+
+    it('sends one reauth with the newest token shortly before the connection expires', async () => {
+      const rendered = render(element());
+      for (let i = 1; i <= 8; i++) await refreshTo(rendered, token(NOW + TTL_MS + i * 1000));
+      const newest = h.accessTokenState.accessToken;
+
+      act(() => {
+        vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+      });
+      expect(reauthSends()).toHaveLength(0);
+
+      // Stop at the first send: left unanswered, it would be retried later in the window.
+      for (let waited = 0; waited < REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS && !reauthSends().length; waited += 1000) {
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+      }
+      expect(reauthSends()).toEqual([[{ action: 'reauth_connection', accessToken: newest }]]);
+    });
+
+    it('measures from the token the connect ticket was minted with', async () => {
+      const ticketToken = h.accessTokenState.accessToken as string;
+      h.apiPost.mockReset();
+      h.apiPost.mockResolvedValue({
+        data: { ticket: 'ticket-abc' },
+        config: { headers: { Authorization: `Bearer ${ticketToken}` } },
+      });
+      h.readyState = 0;
+      const rendered = render(element());
+      await act(async () => {
+        await (h.capturedUrl.current as () => Promise<string>)();
+      });
+      const newer = token(NOW + 2 * TTL_MS);
+      await refreshTo(rendered, newer);
+
+      h.readyState = 1;
+      await act(async () => {
+        h.capturedOptions.current.onOpen({});
+        rendered.rerender(element());
+      });
+      expect(reauthSends()).toHaveLength(0);
+
+      act(() => {
+        vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+      });
+      expect(reauthSends()).toHaveLength(0);
+      for (let waited = 0; waited < REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS && !reauthSends().length; waited += 1000) {
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+      }
+      expect(reauthSends()).toEqual([[{ action: 'reauth_connection', accessToken: newer }]]);
+    });
+
+    it('stops with the socket: nothing is retried once it has closed', async () => {
+      const rendered = render(element());
+      const other = token(NOW + TTL_MS, 'session-2');
+      await refreshTo(rendered, other);
+      expect(reauthSends()).toHaveLength(1);
+
+      act(() => {
+        h.capturedOptions.current.onClose({ code: 1006, reason: '' });
+        vi.advanceTimersByTime(60 * 60_000);
+      });
+
+      expect(reauthSends()).toHaveLength(1);
+    });
+
+    it('still sends at once for a token from another session', async () => {
+      const rendered = render(element());
+      const other = token(NOW + TTL_MS, 'session-2');
+
+      await refreshTo(rendered, other);
+
+      expect(reauthSends()).toEqual([[{ action: 'reauth_connection', accessToken: other }]]);
     });
   });
 });
