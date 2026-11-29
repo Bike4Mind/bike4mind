@@ -53,7 +53,7 @@ Choose **Advanced settings** to change the details.
 | **Minimum relevance** | A percent from 0 to 100. Below this, a result is never fetched or proposed. |
 | **Cost ceiling** | The most one run spends on judging. See [Cost](#cost). |
 | **Hold scheduled runs at** | Shown when a schedule is on. See [Schedules](#schedules-pause-and-held). |
-| **Item rules** | Plain-language conditions that block an item or send it to review. |
+| **Item rules** | Plain-language conditions that block an item, or hold back an item that would be added automatically for review. |
 | **Tags to propose** | Suggested tags shown on each proposal. Approving applies the lake tag, not these. |
 
 ### Which sites to use
@@ -61,7 +61,7 @@ Choose **Advanced settings** to change the details.
 The **Which sites to use** group decides what happens to a result based on its site. Enter one site per line. A site entry includes its subdomains.
 
 - **Trusted sites**: list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
-- **Add trusted results automatically**: a switch under the trusted list. It stays off until you list a trusted site. When on, a first-time result from a trusted site joins the lake without your approval. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
+- **Add trusted results automatically**: a switch under the trusted list. It stays off until you list a trusted site. When on, a first-time result from a trusted site joins the lake without your approval. While it is on, a trusted entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
 - **Sites to review**: results from these sites go to the review queue. The list only narrows results when **Other sites** is set to ignore.
 - **Never these sites**: results from these sites are dropped. This list wins over every other setting.
 - **Other sites**: what happens to a result from a site on none of the lists. Choose **Send to review** or **Ignore**. If you choose **Ignore**, list at least one site to review, or the form refuses to save with "List at least one site to review, or send other sites to review."
@@ -70,11 +70,13 @@ Turning automatic adding off, or removing a trusted site, stops a run already in
 
 ### Item rules
 
-An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks every rule against the item's feed fields and the text of its page.
+An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks each **Block** rule on every item. It checks each **Send to review** rule only on an item that would otherwise be added automatically, because a review-tier item goes to a person anyway. The checks use the item's feed fields and the text of its page.
 
 A rule can never add anything. It never removes content that is already in the lake. A rule that cannot be checked never blocks an item and never adds one. If the item would otherwise be added automatically, it goes to review instead.
 
 You can have up to 10 rules, each up to 300 characters. Rule checks use the relevance model, so they count toward the cost ceiling. Rules apply from the next run.
+
+A search result blocked by a rule is not remembered, so each run that finds it checks it again. A feed item blocked by a rule is marked settled and is not checked again unless a setting in the feed check below changes.
 
 Review rules are a convenience for ordinary content. They are not a control against an author who writes a page to fool the checker. If anyone can post on a site, do not turn on automatic adding for it.
 
@@ -82,7 +84,7 @@ Review rules are a convenience for ordinary content. They are not a control agai
 
 With **Source** set to **Feed**, each run considers only items it has not seen before. A feed that publishes more items than **Feed items per run** allows falls behind, and the run card shows how many items are waiting.
 
-Changing the topic, the model, the relevance threshold or any site list re-checks the newest items under the new settings. Items still waiting in the queue stay there. Changing the feed address starts fresh from the newest items.
+Changing the topic, the model, the relevance threshold, **Only results from the last**, any site list, **Other sites** or the item rules re-checks the newest items under the new settings. Items still waiting in the queue stay there. Changing the feed address starts fresh from the newest items.
 
 ## Schedules, pause and held
 
@@ -109,7 +111,7 @@ Each run card shows what that run spent.
 
 Recent runs are listed on the Research tab. Each shows a status chip: **Queued**, **Running**, **Finished**, **Stopped early**, **Failed** or **Did not finish**. A run that stopped at a limit reads **Stopped early**. **Did not finish** marks a run that stopped without settling.
 
-The summary line counts where the results went. It lists only the counts that are not zero. For example: "9 found . 5 proposed . 1 below the relevance floor . 2 could not be fetched". Every result lands in exactly one outcome.
+The summary line counts where the results went. It lists only the counts that are not zero. For example: "9 found . 5 proposed . 1 below the relevance floor . 2 could not be fetched". Every result the run reached lands in exactly one outcome. A run that stopped early (cost limit, time limit or proposal limit) leaves the rest uncounted, and they are checked on the next run.
 
 | The run says | What happened | What changes it |
 | --- | --- | --- |
@@ -145,7 +147,7 @@ A run that stopped early shows why:
 
 Open the **Proposals** tab. **Waiting for review** shows the queue and **Declined** shows what you declined. You can sort by **Most relevant first** or **Newest first**.
 
-Each proposal shows its title, the relevance as a percent, why it was proposed, which run found it, and an excerpt. A **Previously declined** chip marks a source that came back changed. The excerpt comes from a page nobody has vetted, so read the source before you approve.
+Each proposal shows its title, the relevance as a percent, why it was proposed, which run found it, and an excerpt. A **Previously declined** chip marks a source that came back changed. A proposal that an item rule sent to review says which rule matched, for example "Sent to review: matched" followed by the quoted rule. The excerpt comes from a page nobody has vetted, so read the source before you approve.
 
 - **Approve and add** fetches the page now and adds it to the lake. It is chunked like any other file and tagged with the lake tag only. Suggested tags are not applied.
 - **Decline** asks for an optional reason. A decline is remembered, so the same source is not proposed again unless its content changes.

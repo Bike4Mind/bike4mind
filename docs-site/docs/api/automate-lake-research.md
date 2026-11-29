@@ -149,7 +149,7 @@ A failed run sets `failure_reason`. A completed run sets `judge_warning` when it
 
 A finished run has `totals`, `stop_reason`, `spent_micro_usd` and the `levers` it ran with. `stop_reason` is `exhausted`, `cost_ceiling`, `proposal_limit`, `time_budget` or `judge_unavailable`.
 
-Each candidate lands in exactly one outcome. Which setting changes each count:
+Each candidate the run reached lands in exactly one outcome. Which setting changes each count:
 
 | Total | Meaning | Setting |
 | --- | --- | --- |
