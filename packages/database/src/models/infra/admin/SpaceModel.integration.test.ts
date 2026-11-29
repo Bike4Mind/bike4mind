@@ -44,12 +44,12 @@ describe('SpaceModel', () => {
 
   describe('searchAll', () => {
     it('matches the name case-insensitively and treats the term literally', async () => {
-      await createSpace({ name: 'Quantum Lab' });
+      await createSpace({ name: 'Robotics Lab' });
       await createSpace({ name: 'Design' });
       await createSpace({ name: 'a.c' });
       await createSpace({ name: 'abc' });
-      const byName = await spaceRepository.searchAll({ search: 'quantum', page: 1, limit: 10, sort: 'name' });
-      expect(byName.data.map(s => s.name)).toEqual(['Quantum Lab']);
+      const byName = await spaceRepository.searchAll({ search: 'robotics', page: 1, limit: 10, sort: 'name' });
+      expect(byName.data.map(s => s.name)).toEqual(['Robotics Lab']);
       const literal = await spaceRepository.searchAll({ search: 'a.c', page: 1, limit: 10, sort: 'name' });
       expect(literal.data.map(s => s.name)).toEqual(['a.c']);
     });
