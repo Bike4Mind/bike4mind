@@ -20,6 +20,7 @@ vi.mock('@client/app/hooks/data/callableFunctions', async importOriginal => ({
   useArtifactCallableFunction: () => ({ isLoading: false, data: { saved: h.saved, others: [] } }),
   useRepinCallableFunction: () => ({ mutate: vi.fn(), isPending: false }),
   useSetCallableFunctionEnabled: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetCallableFunctionApproval: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteCallableFunction: () => ({ mutate: vi.fn(), isPending: false }),
   useRunCallableFunctionTests: () => ({ mutate: h.runTests, isPending: h.pending }),
   useCallableFunctionsServerRuntime: () => h.runtime,
@@ -27,6 +28,8 @@ vi.mock('@client/app/hooks/data/callableFunctions', async importOriginal => ({
 vi.mock('../SaveFunctionDialog', () => ({ default: () => <div data-testid="save-function-dialog" /> }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('../PromoteFunctionSection', () => ({ default: () => null }));
+vi.mock('../FunctionDataSection', () => ({ default: () => null }));
+vi.mock('../FunctionSourcesSection', () => ({ default: () => null }));
 
 import PythonFunctionPanel, { type PythonFunctionSave } from '../PythonFunctionPanel';
 
@@ -81,7 +84,7 @@ const caseResult = (overrides: Record<string, unknown>) => ({
 
 const panel = (code = CODE, save: PythonFunctionSave = TARGET) => (
   <CssVarsProvider theme={appTheme}>
-    <PythonFunctionPanel code={code} packages={[]} disabled={false} save={save} />
+    <PythonFunctionPanel sandboxOwner="artifact-1" code={code} packages={[]} disabled={false} save={save} />
   </CssVarsProvider>
 );
 
@@ -397,7 +400,7 @@ describe('PythonFunctionPanel server tests', () => {
     callFunction.mockResolvedValueOnce({ success: true, contract: CONTRACT, output: '', executionTime: 4 });
     render(
       <CssVarsProvider theme={appTheme}>
-        <PythonFunctionPanel code={CODE} packages={[]} disabled={false} save={null} />
+        <PythonFunctionPanel sandboxOwner="artifact-1" code={CODE} packages={[]} disabled={false} save={null} />
       </CssVarsProvider>
     );
     const section = await screen.findByTestId('python-function-tests', {}, { timeout: 2000 });

@@ -23,6 +23,7 @@ import type {
   ChatSpawnSuggestion,
   ChatToolNotice,
   ChatUsage,
+  OrchestratorLabel,
   RelayRefusal,
   SpawnRefusal,
 } from '@shared/chat';
@@ -368,6 +369,13 @@ export interface ModelContext {
   keepScreenshot(bytes: Buffer, caption: string): Promise<ChatMedia | undefined>;
 }
 
+export type OrchestratorLabelOutcome = { ok: true } | { ok: false; reason: 'gone' | 'live-agents' };
+
+/** Sets the calling session's orchestrator label override. */
+export interface OrchestratorLabelContext {
+  set(label: OrchestratorLabel): Promise<OrchestratorLabelOutcome>;
+}
+
 /**
  * Everything a tool may use. Narrow by default: no api client and no token, except for the
  * server-backed generation tools, which get exactly {@link MediaContext}, and the web tools,
@@ -454,6 +462,11 @@ export interface ToolContext {
   mcp?: McpToolContext;
   /** The calling session's PR binding. Absent in tests; set_session_pull_request then refuses. */
   pullRequests?: PullRequestContext;
+  /**
+   * The calling session's sidebar orchestrator label, bound to that session alone. Absent in tests
+   * and in a turn the user did not type; orchestrator_label then refuses.
+   */
+  orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
   /** Absent outside the chat loop; every tool treats it as optional. */
@@ -550,8 +563,7 @@ export interface HostSessionView {
  * one in it that is neither the caller nor a child of it, so the model cannot probe either.
  */
 export type HostRenameOutcome =
-  | { ok: true; session: HostSessionView }
-  | { ok: false; reason: 'out-of-scope' | 'user-title' };
+  { ok: true; session: HostSessionView } | { ok: false; reason: 'out-of-scope' | 'user-title' };
 
 /** A spawn that did not happen, and which of the caps or preconditions stopped it. */
 export interface SpawnRejected {
@@ -779,6 +791,11 @@ export interface ApprovalPrompt {
    * project, a read of a `.env` file, or a write to protected settings.
    */
   askInAuto?: true;
+  /**
+   * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
+   * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.
+   */
+  repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
   /**
@@ -844,6 +861,12 @@ export interface ApprovalAlways {
   commands: readonly ApprovalPart[];
   /** Directories outside every granted root that the command reaches. */
   directories: readonly string[];
+  /**
+   * The command's `cwd` and shape (see commandShape), NUL-separated. Set only when the scan could not
+   * follow the command, that is its one reason to ask, and it reads a run-time word. An "Allow in this
+   * chat" then also covers the same shape in the same folder in this chat.
+   */
+  shape?: string;
   /**
    * The `directories` a command may write in, the only ones auto mode asks about; absent when the tool
    * cannot tell, and then every one counts.

@@ -11,6 +11,7 @@ import {
   Kbd,
   RelativeTime,
   formatUtc,
+  formatUtcDay,
   StatStrip,
   StatTile,
   SectionCard,
@@ -18,6 +19,7 @@ import {
   EmptyState,
   ErrorState,
   BulkActionBar,
+  ChartSection,
   type AdminSelection,
 } from './index';
 import { relativeTime } from './EntityHeader';
@@ -134,6 +136,33 @@ describe('admin layout primitives', () => {
     expect(screen.getByTestId('fact-plan')).toHaveTextContent('-');
   });
 
+  it('shows inline help right after the section title, before the action', () => {
+    renderToolkit(
+      <SectionCard title="Usage" help={<span data-testid="usage-help">?</span>} action={<button>Act</button>}>
+        <Fact label="Events">3</Fact>
+      </SectionCard>
+    );
+    const heading = screen.getByRole('heading', { name: 'Usage' });
+    const help = screen.getByTestId('usage-help');
+    expect(heading.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      help.compareDocumentPosition(screen.getByRole('button', { name: 'Act' })) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('passes chart section help through to its title bar', () => {
+    renderToolkit(
+      <ChartSection
+        title="Trend"
+        testId="trend"
+        help={<span data-testid="trend-help">?</span>}
+        body={{ kind: 'notice', content: 'Nothing yet' }}
+      />
+    );
+    expect(within(screen.getByTestId('trend')).getByTestId('trend-help')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Trend' })).toBeInTheDocument();
+  });
+
   it('hands a custom section body over without a definition list', () => {
     renderToolkit(
       <SectionCard title="Balance" body="custom">
@@ -174,6 +203,10 @@ describe('admin layout primitives', () => {
 describe('formatUtc and RelativeTime', () => {
   it('formats an exact UTC time', () => {
     expect(formatUtc(new Date('2026-03-14T09:12:00Z'))).toBe('14 Mar 2026, 09:12 UTC');
+  });
+
+  it('formats the UTC day alone', () => {
+    expect(formatUtcDay(new Date('2026-03-14T23:59:00Z'))).toBe('14 Mar 2026');
   });
 
   it('shows a prefixed relative time with a machine-readable datetime, and nothing for an invalid date', () => {

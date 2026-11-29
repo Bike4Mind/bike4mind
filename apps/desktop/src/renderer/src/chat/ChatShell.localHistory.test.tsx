@@ -8,6 +8,7 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -136,6 +137,7 @@ beforeEach(() => {
   );
   (window as unknown as { b4m: unknown }).b4m = new Proxy(
     {
+      host: chatBackedHostBridge(),
       getAppInfo: async () => ({ homeDirectory: '/home/test' }),
       chat: quietBridge({
         listSessions: async () => SESSIONS,
@@ -256,7 +258,7 @@ describe('local model and history reachability', () => {
     expect(el('chat-session-title').textContent).toBe('First');
     // Web conversations stay out of the primary Chat and Code navigation.
     expect(document.querySelector('[data-testid="handoff-server-conversations-btn"]')).toBeNull();
-    expect(host?.textContent).not.toContain('Open web conversations');
+    expect(host?.textContent).not.toContain('Open Bike4Mind web');
     await openBrowser();
     expect(el('browser-pane-history').dataset.enabled).toBe('false');
     let resolveSession!: (session: ChatSession) => void;

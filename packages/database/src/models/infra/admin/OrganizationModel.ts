@@ -19,6 +19,7 @@ import BaseRepository from '@bike4mind/db-core';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { ShareableDocumentRepository, ShareableDocumentSchema } from '../../content/SharableDocumentModel';
 import User from '../../auth/UserModel';
+import { Logger } from '@bike4mind/observability';
 
 export interface IOrganizationObject extends HydratedDocument<IOrganizationDocument> {}
 
@@ -122,6 +123,7 @@ const OrganizationSchema = new Schema<IOrganizationDocument>(
     adminUserIds: { type: [String], default: [] },
     // Billing managers (orgRoles.ts). Same users[]-row requirement; adminUserIds wins on overlap.
     billingManagerUserIds: { type: [String], default: [] },
+    removedUserIds: { type: [String], default: [] },
     // `users[]` (the shareable ACL, from IShareableDocument) is AUTHORITATIVE for org membership -
     // every membership check reads it. `userDetails[]` below is a per-member credit side-table
     // (usedCredits / lastCreditUsedAt), NOT a membership list; keep the two in sync but never treat
@@ -656,6 +658,14 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     return docs.map(d => String(d._id));
   }
 
+  /** Whether some live organization counts both users as members, by the findMembershipOrgIds predicate. */
+  async sharesMembership(userId: string, otherUserId: string): Promise<boolean> {
+    const shared = await this.organizationModel.exists({
+      $and: [orgMembershipFilter(userId), orgMembershipFilter(otherUserId)],
+    });
+    return shared !== null;
+  }
+
   /**
    * Membership (owner + users[] ACL) widened with adminUserIds, so an org manager without a member
    * row still resolves the org plan. Plan resolution only: deliberately a
@@ -726,7 +736,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
    * Ids compare via `$toString` (pipelines skip Mongoose casting) so a legacy ObjectId entry still
    * matches. Idempotent (safe under a withTransaction retry).
    */
-  async removeMember(organizationId: string, userId: string): Promise<void> {
+  async removeMember(organizationId: string, userId: string, options: { block?: boolean } = {}): Promise<void> {
     const without = (field: string, idPath: string) => ({
       $filter: {
         input: { $ifNull: [`$${field}`, []] },
@@ -740,9 +750,20 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           userDetails: without('userDetails', '$$this.id'),
           adminUserIds: without('adminUserIds', '$$this'),
           billingManagerUserIds: without('billingManagerUserIds', '$$this'),
+          ...(options.block && {
+            removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
+          }),
         },
       },
     ]);
+  }
+
+  async clearRemovedMember(organizationId: string, userId: string): Promise<void> {
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      { $pull: { removedUserIds: userId } },
+      { runValidators: true }
+    );
   }
 
   /**
@@ -905,9 +926,9 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     ]);
 
     if (result.matchedCount === 0) {
-      console.warn(
-        `updateUserDetails: No userDetails entry found for user ${userId} in organization ${organizationId}. ` +
-          'Credits were deducted from the org but usage was not tracked for this user.'
+      Logger.warn(
+        'updateUserDetails: No userDetails entry found; credits were deducted from the org but usage was not tracked for this user',
+        { userId, organizationId }
       );
     }
   }

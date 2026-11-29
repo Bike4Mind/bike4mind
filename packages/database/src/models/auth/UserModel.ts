@@ -10,6 +10,7 @@ import {
   USER_ACCOUNT_SEGMENTS,
   type UserAccountSegment,
   type BriefSchedule,
+  type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
 import { toProviderEndUserId } from '@bike4mind/llm-adapters';
@@ -55,6 +56,7 @@ import {
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
 import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
 import { CountersSchema } from '../infra/ops/CounterModel';
@@ -63,6 +65,7 @@ import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentD
 import { executeFacetCompatible } from '../../utils/documentdb-compat';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
+import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
 
 function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -228,6 +231,14 @@ const UserPreferencesSchema = new Schema(
         },
         { _id: false }
       ),
+    },
+    busyBlockBrief: {
+      type: new Schema({ enabled: { type: Boolean } }, { _id: false }),
+    },
+    // Must stay in sync with InterruptionFeedbackSchema (@bike4mind/common). Kept out of busyBlockBrief,
+    // which setBusyBlocks overwrites whole.
+    interruptionFeedback: {
+      type: new Schema({ agent_completed: { type: Boolean }, agent_failed: { type: Boolean } }, { _id: false }),
     },
   },
   { _id: false }
@@ -448,19 +459,6 @@ export const overdueDeletionRequestFilter = (requestedBefore: Date) => ({
 export class UserRepository extends BaseRepository<IUserDocument> implements IUserRepository {
   constructor(model: IUserModel) {
     super(model);
-  }
-
-  async claimFreeQuestStart(userId: string, startId: string): Promise<boolean> {
-    const result = await this.model.updateOne(
-      { _id: userId, $or: [{ freeQuestStartId: null }, { freeQuestStartId: startId }] },
-      { $set: { freeQuestStartId: startId } }
-    );
-    return result.matchedCount === 1;
-  }
-
-  /** Clears the free start only while it still holds `startId`, so a later claim is never undone. */
-  async releaseFreeQuestStart(userId: string, startId: string): Promise<void> {
-    await this.model.updateOne({ _id: userId, freeQuestStartId: startId }, { $unset: { freeQuestStartId: 1 } });
   }
 
   /** Remove the given group ids from EVERY user that has them (group-type revoke/delete). */
@@ -1118,6 +1116,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     }));
   }
 
+  /** `lastCreditsPurchasedAt` per id (the purchase half of paid standing); ids that are not users are absent. */
+  async findCreditPurchaseStamps(ids: string[]): Promise<Map<string, Date | null>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return new Map();
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('lastCreditsPurchasedAt')
+      .lean();
+    return new Map(docs.map(doc => [String(doc._id), doc.lastCreditsPurchasedAt ?? null]));
+  }
+
   /** Who `ids` are and whether each is blocked, for the payment-risk linked-account checks. */
   async findLinkStatesByIds(ids: string[]): Promise<UserLinkState[]> {
     const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
@@ -1168,7 +1177,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   async incrementCredits(userId: string, credits: number, options?: { updateLastCreditsPurchasedAt?: boolean }) {
-    console.log(`Incrementing credits for user ${userId} by ${credits}`);
+    Logger.debug('Incrementing credits', { userId, credits });
     const result = await this.model.findOneAndUpdate(
       { _id: userId },
       {
@@ -1600,6 +1609,22 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     ]);
   }
 
+  // The createdAt range rides the createdAt index, so the unindexed email regex only scans that window.
+  async countSignupsOnEmailHost(host: string, from: Date, to: Date): Promise<{ total: number; banned: number }> {
+    const normalized = host.trim().toLowerCase();
+    if (!normalized) return { total: 0, banned: 0 };
+    const filter = {
+      createdAt: { $gte: from, $lte: to },
+      email: { $regex: `@${escapeRegExp(normalized)}\\s*$`, $options: 'i' },
+      isSystem: { $ne: true },
+    };
+    const [total, banned] = await Promise.all([
+      this.model.countDocuments(filter),
+      this.model.countDocuments({ ...filter, isBanned: true }),
+    ]);
+    return { total, banned };
+  }
+
   async findRiskScoringCandidateIds(since: Date, options: { afterId?: string; limit: number }): Promise<string[]> {
     const rows = await this.model
       .find(
@@ -1941,6 +1966,94 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   /**
+   * Replaces the synced busy blocks (normalized by normalizeBusyBlocks) and the due time of the next block
+   * brief. The write is a compare-and-set on `lastBlockBriefEnd`, so a block the reconciler claims between
+   * the read and the write is never re-armed. Disabling clears the blocks and the due time.
+   */
+  async setBusyBlocks(
+    userId: string,
+    input: { enabled: boolean; blocks: BusyBlockInterval[] },
+    now: Date
+  ): Promise<BusyBlocksState> {
+    await this.ensurePreferencesObject(userId);
+    if (!input.enabled) {
+      await this.model.updateOne(
+        { _id: userId },
+        {
+          $set: { 'preferences.busyBlockBrief': { enabled: false } },
+          $unset: { busyBlocks: 1, busyBlocksSyncedAt: 1, nextBlockBriefAt: 1 },
+        },
+        { runValidators: true }
+      );
+      return { enabled: false, blocks: [], nextBlockBriefAt: null };
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const user = await this.model
+        .findById(userId, { lastBlockBriefEnd: 1 })
+        .lean<Pick<IUserDocument, 'lastBlockBriefEnd'>>();
+      if (!user) return { enabled: false, blocks: [], nextBlockBriefAt: null };
+      const lastBlockBriefEnd = user.lastBlockBriefEnd ?? null;
+      const blocks = normalizeBusyBlocks(input.blocks, { now, lastBlockBriefEnd });
+      const nextBlockBriefAt = blocks[0]?.end ?? null;
+      const set = {
+        'preferences.busyBlockBrief': { enabled: true },
+        busyBlocks: blocks,
+        busyBlocksSyncedAt: now,
+        ...(nextBlockBriefAt ? { nextBlockBriefAt } : {}),
+      };
+      const result = await this.model.updateOne(
+        { _id: userId, lastBlockBriefEnd },
+        nextBlockBriefAt ? { $set: set } : { $set: set, $unset: { nextBlockBriefAt: 1 } },
+        { runValidators: true }
+      );
+      if (result.matchedCount === 1) return { enabled: true, blocks, nextBlockBriefAt };
+    }
+    throw new Error('Busy blocks changed concurrently; retry the sync');
+  }
+
+  async getBusyBlocks(userId: string): Promise<BusyBlocksState> {
+    const user = await this.model
+      .findById(userId, { 'preferences.busyBlockBrief': 1, busyBlocks: 1, nextBlockBriefAt: 1 })
+      .lean<Pick<IUserDocument, 'preferences' | 'busyBlocks' | 'nextBlockBriefAt'>>();
+    const enabled = user?.preferences?.busyBlockBrief?.enabled === true;
+    if (!enabled) return { enabled: false, blocks: [], nextBlockBriefAt: null };
+    return {
+      enabled,
+      blocks: (user?.busyBlocks ?? []).map(({ start, end }) => ({ start, end })),
+      nextBlockBriefAt: user?.nextBlockBriefAt ?? null,
+    };
+  }
+
+  async getInterruptionFeedback(userId: string): Promise<InterruptionFeedback> {
+    const user = await this.model
+      .findById(userId, { 'preferences.interruptionFeedback': 1 })
+      .lean<Pick<IUserDocument, 'preferences'>>();
+    const stored = user?.preferences?.interruptionFeedback;
+    return {
+      ...(typeof stored?.agent_completed === 'boolean' && { agent_completed: stored.agent_completed }),
+      ...(typeof stored?.agent_failed === 'boolean' && { agent_failed: stored.agent_failed }),
+    };
+  }
+
+  /** Merges the keys present in `patch`; an omitted key keeps its stored value. Returns the stored state. */
+  async setInterruptionFeedback(userId: string, patch: InterruptionFeedback): Promise<InterruptionFeedback> {
+    const set: Record<string, boolean> = {};
+    for (const [category, value] of Object.entries(patch)) {
+      if (typeof value === 'boolean') set[`preferences.interruptionFeedback.${category}`] = value;
+    }
+    if (Object.keys(set).length > 0) {
+      await this.ensurePreferencesObject(userId);
+      await this.model.updateOne(
+        { _id: userId, 'preferences.interruptionFeedback': null },
+        { $set: { 'preferences.interruptionFeedback': {} } },
+        { runValidators: true }
+      );
+      await this.model.updateOne({ _id: userId }, { $set: set }, { runValidators: true });
+    }
+    return this.getInterruptionFeedback(userId);
+  }
+
+  /**
    * Users whose scheduled brief is due, earliest first. The `$type` term is what lets the planner use the
    * `user_nextBriefAt` partial index; without it the scan is a COLLSCAN plus an in-memory sort.
    */
@@ -1968,6 +2081,103 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const result = await this.model.updateOne(
       { _id: userId, nextBriefAt: expected },
       next ? { $set: { nextBriefAt: next } } : { $unset: { nextBriefAt: 1 } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  /** Users with a busy block that has ended, earliest first. Uses the `user_nextBlockBriefAt` partial index. */
+  async findDueBlockBriefs(
+    now: Date,
+    limit: number
+  ): Promise<{ id: string; blocks: BusyBlockInterval[]; nextBlockBriefAt: Date; lastBlockBriefEnd: Date | null }[]> {
+    const users = await this.model
+      .find(
+        { nextBlockBriefAt: { $type: 'date', $lte: now } },
+        { busyBlocks: 1, nextBlockBriefAt: 1, lastBlockBriefEnd: 1 }
+      )
+      .sort({ nextBlockBriefAt: 1 })
+      .limit(limit)
+      .lean<(Pick<IUserDocument, 'busyBlocks' | 'lastBlockBriefEnd'> & { _id: unknown; nextBlockBriefAt: Date })[]>();
+    return users.map(user => ({
+      id: String(user._id),
+      blocks: (user.busyBlocks ?? []).map(({ start, end }) => ({ start, end })),
+      nextBlockBriefAt: user.nextBlockBriefAt,
+      lastBlockBriefEnd: user.lastBlockBriefEnd ?? null,
+    }));
+  }
+
+  /**
+   * Compare-and-set on the block-brief pair (`nextBlockBriefAt`, `lastBlockBriefEnd`); null means unset.
+   * Claiming a due block moves the pair forward. False means the pair changed since the caller read it
+   * (another run claimed the block, or a sync re-armed it).
+   */
+  async advanceNextBlockBriefAt(
+    userId: string,
+    expected: { nextBlockBriefAt: Date | null; lastBlockBriefEnd: Date | null },
+    next: { nextBlockBriefAt: Date | null; lastBlockBriefEnd: Date | null }
+  ): Promise<boolean> {
+    const $set: Record<string, Date> = {};
+    const $unset: Record<string, 1> = {};
+    for (const key of ['nextBlockBriefAt', 'lastBlockBriefEnd'] as const) {
+      const value = next[key];
+      if (value) $set[key] = value;
+      else $unset[key] = 1;
+    }
+    const result = await this.model.updateOne(
+      { _id: userId, nextBlockBriefAt: expected.nextBlockBriefAt, lastBlockBriefEnd: expected.lastBlockBriefEnd },
+      { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  /**
+   * Hands a claimed block back so a later run retries it: restores `lastBlockBriefEnd`, re-adds the block
+   * when a sync since the claim dropped it, and moves `nextBlockBriefAt` back to its end. False when a later
+   * claim moved past it or the opt-in was turned off.
+   */
+  async releaseBlockBriefClaim(
+    userId: string,
+    block: BusyBlockInterval,
+    previousLastBlockBriefEnd: Date | null
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const user = await this.model
+        .findById(userId, { 'preferences.busyBlockBrief': 1, busyBlocks: 1, nextBlockBriefAt: 1, lastBlockBriefEnd: 1 })
+        .lean<Pick<IUserDocument, 'preferences' | 'busyBlocks' | 'nextBlockBriefAt' | 'lastBlockBriefEnd'>>();
+      if (user?.preferences?.busyBlockBrief?.enabled !== true) return false;
+      if (user.lastBlockBriefEnd?.getTime() !== block.end.getTime()) return false;
+      const stored = (user.busyBlocks ?? []).map(({ start, end }) => ({ start, end }));
+      const blocks = stored.some(b => b.end.getTime() === block.end.getTime())
+        ? stored
+        : [...stored, block].sort((a, b) => a.start.getTime() - b.start.getTime());
+      const current = user.nextBlockBriefAt ?? null;
+      const next = current && current.getTime() < block.end.getTime() ? current : block.end;
+      const result = await this.model.updateOne(
+        { _id: userId, lastBlockBriefEnd: block.end, nextBlockBriefAt: current },
+        previousLastBlockBriefEnd
+          ? { $set: { busyBlocks: blocks, nextBlockBriefAt: next, lastBlockBriefEnd: previousLastBlockBriefEnd } }
+          : { $set: { busyBlocks: blocks, nextBlockBriefAt: next }, $unset: { lastBlockBriefEnd: 1 } },
+        { runValidators: true }
+      );
+      if (result.matchedCount === 1) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Moves an enabled schedule's due time earlier to `at`, never later, so an approved reminder starts a brief
+   * when it falls due. A user with no enabled schedule is left alone; false when nothing moved.
+   */
+  async pullNextBriefAtForward(userId: string, at: Date): Promise<boolean> {
+    const result = await this.model.updateOne(
+      {
+        _id: userId,
+        'preferences.briefSchedule.enabled': true,
+        $or: [{ nextBriefAt: { $exists: false } }, { nextBriefAt: null }, { nextBriefAt: { $gt: at } }],
+      },
+      { $set: { nextBriefAt: at } },
       { runValidators: true }
     );
     return result.modifiedCount === 1;
@@ -2214,6 +2424,15 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     deletion: { type: UserDeletionSchema, required: false, default: undefined },
     nextBriefAt: { type: Date },
     lastBriefStartedAt: { type: Date },
+    busyBlocks: {
+      type: [
+        new Schema({ start: { type: Date, required: true }, end: { type: Date, required: true } }, { _id: false }),
+      ],
+      default: undefined,
+    },
+    busyBlocksSyncedAt: { type: Date },
+    nextBlockBriefAt: { type: Date },
+    lastBlockBriefEnd: { type: Date },
     accountFilePurge: {
       type: new Schema(
         {
@@ -2284,6 +2503,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       ),
       default: undefined,
     },
+    // Immutable so no update path can rewrite it; see IUser.signupClientId.
+    signupClientId: { type: String, default: null, immutable: true },
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization' },
     loginRecords: [LoginRecordSchema],
     // reset password
@@ -2487,6 +2708,16 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // Email Integration (Email-to-Platform Ingestion)
     platformEmailAddress: { type: String, unique: true, sparse: true },
     authorizedEmailAddresses: { type: [String], default: [] },
+    // Addresses this user held before; never reassigned to anyone else.
+    releasedPlatformEmailAddresses: {
+      type: [
+        new Schema(
+          { address: { type: String, required: true }, releasedAt: { type: Date, required: true } },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
     preferredVoice: { type: String, default: null },
     voiceOverrideId: { type: String, default: null },
     voiceSystemPromptOverride: { type: String, default: null },
@@ -2784,7 +3015,30 @@ UserSchema.index(
   { nextBriefAt: 1 },
   { partialFilterExpression: { nextBriefAt: { $type: 'date' } }, name: 'user_nextBriefAt' }
 );
+// Serves the block-end brief due scan; only opted-in users with a pending block carry the field.
+UserSchema.index(
+  { nextBlockBriefAt: 1 },
+  { partialFilterExpression: { nextBlockBriefAt: { $type: 'date' } }, name: 'user_nextBlockBriefAt' }
+);
+// Serves the per-client sign-up counts and the admin users filter; partial because almost every user has no client.
+const SIGNUP_CLIENT_ID_INDEX_FILTER = { signupClientId: { $type: 'string' } } as const;
+UserSchema.index(
+  { signupClientId: 1, createdAt: -1 },
+  { partialFilterExpression: SIGNUP_CLIENT_ID_INDEX_FILTER, name: 'user_signupClientId_createdAt' }
+);
+
+/** Match on signupClientId that states the partial index's filter, which the planner needs to pick that index. */
+export const signupClientIdMatch = (value: string | { $in: string[] }) => ({
+  signupClientId: {
+    ...SIGNUP_CLIENT_ID_INDEX_FILTER.signupClientId,
+    ...(typeof value === 'string' ? { $eq: value } : value),
+  },
+});
 // platformEmailAddress index is already created by the 'unique: true' option in the schema definition
+UserSchema.index(
+  { 'releasedPlatformEmailAddresses.address': 1 },
+  { sparse: true, name: 'user_releasedPlatformEmailAddresses_address' }
+);
 
 // Add text index for fast user search in admin panel
 UserSchema.index(

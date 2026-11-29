@@ -80,16 +80,19 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/workers/src/emailIngestion/emailAnalyzer.ts': [
     ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
   ],
-  'apps/workers/src/events/recordSessionOperationalUsage.ts': [
+  'packages/server-utils/src/billing/recordSessionOperationalUsage.ts': [
     [
       'recordOperationalUsage(',
-      'gated-by payerCanFundSessionOperation (its freeze refusal) in each session-event handler',
+      'gated-by payerCanFundSessionOperation (its freeze refusal) in each session-event handler and by the credit check in the document hand-off',
     ],
   ],
   'apps/workers/src/queueHandlers/fabFileVectorize.ts': [
     ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
     ['recordOperationalUsage(', 'record-only (settledCredits from its own reservation)'],
     ['reserveRequestCredits(', VIA_RESERVE],
+  ],
+  'apps/workers/src/queueHandlers/orgFeedbackSummary.ts': [
+    ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
   ],
   'b4m-core/services/src/billing/recordOperationalUsage.ts': [
     ['decrementCreditsFloored(holderId, params.credits', HELPER],

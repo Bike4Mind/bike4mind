@@ -21,10 +21,9 @@ import {
   Typography,
 } from '@mui/joy';
 import {
-  DIMENSIONLESS_UNIT,
   FUNCTION_CONTRACT_GLOBAL,
-  FUNCTION_CONTRACT_LIMITS,
   FUNCTION_ENTRY_POINT,
+  PYODIDE_VERSION,
   capFunctionProblems,
   compareFunctionOutput,
   parseFunctionContract,
@@ -36,7 +35,10 @@ import {
   type FunctionObjectField,
   type FunctionOutputMismatch,
   type FunctionTestCase,
+  type CallableFunctionStampData,
   type ICallableFunctionPublic,
+  type McpToolApprovalMode,
+  MAX_CALLABLE_FUNCTIONS_PER_TURN,
 } from '@bike4mind/common';
 import { toast } from 'sonner';
 import {
@@ -44,11 +46,14 @@ import {
   callableFunctionBreakingSincePromotion,
   callableFunctionContractUnreadable,
   callableFunctionErrorMessage,
+  fetchCallableFunctionDataFiles,
+  fetchCallableFunctionSources,
   useArtifactCallableFunction,
   useCallableFunctionsServerRuntime,
   useDeleteCallableFunction,
   useRepinCallableFunction,
   useRunCallableFunctionTests,
+  useSetCallableFunctionApproval,
   useSetCallableFunctionEnabled,
 } from '@client/app/hooks/data/callableFunctions';
 import type {
@@ -59,7 +64,10 @@ import { usePyodide } from '@client/app/hooks/usePyodide';
 import { PYTHON_SCRIPT_BUSY } from '@client/app/utils/pyodideManager';
 import ProblemList, { dangerAlertSx } from './FunctionProblemList';
 import BreakingChangeDialog from './BreakingChangeDialog';
+import { ContractTable, unitLabel } from './FunctionContractTable';
 import PromoteFunctionSection from './PromoteFunctionSection';
+import FunctionDataSection from './FunctionDataSection';
+import FunctionSourcesSection from './FunctionSourcesSection';
 import SaveFunctionDialog from './SaveFunctionDialog';
 
 /** Where saving this artifact as a tool would pin it, or why it cannot be saved yet. */
@@ -73,6 +81,8 @@ export interface PythonFunctionSave {
 }
 
 interface PythonFunctionPanelProps {
+  /** The artifact id; the sandbox is replaced when it differs from the last code's. */
+  sandboxOwner: string;
   code: string;
   packages: string[];
   /** True while Pyodide is loading or a script run is in flight. */
@@ -118,60 +128,6 @@ const errorMessage = (error: unknown): string => (error instanceof Error ? error
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/** "a", "a or b", "a, b, or c". */
-const listWithOr = (items: string[]): string =>
-  items.length < 3 ? items.join(' or ') : `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
-
-const unitLabel = (field: FunctionField): string =>
-  field.type === 'number' || field.type === 'integer' ? (field.unit === DIMENSIONLESS_UNIT ? 'none' : field.unit) : '-';
-
-const TYPE_LABELS: Record<FunctionField['type'], string> = {
-  number: 'Number',
-  integer: 'Whole number',
-  string: 'Text',
-  boolean: 'True or false',
-  array: 'List',
-  object: 'Group',
-};
-
-const typeLabel = (field: FunctionField): string =>
-  field.type === 'string' && field.enum ? 'Choice' : TYPE_LABELS[field.type];
-
-function rangeLabel(field: FunctionField): string {
-  switch (field.type) {
-    case 'number':
-    case 'integer': {
-      if (field.enum) return `one of ${listWithOr(field.enum.map(String))}`;
-      const lower =
-        field.exclusiveMinimum !== undefined
-          ? `greater than ${field.exclusiveMinimum}`
-          : field.minimum !== undefined
-            ? `at least ${field.minimum}`
-            : null;
-      const upper =
-        field.exclusiveMaximum !== undefined
-          ? `less than ${field.exclusiveMaximum}`
-          : field.maximum !== undefined
-            ? `at most ${field.maximum}`
-            : null;
-      return [lower, upper].filter(Boolean).join(' and ') || 'any';
-    }
-    case 'string':
-      return field.enum
-        ? `one of ${listWithOr(field.enum)}`
-        : `up to ${field.maxLength ?? FUNCTION_CONTRACT_LIMITS.maxStringLength} characters`;
-    case 'array':
-      if (field.minItems !== undefined && field.maxItems !== undefined) {
-        return `${field.minItems} to ${field.maxItems} items`;
-      }
-      if (field.minItems !== undefined) return `at least ${field.minItems} items`;
-      if (field.maxItems !== undefined) return `at most ${field.maxItems} items`;
-      return 'any';
-    default:
-      return '-';
-  }
-}
 
 function formatValue(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -292,43 +248,6 @@ const FailureBlock = ({ error, output }: { error: string; output: string }) => (
     <PrintedOutput output={output} />
   </Stack>
 );
-
-const ContractTable = ({ schema, testId }: { schema: FunctionObjectField; testId: string }) => {
-  const required = new Set(schema.required ?? []);
-  return (
-    <Box sx={{ overflowX: 'auto' }}>
-      <Table
-        size="sm"
-        borderAxis="xBetween"
-        data-testid={testId}
-        sx={{ tableLayout: 'auto', '& th': { whiteSpace: 'nowrap' } }}
-      >
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Type</th>
-            <th>Unit</th>
-            <th>Range</th>
-            <th>Required</th>
-          </tr>
-        </thead>
-        <tbody>
-          {Object.entries(schema.properties).map(([name, field]) => (
-            <tr key={name}>
-              <td>
-                <code>{name}</code>
-              </td>
-              <td>{typeLabel(field)}</td>
-              <td>{unitLabel(field)}</td>
-              <td>{rangeLabel(field)}</td>
-              <td>{required.has(name) ? 'Yes' : 'No'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-    </Box>
-  );
-};
 
 function FieldControl({
   name,
@@ -496,6 +415,7 @@ const SERVER_OUTCOME_TEXT: Record<Exclude<CallableFunctionTestCaseResult['outcom
   output_too_large: 'returned more than the output size limit',
   input_invalid: 'has inputs that do not match the contract',
   refused: 'was refused',
+  data_mismatch: 'read a data file whose bytes no longer match its pin',
 };
 
 function ServerTestFailure({ test, result }: { test: FunctionTestCase; result: CallableFunctionTestCaseResult }) {
@@ -571,6 +491,32 @@ interface BrowserTestsProps {
   running: boolean;
   disabled: boolean;
   onRun: () => void;
+  /** The data list of the last browser run's stamp. */
+  browserData?: CallableFunctionStampData[] | null;
+}
+
+interface BrowserStamp {
+  runtime: { kind: 'pyodide-browser'; version: string };
+  data: CallableFunctionStampData[];
+}
+
+const shortHash = (sha256: string) => `${sha256.slice(0, 12)}...`;
+
+/** What each run's stamp says it read, so the two can be compared by hash. */
+function StampData({ label, data, testId }: { label: string; data: CallableFunctionStampData[]; testId: string }) {
+  return (
+    <Stack spacing={0.25} data-testid={testId}>
+      <Typography level="body-xs" sx={{ color: 'text.secondary' }}>
+        {label}
+      </Typography>
+      {data.map(entry => (
+        <Typography key={entry.name} level="body-xs" title={entry.sha256}>
+          <code>/data/{entry.name}</code> {entry.mode} sha256 <code>{shortHash(entry.sha256)}</code>{' '}
+          {entry.bytes.toLocaleString()} bytes{entry.fetched_at ? `, fetched ${entry.fetched_at}` : ''}
+        </Typography>
+      ))}
+    </Stack>
+  );
 }
 
 /**
@@ -584,8 +530,12 @@ function TestsSection({
   disabled,
   onRun,
   server,
+  browserData,
 }: BrowserTestsProps & { server?: ServerTests }) {
   const failedAt = outcomes.findIndex(outcome => outcome.status !== 'passed');
+  const serverData = server?.run?.results.flatMap(result =>
+    result.outcome !== 'not_run' && result.stamp ? [result.stamp.data] : []
+  )[0];
   const started = running || outcomes.length > 0;
   const statusOf = (index: number): keyof typeof TEST_STATUS => {
     if (index < outcomes.length) return outcomes[index].status;
@@ -693,6 +643,12 @@ function TestsSection({
           <Typography level="body-sm">{server.error}</Typography>
         </Alert>
       )}
+      {browserData && browserData.length > 0 && (
+        <StampData label="Browser run read" data={browserData} testId="python-function-tests-browser-data" />
+      )}
+      {serverData && serverData.length > 0 && (
+        <StampData label="Server run read" data={serverData} testId="python-function-tests-server-data" />
+      )}
       {failureDetails && (
         <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
           {failedAt >= 0 && (
@@ -793,6 +749,16 @@ const failureToast = (title: string) => (error: unknown) => {
 
 const DELETE_TITLE = 'Delete this tool?';
 
+const FUNCTION_OFFER_CAP_LINE = `Chat and agent runs offer up to ${MAX_CALLABLE_FUNCTIONS_PER_TURN} of your live tools, oldest first.`;
+
+// A function cannot write anywhere, so `default` already runs it without a card; `always_allow` would read the same.
+type FunctionApproval = Extract<McpToolApprovalMode, 'default' | 'always_ask'>;
+const FUNCTION_APPROVALS: readonly FunctionApproval[] = ['default', 'always_ask'];
+const FUNCTION_APPROVAL_LABELS: Record<FunctionApproval, string> = {
+  default: 'Run without asking',
+  always_ask: 'Always ask',
+};
+
 /** Turn off or Turn on, and Delete, for one tool; `testIdPrefix` keeps the named tool's ids apart from the others'. */
 function ToolControls({
   tool,
@@ -804,6 +770,7 @@ function ToolControls({
   onDelete: (tool: ICallableFunctionPublic) => void;
 }) {
   const setEnabled = useSetCallableFunctionEnabled();
+  const setApproval = useSetCallableFunctionApproval();
   // The button is disabled while loading, which drops focus to the page body; put it back once it settles.
   const enableRef = useRef<HTMLButtonElement>(null);
   const [refocus, setRefocus] = useState(false);
@@ -836,6 +803,31 @@ function ToolControls({
         >
           {tool.enabled ? 'Turn off' : 'Turn on'}
         </Button>
+      )}
+      {tool.status !== 'source_deleted' && (
+        <Select<FunctionApproval>
+          size="sm"
+          value={tool.approval === 'always_ask' ? 'always_ask' : 'default'}
+          disabled={setApproval.isPending}
+          onChange={(_, approval) =>
+            approval &&
+            approval !== tool.approval &&
+            setApproval.mutate(
+              { id: tool.id, approval },
+              { onError: failureToast('Could not change when chat asks before a call.') }
+            )
+          }
+          slotProps={{
+            button: { 'aria-label': `When chat runs ${tool.slug}`, 'data-testid': `${testIdPrefix}-approval` },
+          }}
+          sx={{ minWidth: '170px' }}
+        >
+          {FUNCTION_APPROVALS.map(mode => (
+            <Option key={mode} value={mode} data-testid={`${testIdPrefix}-approval-${mode}`}>
+              {FUNCTION_APPROVAL_LABELS[mode]}
+            </Option>
+          ))}
+        </Select>
       )}
       <Button
         size="sm"
@@ -987,6 +979,21 @@ function FunctionSaveSection({ save, contract }: { save: PythonFunctionSave; con
           <ToolControls key={saved.id} tool={saved} testIdPrefix="python-function" onDelete={setDeleting} />
         </Stack>
         {saved.status !== 'source_deleted' && (
+          <Typography level="body-xs" textColor="text.tertiary" data-testid="python-function-offer-cap">
+            {FUNCTION_OFFER_CAP_LINE}
+          </Typography>
+        )}
+        {saved.status !== 'source_deleted' && (
+          <Box sx={{ pt: 1 }}>
+            <FunctionDataSection tool={saved} />
+          </Box>
+        )}
+        {saved.status !== 'source_deleted' && (
+          <Box sx={{ pt: 1 }}>
+            <FunctionSourcesSection tool={saved} />
+          </Box>
+        )}
+        {saved.status !== 'source_deleted' && (
           <Box sx={{ pt: 1 }}>
             <PromoteFunctionSection
               tool={saved}
@@ -1083,19 +1090,6 @@ function FunctionSaveSection({ save, contract }: { save: PythonFunctionSave; con
           changes={refused.changes}
           unreadable={refused.unreadable}
           promotedSeq={refused.promotedSeq}
-          accepting={repin.isPending}
-          onAccept={() =>
-            repin.mutate(
-              { id: saved.id, expectedVersion: refused.version, contract, acceptBreaking: true },
-              {
-                onSuccess: () => {
-                  setRefused(null);
-                  setFocusWhen('repinned');
-                },
-                onError: failureToast('Could not update the tool.'),
-              }
-            )
-          }
         />
       )}
     </>
@@ -1107,8 +1101,8 @@ function FunctionSaveSection({ save, contract }: { save: PythonFunctionSave; con
  * `run`. The contract and every returned value are checked here against the contract. The owner can save the
  * artifact's current version as a draft tool.
  */
-const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, packages, disabled, save }) => {
-  const { callFunction } = usePyodide();
+const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ sandboxOwner, code, packages, disabled, save }) => {
+  const { callFunction } = usePyodide(sandboxOwner);
   const [described, setDescribed] = useState<Described>({ status: 'reading' });
   const [values, setValues] = useState<FormValues>({});
   const [calling, setCalling] = useState(false);
@@ -1117,6 +1111,34 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
   const [testOutcomes, setTestOutcomes] = useState<TestOutcome[]>([]);
   const describedCode = useRef<string | null>(null);
   const describeRequest = useRef(0);
+  const { data: savedTools } = useArtifactCallableFunction(
+    save?.artifactId ?? null,
+    save?.version ?? 0,
+    described.status === 'ready' ? described.contract.name : ''
+  );
+  const savedTool = savedTools?.saved;
+  const savedData = savedTool && (savedTool.dataPins?.length || savedTool.sources?.length) ? savedTool : null;
+  const [browserStamp, setBrowserStamp] = useState<BrowserStamp | null>(null);
+  // The saved tool's pinned files and sources, each checked against its hash, so a browser run reads what the
+  // server run reads and stamps it the same way.
+  const loadDataFiles = async (): Promise<{
+    files: { name: string; bytes: ArrayBuffer }[];
+    data: CallableFunctionStampData[];
+  }> => {
+    if (!savedData) return { files: [], data: [] };
+    const pins = savedData.dataPins ?? [];
+    const [pinned, sources] = await Promise.all([
+      fetchCallableFunctionDataFiles(savedData.id, pins),
+      fetchCallableFunctionSources(savedData.id, savedData.sources ?? []),
+    ]);
+    return {
+      files: [...pinned, ...sources.map(({ name, bytes }) => ({ name, bytes }))],
+      data: [
+        ...pins.map(({ name, sha256, bytes }): CallableFunctionStampData => ({ name, mode: 'pinned', sha256, bytes })),
+        ...sources.map(source => source.entry),
+      ],
+    };
+  };
 
   const describe = useCallback(
     async (source: string, sourcePackages: string[]) => {
@@ -1169,7 +1191,7 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
     setCalling(true);
     setOutcome(null);
     try {
-      const result = await callFunction(source, params, packages);
+      const result = await callFunction(source, params, packages, (await loadDataFiles()).files);
       if (!result.success) {
         setOutcome({
           status: 'failed',
@@ -1193,9 +1215,14 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
     }
   };
 
-  const runTest = async (contract: FunctionContract, source: string, test: FunctionTestCase): Promise<TestOutcome> => {
+  const runTest = async (
+    contract: FunctionContract,
+    source: string,
+    test: FunctionTestCase,
+    files: { name: string; bytes: ArrayBuffer }[]
+  ): Promise<TestOutcome> => {
     try {
-      const result = await callFunction(source, test.input, packages);
+      const result = await callFunction(source, test.input, packages, files);
       const ms = result.executionTime;
       if (!result.success) return { status: 'failed', error: result.error ?? 'The call failed.', ms };
       const problems = outputProblems(contract.outputs, result.value, result.outputProblems ?? []);
@@ -1213,9 +1240,21 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
     setTestOutcomes([]);
     setOutcome(null);
     const outcomes: TestOutcome[] = [];
+    setBrowserStamp(null);
     try {
+      let loaded: Awaited<ReturnType<typeof loadDataFiles>>;
+      try {
+        loaded = await loadDataFiles();
+      } catch (error) {
+        setTestOutcomes([{ status: 'failed', error: errorMessage(error) }]);
+        return;
+      }
+      const { files } = loaded;
+      setBrowserStamp({ runtime: { kind: 'pyodide-browser', version: PYODIDE_VERSION }, data: loaded.data });
       for (const test of contract.tests ?? []) {
-        const next = await runTest(contract, source, test);
+        // Each case gets its own copies: a call transfers its buffers to the sandbox.
+        const caseFiles = files.map(file => ({ name: file.name, bytes: file.bytes.slice(0) }));
+        const next = await runTest(contract, source, test, caseFiles);
         // A newer read of the code replaced this contract; its results would describe other code.
         if (request !== describeRequest.current) return;
         outcomes.push(next);
@@ -1292,6 +1331,7 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
                   running={testing}
                   disabled={controlsDisabled}
                   onRun={() => void handleRunTests(contract, described.code)}
+                  browserData={browserStamp?.data ?? null}
                 />
               ) : (
                 <TestsSection
@@ -1300,6 +1340,7 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
                   running={testing}
                   disabled={controlsDisabled}
                   onRun={() => void handleRunTests(contract, described.code)}
+                  browserData={browserStamp?.data ?? null}
                 />
               ))}
 
@@ -1336,7 +1377,7 @@ const PythonFunctionPanel: React.FC<PythonFunctionPanelProps> = ({ code, package
                 Call function
               </Button>
               <Typography level="body-xs" sx={{ color: 'text.secondary' }}>
-                Calls run in your browser. Call results are not saved.
+                Calls run in your browser. They are not saved and do not appear in the call log.
               </Typography>
             </Stack>
 

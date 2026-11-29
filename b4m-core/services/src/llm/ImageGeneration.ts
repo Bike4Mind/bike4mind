@@ -47,6 +47,7 @@ import {
   isKontextModel,
   MAX_REFERENCE_IMAGES,
   requiresImageInput,
+  formatZodError,
   getQuestErrorCode,
   resolveImageDimensions,
   BFL_DIMENSION_BOUNDS,
@@ -87,11 +88,9 @@ import { Logger } from '@bike4mind/observability';
 import { MongoAbility } from '@casl/ability';
 import { fileTypeFromBuffer } from 'file-type';
 import mongoose from 'mongoose';
-import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 import { recordGeneratedImages } from './recordGeneratedImages';
 import { saveGeneratedImage, type SaveGeneratedAssetFn } from './saveGeneratedImage';
-import { fromZodError } from 'zod-validation-error';
 import { resolveBilledImageQuality } from '../imageCost';
 import { OpenAICostInput, OpenAIImageCostCalculator } from './imageCostCalculator/OpenAIImageCostCalculator';
 import { FluxImageCostCalculator } from './imageCostCalculator/FluxImageCostCalculator';
@@ -491,7 +490,7 @@ export class ImageGenerationService {
           promptEnhancement,
           organizationId,
           intent,
-          generationId: uuidv4(),
+          generationId: crypto.randomUUID(),
           adminRoleWithheld,
           apiKeyId,
           apiKeyBillingOwnerType,
@@ -523,7 +522,7 @@ export class ImageGenerationService {
 
       let errorMessage = `Something went wrong. Please try again.`;
       if (isZodError(error)) {
-        errorMessage = fromZodError(error).message;
+        errorMessage = formatZodError(error);
       } else if (error instanceof Error) {
         errorMessage = error.message;
       }
@@ -1575,7 +1574,7 @@ export class ImageGenerationService {
 
           const buffer = await downloadImageAsBuffer(image);
           const fileType = await fileTypeFromBuffer(buffer);
-          const filename = `${uuidv4()}.${fileType?.ext ?? 'png'}`;
+          const filename = `${crypto.randomUUID()}.${fileType?.ext ?? 'png'}`;
 
           await moderateImageOrThrow({
             service: this.imageModerationService,

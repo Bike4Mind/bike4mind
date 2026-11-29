@@ -14,9 +14,11 @@ const fns = vi.hoisted(() => ({
   query: vi.fn(),
   repin: { mutate: vi.fn(), isPending: false },
   setEnabled: { mutate: vi.fn(), isPending: false },
+  setApproval: { mutate: vi.fn(), isPending: false },
   remove: { mutate: vi.fn(), isPending: false },
   dialog: vi.fn(),
   toastError: vi.fn(),
+  dataFiles: vi.fn(),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: {} }));
 vi.mock('@client/app/hooks/data/callableFunctions', async importOriginal => ({
@@ -28,7 +30,9 @@ vi.mock('@client/app/hooks/data/callableFunctions', async importOriginal => ({
   },
   useRepinCallableFunction: () => fns.repin,
   useSetCallableFunctionEnabled: () => fns.setEnabled,
+  useSetCallableFunctionApproval: () => fns.setApproval,
   useDeleteCallableFunction: () => fns.remove,
+  fetchCallableFunctionDataFiles: (...args: unknown[]) => fns.dataFiles(...args),
 }));
 vi.mock('../SaveFunctionDialog', () => ({
   default: (props: Record<string, unknown>) => {
@@ -37,6 +41,8 @@ vi.mock('../SaveFunctionDialog', () => ({
   },
 }));
 vi.mock('sonner', () => ({ toast: { error: fns.toastError } }));
+vi.mock('../FunctionDataSection', () => ({ default: () => null }));
+vi.mock('../FunctionSourcesSection', () => ({ default: () => null }));
 // Its own behavior is in PromoteFunctionSection.test.tsx; here only where it mounts and why it is blocked.
 vi.mock('../PromoteFunctionSection', () => ({
   default: ({ blocked }: { blocked: string | null }) => (
@@ -82,13 +88,19 @@ const described = (contract: unknown = sampleContract()) => ({
 const renderPanel = (disabled = false, save: PythonFunctionSave | null = null) => {
   const view = render(
     <CssVarsProvider theme={appTheme}>
-      <PythonFunctionPanel code={CODE} packages={[]} disabled={disabled} save={save} />
+      <PythonFunctionPanel sandboxOwner="artifact-1" code={CODE} packages={[]} disabled={disabled} save={save} />
     </CssVarsProvider>
   );
   const rerender = (nextDisabled: boolean, nextCode = CODE) =>
     view.rerender(
       <CssVarsProvider theme={appTheme}>
-        <PythonFunctionPanel code={nextCode} packages={[]} disabled={nextDisabled} save={save} />
+        <PythonFunctionPanel
+          sandboxOwner="artifact-1"
+          code={nextCode}
+          packages={[]}
+          disabled={nextDisabled}
+          save={save}
+        />
       </CssVarsProvider>
     );
   return { rerender };
@@ -124,7 +136,9 @@ describe('PythonFunctionPanel', () => {
     // Each numeric input carries its unit beside it.
     const spanControl = screen.getByTestId('python-function-input-span').parentElement as HTMLElement;
     expect(within(spanControl).getByText('m')).toBeTruthy();
-    expect(screen.getByText('Calls run in your browser. Call results are not saved.')).toBeTruthy();
+    expect(
+      screen.getByText('Calls run in your browser. They are not saved and do not appear in the call log.')
+    ).toBeTruthy();
   });
 
   it('lists contract problems and offers no call button', async () => {
@@ -190,6 +204,7 @@ describe('PythonFunctionPanel', () => {
     expect(callFunction).toHaveBeenLastCalledWith(
       CODE,
       { load: 1000, span: 4, elastic_modulus: 200000000000, second_moment: 0.000008 },
+      [],
       []
     );
     const row = within(result).getByText('deflection').closest('tr') as HTMLElement;
@@ -271,6 +286,7 @@ describe('PythonFunctionPanel', () => {
     expect(callFunction).toHaveBeenLastCalledWith(
       CODE,
       { load: 1000, span: 3, elastic_modulus: 200000000000, second_moment: 0.000008 },
+      [],
       []
     );
   });
@@ -434,7 +450,7 @@ describe('PythonFunctionPanel', () => {
     );
     fireEvent.click(screen.getByTestId('python-function-call-btn'));
     await screen.findByTestId('python-function-result');
-    expect(callFunction).toHaveBeenLastCalledWith(edited, expect.objectContaining({ span: 4 }), []);
+    expect(callFunction).toHaveBeenLastCalledWith(edited, expect.objectContaining({ span: 4 }), [], []);
   });
 });
 
@@ -475,8 +491,8 @@ describe('PythonFunctionPanel tests', () => {
     fireEvent.click(within(section).getByTestId('python-function-tests-run-btn'));
 
     await waitFor(() => expect(statuses()).toEqual(['Passed', 'Passed']));
-    expect(callFunction).toHaveBeenNthCalledWith(2, CODE, STEEL_INPUT, []);
-    expect(callFunction).toHaveBeenNthCalledWith(3, CODE, { ...STEEL_INPUT, span: 2 }, []);
+    expect(callFunction).toHaveBeenNthCalledWith(2, CODE, STEEL_INPUT, [], []);
+    expect(callFunction).toHaveBeenNthCalledWith(3, CODE, { ...STEEL_INPUT, span: 2 }, [], []);
     expect(screen.getAllByTestId('python-function-test-row').map(row => row.textContent)).toEqual([
       '4 m steel beamPassed (2 ms)',
       '2 m steel beamPassed (2 ms)',
@@ -615,8 +631,10 @@ describe('PythonFunctionPanel save controls', () => {
     fns.saved = { data: null, isLoading: false };
     fns.others = [];
     fns.query.mockReset();
+    fns.dataFiles.mockReset();
     fns.repin = { mutate: vi.fn(), isPending: false };
     fns.setEnabled = { mutate: vi.fn(), isPending: false };
+    fns.setApproval = { mutate: vi.fn(), isPending: false };
     fns.remove = { mutate: vi.fn(), isPending: false };
     fns.dialog.mockReset();
     fns.toastError.mockReset();
@@ -628,7 +646,8 @@ describe('PythonFunctionPanel save controls', () => {
     expect(screen.queryByTestId('python-function-save-btn')).toBeNull();
     expect(screen.queryByTestId('python-function-save-blocked')).toBeNull();
     expect(screen.queryByTestId('python-function-saved-status')).toBeNull();
-    expect(fns.query).not.toHaveBeenCalled();
+    // The hook is disabled for a null artifact, so no lookup is made.
+    expect(fns.query.mock.calls.every(([artifactId]) => artifactId === null)).toBe(true);
   });
 
   it('shows no save controls while the saved tool loads', async () => {
@@ -712,6 +731,36 @@ describe('PythonFunctionPanel save controls', () => {
     expect(screen.getByTestId('python-function-delete-btn').textContent).toBe('Delete');
   });
 
+  it("hands a pinned tool's verified data files to the call", async () => {
+    const pin = { name: 'points.csv', sha256: 'a'.repeat(64), bytes: 3, pinnedAt: '2026-11-22T10:00:00.000Z' };
+    const files = [{ name: 'points.csv', bytes: new Uint8Array([1, 2, 3]).buffer }];
+    fns.saved = { data: savedView({ dataPins: [pin] }), isLoading: false };
+    fns.dataFiles.mockResolvedValueOnce(files);
+    await renderReady(TARGET);
+    callFunction.mockResolvedValueOnce({ success: true, value: { deflection: 1 }, output: '', executionTime: 1 });
+
+    fillSampleInputs();
+    fireEvent.click(screen.getByTestId('python-function-call-btn'));
+
+    await screen.findByTestId('python-function-result');
+    expect(fns.dataFiles).toHaveBeenCalledWith('fn-1', [pin]);
+    expect(callFunction).toHaveBeenLastCalledWith(CODE, expect.objectContaining({ span: 4 }), [], files);
+  });
+
+  it("shows a pinned file's read failure and does not call run", async () => {
+    const pin = { name: 'points.csv', sha256: 'a'.repeat(64), bytes: 3, pinnedAt: '2026-11-22T10:00:00.000Z' };
+    fns.saved = { data: savedView({ dataPins: [pin] }), isLoading: false };
+    fns.dataFiles.mockRejectedValueOnce(new Error('The data file points.csv does not match its pinned hash.'));
+    await renderReady(TARGET);
+
+    fillSampleInputs();
+    fireEvent.click(screen.getByTestId('python-function-call-btn'));
+
+    const error = await screen.findByTestId('python-function-error');
+    expect(error.textContent).toContain('The data file points.csv does not match its pinned hash.');
+    expect(callFunction).toHaveBeenCalledTimes(1);
+  });
+
   it('mounts promotion under a saved tool, blocked while the tool is off or pinned to another version', async () => {
     fns.saved = { data: savedView(), isLoading: false };
     await renderReady(TARGET);
@@ -734,11 +783,15 @@ describe('PythonFunctionPanel save controls', () => {
     fns.saved = { data: savedView({ state: 'live', status: 'live' }), isLoading: false };
     await renderReady(TARGET);
     expect(statusText()).toBe('Live tool, pinned to version 3.');
+    expect(screen.getByTestId('python-function-offer-cap').textContent).toBe(
+      'Chat and agent runs offer up to 20 of your live tools, oldest first.'
+    );
     cleanup();
 
     fns.saved = { data: savedView({ status: 'source_deleted' }), isLoading: false };
     await renderReady(TARGET);
     expect(screen.queryByTestId('promote-section-stub')).toBeNull();
+    expect(screen.queryByTestId('python-function-offer-cap')).toBeNull();
   });
 
   it('a newer version is available: says so and Update repins to the version shown with the contract read', async () => {
@@ -788,6 +841,18 @@ describe('PythonFunctionPanel save controls', () => {
     fireEvent.click(screen.getByTestId('python-function-enable-btn'));
 
     expect(fns.setEnabled.mutate).toHaveBeenCalledWith({ id: 'fn-1', enabled: false }, expect.anything());
+  });
+
+  it('shows when chat runs the tool and sets Always ask', async () => {
+    fns.saved = { data: savedView(), isLoading: false };
+    await renderReady(TARGET);
+
+    const select = screen.getByTestId('python-function-approval');
+    expect(select.textContent).toBe('Run without asking');
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByTestId('python-function-approval-always_ask'));
+
+    expect(fns.setApproval.mutate).toHaveBeenCalledWith({ id: 'fn-1', approval: 'always_ask' }, expect.anything());
   });
 
   it.each([
@@ -998,19 +1063,18 @@ describe('PythonFunctionPanel save controls', () => {
       );
     });
 
-    it('for a promoted tool, names the promotion and updates anyway to a draft only when confirmed', async () => {
+    it('for a promoted tool, names the promotion and offers no way to update to a version promotion refuses', async () => {
       const promotedRefusal = refusal();
       Object.assign(promotedRefusal.response.data, { promotedSeq: 2 });
       await refuseUpdate(promotedRefusal);
 
       const dialog = await screen.findByTestId('breaking-change-dialog');
       expect(within(dialog).getByTestId('breaking-change-dialog-promoted').textContent).toBe(
-        'Version 4 changes the contract of beam_midspan_deflection since promotion 2 in ways that could break its callers. Updating anyway returns the tool to a draft, and promotion will refuse this version.'
+        'Version 4 changes the contract of beam_midspan_deflection since promotion 2 in ways that could break its callers. A promoted tool cannot be moved to a version promotion would refuse, so the tool stays pinned to version 3.'
       );
+      expect(within(dialog).queryByTestId('breaking-change-dialog-accept-btn')).toBeNull();
+      expect(dialog.textContent).not.toContain('Update anyway');
       expect(fns.repin.mutate).toHaveBeenCalledTimes(1);
-      fireEvent.click(within(dialog).getByTestId('breaking-change-dialog-accept-btn'));
-      expect(fns.repin.mutate).toHaveBeenCalledTimes(2);
-      expect(fns.repin.mutate.mock.calls[1]![0]).toMatchObject({ expectedVersion: 4, acceptBreaking: true });
     });
 
     it('any other refusal stays a toast', async () => {

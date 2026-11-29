@@ -70,9 +70,7 @@ import { Logger } from '@bike4mind/observability';
 import { MongoAbility } from '@casl/ability';
 import { fileTypeFromBuffer } from 'file-type';
 import mongoose from 'mongoose';
-import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
-import { fromZodError } from 'zod-validation-error';
 import type { ImageCreditHolds } from './imageCreditHolds';
 import type { ImageGenerationRun } from './ImageGeneration';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
@@ -81,7 +79,7 @@ import { moderateImageOrThrow } from './imageModerationGate';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { isSettledQuestStatus, startQuestHeartbeat } from './questHeartbeat';
 import { estimateImageCredits } from '../imageCost';
-import { getQuestErrorCode } from '@bike4mind/common';
+import { formatZodError, getQuestErrorCode } from '@bike4mind/common';
 import { recordGeneratedImages } from './recordGeneratedImages';
 import { saveGeneratedImage, type SaveGeneratedAssetFn } from './saveGeneratedImage';
 
@@ -363,7 +361,7 @@ export class ImageEditService {
           sessionId: session.id,
           fabFileIds,
           organizationId,
-          generationId: uuidv4(),
+          generationId: crypto.randomUUID(),
           adminRoleWithheld,
           apiKeyId,
           apiKeyBillingOwnerType,
@@ -373,7 +371,7 @@ export class ImageEditService {
     } catch (error) {
       let errorMessage = `Something went wrong. Please try again.`;
       if (isZodError(error)) {
-        errorMessage = fromZodError(error).message;
+        errorMessage = formatZodError(error);
       } else if (error instanceof Error) {
         errorMessage = error.message;
       }
@@ -952,7 +950,7 @@ export class ImageEditService {
 
       const buffer = await downloadImageAsBuffer(result);
       const fileType = await fileTypeFromBuffer(buffer);
-      const filename = `${uuidv4()}.${fileType?.ext ?? 'png'}`;
+      const filename = `${crypto.randomUUID()}.${fileType?.ext ?? 'png'}`;
 
       await moderateImageOrThrow({
         service: this.imageModerationService,

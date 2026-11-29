@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
+  FUNCTION_CONTRACT_LIMITS,
   PYODIDE_VERSION,
   canonicalJson,
   parseFunctionContract,
+  reviewHash,
   type FunctionContract,
   type ICallableFunctionCall,
 } from '@bike4mind/common';
@@ -14,11 +16,13 @@ import type { CallableFunctionTenant } from './runtimeRunner';
 const h = vi.hoisted(() => ({
   enabled: true,
   fn: null as Record<string, unknown> | null,
+  hostFn: null as Record<string, unknown> | null,
   artifact: null as Record<string, unknown> | null,
   rows: [] as Record<string, unknown>[],
   reads: [] as string[],
   /** How long each read takes under fake timers. */
   readMs: 0,
+  review: null as { enabled: boolean; reviewHash: string } | null,
 }));
 const readTakesTime = vi.hoisted(() => () => {
   if (h.readMs > 0) vi.setSystemTime(Date.now() + h.readMs);
@@ -34,12 +38,14 @@ vi.mock('./access', () => ({
 vi.mock('@bike4mind/database', async () => ({
   mongoose: (await import('mongoose')).default,
   callableFunctionRepository: {
+    findBySlugForOwner: vi.fn(async () => h.hostFn),
     findById: vi.fn(async () => {
       h.reads.push('record');
       readTakesTime();
       return h.fn;
     }),
   },
+  callableFunctionReviewRepository: { findFor: vi.fn(async () => h.review) },
   artifactRepository: {
     findOne: vi.fn(async () => {
       h.reads.push('head');
@@ -55,6 +61,12 @@ vi.mock('@bike4mind/database', async () => ({
   },
 }));
 
+vi.mock('./registry', () => ({ listOfferedCallableFunctions: vi.fn(async () => []) }));
+vi.mock('../mcpConnections/customMcpToolHost', () => ({
+  customMcpToolHost: { listConnections: vi.fn(async () => []), callTool: vi.fn() },
+}));
+
+import { createFunctionToolHost, FUNCTION_CONNECTION_ID } from './functionToolHost';
 import { artifactRepository, callableFunctionCallRepository, callableFunctionRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { resolveCallableFunctionsEnabled } from './access';
@@ -65,6 +77,7 @@ import {
   functionInputHash,
   readServerContract,
 } from './dispatch';
+import { CallableFunctionSourceError } from './fetchSource';
 
 const OWNER = { id: 'owner-1' };
 const FUNCTION_ID = '6650f0a1b2c3d4e5f6a7b8c9';
@@ -146,10 +159,12 @@ const onlyRow = () => {
 beforeEach(() => {
   h.enabled = true;
   h.fn = record();
+  h.hostFn = record({ state: 'live', approval: 'default' });
   h.artifact = { id: 'artifact-1', version: 3, deletedAt: null };
   h.rows = [];
   h.reads = [];
   h.readMs = 0;
+  h.review = null;
 });
 
 afterEach(() => {
@@ -201,6 +216,21 @@ describe('dispatchFunctionCall refusals, in order', () => {
     expect(theirs).toEqual(missing);
     expect(theirs).toEqual({ outcome: 'refused', reason: 'not_found' });
     expect(h.rows.map(row => row.reason)).toEqual(['not_caller', 'not_found']);
+  });
+
+  it('checks a recipient review against the contract the call runs under, not the record copy', async () => {
+    h.fn = record({ state: 'live', grants: { visibility: 'private', userIds: ['person-1'] } });
+    h.review = { enabled: true, reviewHash: await reviewHash(CONTRACT) };
+    const read = { ...CONTRACT, description: 'Read from the pinned code, and changed.' };
+    const runner = runnerOf(ok());
+
+    const result = await dispatchFunctionCall(call({ caller: { id: 'person-1' } }), { runner, contract: read });
+    expect(result).toMatchObject({ outcome: 'refused', reason: 'review_required' });
+    expect(runner).not.toHaveBeenCalled();
+
+    await expect(dispatchFunctionCall(call({ caller: { id: 'person-1' } }), { runner })).resolves.toMatchObject({
+      outcome: 'ok',
+    });
   });
 
   it('refuses a turned-off function before checking the inputs', async () => {
@@ -258,6 +288,7 @@ describe('dispatchFunctionCall refusals, in order', () => {
 
 describe('dispatchFunctionCall outcomes', () => {
   it('runs the pinned code with the surface output cap and returns the outputs with a stamp', async () => {
+    h.fn = record({ state: 'live' });
     const runner = runnerOf(ok());
     const result = await dispatchFunctionCall(call({ surface: 'chat' }), { runner });
     expect(result).toMatchObject({ outcome: 'ok', outputs: { deflection: 8381.0 }, callId: 'call-1' });
@@ -282,6 +313,257 @@ describe('dispatchFunctionCall outcomes', () => {
     });
   });
 
+  it("hands the runner signed links for this function's pins only, never bytes, and stamps what it read", async () => {
+    const pins = ['b.csv', 'a.csv'].map((name, i) => ({
+      name,
+      sha256: String(i).repeat(64),
+      bytes: 8 + i,
+      sourceFileId: `file-${i}`,
+      pinnedAt: new Date(0),
+    }));
+    h.fn = record({ pin: { ...(record().pin as object), dataPins: pins } });
+    const signData = vi.fn(async (fn: { id: string }) =>
+      pins.map(({ name, sha256, bytes }) => ({
+        name,
+        sha256,
+        bytes,
+        url: `https://data.example.com/${fn.id}/${sha256}`,
+      }))
+    );
+    const runner = runnerOf(ok());
+
+    const result = await dispatchFunctionCall(call(), { runner, signData, dataReachable: true });
+
+    expect(signData).toHaveBeenCalledWith(expect.objectContaining({ id: FUNCTION_ID }));
+    const payload = runner.mock.calls[0]![0] as CallableFunctionRunPayload & { data?: { prefix: string }[] };
+    expect(payload.data).toEqual(
+      pins.map(({ name, sha256, bytes }) => ({
+        name,
+        sha256,
+        bytes,
+        prefix: FUNCTION_ID,
+        url: `https://data.example.com/${FUNCTION_ID}/${sha256}`,
+      }))
+    );
+    // The browser panel builds its stamp's list from the same pins in the same shape.
+    const browserData = pins.map(({ name, sha256, bytes }) => ({ name, mode: 'pinned', sha256, bytes }));
+    expect(result.stamp?.data).toEqual(browserData);
+    expect(onlyRow().dataHashes).toEqual(pins.map(pin => pin.sha256));
+  });
+
+  describe('sources', () => {
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    const ORIGIN = 'https://data.example.com';
+    let origin = 'a,b\n1,2\n';
+    const fetcher = vi.fn(async () => ({
+      body: Buffer.from(origin),
+      sha256: sha(origin),
+      bytes: Buffer.byteLength(origin),
+      fetchedAt: new Date().toISOString(),
+    }));
+    const stored = new Map<string, Buffer>();
+    const storage = {
+      uploadStream: vi.fn(async (body: AsyncIterable<Buffer>, key: string) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of body) chunks.push(chunk);
+        stored.set(key, Buffer.concat(chunks));
+        return key;
+      }),
+      getSignedUrl: vi.fn(async (key: string) => `${ORIGIN}/${key}?signed`),
+    };
+    const frozen = { name: 'pinned.csv', sha256: sha('frozen'), bytes: 6, fetchedAt: new Date(0) };
+    const deps = () => ({
+      fetcher,
+      storage: storage as never,
+      origins: [ORIGIN],
+      limits: { fileBytes: 1024, totalBytes: 4096 },
+    });
+    const withSources = () => {
+      fetcher.mockClear();
+      h.fn = record({
+        sources: [
+          { name: 'live.csv', url: `${ORIGIN}/live.csv`, mode: 'live' },
+          { name: 'pinned.csv', url: `${ORIGIN}/pinned.csv`, mode: 'pinned' },
+        ],
+        pin: { ...(record().pin as object), sourcePins: [frozen] },
+      });
+    };
+
+    it('stamps a live source with its hash and fetch time and a pinned one with its frozen hash', async () => {
+      withSources();
+      origin = 'a,b\n1,2\n';
+      const runner = runnerOf(ok());
+      const result = await dispatchFunctionCall(call(), { runner, sources: deps(), dataReachable: true });
+
+      expect(result.stamp?.data).toEqual([
+        { name: 'live.csv', mode: 'live', sha256: sha(origin), bytes: 8, fetched_at: expect.any(String) },
+        { name: 'pinned.csv', mode: 'pinned', sha256: frozen.sha256, bytes: 6 },
+      ]);
+      const payload = runner.mock.calls[0]![0] as CallableFunctionRunPayload & { data?: { url: string }[] };
+      expect(payload.data?.map(entry => entry.url)).toEqual([
+        `${ORIGIN}/data/.live/${FUNCTION_ID}/${sha(origin)}?signed`,
+        `${ORIGIN}/data/${FUNCTION_ID}/${frozen.sha256}?signed`,
+      ]);
+      expect([...stored.keys()]).toEqual([`data/.live/${FUNCTION_ID}/${sha(origin)}`]);
+      expect(stored.get(`data/.live/${FUNCTION_ID}/${sha(origin)}`)?.toString()).toBe(origin);
+      expect(onlyRow().dataHashes).toEqual([sha(origin), frozen.sha256]);
+    });
+
+    it('gives a live source two hashes across a data change and keeps the pinned hash', async () => {
+      withSources();
+      origin = 'a,b\n1,2\n';
+      const first = await dispatchFunctionCall(call(), {
+        runner: runnerOf(ok()),
+        sources: deps(),
+        dataReachable: true,
+      });
+      origin = 'a,b\n1,3\n';
+      const second = await dispatchFunctionCall(call(), {
+        runner: runnerOf(ok()),
+        sources: deps(),
+        dataReachable: true,
+      });
+
+      const hashOf = (stamp: typeof first.stamp, name: string) => stamp?.data.find(e => e.name === name)?.sha256;
+      expect(hashOf(first.stamp, 'live.csv')).toBe(sha('a,b\n1,2\n'));
+      expect(hashOf(second.stamp, 'live.csv')).toBe(sha('a,b\n1,3\n'));
+      expect(hashOf(second.stamp, 'pinned.csv')).toBe(hashOf(first.stamp, 'pinned.csv'));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it('counts the source fetch against the wait, so the run gets only what is left', async () => {
+      withSources();
+      vi.useFakeTimers();
+      const slow = vi.fn(async () => {
+        await new Promise(resolve => setTimeout(resolve, 8_000));
+        return fetcher();
+      });
+      const runner = vi.fn((_payload: CallableFunctionRunPayload) => new Promise<never>(() => {}));
+      const pending = dispatchFunctionCall(call(), {
+        runner,
+        waitMs: 20_000,
+        timeoutMs: 600_000,
+        sources: { ...deps(), fetcher: slow },
+        dataReachable: true,
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(runner.mock.calls[0][0]).toMatchObject({ limits: { timeoutMs: 12_000 } });
+      await expect(pending).resolves.toMatchObject({ outcome: 'timeout', reason: 'wait_exceeded' });
+    });
+
+    it("charges the source fetch to the call's own time limit and ends a stall there as a timeout", async () => {
+      withSources();
+      vi.useFakeTimers();
+      const stalled = vi.fn(async (request: { timeoutMs: number }) => {
+        await new Promise(resolve => setTimeout(resolve, request.timeoutMs));
+        throw new CallableFunctionSourceError('source_timeout', 'stalled');
+      });
+      const runner = runnerOf(ok());
+      const pending = dispatchFunctionCall(call(), {
+        runner,
+        waitMs: 20_000,
+        timeoutMs: 5_000,
+        sources: { ...deps(), fetcher: stalled },
+        dataReachable: true,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(pending).resolves.toMatchObject({ outcome: 'timeout' });
+      expect(stalled).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 5_000 }));
+      expect(runner).not.toHaveBeenCalled();
+      expect(onlyRow()).toMatchObject({ outcome: 'timeout' });
+    });
+
+    it("ends a stall that outlasts the caller's wait as wait_exceeded, and one at the fetch's own ceiling as an error", async () => {
+      withSources();
+      vi.useFakeTimers();
+      const stalled = vi.fn(async (request: { timeoutMs: number }) => {
+        await new Promise(resolve => setTimeout(resolve, request.timeoutMs));
+        throw new CallableFunctionSourceError('source_timeout', 'stalled');
+      });
+      const runner = runnerOf(ok());
+      const short = dispatchFunctionCall(call(), {
+        runner,
+        waitMs: 4_000,
+        sources: { ...deps(), fetcher: stalled },
+        dataReachable: true,
+      });
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(short).resolves.toMatchObject({ outcome: 'timeout', reason: 'wait_exceeded' });
+      expect(stalled).toHaveBeenLastCalledWith(expect.objectContaining({ timeoutMs: 4_000 }));
+
+      const ceiling = dispatchFunctionCall(call(), {
+        runner,
+        waitMs: 40_000,
+        sources: { ...deps(), fetcher: stalled },
+        dataReachable: true,
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(ceiling).resolves.toMatchObject({
+        outcome: 'error',
+        reason: 'source_unavailable',
+        errorClass: 'source_timeout',
+      });
+      expect(runner).not.toHaveBeenCalled();
+    });
+
+    it('refuses a call with sources where this process was not given the data bucket, before fetching', async () => {
+      withSources();
+      const runner = runnerOf(ok());
+      const result = await dispatchFunctionCall(call(), { runner, sources: deps(), dataReachable: false });
+      expect(result).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(runner).not.toHaveBeenCalled();
+    });
+
+    it('answers source_unavailable without running when a source is refused', async () => {
+      withSources();
+      const runner = runnerOf(ok());
+      const refusing = vi.fn(async () => {
+        throw new CallableFunctionSourceError('source_redirect_blocked', 'refused');
+      });
+      const result = await dispatchFunctionCall(call(), {
+        runner,
+        sources: { ...deps(), fetcher: refusing },
+        dataReachable: true,
+      });
+
+      expect(result).toMatchObject({ outcome: 'error', reason: 'source_unavailable' });
+      expect(runner).not.toHaveBeenCalled();
+      expect(onlyRow()).toMatchObject({ reason: 'source_unavailable', errorClass: 'source_redirect_blocked' });
+    });
+  });
+
+  it('answers data_unavailable without running when the links cannot be signed', async () => {
+    h.fn = record({
+      pin: {
+        ...(record().pin as object),
+        dataPins: [{ name: 'a.csv', sha256: 'a'.repeat(64), bytes: 1, sourceFileId: 'f', pinnedAt: new Date(0) }],
+      },
+    });
+    const runner = runnerOf(ok());
+    const signData = vi.fn(async () => {
+      throw new Error('no credentials');
+    });
+    const result = await dispatchFunctionCall(call(), { runner, signData, dataReachable: true });
+    expect(result).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('refuses a data-pinned call where this process was not given the data bucket, before signing anything', async () => {
+    h.fn = record({
+      pin: {
+        ...(record().pin as object),
+        dataPins: [{ name: 'a.csv', sha256: 'a'.repeat(64), bytes: 1, sourceFileId: 'f', pinnedAt: new Date(0) }],
+      },
+    });
+    const runner = runnerOf(ok());
+    const signData = vi.fn(async () => []);
+    const result = await dispatchFunctionCall(call(), { runner, signData, dataReachable: false });
+    expect(result).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+    expect(signData).not.toHaveBeenCalled();
+    expect(runner).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['timeout', ok({ outcome: 'timeout', outputs: undefined })],
     ['memory', ok({ outcome: 'memory', outputs: undefined })],
@@ -302,6 +584,7 @@ describe('dispatchFunctionCall outcomes', () => {
   });
 
   it('refuses outputs over the surface cap', async () => {
+    h.fn = record({ state: 'live' });
     const big = ok({ outputs: { deflection: 1, samples: new Array(30_000).fill(0.123456789) } });
     const result = await dispatchFunctionCall(call({ surface: 'chat' }), { runner: runnerOf(big) });
     expect(result).toMatchObject({ outcome: 'output_too_large', reason: 'result_too_large' });
@@ -520,6 +803,16 @@ describe('the stamp', () => {
       calledAt: new Date('2026-11-23T12:00:00.000Z'),
     });
     expect(stamp).toMatchObject({ pin_version: 3, pin_seq: 2, trust_label: 'verified' });
+    const marked = { ...live, platform: { setBy: 'admin-1', setAt: new Date() } };
+    const platform = buildCallableFunctionStamp({
+      fn: marked as never,
+      inputHash: functionInputHash(ARGS),
+      run: ok(),
+      surface: 'test',
+      calledAt: new Date('2026-11-23T12:00:00.000Z'),
+    });
+    expect(platform.trust_label).toBe('platform');
+    expect(JSON.stringify(platform)).not.toContain('admin-1');
   });
 
   it('hashes the inputs the same whatever their key order', () => {
@@ -618,5 +911,83 @@ describe('readServerContract', () => {
 describe('surface caps', () => {
   it('never wait past 45 s, inside the web function', () => {
     for (const caps of Object.values(CALLABLE_FUNCTION_SURFACE_CAPS)) expect(caps.waitMs).toBeLessThanOrEqual(45_000);
+  });
+
+  it('give a server test run and the REST surface the output limit the browser enforces', () => {
+    expect(CALLABLE_FUNCTION_SURFACE_CAPS.test.outputBytes).toBe(FUNCTION_CONTRACT_LIMITS.maxResultBytes);
+    expect(CALLABLE_FUNCTION_SURFACE_CAPS.rest.outputBytes).toBe(FUNCTION_CONTRACT_LIMITS.maxResultBytes);
+  });
+});
+
+describe('function host and dispatch admission use the executing record', () => {
+  it.each(['chat', 'agent'] as const)(
+    'refuses a repinned draft at %s dispatch after the host read live',
+    async surface => {
+      h.fn = record({
+        state: 'draft',
+        pin: { ...record().pin, version: 4, source: 'new draft', contentHash: 'new-hash' },
+      });
+      const runner = runnerOf(ok());
+      const host = createFunctionToolHost(surface, {
+        dispatch: (request, options) => dispatchFunctionCall(request, { ...options, runner }),
+      });
+      const response = await host.callTool({
+        connectionId: FUNCTION_CONNECTION_ID,
+        userId: OWNER.id,
+        toolName: CONTRACT.name,
+        args: ARGS,
+        approved: true,
+      });
+      expect(runner).not.toHaveBeenCalled();
+      expect(response.result.content).toEqual([
+        { type: 'text', text: JSON.stringify({ outcome: 'refused', reason: 'not_live' }) },
+      ]);
+      expect(onlyRow()).toMatchObject({ codeHash: 'new-hash', reason: 'not_live' });
+    }
+  );
+
+  it.each(['chat', 'agent'] as const)('rechecks a new always-ask policy at %s dispatch', async surface => {
+    h.fn = record({ state: 'live', approval: 'always_ask' });
+    const runner = runnerOf(ok());
+    const host = createFunctionToolHost(surface, {
+      dispatch: (request, options) => dispatchFunctionCall(request, { ...options, runner }),
+    });
+    const response = await host.callTool({
+      connectionId: FUNCTION_CONNECTION_ID,
+      userId: OWNER.id,
+      toolName: CONTRACT.name,
+      args: ARGS,
+      approved: false,
+    });
+    expect(runner).not.toHaveBeenCalled();
+    expect(response.result.content).toEqual([
+      { type: 'text', text: JSON.stringify({ outcome: 'refused', reason: 'approval_required' }) },
+    ]);
+    expect(onlyRow()).toMatchObject({ reason: 'approval_required' });
+  });
+
+  it.each(['chat', 'agent'] as const)('forwards an explicit approval to an always-ask %s dispatch', async surface => {
+    h.fn = record({ state: 'live', approval: 'always_ask' });
+    const runner = runnerOf(ok());
+    const host = createFunctionToolHost(surface, {
+      dispatch: (request, options) => dispatchFunctionCall(request, { ...options, runner }),
+    });
+    const response = await host.callTool({
+      connectionId: FUNCTION_CONNECTION_ID,
+      userId: OWNER.id,
+      toolName: CONTRACT.name,
+      args: ARGS,
+      approved: true,
+    });
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(response.result.isError).toBeUndefined();
+    expect(onlyRow()).toMatchObject({ outcome: 'ok' });
+  });
+
+  it.each(['test', 'rest'] as const)('retains explicit draft execution on the %s surface', async surface => {
+    h.fn = record({ state: 'draft', approval: 'always_ask' });
+    const runner = runnerOf(ok());
+    expect(await dispatchFunctionCall(call({ surface }), { runner })).toMatchObject({ outcome: 'ok' });
+    expect(runner).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   ApiKeyScope,
   CONFINED_API_KEY_SCOPES,
+  EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES,
   PUBLIC_DOC_API_KEY_SCOPES,
   UNDOCUMENTED_API_KEY_SCOPES,
   isBuiltInApiKeyScope,
+  isMintableConfinedScopeSet,
   isWellFormedApiKeyScope,
 } from './UserApiKeyTypes';
 
@@ -24,6 +26,8 @@ const EXPECTED_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
   ApiKeyScope.SLACK_POST,
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
 ]);
 
 const EXPECTED_NOT_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
@@ -81,6 +85,26 @@ describe('CONFINED_API_KEY_SCOPES', () => {
 
   it('never confines admin:* (broad by design)', () => {
     expect(CONFINED_API_KEY_SCOPES).not.toContain(ApiKeyScope.ADMIN);
+  });
+});
+
+describe('isMintableConfinedScopeSet', () => {
+  const FUNCTIONS = [ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.FUNCTIONS_AUTHOR];
+
+  it('keeps a functions scope alone with the other one on a key a person creates', () => {
+    expect(isMintableConfinedScopeSet(FUNCTIONS)).toBe(true);
+    expect(isMintableConfinedScopeSet([ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.AI_GENERATE])).toBe(false);
+  });
+
+  it('lets an exchange key hold the functions scopes beside unconfined ones, and no other confined scope', () => {
+    expect(EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES).toEqual(FUNCTIONS);
+    const exchangeKey = { exchangeKey: true };
+    expect(isMintableConfinedScopeSet([ApiKeyScope.AI_GENERATE, ApiKeyScope.ME_READ, ...FUNCTIONS], exchangeKey)).toBe(
+      true
+    );
+    expect(isMintableConfinedScopeSet([ApiKeyScope.FUNCTIONS_INVOKE], exchangeKey)).toBe(true);
+    expect(isMintableConfinedScopeSet([ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.EMBED_CHAT], exchangeKey)).toBe(false);
+    expect(isMintableConfinedScopeSet([ApiKeyScope.AI_GENERATE, ApiKeyScope.SLACK_POST], exchangeKey)).toBe(false);
   });
 });
 
@@ -165,6 +189,8 @@ describe('public API reference scope classification', () => {
     ApiKeyScope.API_KEYS_MANAGE,
     ApiKeyScope.AI_END_USER_ID,
     ApiKeyScope.ARTIFACTS_PUBLISH,
+    ApiKeyScope.FUNCTIONS_INVOKE,
+    ApiKeyScope.FUNCTIONS_AUTHOR,
   ]);
 
   it('classifies every ApiKeyScope as public or undocumented, so a new scope fails here until decided', () => {
@@ -178,8 +204,13 @@ describe('public API reference scope classification', () => {
     expect(new Set(UNDOCUMENTED_API_KEY_SCOPES)).toEqual(EXPECTED_UNDOCUMENTED);
   });
 
-  it('publishes no confined scope except the customer-minted skills:read and slack:post', () => {
-    const customerMinted: readonly ApiKeyScope[] = [ApiKeyScope.SKILLS_READ, ApiKeyScope.SLACK_POST];
+  it('publishes no confined scope except the customer-minted skills:read, slack:post and the two functions scopes', () => {
+    const customerMinted: readonly ApiKeyScope[] = [
+      ApiKeyScope.SKILLS_READ,
+      ApiKeyScope.SLACK_POST,
+      ApiKeyScope.FUNCTIONS_INVOKE,
+      ApiKeyScope.FUNCTIONS_AUTHOR,
+    ];
     for (const scope of CONFINED_API_KEY_SCOPES.filter(s => !customerMinted.includes(s))) {
       expect(PUBLIC_DOC_API_KEY_SCOPES).not.toContain(scope);
     }

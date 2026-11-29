@@ -36,6 +36,7 @@ export const contentHolders = {
       { path: 'permissions.canWrite', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'permissions.canDelete', matchBy: 'userId', action: 'pullFromArray' },
     ],
+    unrelatedPaths: ['lastVersionNumber'],
   },
   // Artifacts are keyed by their own string `id`, not `_id` (see `purgeArtifacts`).
   ArtifactContent: { kind: 'viaParent', parent: 'Artifact', foreignKey: 'artifactId', parentKey: 'id' },
@@ -47,6 +48,7 @@ export const contentHolders = {
     foreignKey: 'artifactId',
     parentKey: 'id',
     attribution: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+    unrelatedPaths: ['superseded'],
   },
   AssistantBrief: {
     kind: 'holder',
@@ -156,6 +158,12 @@ export const contentHolders = {
   Memento: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  Obligation: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+    // The scan is the person's own FabFile; the lake is filed into by id and covered by its own entry.
+    unrelatedPaths: ['fileId', 'destinationLakeId'],
   },
   OrganizationLibrary: {
     kind: 'noUserData',

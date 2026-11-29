@@ -4,6 +4,7 @@ import { Logger } from '@bike4mind/observability';
 import { ToolContext, ToolDefinition } from '../../base/types';
 import type { ImageToolCostInput, ImageToolFinishData } from '../../imageToolBilling';
 import { isObjectIdShaped } from '../../base/objectId';
+import { URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
 import { resolveAttachmentLakeAccess } from '../../base/resolveAttachmentLakeAccess';
 import { resolveOwnedGeneratedImageUrl } from '../../base/resolveOwnedGeneratedImage';
 import {
@@ -24,6 +25,7 @@ import {
   type OpenAIImageBackground,
   type GeneratedAssetLineageEntry,
   resolveLegacyImageModel,
+  ExpectedToolError,
 } from '@bike4mind/common';
 import {
   OpenAIImageService,
@@ -37,7 +39,6 @@ import { RekognitionImageModerationService } from '@bike4mind/utils/imageModerat
 import { getEffectiveApiKey } from '../../../../apiKeyService';
 import axios from 'axios';
 import { fileTypeFromBuffer } from 'file-type';
-import { v4 as uuidv4 } from 'uuid';
 import { ExpectedImageGenerationError, NotFoundError, logImageGenerationFailure } from '@bike4mind/utils';
 import { moderateImageOrThrow } from '../../../imageModerationGate';
 import { PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
@@ -175,6 +176,9 @@ async function getGeneratedImageUrl(storageKey: string, context: ToolContext): P
  */
 async function resolveImageInputUrl(input: string, context: ToolContext): Promise<ResolvedImageUrl> {
   if (input.startsWith('http://') || input.startsWith('https://') || input.startsWith('data:')) {
+    if (!input.startsWith('data:') && context.urlProvenance && !context.urlProvenance.allows(input)) {
+      throw new ExpectedToolError(URL_NOT_IN_CONVERSATION_MESSAGE);
+    }
     // A literal caller-supplied URL - never trusted, even if it happens to share the
     // configured storage origin.
     return { url: input, trustConfiguredStorageOrigin: false };
@@ -247,7 +251,7 @@ export async function processAndStoreImage(
   const buffer = await downloadImageAsBuffer(imageUrl);
   const fileType = await fileTypeFromBuffer(buffer);
   // Same fallback as the image_generation tool: never store a `${uuid}.undefined` key.
-  const filename = `${uuidv4()}.${fileType?.ext ?? 'png'}`;
+  const filename = `${crypto.randomUUID()}.${fileType?.ext ?? 'png'}`;
   const mimeType = fileType?.mime ?? 'image/png';
 
   // Block moderated content BEFORE upload - see moderateToolImage doc comment.
@@ -259,7 +263,14 @@ export async function processAndStoreImage(
   await saveGeneratedAssetFromTool(context, {
     bytes: buffer,
     contentType: mimeType,
-    generation: { generator: 'image', provider, modelId, jobId: uuidv4(), prompt, ...(request && { request }) },
+    generation: {
+      generator: 'image',
+      provider,
+      modelId,
+      jobId: crypto.randomUUID(),
+      prompt,
+      ...(request && { request }),
+    },
     ...(derivedFrom?.length && { derivedFrom }),
     generatedOutputKey: path,
   });

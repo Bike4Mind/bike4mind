@@ -23,6 +23,7 @@ struct MediaDetailView: View {
 
   var body: some View {
     ZStack {
+      // Media canvas: black in both appearances, like the system photo viewer.
       Color.black.ignoresSafeArea()
       content
     }
@@ -79,7 +80,7 @@ struct MediaDetailView: View {
     .turnIntoFlow(request: $turnInto, context: studioEdit)
     .fullScreenCover(isPresented: $isEditing) {
       if let studioEdit {
-        RegionEditView(item: model.item, api: studioEdit.api, media: studioEdit.media, tracker: studioEdit.tracker)
+        RegionEditView(item: model.item, api: studioEdit.api, tracker: studioEdit.tracker)
       }
     }
   }

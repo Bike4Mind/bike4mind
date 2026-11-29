@@ -183,7 +183,7 @@
   "packages/database/src/models/auth/SignupProtectionModel.ts": { "b4m/require-update-validators": { "count": 9 } },
   "packages/database/src/models/auth/SubscriberModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/auth/TrustedDeviceModel.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "packages/database/src/models/auth/UserModel.ts": { "b4m/require-update-validators": { "count": 50 } },
+  "packages/database/src/models/auth/UserModel.ts": { "b4m/require-update-validators": { "count": 48 } },
   "packages/database/src/models/auth/UserUsagePatternSignalsModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/auth/WsConnectTicketModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/oauthClientAdmin.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -232,7 +232,7 @@
   "packages/database/src/models/infra/admin/SpaceModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/infra/email/EmailJobModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/infra/email/EmailPreferencesModel.ts": { "b4m/require-update-validators": { "count": 4 } },
-  "packages/database/src/models/infra/email/EmailSendAttemptModel.ts": { "b4m/require-update-validators": { "count": 4 } },
+  "packages/database/src/models/infra/email/EmailSendAttemptModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/infra/email/IngestedEmailModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/infra/integrations/GitHubLakeAuthGrantModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/infra/integrations/IntegrationHealthCheckModel.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -558,11 +558,6 @@
       "count": 3
     }
   },
-  "apps/client/app/components/Charts/RechartsChart.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/Charts/RechartsRenderer.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
@@ -610,7 +605,7 @@
   },
   "apps/client/app/components/ProfileModal/CreditAnalyticsTabContent.tsx": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/client/app/components/ProfileModal/ImportHistoryJobsList.tsx": {
@@ -873,11 +868,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/admin/AdminModalTab.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/admin/AdminModalTabNew.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 4
@@ -908,22 +898,7 @@
       "count": 2
     }
   },
-  "apps/client/app/components/admin/ModelMetrics/components/AnalyticsTab.test.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/admin/ModelMetrics/components/AnalyticsTab.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/client/app/components/admin/ModelMetrics/components/RawDataTab.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/admin/ModelMetrics/components/SpendTab.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -939,11 +914,6 @@
     }
   },
   "apps/client/app/components/admin/ModelMetrics/utils/formatters.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/admin/OrganizationProfile.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -1581,11 +1551,6 @@
       "count": 25
     }
   },
-  "apps/client/pages/api/admin/modal-tool.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 10
-    }
-  },
   "apps/client/pages/api/admin/modals/variants.ts": {
     "b4m/require-update-validators": { "count": 1 },
     "b4m/no-raw-entity-response": {
@@ -2145,11 +2110,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/credits/transactions.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1
@@ -2669,7 +2629,7 @@
   },
   "apps/client/pages/api/projects/[id]/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/client/pages/api/projects/[id]/invites.ts": {
@@ -2853,11 +2813,6 @@
   "apps/client/pages/api/sessions/[id]/chat/__tests__/stop-reply.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 7
-    }
-  },
-  "apps/client/pages/api/sessions/[id]/questmaster-plans/__tests__/index.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
     }
   },
   "apps/client/pages/api/sessions/__tests__/auth-behavior.integration.test.ts": {
@@ -3044,11 +2999,6 @@
   "apps/client/pages/api/users/[id]/collections/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
-    }
-  },
-  "apps/client/pages/api/users/[id]/email-settings.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "apps/client/pages/api/users/[id]/organizations/__tests__/index.test.ts": {
@@ -3824,12 +3774,12 @@
   },
   "b4m-core/services/src/artifactService/update.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 9
+      "count": 6
     }
   },
   "b4m-core/services/src/artifactService/update.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 3
     }
   },
   "b4m-core/services/src/briefcaseService/briefcaseService.test.ts": {
@@ -4047,16 +3997,6 @@
       "count": 51
     }
   },
-  "b4m-core/services/src/llm/QuestMasterHistoryBudget.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 18
-    }
-  },
-  "b4m-core/services/src/llm/QuestMasterStatus.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 39
-    }
-  },
   "b4m-core/services/src/llm/ResearchModeService.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 14
@@ -4069,7 +4009,7 @@
   },
   "b4m-core/services/src/llm/features/AgentDetectionFeature.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 3
     }
   },
   "b4m-core/services/src/llm/intentClassifier.test.ts": {
@@ -4100,16 +4040,6 @@
   "b4m-core/services/src/llm/tools/implementation/excelGeneration/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
-    }
-  },
-  "b4m-core/services/src/llm/tools/implementation/knowledgeBaseRetrieve/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 10
-    }
-  },
-  "b4m-core/services/src/llm/tools/implementation/knowledgeBaseSearch/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
     }
   },
   "b4m-core/services/src/llm/tools/implementation/recharts/index.ts": {
@@ -4550,7 +4480,7 @@
   "b4m-core/slack/src/github/GitHubSlackNotifier.ts": {
     "b4m/require-update-validators": { "count": 2 },
     "@typescript-eslint/no-explicit-any": {
-      "count": 6
+      "count": 5
     }
   },
   "b4m-core/slack/src/handlers/WorkflowStepHandler.ts": {
@@ -4560,7 +4490,7 @@
   },
   "b4m-core/slack/src/handlers/__tests__/WorkflowStepHandler.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 31
+      "count": 30
     }
   },
   "b4m-core/slack/src/handlers/channel-manager.ts": {
@@ -4601,7 +4531,7 @@
   },
   "b4m-core/slack/src/resources/GitHubResource.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 3
     }
   },
   "b4m-core/slack/src/resources/InternalResource.ts": {
@@ -4636,7 +4566,7 @@
   },
   "b4m-core/slack/src/user-link-helpers.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     }
   },
   "b4m-core/slack/src/views/AppHomeBuilder.test.ts": {
@@ -4677,11 +4607,6 @@
   "b4m-core/utils/src/promptModeration/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
-    }
-  },
-  "b4m-core/utils/src/questMaster.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
     }
   },
   "b4m-core/utils/src/slack.integration.test.ts": {

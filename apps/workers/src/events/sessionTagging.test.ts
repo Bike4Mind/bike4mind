@@ -11,7 +11,7 @@
  * resolve nor a completion. Asserting only on `sessionUpdate` cannot see either.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
   sessionUpdate: vi.fn(),
@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   llmComplete: vi.fn(),
   recordUsage: vi.fn(),
   payerCanFund: vi.fn(),
+  lakeFind: vi.fn(),
   completionText: [] as (string | null)[],
   session: {} as Record<string, unknown>,
 }));
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   userRepository: { findById: h.userFindById },
   questRepository: { findOne: h.questFindOne },
+  dataLakeRepository: { find: h.lakeFind },
 }));
 
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
@@ -76,10 +78,13 @@ const expectNoOperationalSpend = () => {
 };
 
 describe('sessionTagging', () => {
+  afterEach(() => vi.useRealTimers());
+
   beforeEach(() => {
     vi.clearAllMocks();
     h.completionText = [];
     h.payerCanFund.mockResolvedValue(true);
+    h.lakeFind.mockResolvedValue([]);
     h.userFindById.mockImplementation(async (id: string) => ({ id, isAdmin: false }));
     h.sessionUpdate.mockImplementation(async (_user: unknown, data: unknown) => data);
     h.questFindOne.mockResolvedValue({ id: 'quest-1', prompt: 'How do pulsars form?' });
@@ -125,6 +130,109 @@ describe('sessionTagging', () => {
     // Cleared explicitly, not omitted: an import overwrite reopens the gate by nulling `taggedAt`,
     // and a backoff left over from an earlier failure would hold the re-tag off for a full window.
     expect(written.tagLastAttemptAt).toBeNull();
+  });
+
+  it('drops generated data lake meta-tags and tags under a lake file-tag prefix', async () => {
+    h.lakeFind.mockResolvedValue([
+      { id: 'lake-1', createdByUserId: OWNER, fileTagPrefix: 'acme:', datalakeTag: 'datalake:acme' },
+    ]);
+    h.completionText = [
+      JSON.stringify([
+        { name: 'pulsars', strength: 9 },
+        { name: 'datalake:acme', strength: 8 },
+        { name: ' DataLake:Other ', strength: 8 },
+        { name: 'Acme:Legal', strength: 7 },
+        { name: 'opti:solvers', strength: 7 },
+        { name: 'ratio: 3:1', strength: 2 },
+      ]),
+    ];
+
+    await run();
+
+    expect(h.lakeFind).toHaveBeenCalledWith({ createdByUserId: { $in: [OWNER] } });
+    expect(h.sessionUpdate.mock.calls[0][1].tags).toEqual([
+      { name: 'pulsars', strength: 9 },
+      { name: 'ratio: 3:1', strength: 2 },
+    ]);
+  });
+
+  it('skips the lake lookup when no generated tag could carry a prefix', async () => {
+    h.completionText = ['[{"name": "pulsars", "strength": 9}, {"name": "datalake:acme", "strength": 8}]'];
+
+    await run();
+
+    expect(h.lakeFind).not.toHaveBeenCalled();
+    expect(h.sessionUpdate.mock.calls[0][1].tags).toEqual([{ name: 'pulsars', strength: 9 }]);
+  });
+
+  it('treats a completion of only data lake tags as yielding no tags', async () => {
+    h.completionText = ['[{"name": "datalake:acme", "strength": 8}]'];
+
+    await run();
+
+    const written = h.sessionUpdate.mock.calls[0][1];
+    expect(written.tags).toBeUndefined();
+    expect(written.taggedAt).toBeUndefined();
+    expect(written.tagLastAttemptAt).toBeInstanceOf(Date);
+  });
+
+  it('bills once when a failed tag write is replayed', async () => {
+    h.session = { ...h.session, tags: [] };
+    h.completionText = ['[{"name": "pulsars", "strength": 9}]'];
+    h.sessionUpdate.mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(run()).rejects.toThrow('write failed');
+    expect(h.recordUsage).not.toHaveBeenCalled();
+
+    await expect(run()).resolves.toBeUndefined();
+    expect(h.llmComplete).toHaveBeenCalledTimes(2);
+    expect(h.recordUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('bills once for a completion with no usable tags', async () => {
+    h.completionText = ['not json'];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const completedAt = Date.now();
+    h.sessionUpdate.mockImplementationOnce(async (_user: unknown, data: unknown) => {
+      vi.setSystemTime(completedAt + 5_000);
+      return data;
+    });
+
+    await run();
+
+    expect(h.recordUsage).toHaveBeenCalledTimes(1);
+    // latencyMs must time the model call only, not the session write that follows it.
+    expect(h.recordUsage.mock.calls[0][0].endTime).toBe(completedAt);
+    expect(Date.now()).toBeGreaterThan(completedAt);
+  });
+
+  it('bills once when a failed attempt stamp is replayed', async () => {
+    h.completionText = ['not json'];
+    h.sessionUpdate.mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(run()).rejects.toThrow('write failed');
+    expect(h.recordUsage).not.toHaveBeenCalled();
+
+    await expect(run()).resolves.toBeUndefined();
+    expect(h.recordUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('still bills a tag result dropped because the writer lost access', async () => {
+    h.completionText = ['[{"name": "pulsars", "strength": 9}]'];
+    h.sessionUpdate.mockResolvedValue(null);
+
+    await run();
+
+    expect(h.recordUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the generated tag names out of the logs', async () => {
+    h.completionText = ['[{"name": "pulsars", "strength": 9}]'];
+
+    await run();
+
+    const logged = JSON.stringify([logger.info, logger.warn, logger.error, logger.debug].map(fn => fn.mock.calls));
+    expect(logged).not.toContain('pulsars');
   });
 
   it('spends nothing and writes nothing when the payer cannot fund the operation', async () => {
@@ -239,9 +347,10 @@ describe('sessionTagging', () => {
     expect(written.taggedAt).toBeInstanceOf(Date);
   });
 
-  // The four inputs below all land in the same failure branch. The completion is already billed by
-  // the time it runs, so it stamps the retry backoff - but it must stamp ONLY that: none of these
-  // is a verdict that the notebook has no tags, so none may clear tags or close the spider gate.
+  // The four inputs below all land in the same failure branch. A parse failure still spends (and
+  // bills) a completion, so it stamps the retry backoff - but it must stamp ONLY that: none of
+  // these is a verdict that the notebook has no tags, so none may clear tags or close the spider
+  // gate.
   // Asserting on the payload rather than on `h.session.tags`: the fixture object is what the
   // mocked `findById` handed back, so asserting it still holds its tags cannot fail.
   it.each([

@@ -1,3 +1,4 @@
+import { ContextNotices } from './ContextNotices';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -24,6 +25,7 @@ import {
   type TaskDecisionAnswer,
   type WorkerTask,
 } from '@shared/orchestration';
+import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
 import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
 import { isUpdateOnlyTask, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
@@ -69,6 +71,7 @@ import type {
   ChatSessionMode,
   ChatSessionStatusEvent,
   ChatSessionSummary,
+  OrchestratorLabel,
   RaiseRunBudgetResult,
   ChatSpawnSuggestion,
   ChatStreamEvent,
@@ -93,10 +96,14 @@ import type {
   UpdateProjectRequest,
   UpdateProjectResult,
   WorkspacePreparation,
+  ActiveContextNotice,
   ContextNoticeKind,
   ChatChildReport,
+  ChatChildWaiting,
   EventCursor,
 } from '@shared/chat';
+import { pendingCallsIn } from '@shared/needsYou';
+import { approvalSummary } from '@shared/watch';
 import {
   awaitsWorktree,
   branchHolder,
@@ -129,7 +136,7 @@ import { SessionEventLog, type EventsSinceResult } from './SessionEventLog';
 import { serverIdOfRuntime } from '@shared/modelServers';
 import { findSessionMentions, mentionTitle } from '@shared/sessionMention';
 import { NO_SKILLS, type SkillsScope, type SkillsState } from '@shared/skills';
-import type { AppWorktree } from '@shared/worktreeRemoval';
+import type { AppWorktree, SessionTreeDeletion } from '@shared/worktreeRemoval';
 import {
   ASK_USER_TOOL_NAME,
   describeAnswer,
@@ -212,6 +219,7 @@ import { canExtendTurn, TurnClock } from './turnClock';
 import { DEFAULT_TURN_EXTENSIONS, parseTurnExtensions } from '@shared/turnExtensionSetting';
 import { sideChatOpening } from './sideChat';
 import { summarizeSession } from '@shared/agentOutcome';
+import { compareSessionsForPage, pageSessions, type SessionPage, type SessionPageRequest } from '@shared/sessionPage';
 import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase';
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
@@ -283,7 +291,10 @@ import {
   suggestionModelChoices,
   suggestionRequestMessages,
 } from './nextPrompt';
-import type { SessionActivity } from './SessionActivity';
+import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
+import { isLinkedReplyRunning, isLinkedWebSend } from '@shared/webLinkedChat';
+import { webQuestMessageId } from '@shared/claudeImport';
+import { LinkedReplySlots, sessionTurnsEndpoint, stopSessionTurn, streamSessionTurn } from './webLinkedTurn';
 import { deriveTitle, isValidSessionId, type SessionStore } from './SessionStore';
 import { expandSkill, parseSkillInvocation } from './skills/expand';
 import { resolveInlineSkills } from './skills/inline';
@@ -347,6 +358,7 @@ import {
   type ScreenContext,
   type ModelContext,
   type ModelViewPort,
+  type OrchestratorLabelOutcome,
   type SimulatorContext,
   type SimulatorDriver,
   type ToolContext,
@@ -431,8 +443,6 @@ type TaskDecisionIndexLoad = {
   ready: Promise<void>;
 };
 
-/** How a turn ended. Only 'completed' lets a queued message go out; see settleQueue. */
-type TurnOutcome = 'completed' | 'aborted' | 'failed' | 'expired';
 type AuxiliaryPurpose = Extract<CompletionRunAttribution['purpose'], 'title' | 'compaction' | 'suggestion'>;
 type AuxiliaryRun = { session: ChatSession; run: CompletionRunAttribution; budgeted: boolean; payer: BillingPayer };
 
@@ -458,6 +468,8 @@ const DECISION_ASKED_RESULT =
 
 const AGENT_IDLE_POLL_MS = 100;
 const AGENT_IDLE_WAIT_MS = 60_000;
+/** How long a sidebar listing serves later pages and searches before they list afresh. */
+const SESSION_PAGE_SNAPSHOT_MS = 10_000;
 
 /** The task state a worker's report sets; a decision becomes a question card with an id main mints. */
 function reportedState(report: TaskReport): WorkerTask['state'] {
@@ -874,6 +886,10 @@ function childProject(project: ChatProject, worktree: { branch: string; base: st
  */
 export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; error: string };
 
+/** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
+type LinkedTurnReport =
+  { kind: 'started'; replyId: string } | { kind: 'refused'; error: string } | { kind: 'text'; text: string };
+
 export class ChatService {
   studioDisposed?: () => void;
   studioWithSessionDeletion?: <T>(sessionId: string, remove: () => Promise<T>) => Promise<T>;
@@ -1041,6 +1057,17 @@ export class ChatService {
    */
   private readonly livePlans = new Map<string, PlanProgress | null>();
 
+  /** Context notices go out through this, so the ones in force stay readable; see session/get. */
+  private readonly contextNotices = new ContextNotices(event => this.emit(event));
+
+  /** The held context notices in force for a session; see ContextNotices. */
+  contextNoticesOf(sessionId: string): ActiveContextNotice[] {
+    return this.contextNotices.active(sessionId);
+  }
+
+  /** The sorted listing later pages are cut from; see listSessionPage. */
+  private pageSnapshot: { at: number; sessions: ChatSessionSummary[] } | null = null;
+
   /** The events of each reply in flight since its 'start'; see getSession. */
   private readonly live = new Map<string, { messageId: string; startedAt: number; events: ChatStreamEvent[] }>();
 
@@ -1137,6 +1164,8 @@ export class ChatService {
 
   /** Agent turns that ended since each Orchestrate parent was last woken; see wakeParentForAgents. */
   private readonly agentWakes = new AgentWakeLedger();
+  /** Sessions whose turn just ended on a run-budget pause, read once by settleQueue. */
+  private readonly budgetStoppedTurns = new Set<string>();
 
   /**
    * Agents whose turn has ended but whose report is not recorded yet. A sibling settling in that
@@ -1237,6 +1266,38 @@ export class ChatService {
 
   async listSessions(): Promise<ChatSessionSummary[]> {
     return (await this.deps.store.list()).map(summary => this.withLivePlan(summary));
+  }
+
+  /**
+   * One page of the sidebar list; see shared/sessionPage. A first page always lists afresh, and
+   * later pages and searches reuse that sorted listing while it is younger than
+   * SESSION_PAGE_SNAPSHOT_MS, so scrolling through ten thousand sessions does not stat every
+   * file once per page. A row that changed since reaches the renderer by the next reload.
+   */
+  async listSessionPage(request: SessionPageRequest): Promise<SessionPage> {
+    const fresh = !request.cursor && !request.query;
+    const snapshot = this.pageSnapshot;
+    const sorted =
+      !fresh && snapshot && Date.now() - snapshot.at < SESSION_PAGE_SNAPSHOT_MS
+        ? snapshot.sessions
+        : await this.refreshPageSnapshot();
+    const liveIds = new Set(
+      this.sessionStatuses()
+        .filter(event => event.status !== 'done')
+        .map(event => event.sessionId)
+    );
+    const page = pageSessions(sorted, request, { liveIds });
+    return {
+      ...page,
+      sessions: page.sessions.map(summary => this.withLivePlan(summary)),
+      related: page.related.map(summary => this.withLivePlan(summary)),
+    };
+  }
+
+  private async refreshPageSnapshot(): Promise<ChatSessionSummary[]> {
+    const sessions = (await this.deps.store.list()).sort(compareSessionsForPage);
+    this.pageSnapshot = { at: Date.now(), sessions };
+    return sessions;
   }
 
   /** Every session that is busy right now, for a renderer that has just mounted. */
@@ -2063,6 +2124,33 @@ export class ChatService {
     return this.liveSummary(this.deps.store.setPinned(sessionId, pinned));
   }
 
+  /** Emits the summary too, so an open Code draft and other windows see the change at once. */
+  async setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
+  }
+
+  /**
+   * The orchestrator_label tool's write. A wanted label that matches the automatic rule is stored
+   * as 'auto', as the row menu does, so it never pins the icon. 'off' is refused while agents run.
+   */
+  private async setOrchestratorLabelForAgent(
+    sessionId: string,
+    wanted: OrchestratorLabel
+  ): Promise<OrchestratorLabelOutcome> {
+    const sessions = await this.deps.store.list();
+    const self = sessions.find(session => session.id === sessionId);
+    if (!self) return { ok: false, reason: 'gone' };
+    const agents = sessions.filter(session => session.origin?.parentSessionId === sessionId && isAgentSession(session));
+    if (wanted === 'off' && agents.some(agent => !agent.archived)) return { ok: false, reason: 'live-agents' };
+    const label = settledOrchestratorLabel(wanted, isAutomaticOrchestrator(self, agents.length > 0));
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (!updated) return { ok: false, reason: 'gone' };
+    this.emitSummary(updated);
+    return { ok: true };
+  }
+
   /** Read at the start of each turn, so a change applies from the next one. */
   async setSessionOrchestrate(
     sessionId: string,
@@ -2230,7 +2318,8 @@ export class ChatService {
     const scope = this.deps.store.scopeKey();
     try {
       for (const id of new Set([policy.rootSessionId, session.id])) {
-        await this.deps.store.setRunBudget(id, policy.rootRunId, { budgetPaused: true }, scope);
+        const updated = await this.deps.store.setRunBudget(id, policy.rootRunId, { budgetPaused: true }, scope);
+        if (updated) this.deps.summaryChanged?.(updated);
       }
     } catch (err) {
       this.deps.logger.warn(`CHAT: could not record the run pause: ${err instanceof Error ? err.message : err}`);
@@ -2277,7 +2366,7 @@ export class ChatService {
       // Another round of the run may have shown it while this one read.
       if (!recorded || recorded.orchestrationPolicy?.budgetWarnedAt !== budget) return;
       for (const id of new Set([session.id, policy.rootSessionId])) {
-        this.emit({ type: 'context-notice', sessionId: id, message: warning, kind: 'run-budget' });
+        this.contextNotices.show(id, warning, 'run-budget');
       }
     } catch (err) {
       this.deps.logger.warn(`CHAT: could not check the run budget: ${err instanceof Error ? err.message : err}`);
@@ -2333,7 +2422,7 @@ export class ChatService {
       );
       if (updated) this.deps.summaryChanged?.(updated);
       // The 80% warning named the old budget.
-      this.emit({ type: 'context-notice-cleared', sessionId: id, kind: 'run-budget' });
+      this.contextNotices.clear(id, 'run-budget');
     }
     if (!serverRun) return { ok: true, resumed: 0 };
     let resumed = 0;
@@ -2346,6 +2435,9 @@ export class ChatService {
       if (result.ok) resumed += 1;
       else this.deps.logger.warn(`CHAT: could not resume ${id} after a budget raise: ${result.error}`);
     }
+    // An agent that settled during the pause left its parent a wake it could not take. A parent
+    // resumed above is busy and is woken when that turn completes; an idle one is woken now.
+    for (const id of ids) await this.wakeParentForAgents(id);
     return { ok: true, resumed };
   }
 
@@ -3226,20 +3318,27 @@ export class ChatService {
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  async inspectSessionWorktreeRemoval(sessionId: string) {
+  /** `alsoDeleting` are nested sessions deleted with this one, so they do not count as owners. */
+  async inspectSessionWorktreeRemoval(sessionId: string, alsoDeleting: readonly string[] = []) {
     const session = await this.deps.store.get(sessionId);
     // The scan parses every stored conversation; most deletes have no app worktree to inspect.
     if (!hasAppWorkspaceBranch(session?.project)) return null;
-    const owners = await this.deps.store.workspaceOwnersExcept(sessionId);
+    const owners = await this.deps.store.workspaceOwnersExcept([sessionId, ...alsoDeleting]);
     const inspection = await inspectWorktreeRemoval(
       session.project,
       owners.map(owner => owner.project),
-      { owners }
+      { owners, hold: this.preparationHold([sessionId, ...alsoDeleting]) }
     );
     if (inspection && this.hasTurnInFlight(sessionId)) {
-      return { ...inspection, safe: false, reason: 'Conversation is still running' };
+      return { ...inspection, safe: false, removable: false, reason: 'Conversation is still running' };
     }
     return inspection;
+  }
+
+  /** Another session cutting a workspace may be about to bind this checkout; see orphanOptions. */
+  private preparationHold(deleting: readonly string[]) {
+    return () =>
+      [...this.preparing.keys()].some(id => !deleting.includes(id)) ? 'A workspace is being prepared' : null;
   }
 
   /**
@@ -3312,7 +3411,16 @@ export class ChatService {
     return true;
   }
 
-  async deleteSession(sessionId: string, removeWorktree = false): Promise<void> {
+  /**
+   * `allowDiscard` lets cleanup force-remove a dirty or unproven checkout, keeping its branch. Only a
+   * caller that showed the user what is discarded passes it; session/delete carries it as
+   * `allowDiscard` from a client that did.
+   */
+  async deleteSession(
+    sessionId: string,
+    removeWorktree = false,
+    { allowDiscard = false }: { allowDiscard?: boolean } = {}
+  ): Promise<void> {
     const expectedScope = this.deps.store.scopeKey();
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
@@ -3320,12 +3428,68 @@ export class ChatService {
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
         return;
       }
-      await this.withWorkspaceBindings(() => this.deleteSessionWithWorkspaceLease(sessionId, expectedScope));
+      await this.withWorkspaceBindings(() =>
+        this.deleteSessionWithWorkspaceLease(sessionId, expectedScope, allowDiscard)
+      );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  private async deleteSessionWithWorkspaceLease(sessionId: string, expectedScope: string | null): Promise<void> {
+  /**
+   * Deletes the named nested sessions of `sessionId`, deepest first, then the session itself.
+   * Ids that are not its descendants are ignored. `removeWorktree` covers the parent's worktree;
+   * a nested session's goes only when its id is in `nestedWorktreeIds` - the ones the dialog showed
+   * the user - and it is still removable then. `allowDiscard` covers both and is sent only after the
+   * dialog listed what each discards. Stops at the first failure and reports what was already deleted.
+   */
+  async deleteSessionTree(
+    sessionId: string,
+    nestedIds: readonly string[],
+    removeWorktree = false,
+    nestedWorktreeIds: readonly string[] = [],
+    { allowDiscard = false }: { allowDiscard?: boolean } = {}
+  ): Promise<SessionTreeDeletion> {
+    const wanted = new Set(nestedIds);
+    const sessions = await this.listSessions();
+    const childrenOf = new Map<string, string[]>();
+    for (const session of sessions) {
+      const parentId = session.origin?.parentSessionId;
+      if (!parentId || parentId === session.id) continue;
+      childrenOf.set(parentId, [...(childrenOf.get(parentId) ?? []), session.id]);
+    }
+    const order: string[] = [];
+    const seen = new Set([sessionId]);
+    const visit = (id: string) => {
+      for (const child of childrenOf.get(id) ?? []) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        visit(child);
+        if (wanted.has(child)) order.push(child);
+      }
+    };
+    visit(sessionId);
+
+    const deleted: string[] = [];
+    try {
+      for (const id of order) {
+        const removable =
+          nestedWorktreeIds.includes(id) && (await this.inspectSessionWorktreeRemoval(id))?.removable === true;
+        await this.deleteSession(id, removable, { allowDiscard });
+        deleted.push(id);
+      }
+      await this.deleteSession(sessionId, removeWorktree, { allowDiscard });
+      deleted.push(sessionId);
+    } catch (err) {
+      return { deleted, error: err instanceof Error ? err.message : String(err) };
+    }
+    return { deleted, error: null };
+  }
+
+  private async deleteSessionWithWorkspaceLease(
+    sessionId: string,
+    expectedScope: string | null,
+    allowDiscard: boolean
+  ): Promise<void> {
     const assertScope = () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
     };
@@ -3340,7 +3504,10 @@ export class ChatService {
       if (!session?.project) throw new Error('This conversation has no worktree');
       const inspection = await this.inspectSessionWorktreeRemoval(sessionId);
       assertScope();
-      if (!inspection?.safe) throw new Error(inspection?.reason ?? 'This is not an app-created worktree');
+      if (!inspection?.removable) throw new Error(inspection?.reason ?? 'This is not an app-created worktree');
+      if (!inspection.safe && !allowDiscard) {
+        throw new Error(inspection.safeReason ?? 'Cannot verify the upstream or base branch');
+      }
       await this.deps.background?.killSession(sessionId);
       assertScope();
       releaseTerminals = await this.deps.releaseSessionTerminals?.(sessionId);
@@ -3353,7 +3520,7 @@ export class ChatService {
       await removeSessionWorktree(
         session.project,
         owners.map(owner => owner.project),
-        { owners }
+        { owners, allowDiscard, hold: this.preparationHold([sessionId]) }
       );
       assertScope();
       await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
@@ -3373,9 +3540,10 @@ export class ChatService {
     // Before the stop, so an open card is recorded as closed by the delete rather than by a stop.
     const scopeKey = this.deps.store.scopeKey() ?? 'local';
     const decisionScope = expectedScope;
-    this.deps.approvals?.forgetSession(sessionId);
+    const approvalsForgotten = this.deps.approvals?.forgetSession(sessionId);
     this.deps.history?.removeSession(sessionId, historyScope);
     this.livePlans.delete(sessionId);
+    this.contextNotices.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -3393,6 +3561,7 @@ export class ChatService {
     await this.deps.background?.killSession(sessionId);
     // Only on delete: an archived conversation can be unarchived, and its scripts must still ask.
     await forgetSessionWrites(sessionId);
+    await approvalsForgotten;
     await removeScratchDirectory(sessionId).catch(error =>
       this.deps.logger.warn(`SCRATCH: could not remove the scratch folder: ${String(error)}`)
     );
@@ -3589,6 +3758,20 @@ export class ChatService {
       if (inline.note) turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
     }
 
+    // A synced web chat's plain message is a turn of the web session itself. Decided after the
+    // skill checks (a skill runs locally) and before queueing, which a linked chat never does.
+    if (
+      isLinkedWebSend(existing, {
+        attachments: attachments.length,
+        replaces: !!options.replaces,
+        skill: !!invocation,
+        notes: turnOptions.notes?.length ?? 0,
+        automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
+      })
+    ) {
+      return this.sendLinkedTurn(existing, prompt);
+    }
+
     /**
      * Typing ahead. Decided HERE rather than in the renderer: a reply that finishes between a
      * renderer-side "is it streaming?" check and this call would otherwise queue a message
@@ -3644,6 +3827,198 @@ export class ChatService {
     } finally {
       this.accepting.delete(sessionId);
       if (cutsWorktree) this.deps.activity?.preparingEnded(sessionId);
+    }
+  }
+
+  /**
+   * Send a synced web chat's message as a turn of its web session (POST /api/v1/turns) instead of
+   * running the local agent loop. The server builds the context and bills it as the web composer
+   * does, and the web app sees the turn live.
+   *
+   * Resolves once the server has created the turn's quest, so the prompt and reply are stored
+   * under the ids the importer gives that quest (webQuestMessageId) from the start: the chat stays
+   * synced (nothing here sets `forkedAt`) and the next sync replaces them with the server's copy
+   * rather than adding to them. The renderer already shows the prompt optimistically meanwhile.
+   *
+   * A failure before the quest exists stores nothing, since the web session has no such turn: the
+   * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
+   */
+  private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
+    const sessionId = session.id;
+    if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
+    if (isLinkedReplyRunning(session.importOrigin)) {
+      return { ok: false, busy: true, error: 'A reply in this chat is still being written on the web.' };
+    }
+    const api = this.deps.getApiClient();
+    if (!api) return { ok: false, error: 'Sign in to send a message.' };
+
+    const controller = new AbortController();
+    this.active.set(sessionId, controller);
+    this.deps.activity?.replyStarted(sessionId);
+    let answer: (result: SendMessageResult) => void = () => undefined;
+    const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
+    let replyText = '';
+    let refused = false;
+    void this.runLinkedTurn(session, prompt, api, controller, report => {
+      if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
+      else if (report.kind === 'text') replyText = report.text;
+      else {
+        refused = true;
+        answer({ ok: false, error: report.error });
+      }
+    })
+      .catch(error => {
+        this.deps.logger.warn(`CHAT: linked turn bookkeeping failed: ${String(error)}`);
+        return 'failed' as const;
+      })
+      .then(outcome => {
+        // Never left pending, whatever happened: the renderer is waiting on this send.
+        answer({ ok: true, messageId: randomUUID() });
+        if (this.active.get(sessionId) !== controller) return;
+        this.active.delete(sessionId);
+        // A refused send has no reply to read: the composer shows its error instead.
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
+        // The same end-of-turn hand-off as a local turn: a relay queued meanwhile is sent now (it
+        // is automated, so it runs locally), and a stopped or failed turn hands it back instead.
+        this.settleQueue(sessionId, outcome);
+        this.loops.idle(sessionId);
+      });
+    return answered;
+  }
+
+  private async runLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    api: AuthenticatedApiClient,
+    controller: AbortController,
+    report: (report: LinkedTurnReport) => void
+  ): Promise<TurnOutcome> {
+    const sessionId = session.id;
+    const sourceId = session.importOrigin?.sourceId;
+    const promptAt = new Date().toISOString();
+    const slots = new LinkedReplySlots();
+    let replyId: string | null = null;
+    let questId: string | null = null;
+    let failed = false;
+    let settled = false;
+    // Events are applied one after another: the prompt's store write must land before the reply's.
+    let applying = Promise.resolve();
+    const begin = (id: string): string => {
+      replyId = id;
+      this.emit({ type: 'start', sessionId, messageId: id });
+      report({ kind: 'started', replyId: id });
+      return id;
+    };
+    const storeReply = (changes: Partial<ChatMessage>, running = false) => {
+      // Dropped before the write, as settleReply does, so no read folds the stream onto it twice.
+      this.live.delete(sessionId);
+      return this.deps.store.putLinkedMessage(
+        sessionId,
+        {
+          id: replyId ?? randomUUID(),
+          role: 'assistant',
+          content: slots.text,
+          createdAt: new Date().toISOString(),
+          model: session.model,
+          ...changes,
+        },
+        { running }
+      );
+    };
+
+    // Stop never cancels the POST once it is sent: the route creates the quest before it answers,
+    // so a cancelled POST would leave a turn running with no id to stop it by. Until the `turn`
+    // frame names the quest, a Stop only waits for it; then the stream drops and stop-reply ends it.
+    const stream = new AbortController();
+    let posted = false;
+    controller.signal.addEventListener('abort', () => {
+      if (!posted || questId !== null) stream.abort();
+    });
+
+    try {
+      if (!sourceId) throw new Error('This chat is not linked to a web session.');
+      const { endpoint } = await this.resolveServerConfig(api);
+      const { organization_id: organizationId } = await currentBillingPayer();
+      posted = true;
+      await streamSessionTurn(
+        api.getAxiosInstance(),
+        sessionTurnsEndpoint(endpoint),
+        {
+          session_id: sourceId,
+          message: prompt,
+          model: session.model,
+          ...(organizationId ? { organization_id: organizationId } : {}),
+          client_submitted_at: Date.parse(promptAt),
+        },
+        event => {
+          applying = applying.then(async () => {
+            if (event.type === 'turn' && questId === null) {
+              questId = event.quest_id;
+              await this.deps.store.putLinkedMessage(sessionId, {
+                id: webQuestMessageId(questId, 'p'),
+                role: 'user',
+                content: prompt,
+                createdAt: promptAt,
+              });
+              begin(webQuestMessageId(questId, 'r'));
+              if (controller.signal.aborted) stream.abort();
+              return;
+            }
+            if ((event.type === 'delta' || event.type === 'replace') && event.quest_id === questId && replyId) {
+              const added = slots.apply(event);
+              if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
+              return;
+            }
+            if (event.type === 'settled' && event.quest_id === questId) {
+              settled = true;
+              failed = event.failed;
+            }
+          });
+        },
+        stream.signal
+      );
+      await applying;
+      if (!replyId) {
+        if (controller.signal.aborted) {
+          // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
+          const messageId = begin(randomUUID());
+          this.emit({ type: 'done', sessionId, messageId, content: '', stopReason: 'aborted' });
+          return 'aborted';
+        }
+        throw new Error('The server ended the turn before starting it.');
+      }
+      const messageId: string = replyId;
+      report({ kind: 'text', text: slots.text });
+      if (failed) {
+        // A refusal that settles as `done` explains itself in the reply slots.
+        const message = slots.text || 'The server could not complete this reply.';
+        await storeReply({ content: '', error: message });
+        this.emit({ type: 'error', sessionId, messageId, message });
+        return 'failed';
+      }
+      const stopReason = controller.signal.aborted ? 'aborted' : undefined;
+      // Walking away from the stream does not end the turn on the server. Until it confirms the
+      // stop, the chat stays busy, so a next message cannot start a turn that misses this reply.
+      const stoppedQuest: string | null = questId;
+      const stillRunning =
+        stopReason !== undefined &&
+        (stoppedQuest === null || !(await stopSessionTurn(api.getAxiosInstance(), sourceId, stoppedQuest)));
+      await storeReply(stopReason ? { stopReason } : {}, stillRunning);
+      this.emit({ type: 'done', sessionId, messageId, content: slots.text, ...(stopReason ? { stopReason } : {}) });
+      return stopReason ? 'aborted' : 'completed';
+    } catch (err) {
+      await applying.catch(() => undefined);
+      const message = err instanceof Error ? err.message : String(err);
+      this.deps.logger.warn(`CHAT: linked web turn failed: ${message}`);
+      if (!replyId) {
+        report({ kind: 'refused', error: message });
+        return 'failed';
+      }
+      // A quest that started and never settled keeps running on the server after the stream is
+      // lost, so the chat stays busy until a sync sees it settle.
+      await storeReply({ error: message }, !settled);
+      this.emit({ type: 'error', sessionId, messageId: replyId, message });
+      return 'failed';
     }
   }
 
@@ -4332,7 +4707,7 @@ export class ChatService {
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
-        this.deps.activity?.replyEnded(sessionId, outcome === 'completed' && finalReply.content.trim().length > 0);
+        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
@@ -4830,6 +5205,8 @@ export class ChatService {
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
       let tools = toolsFor(roots);
       this.deps.approvals?.setParent(session.id, session.origin?.parentSessionId);
+      // Before any tool runs: a browser tool checks its standing consent without going through awaitApproval.
+      await this.deps.approvals?.ready(session.id);
       const directoryTurn: DirectoryTurn = {
         declined: [],
         granted: [],
@@ -5194,7 +5571,7 @@ export class ChatService {
               onCompletionEvent,
               controller.signal,
               dropped => this.emit({ type: 'context-trimmed', sessionId, dropped }),
-              (message, kind) => this.emit({ type: 'context-notice', sessionId, message, ...(kind ? { kind } : {}) })
+              (message, kind) => this.contextNotices.show(sessionId, message, kind)
             )
           : await this.withPrefixWarm(
               warmsWithSiblings && roundIndex === 0 ? prefixKey(session.model, tools, wire[0]) : null,
@@ -5577,6 +5954,7 @@ export class ChatService {
       // again can fix, and AuthService is showing the one notice that says so.
       const expired = err instanceof SessionRevokedError || err instanceof NotAuthenticatedError;
       const budgetStopped = err instanceof RunBudgetExhaustedError;
+      if (budgetStopped) this.budgetStoppedTurns.add(sessionId);
       // Written here, never by the model: the run has no budget left to explain itself with.
       const message = expired
         ? SESSION_PAUSED_MESSAGE
@@ -5769,6 +6147,7 @@ export class ChatService {
    * to the composer, where the user decides whether it still says what they meant.
    */
   private settleQueue(sessionId: string, outcome: TurnOutcome): void {
+    const budgetStopped = this.budgetStoppedTurns.delete(sessionId);
     if (outcome !== 'completed') this.loops.pauseWaiting(sessionId);
     // A promotion outranks the outcome, and is checked before it rather than under 'aborted',
     // because the turn may equally have finished by itself in the moment between the click and
@@ -5790,7 +6169,9 @@ export class ChatService {
     }
     // A stopped or failed turn is not followed by an automatic one. Exits after this still wake.
     this.wake?.discard(sessionId);
-    this.agentWakes.hold(sessionId);
+    // A budget pause is not the user saying "not now": the agents' news waits for the raise,
+    // which wakes the parent with it (raiseRunBudget). wakeParentForAgents skips a paused run.
+    if (!budgetStopped) this.agentWakes.hold(sessionId);
     const reason = outcome === 'aborted' ? 'stopped' : outcome === 'expired' ? 'session-expired' : 'failed';
     const stranded = this.deps.queue?.releaseAll(sessionId, reason) ?? [];
     void this.strandRelay(sessionId, stranded).catch(() => undefined);
@@ -6296,6 +6677,14 @@ export class ChatService {
                 },
               }
             : {}),
+          // Attended only, like pullRequests: 'off' hides the Agents button even while agents run.
+          ...(attended
+            ? {
+                orchestratorLabel: {
+                  set: (label: OrchestratorLabel) => this.setOrchestratorLabelForAgent(sessionId, label),
+                },
+              }
+            : {}),
           ...(ask
             ? {
                 loop: {
@@ -6462,15 +6851,23 @@ export class ChatService {
 
       listSessions: async ({ includeArchived, scope, childrenOnly }) => {
         const all = await this.deps.store.list();
-        return all
+        const rows = all
           .filter(entry => entry.mode !== 'studio')
           .filter(entry =>
             childrenOnly
               ? entry.origin?.parentSessionId === session.id
               : scope === 'all' || entry.project?.directory === project.directory
           )
-          .filter(entry => includeArchived || !entry.archived)
-          .map(entry => ({ ...this.toHostView(entry), title: visibleTitle(entry) }));
+          .filter(entry => includeArchived || !entry.archived);
+        // A reply excerpt is transcript content, so it follows readSession's rule for other projects.
+        const known = rows.some(entry => entry.project?.directory !== project.directory)
+          ? await this.knownSessionIds(session.id)
+          : new Set<string>();
+        return rows.map(entry => {
+          const { lastSnippet, ...view } = this.toHostView(entry);
+          const readable = entry.project?.directory === project.directory || known.has(entry.id);
+          return { ...view, ...(readable && lastSnippet ? { lastSnippet } : {}), title: visibleTitle(entry) };
+        });
       },
 
       readSession: async ref => {
@@ -7375,18 +7772,27 @@ export class ChatService {
    * turn asking about it.
    */
   private async knownTo(callerId: string, targetId: string): Promise<boolean> {
+    return (await this.knownSessionIds(callerId)).has(targetId);
+  }
+
+  /** Every session knownTo would admit for `callerId`, read from one load of its transcript. */
+  private async knownSessionIds(callerId: string): Promise<Set<string>> {
     const caller = await this.deps.store.get(callerId);
-    return (caller?.messages ?? []).some(
-      message =>
-        message.relay?.fromSessionId === targetId ||
-        (message.role === 'user' &&
-          !message.system &&
-          !message.seed &&
-          !message.skill &&
-          // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
-          !message.content.includes(RUN_HERE_PREAMBLE) &&
-          findSessionMentions(message.content).some(mention => mention.sessionId === targetId))
-    );
+    const known = new Set<string>();
+    for (const message of caller?.messages ?? []) {
+      if (message.relay?.fromSessionId) known.add(message.relay.fromSessionId);
+      if (
+        message.role === 'user' &&
+        !message.system &&
+        !message.seed &&
+        !message.skill &&
+        // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
+        !message.content.includes(RUN_HERE_PREAMBLE)
+      ) {
+        for (const mention of findSessionMentions(message.content)) known.add(mention.sessionId);
+      }
+    }
+    return known;
   }
 
   /**
@@ -8076,6 +8482,8 @@ export class ChatService {
     if (await this.agentStillRunning(parentId)) return;
     const parent = await this.deps.store.get(parentId);
     if (!parent || parent.archived || !orchestratesAgents(parent)) return;
+    // The wake would be refused for the same budget; the batch waits for raiseRunBudget.
+    if ((await this.governingPolicy(parent))?.budgetPaused) return;
     // Re-read after the awaits: a turn or an agent that started in the gap calls this again.
     if (this.parentBusy(parentId) || this.agentRunningNow(parentId)) return;
 
@@ -8209,21 +8617,39 @@ export class ChatService {
     const parent = await this.deps.store.get(parentId);
     if (!parent || parent.archived || !stillWaiting() || this.waitNoticed.get(childId) !== parentId) return;
 
-    const what = waitingReasonText(this.deps.activity?.waitingReason(childId));
+    const reason = this.deps.activity?.waitingReason(childId);
+    const what = waitingReasonText(reason);
     // A device-local child's title is its model's words too; a hosted parent gets neither.
-    const named =
-      isLocalModel(child.model) && !isLocalModel(parent.model)
-        ? `A device-local session you started (${childId})`
-        : `The session you started, ${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+    const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const named = withheld
+      ? `A device-local session you started (${childId})`
+      : `The session you started, ${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+    const call = reason === 'approval' ? this.parkedCallOf(childId, child.messages) : undefined;
+    const summary = call && !withheld ? approvalSummary(call) : undefined;
     await this.deliverChildReport(parentId, {
       localOnly: false,
       childId,
       kind: 'waiting',
+      waiting: { sessionId: childId, ...(reason ? { reason } : {}), ...(summary ? { summary } : {}) },
       content:
         `[App notice: ${named} is waiting on the user for ${what}. It carries on once they answer in ` +
         'that conversation, and its report comes here when it finishes. Do not answer for the user.]',
       display: `A session you started is waiting for you: ${what}.`,
     });
+  }
+
+  /**
+   * The call a session is parked on now, the latest if several. A turn in flight has not stored its
+   * calls yet, so its live events are read first; the stored messages cover a turn already settled.
+   */
+  private parkedCallOf(sessionId: string, stored: readonly ChatMessage[]): ChatToolCall | undefined {
+    const parked = new Map<string, ChatToolCall>();
+    for (const event of this.live.get(sessionId)?.events ?? []) {
+      if (event.type !== 'tool-start' && event.type !== 'tool-end') continue;
+      if (event.call.status === 'awaiting-approval' && event.call.approvalId) parked.set(event.call.id, event.call);
+      else parked.delete(event.call.id);
+    }
+    return [...parked.values()].at(-1) ?? pendingCallsIn(stored).at(-1);
   }
 
   /** Remove a child's waiting notice from its parent's queue, if it has not been delivered yet. */
@@ -8255,6 +8681,7 @@ export class ChatService {
         ...(report.structured && !withheld ? { childReport: report.structured } : {}),
         // Not sensitive, so kept when the report is withheld: it is how the strip knows this child has reported.
         ...(report.structured ? { reportedChildId: report.structured.sessionId } : {}),
+        ...(report.waiting ? { childWaiting: report.waiting } : {}),
       };
       const updated = await this.deps.store.appendMessage(sessionId, message);
       // The parent can have been deleted while its child was still running. The child keeps its
@@ -8438,13 +8865,15 @@ export class ChatService {
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
     const patterns = prompt.always?.commands.map(command => command.pattern);
-    // The same call a third time in a row is asked about in 'auto' whatever was allowed before:
-    // the model is more likely stuck than making progress, and this is the point to find out.
-    const stuck = looping && mode === 'auto';
+    // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
+    // more likely stuck than making progress, and this is the point to find out. It replaces only
+    // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
+    // and a call that only observes (prompt.repeatSafe) never counts as a loop.
+    const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
-    // command does. A loop still stops, and the rule set itself keeps
-    // the floors (irreversible, opaque commands, outside folders) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !stuck) {
+    // command does. The rule set itself keeps the floors (irreversible, opaque commands,
+    // outside folders) - see PermissionRuleSet.
+    if (verdict.decision === 'allow') {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
@@ -8454,12 +8883,14 @@ export class ChatService {
     }
 
     const intrinsicAllowOnce = prompt.allowOnce;
+    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
+    await gate.ready(sessionId);
 
     // An irreversible tool is asked every time, whatever was answered before: the standing set
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
     // enough reason to skip asking. The gate refuses to record one for these either.
     const standingAnswer = (): ChatApprovalAnswer | null => {
-      if (prompt.irreversible || prompt.allowOnce || stuck || askedByRule) return null;
+      if (prompt.irreversible || prompt.allowOnce || askedByRule) return null;
       const standing = gate.isStanding(
         sessionId,
         allowanceKey,
@@ -8483,6 +8914,14 @@ export class ChatService {
       ) {
         return { decision: 'once' };
       }
+      // A command the scan cannot follow, allowed before with only its run-time words different.
+      if (
+        always?.shape &&
+        gate.coversShape(sessionId, always.namespace, always.shape) &&
+        gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
+      ) {
+        return { decision: 'once' };
+      }
       return null;
     };
     const standing = standingAnswer();
@@ -8497,8 +8936,9 @@ export class ChatService {
 
     // A script with no reason to ask that holds for all of it is decided part by part, and asks only
     // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || stuck || askedByRule);
-    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode) : null;
+    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule);
+    // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
+    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
@@ -8626,7 +9066,7 @@ export class ChatService {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || stuck || askedByRule || decision === 'ask') return null;
+            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || decision === 'ask') return null;
             if (freshVerdict?.decision === 'allow') {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
@@ -8636,7 +9076,7 @@ export class ChatService {
               coveredBy = { kind: 'chat-allowance' };
               return covering;
             }
-            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode) : null;
+            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode, stuck) : null;
             if (fresher && fresher.uncovered.length === 0 && fresher.directories.length === 0) {
               coveredBy = fresher.decidedBy;
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
@@ -9912,8 +10352,8 @@ const SCREEN_GUIDANCE: readonly string[] = [
   'screen_capture looks at other apps on this computer: without a target it lists the open',
   'windows, and with a window title or id it captures that window as an image you and the user',
   'see. To check a desktop app - an Electron dev build you started with bash_background, say -',
-  'wait for its window to open, then capture it by title instead of guessing how it looks. Each',
-  'capture asks the user first. For web pages use the browser tools.',
+  'wait for its window to open, then capture it by title instead of guessing how it looks. A',
+  'whole-screen capture asks the user first. For web pages use the browser tools.',
 ];
 
 const SIMULATOR_GUIDANCE: readonly string[] = [
@@ -9921,8 +10361,8 @@ const SIMULATOR_GUIDANCE: readonly string[] = [
   'wants to see or try their iOS app, call simulator_view to open their live panel first, then',
   'simulator_build (xcodebuild for a scheme) and simulator_launch with the .app it returns. Check',
   'the app with simulator_screenshot rather than predicting it from the code: the image is in',
-  'points, so read tap coordinates straight off it for simulator_input. Each device asks the user',
-  'once. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
+  'points, so read tap coordinates straight off it for simulator_input. Whether it asks the user',
+  'first follows their approval mode. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
   'missing runtime or AXe) is for the user to run: tell them the exact fix and do not retry.',
 ];
 
@@ -10330,6 +10770,8 @@ type ChildReport = {
   display: string;
   /** The thread card's data; becomes ChatMessage.childReport unless the report is withheld. */
   structured?: ChatChildReport;
+  /** Set on a 'waiting' notice; becomes ChatMessage.childWaiting. */
+  waiting?: ChatChildWaiting;
 };
 
 /**
@@ -10598,7 +11040,9 @@ function decideParts(
   rules: PermissionRuleSet | undefined,
   gate: ApprovalGate,
   sessionId: string,
-  mode: ChatApprovalMode
+  mode: ChatApprovalMode,
+  // The repeat-call guard: the mode's own cover is withdrawn, rules and allowances still count.
+  withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
   if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
@@ -10611,7 +11055,7 @@ function decideParts(
     const covering = byRule?.[index] ?? null;
     if (covering) rule ??= covering;
     else if (partAllowed(allowed, part)) allowance = true;
-    else if (!modeCovers(mode, part)) uncovered.push(part);
+    else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);

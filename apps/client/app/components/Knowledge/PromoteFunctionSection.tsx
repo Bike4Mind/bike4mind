@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Chip, FormControl, FormLabel, Input, Stack, Table, Textarea, Typography } from '@mui/joy';
 import type {
-  CallableFunctionCallOutcome,
+  CallableFunctionCallRowOutcome,
+  CallableFunctionCallSummary,
   CallableFunctionExample,
   FunctionContract,
   FunctionContractProblem,
   ICallableFunctionPublic,
 } from '@bike4mind/common';
+import { CALLABLE_FUNCTION_TRUST_LABEL_TEXT } from '@bike4mind/common';
 import {
   callableFunctionCasesLeft,
   callableFunctionErrorMessage,
@@ -14,10 +16,12 @@ import {
   useCallableFunctionCalls,
   usePromoteCallableFunction,
   useSetCallableFunctionExamples,
+  useStopSharingCallableFunction,
 } from '@client/app/hooks/data/callableFunctions';
 import ProblemList, { dangerAlertSx } from './FunctionProblemList';
+import ShareFunctionDialog from './ShareFunctionDialog';
 
-const OUTCOME_LABELS: Record<CallableFunctionCallOutcome, string> = {
+const OUTCOME_LABELS: Record<CallableFunctionCallRowOutcome, string> = {
   ok: 'Returned',
   input_invalid: 'Inputs refused',
   output_invalid: 'Outputs refused',
@@ -26,9 +30,35 @@ const OUTCOME_LABELS: Record<CallableFunctionCallOutcome, string> = {
   memory: 'Out of memory',
   output_too_large: 'Output too large',
   refused: 'Refused',
+  queued: 'Queued',
+  running: 'Running',
+  data_mismatch: 'Data file changed',
+  cancelled: 'Cancelled',
 };
 
+// A pending or cancelled call's row holds only the time its checks took, not a run.
+const NO_RUN_TIME: ReadonlySet<CallableFunctionCallRowOutcome> = new Set(['queued', 'running', 'cancelled']);
+
+type RecentCall = CallableFunctionCallSummary['recent'][number];
+
+function callDuration(call: RecentCall): string {
+  if (NO_RUN_TIME.has(call.outcome)) return '-';
+  if (call.durationMs < 1000) return `${call.durationMs} ms`;
+  const tenths = Math.round(call.durationMs / 100) / 10;
+  if (tenths < 60) return `${tenths.toFixed(1)} s`;
+  const seconds = Math.round(call.durationMs / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+function callCaller(call: RecentCall): string {
+  if (call.byRecipient) return 'A recipient';
+  if (call.surface === 'test') return 'You, a test on the server';
+  if (!call.apiKey) return 'You';
+  return call.apiKey.name === null ? 'You, with a deleted API key' : `You, with API key "${call.apiKey.name}"`;
+}
+
 const LABEL_HELP = {
+  platform: `${CALLABLE_FUNCTION_TRUST_LABEL_TEXT.platform} A cited worked example passed on the server.`,
   verified: 'A cited worked example passed on the server.',
   unverified: 'Only declared tests ran on the server. Add a cited worked example and promote again to verify it.',
 } as const;
@@ -305,16 +335,19 @@ function ExamplesBlock({ tool, contract }: { tool: ICallableFunctionPublic; cont
   );
 }
 
-function CallsBlock({ tool }: { tool: ICallableFunctionPublic }) {
+export function CallsBlock({ tool }: { tool: ICallableFunctionPublic }) {
   const { data, isError } = useCallableFunctionCalls(tool.id);
   const counts = data
     ? Object.entries(data.outcomes)
-        .map(([outcome, count]) => `${OUTCOME_LABELS[outcome as CallableFunctionCallOutcome] ?? outcome} ${count}`)
+        .map(([outcome, count]) => `${OUTCOME_LABELS[outcome as CallableFunctionCallRowOutcome] ?? outcome} ${count}`)
         .join(', ')
     : '';
   return (
     <Stack spacing={0.5} data-testid="python-function-calls">
-      <Typography level="title-sm">Your calls in the last 30 days</Typography>
+      <Typography level="title-sm">Calls in the last 30 days</Typography>
+      <Typography level="body-xs" sx={{ color: 'text.secondary' }} data-testid="python-function-calls-note">
+        Call function on the Function tab runs in your browser and is not listed here.
+      </Typography>
       {isError && (
         <Typography level="body-xs" sx={{ color: 'text.secondary' }}>
           The calls could not be loaded.
@@ -326,11 +359,14 @@ function CallsBlock({ tool }: { tool: ICallableFunctionPublic }) {
             {data.total === 0 ? 'No calls.' : `${data.total} ${data.total === 1 ? 'call' : 'calls'}: ${counts}.`}
           </Typography>
           {data.recent.length > 0 && (
-            <Table size="sm" data-testid="python-function-calls-recent">
+            <Table size="sm" sx={{ tableLayout: 'auto' }} data-testid="python-function-calls-recent">
               <thead>
                 <tr>
                   <th>Time</th>
                   <th>Outcome</th>
+                  <th>By</th>
+                  <th>Promotion</th>
+                  <th>Duration</th>
                 </tr>
               </thead>
               <tbody>
@@ -340,12 +376,95 @@ function CallsBlock({ tool }: { tool: ICallableFunctionPublic }) {
                       {new Date(call.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </td>
                     <td>{OUTCOME_LABELS[call.outcome] ?? call.outcome}</td>
+                    <td>{callCaller(call)}</td>
+                    <td>{call.pinSeq === undefined ? '-' : call.pinSeq}</td>
+                    <td>{callDuration(call)}</td>
                   </tr>
                 ))}
               </tbody>
             </Table>
           )}
         </>
+      )}
+    </Stack>
+  );
+}
+
+/** A private share whose named people were all erased reaches nobody, so it reads as not shared. */
+function isShared(tool: ICallableFunctionPublic): boolean {
+  const grants = tool.grants;
+  return !!grants && (grants.visibility !== 'private' || grants.userIds.length > 0);
+}
+
+function shareSummary(tool: ICallableFunctionPublic): string {
+  const grants = tool.grants;
+  if (!grants || !isShared(tool)) return 'Not shared.';
+  const parts = [
+    ...(grants.userIds.length > 0
+      ? [`${grants.userIds.length} ${grants.userIds.length === 1 ? 'person' : 'people'}`]
+      : []),
+    ...(grants.visibility === 'project' ? ['the members of a project'] : []),
+    ...(grants.visibility === 'organization' ? ['the members of an organization'] : []),
+  ];
+  return `Shared with ${parts.join(' and ')}.`;
+}
+
+function ShareBlock({ tool, live }: { tool: ICallableFunctionPublic; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
+  const stop = useStopSharingCallableFunction();
+  return (
+    <Stack spacing={1} data-testid="python-function-share-section">
+      <Typography level="title-sm">Sharing</Typography>
+      <Typography level="body-xs" sx={{ color: 'text.secondary' }} data-testid="python-function-share-status">
+        {live
+          ? shareSummary(tool)
+          : isShared(tool)
+            ? 'Paused until the next promotion, which shares it again.'
+            : 'Promote the tool to share it. A share covers the live version.'}
+      </Typography>
+      <Stack direction="row" spacing={1}>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          disabled={!live}
+          onClick={() => setOpen(true)}
+          data-testid="python-function-share-btn"
+        >
+          {isShared(tool) ? 'Edit share' : 'Share'}
+        </Button>
+        {isShared(tool) && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="danger"
+            loading={stop.isPending}
+            onClick={() => {
+              setStopError(null);
+              stop.mutate(tool.id, {
+                onError: failure =>
+                  setStopError(callableFunctionErrorMessage(failure, 'The tool could not stop being shared.')),
+              });
+            }}
+            data-testid="python-function-share-stop-btn"
+          >
+            Stop sharing
+          </Button>
+        )}
+      </Stack>
+      {stopError && (
+        <Alert color="danger" variant="soft" sx={dangerAlertSx} data-testid="python-function-share-stop-error">
+          {stopError}
+        </Alert>
+      )}
+      {open && (
+        <ShareFunctionDialog
+          tool={tool}
+          dataPins={tool.dataPins.map(pin => pin.name)}
+          sources={(tool.sources ?? []).map(source => source.name)}
+          onClose={() => setOpen(false)}
+        />
       )}
     </Stack>
   );
@@ -379,7 +498,7 @@ export default function PromoteFunctionSection({
             <Chip
               size="sm"
               variant="soft"
-              color={tool.trustLabel === 'verified' ? 'success' : 'neutral'}
+              color={tool.trustLabel === 'unverified' ? 'neutral' : 'success'}
               data-testid="python-function-trust-chip"
             >
               {tool.trustLabel}
@@ -441,6 +560,7 @@ export default function PromoteFunctionSection({
           </Alert>
         )}
       </Stack>
+      <ShareBlock tool={tool} live={live} />
       <ExamplesBlock tool={tool} contract={contract} />
       <CallsBlock tool={tool} />
     </Stack>

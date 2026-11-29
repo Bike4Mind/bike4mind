@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ChatMessage, ChatProject, ChatReplyStats, ChatSpawnSuggestion } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentMayRetitle, deriveTitle, SessionStore } from './SessionStore';
+import { STUDIO_BINDINGS_DIRECTORY } from './studio/StudioFamilyStore';
 import { ApprovalModePreference } from './ApprovalModePreference';
 import { PromptCacheTtlPreference } from './PromptCacheTtlPreference';
 import { inheritancePolicy } from '@shared/orchestration';
@@ -47,6 +48,13 @@ describe('SessionStore', () => {
     const loaded = await store.get(created.id);
     expect(loaded?.messages).toEqual([]);
     expect(loaded?.historyEnabled).toBeUndefined();
+  });
+
+  it('scans workspace owners past the Studio bindings folder a nested session writes', async () => {
+    const parent = await store.create();
+    await store.create(undefined, { origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'child' } });
+    expect((await readdir(directory)).filter(name => name.startsWith('.'))).toContain(STUDIO_BINDINGS_DIRECTORY);
+    await expect(store.workspaceOwnersExcept(parent.id)).resolves.toEqual(expect.any(Array));
   });
 
   it('persists per-session local history consent', async () => {
@@ -326,8 +334,64 @@ describe('SessionStore', () => {
       expect((await relaunched.list())[0]).not.toHaveProperty('orchestrate');
     });
 
+    it('keeps the orchestrator mark across a relaunch, and clears it only when Orchestrate is turned off', async () => {
+      const { id } = await store.create();
+      expect(await store.setOrchestrate(id, true)).toMatchObject({ orchestrate: true, orchestrator: true });
+      await store.list();
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
+      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+      expect((await relaunched.list())[0]).toMatchObject({ orchestrator: true });
+
+      expect(await relaunched.setOrchestrate(id, false)).not.toHaveProperty('orchestrator');
+      expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestrator');
+    });
+
+    it('marks a session saved by an earlier launch with Orchestrate on, before the mark existed', async () => {
+      const { id } = await store.create();
+      const path = join(directory, `${id}.json`);
+      const legacy = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+      await writeFile(path, JSON.stringify({ ...legacy, orchestrate: true, orchestrateLaunch: 'old-launch' }), 'utf8');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
+      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+    });
+
     it('returns null for a session that does not exist', async () => {
       expect(await store.setOrchestrate('00000000-0000-4000-8000-000000000000', true)).toBeNull();
+    });
+  });
+
+  describe('setOrchestratorLabel', () => {
+    it('keeps the override across a relaunch, leaves Orchestrate alone, and clears it on auto', async () => {
+      const { id, updatedAt } = await store.create();
+      const off = await store.setOrchestratorLabel(id, 'off');
+      expect(off).toMatchObject({ orchestratorLabel: 'off', updatedAt });
+      expect(off).not.toHaveProperty('orchestrate');
+      expect(off).not.toHaveProperty('orchestrator');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestratorLabel: 'off' });
+      expect((await relaunched.list())[0]).toMatchObject({ orchestratorLabel: 'off' });
+      expect(await relaunched.setOrchestratorLabel(id, 'on')).toMatchObject({ orchestratorLabel: 'on' });
+
+      expect(await relaunched.setOrchestratorLabel(id, 'auto')).not.toHaveProperty('orchestratorLabel');
+      expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestratorLabel');
+    });
+
+    it('reads a missing or unknown stored value as the automatic rule', async () => {
+      const { id } = await store.create();
+      const path = join(directory, `${id}.json`);
+      const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+      await writeFile(path, JSON.stringify({ ...stored, orchestratorLabel: 'sometimes' }), 'utf8');
+
+      expect(await new SessionStore(directory, MODEL, 'next-launch').get(id)).not.toHaveProperty('orchestratorLabel');
+    });
+
+    it('returns null for a session that does not exist', async () => {
+      expect(await store.setOrchestratorLabel('00000000-0000-4000-8000-000000000000', 'on')).toBeNull();
     });
   });
 

@@ -1,10 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
-import dotenv from 'dotenv';
+import { existsSync } from 'fs';
 import path from 'path';
 import { TIMEOUTS } from './e2e/constants';
 import { prEligibleConfigProjects } from './e2e/project-selection.mjs';
 
-dotenv.config({ path: path.resolve(__dirname, '.env.e2e') });
+const envFile = path.resolve(__dirname, '.env.e2e');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const adminAuthFile = './e2e/.auth/admin.json';
 
@@ -84,6 +85,14 @@ const specProjects = [
     setupMatch: /(?:^|\/)teams\.setup\.ts$/,
     testMatch: /(?:^|\/)teams(?:-checkout)?\.spec\.ts$/,
     auth: './e2e/.auth/teams-user.json',
+    skipWarmup: true,
+  },
+  // Plays recorded replies only, so it makes no model call.
+  {
+    name: 'tutorial-basics',
+    setupMatch: /(?:^|\/)tutorial-basics\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-basics\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-basics-user.json',
     skipWarmup: true,
   },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
@@ -168,8 +177,13 @@ const config = defineConfig({
   globalTeardown: './e2e/global-teardown.ts',
   outputDir: 'e2e/test-results',
   reporter: process.env.CI
-    ? [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'pw-results.json' }]]
-    : [['list'], ['html', { open: 'never' }]],
+    ? [
+        ['./e2e/reporters/auth-error-redactor.ts'],
+        ['list'],
+        ['html', { open: 'never' }],
+        ['json', { outputFile: 'pw-results.json' }],
+      ]
+    : [['./e2e/reporters/auth-error-redactor.ts'], ['list'], ['html', { open: 'never' }]],
 
   use: {
     baseURL: process.env.API_URL || 'http://localhost:3000',

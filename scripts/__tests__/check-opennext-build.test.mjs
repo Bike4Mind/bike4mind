@@ -10,6 +10,7 @@ import {
   lambdaBundles,
   hasDefaultBundle,
   findOversized,
+  missingTracedFiles,
   LAMBDA_UNZIPPED_LIMIT_BYTES,
 } from '../check-opennext-build.mjs';
 
@@ -87,6 +88,41 @@ describe('findOversized', () => {
   it('uses the 250 MiB Lambda limit by default and accepts an override', () => {
     expect(LAMBDA_UNZIPPED_LIMIT_BYTES).toBe(250 * 1024 * 1024);
     expect(findOversized([{ name: 'x', bytes: 11 }], 10)).toHaveLength(1);
+  });
+});
+
+describe('missingTracedFiles', () => {
+  it('reports a traced file the standalone tree has and the bundle lacks, and nothing else', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opennext-traced-'));
+    dirs.push(root);
+    const standaloneNextDir = path.join(root, 'standalone/apps/client/.next');
+    const bundleNextDir = path.join(root, 'bundle/apps/client/.next');
+    const write = (base, file) => {
+      fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
+      fs.writeFileSync(path.join(base, file), '');
+    };
+    const copied = ['server/chunks/a.js', '../../../node_modules/.pnpm/x@1.0.0/node_modules/x/index.js'];
+    const dropped = ['server/chunks/gone.js', '../../../node_modules/.pnpm/y@1.0.0/node_modules/y/index.js'];
+    // Left out by OpenNext itself, absent from the standalone tree, or a plain directory there.
+    const expectedAbsent = [
+      '../../../node_modules/.pnpm/sharp@0.35.5/node_modules/sharp/lib/index.js',
+      '../../../node_modules/.pnpm/@esbuild+darwin-arm64@0.27.2/node_modules/@esbuild/darwin-arm64/bin/esbuild',
+    ];
+    for (const file of [...copied, ...dropped, ...expectedAbsent]) write(standaloneNextDir, file);
+    for (const file of copied) write(bundleNextDir, file);
+    fs.mkdirSync(path.join(standaloneNextDir, 'server/a-directory'), { recursive: true });
+    fs.symlinkSync('nowhere', path.join(standaloneNextDir, 'server/dangling'));
+    fs.symlinkSync('nowhere', path.join(bundleNextDir, 'server/dangling'));
+
+    const files = new Set([
+      ...copied,
+      ...dropped,
+      ...expectedAbsent,
+      'server/a-directory',
+      'server/dangling',
+      'server/never-built.js',
+    ]);
+    expect(missingTracedFiles({ files, standaloneNextDir, bundleNextDir })).toEqual(dropped);
   });
 });
 

@@ -11,6 +11,10 @@ import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { onAuthStateChanged, registerAuth } from './auth';
 import { registerChat } from './chat';
+import { localHostControl } from './host/localHostControl';
+import { registerHostConnections } from './host/registerHostConnections';
+import { registerSshHosts } from './host/remote/registerSshHosts';
+import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
@@ -191,7 +195,7 @@ void app.whenReady().then(async () => {
   // After ready, not before: safeStorage is only usable once the app is ready, and the vault
   // asks it whether encryption is available on its first access.
   const auth = registerAuth();
-  registerSessionHandoff(auth);
+  registerSessionHandoff(auth, app.getPath('userData'));
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
@@ -218,6 +222,7 @@ void app.whenReady().then(async () => {
     capabilityLedger,
     respondToApproval,
     store: sessions,
+    host,
   } = registerChat(auth, {
     sessionClosed: sessionId => terminals.killSession(sessionId),
     releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
@@ -233,6 +238,28 @@ void app.whenReady().then(async () => {
     pinnedProjectors: () => models.pinnedProjectors(),
     catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
       models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+  });
+  const hostConnections = registerHostConnections(host, {
+    control: localHostControl({
+      auth,
+      onAuthStateChanged,
+      dataDirectory: app.getPath('userData'),
+      homeDirectory: app.getPath('home'),
+      version: currentVersion(),
+      log: message => host.logger.warn(message),
+    }),
+    auth,
+    onAuthStateChanged,
+    version: currentVersion(),
+    signals: electronSystemSignals(),
+  });
+  const sshHosts = registerSshHosts(hostConnections, {
+    dataDirectory: app.getPath('userData'),
+    version: currentVersion(),
+    artifactSource: app.isPackaged
+      ? { packaged: true, resourcesPath: process.resourcesPath }
+      : { packaged: false, appPath: app.getAppPath() },
+    log: message => host.logger.warn(message),
   });
   const models = registerModels(
     modelServers,
@@ -396,6 +423,8 @@ void app.whenReady().then(async () => {
     fleet.dispose();
     models.dispose();
     chat.dispose();
+    sshHosts.dispose();
+    hostConnections.dispose();
     stopModelServers();
     claudeImport.dispose();
     pullRequests.dispose();
@@ -427,6 +456,12 @@ void app.whenReady().then(async () => {
   createWindow();
   claudeImport.start();
   app.on('browser-window-focus', () => claudeImport.onWindowFocus());
+  // Blur fires before the next window's focus; check after it settles so a hop between windows keeps polling.
+  app.on('browser-window-blur', () =>
+    setImmediate(() => {
+      if (!BrowserWindow.getFocusedWindow()) claudeImport.onAppBlur();
+    })
+  );
   onAuthStateChanged(closeBrowsersOnScopeChange(auth.getState(), () => browser.closeAll()));
   let importScope = sessionScopeKeyOf(auth.getState());
   onAuthStateChanged(state => {

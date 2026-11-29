@@ -5,7 +5,7 @@ import { assertCallableFunctionsEnabled } from '@bike4mind/server-utils/callable
 import {
   deleteCallableFunction,
   getCallableFunction,
-  setCallableFunctionEnabled,
+  updateCallableFunctionSettings,
 } from '@bike4mind/server-utils/callableFunctions/registry';
 import {
   callableFunctionPatchBodySchema,
@@ -24,7 +24,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     if (!req.user) throw new UnauthorizedError('Sign in to use callable functions.');
     await assertCallableFunctionsEnabled(req.user);
     const body = parseCallableFunctionBody(callableFunctionPatchBodySchema, req.body);
-    res.json(await setCallableFunctionEnabled(req.user, functionId(req.query), body.enabled));
+    res.json(await updateCallableFunctionSettings(req.user, functionId(req.query), body));
   })
   // Not gated, as for custom connections: a person can always remove what they saved.
   .delete(perUserRateLimit('DELETE /api/callable-functions/[id]'), async (req, res) => {

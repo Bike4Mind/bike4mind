@@ -1,3 +1,4 @@
+import type { CallableFunctionTrustLabel } from './CallableFunctionTypes';
 import { IMongoDocument } from './common';
 
 /** Where a function call came from. */
@@ -18,8 +19,24 @@ export const CALLABLE_FUNCTION_CALL_OUTCOMES = [
   'memory',
   'output_too_large',
   'refused',
+  /** A pinned data file's bytes did not match its sha256, so the guest never ran. */
+  'data_mismatch',
 ] as const;
 export type CallableFunctionCallOutcome = (typeof CALLABLE_FUNCTION_CALL_OUTCOMES)[number];
+
+/** How an asynchronous call can end: a run's outcomes, or `cancelled` by its caller, which no run answers. */
+export const CALLABLE_FUNCTION_RESULT_OUTCOMES = [...CALLABLE_FUNCTION_CALL_OUTCOMES, 'cancelled'] as const;
+export type CallableFunctionResultOutcome = (typeof CALLABLE_FUNCTION_RESULT_OUTCOMES)[number];
+
+/** An asynchronous call's row reads `queued`, then `running`, until it is overwritten with how the call ended. */
+export const CALLABLE_FUNCTION_CALL_PENDING_OUTCOMES = ['queued', 'running'] as const;
+export type CallableFunctionCallPendingOutcome = (typeof CALLABLE_FUNCTION_CALL_PENDING_OUTCOMES)[number];
+
+export const CALLABLE_FUNCTION_CALL_ROW_OUTCOMES = [
+  ...CALLABLE_FUNCTION_RESULT_OUTCOMES,
+  ...CALLABLE_FUNCTION_CALL_PENDING_OUTCOMES,
+] as const;
+export type CallableFunctionCallRowOutcome = (typeof CALLABLE_FUNCTION_CALL_ROW_OUTCOMES)[number];
 
 export interface CallableFunctionCallRuntime {
   kind: string;
@@ -52,7 +69,7 @@ export interface ICallableFunctionCall {
   initMs?: number;
   inputBytes?: number;
   outputBytes?: number;
-  outcome: CallableFunctionCallOutcome;
+  outcome: CallableFunctionCallRowOutcome;
   /** A fixed code, never text from the guest. */
   reason?: string;
   /** The guest exception's class name, never its message. */
@@ -60,6 +77,15 @@ export interface ICallableFunctionCall {
 }
 
 export interface ICallableFunctionCallDocument extends ICallableFunctionCall, IMongoDocument {}
+
+/** One file a call read at `/data/<name>`; `fetched_at` only for a source fetched during the call. */
+export interface CallableFunctionStampData {
+  name: string;
+  mode: 'pinned' | 'live';
+  sha256: string;
+  bytes: number;
+  fetched_at?: string;
+}
 
 /** What a call ran on. Room for output hashes beside `data` later; nothing here assumes every output is inline. */
 export interface CallableFunctionStamp {
@@ -72,10 +98,11 @@ export interface CallableFunctionStamp {
   input_hash: string;
   runtime: { kind: string; version: string; lock_hash: string | null };
   packages: { name: string; version: string }[];
-  data: never[];
+  /** One entry per data file the call could read, in pin order. */
+  data: CallableFunctionStampData[];
   uses: never[];
   /** Null unless the function is live. */
-  trust_label: 'verified' | 'unverified' | null;
+  trust_label: CallableFunctionTrustLabel | null;
   surface: CallableFunctionCallSurface;
   duration_ms: number;
   called_at: string;
@@ -85,6 +112,52 @@ export interface CallableFunctionStamp {
 export interface CallableFunctionCallSummary {
   since: Date;
   total: number;
-  outcomes: Partial<Record<CallableFunctionCallOutcome, number>>;
-  recent: { id: string; startedAt: Date; outcome: CallableFunctionCallOutcome; surface: CallableFunctionCallSurface }[];
+  outcomes: Partial<Record<CallableFunctionCallRowOutcome, number>>;
+  recent: {
+    id: string;
+    startedAt: Date;
+    outcome: CallableFunctionCallRowOutcome;
+    surface: CallableFunctionCallSurface;
+    /** Made by someone the function is shared with, not the owner; who it was is not shown. */
+    byRecipient: boolean;
+    /** The promotion that ran; absent when the call was refused before a pin was read. */
+    pinSeq?: number;
+    durationMs: number;
+    /**
+     * Only on the owner's own calls made with one of their API keys: the key's name, or null once it is deleted.
+     * Never on a recipient's call.
+     */
+    apiKey?: { name: string | null };
+  }[];
 }
+
+/** How long an asynchronous call's result is kept, and the most its outputs may take as JSON. */
+export const CALLABLE_FUNCTION_RESULT_TTL_SECONDS = 24 * 60 * 60;
+export const CALLABLE_FUNCTION_RESULT_MAX_BYTES = 5 * 1024 * 1024;
+
+export const CALLABLE_FUNCTION_RESULT_STATES = ['queued', 'running', 'finished'] as const;
+export type CallableFunctionResultState = (typeof CALLABLE_FUNCTION_RESULT_STATES)[number];
+
+/**
+ * One asynchronous call in `callablefunctionresults`, keyed by its call-log row's id and kept 24 hours. The inputs
+ * are held only until the run starts; the outputs and stamp are what the caller polls for.
+ */
+export interface ICallableFunctionResult {
+  callId: string;
+  callerUserId: string;
+  functionId: string;
+  apiKeyId?: string;
+  /** The organization the call was made in, so the queued run makes its checks as the caller did. */
+  organizationId?: string;
+  state: CallableFunctionResultState;
+  input?: Record<string, unknown>;
+  outcome?: CallableFunctionResultOutcome;
+  reason?: string;
+  errorClass?: string;
+  problems?: { path: string; message: string }[];
+  outputs?: Record<string, unknown>;
+  stamp?: CallableFunctionStamp;
+  createdAt: Date;
+}
+
+export interface ICallableFunctionResultDocument extends ICallableFunctionResult, IMongoDocument {}

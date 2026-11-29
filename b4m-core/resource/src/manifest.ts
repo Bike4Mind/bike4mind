@@ -75,6 +75,7 @@ export const DEFAULT_MANIFEST = {
   // Optional here so dev/local/self-host can run keyless; the key provider refuses to MINT a DEK on
   // a deployed stage without it (packages/server-utils/src/memory/factCipher.ts).
   MEMORY_KEY_SECRET: { kind: 'secret', optional: true },
+  MEMORY_KEY_SECRET_PREVIOUS: { kind: 'secret', optional: true },
   SECRET_ENCRYPTION_KEY_PREVIOUS: { kind: 'secret', optional: true },
   SESSION_SECRET: { kind: 'secret' },
   SLACK_ALARMS_WEBHOOK_URL: { kind: 'secret', optional: true },
@@ -162,6 +163,8 @@ export const DEFAULT_MANIFEST = {
   accountDataExportQueue: { kind: 'queue', optional: true },
   accountErasureQueue: { kind: 'queue', optional: true },
   dataLakeCleanupQueue: { kind: 'queue', optional: true },
+  // Asynchronous function calls; the invoke route refuses mode async on self-host before anything is queued.
+  callableFunctionCallQueue: { kind: 'queue', optional: true },
   // Leftovers of a notebook or message delete's media purge; with no URL they are logged and dropped.
   generatedMediaPurgeQueue: { kind: 'queue', optional: true },
   // Studio render jobs; drained by the optional render-worker compose profile (apps/workers/src/render/main.ts).

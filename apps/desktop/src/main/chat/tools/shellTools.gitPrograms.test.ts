@@ -274,7 +274,7 @@ const ROWS: [string, string, string][] = [
   ['npm x git status', '', 'rrrr'],
   ['npm -w a exec -- git status', '', 'arrr'],
   ['npm --prefix . exec -- git status', '', 'aaaa'],
-  ['git branch --unset-upstream "$B"', '', 'aaaa'],
+  ['git branch --unset-upstream "$B"', '', 'rrrr'],
   ['git log --grep=unset "$X"', '', 'aaaa'],
   ['export GIT_EXTERNAL_DIFF=./x.sh; git log -1 -p "$X"', '', 'aaaa'],
   ['git log --format="%H unset $x"', '', 'aaaa'],
@@ -365,7 +365,7 @@ const ROWS: [string, string, string][] = [
   ['export PATH="$PWD/ptools:$PATH" && git fetch origin', '', 'aaaa'],
   ['export PATH="$PWD/ptools:$PATH" && git submodule update --init', '', 'aaaa'],
   ['export PATH="$PWD/ptools:$PATH" && git log --format=%G? -1', '', 'aaaa'],
-  ['export PATH="$PWD/ptools:$PATH" && git log -1 "$X"', '', 'aaaa'],
+  ['export PATH="$PWD/ptools:$PATH" && git log -1 "$X"', '', 'arrr'],
   ['export PATH="$PWD/ptools:$PATH" && git help commit', '', 'aaaa'],
   ['export PATH="$PWD/ptools:$PATH" && git log -1', '', 'arrr'],
   ['export PATH="$PWD/ptools:$PATH" && git help -a', '', 'arrr'],
@@ -441,10 +441,24 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
       GIT_COMMITTER_NAME: 't',
       GIT_COMMITTER_EMAIL: 't@t',
     };
+    // maintenance.auto=false: since git 2.47 a commit starts `git maintenance run --auto --detach`, which
+    // creates and removes .git/objects/maintenance.lock while cpSync below copies the repository (ENOENT).
     const git = (repo: string, ...args: string[]): void => {
-      execFileSync('git', ['-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], {
-        env,
-      });
+      execFileSync(
+        'git',
+        [
+          '-C',
+          repo,
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          'maintenance.auto=false',
+          ...args,
+        ],
+        { env }
+      );
     };
     vi.stubEnv('HOME', home);
     vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
@@ -1481,7 +1495,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
           ['git commit -m -S', false],
           ['git log -S foo -1', false],
           ['git log --format=$FMT -1', true],
-          ['git branch --unset-upstream "$B"', true],
+          ['git branch --unset-upstream "$B"', false],
           ['git log --grep=unset "$X"', true],
         ] as const)(
           'classifies fresh signing consent independently of opaque mode flags: %s',

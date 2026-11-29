@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import type { EventBridgeEvent } from 'aws-lambda';
-import type { LiveActivityPushEvent, PushNotificationEvent } from '@bike4mind/common';
+import {
+  BUSY_BLOCK_HELD_CATEGORIES,
+  PUSH_NOTIFICATION_CATEGORIES,
+  type InterruptionFeedback,
+  type LiveActivityPushEvent,
+  type PushNotificationCategory,
+  type PushNotificationEvent,
+  type PushNotificationPreferences,
+} from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   createTransport: vi.fn(),
@@ -544,6 +552,127 @@ describe('deliverPush', () => {
     });
   });
 
+  it('never holds the busy-block summary push', async () => {
+    const { deps } = makeDeps([{ token: 'tok-a', environment: 'production', id: 'dest-1' }], {
+      loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: true })),
+    });
+    const event = {
+      ...EVENT,
+      category: 'agent_completed' as const,
+      busyBlockDigest: true as const,
+      destinationId: 'dest-1',
+      destinationSid: 'sid-live',
+    };
+
+    const result = await deliverPush(event, deps, logger);
+
+    expect(result).not.toEqual({ status: 'skipped', reason: 'busy_block_hold' });
+  });
+
+  it.each(PUSH_NOTIFICATION_CATEGORIES)(
+    'holds %s only when it is a held category inside a busy block',
+    async category => {
+      const { deps } = makeDeps([{ token: 'tok-a', environment: 'production', id: 'dest-1' }], {
+        loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: true })),
+      });
+      const event = { ...EVENT, category, destinationId: 'dest-1', destinationSid: 'sid-live' };
+
+      const result = await deliverPush(event, deps, logger);
+
+      if ((BUSY_BLOCK_HELD_CATEGORIES as readonly string[]).includes(category)) {
+        expect(result).toEqual({ status: 'skipped', reason: 'busy_block_hold' });
+        expect(deps.transport.send).not.toHaveBeenCalled();
+      } else {
+        expect(result).toMatchObject({ status: 'sent', delivered: 1 });
+      }
+    }
+  );
+
+  it('delivers a held category outside a busy block, and reports a switched-off one as disabled inside it', async () => {
+    const outside = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: false })),
+    });
+    await expect(deliverPush(EVENT, outside.deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+
+    const disabled = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({
+        preferences: { agent_completed: false },
+        redactContent: false,
+        inBusyBlock: true,
+      })),
+    });
+    await expect(deliverPush(EVENT, disabled.deps, logger)).resolves.toEqual({
+      status: 'skipped',
+      reason: 'category_disabled',
+    });
+  });
+
+  it('does not hold a run result inside a busy block when brief_ready is switched off', async () => {
+    const { deps } = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({
+        preferences: { brief_ready: false },
+        redactContent: false,
+        inBusyBlock: true,
+      })),
+    });
+    await expect(deliverPush(EVENT, deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+  });
+
+  describe('block-end brief push and interruption feedback', () => {
+    const blockEnd = (blockEndCategories?: PushNotificationCategory[]) => ({
+      ...EVENT,
+      category: 'brief_ready' as const,
+      ...(blockEndCategories && { blockEndCategories }),
+    });
+    const withFeedback = (interruptionFeedback?: InterruptionFeedback, preferences?: PushNotificationPreferences) =>
+      makeDeps([{ token: 'tok-a', environment: 'production' }], {
+        loadRecipient: vi.fn(async () => ({ preferences, redactContent: false, interruptionFeedback })),
+      });
+
+    it('holds the push when every reported category was taught to stay quiet', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      await expect(deliverPush(blockEnd(['agent_completed']), deps, logger)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'interruption_feedback_hold',
+      });
+      expect(deps.transport.send).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, InterruptionFeedback | undefined, PushNotificationCategory[]]>([
+      ['no feedback is stored', undefined, ['agent_completed']],
+      ['only another category was taught', { agent_failed: true }, ['agent_completed']],
+      ['the feedback was turned back off', { agent_completed: false }, ['agent_completed']],
+      ['the brief carries a decision', { agent_completed: true }, ['agent_completed', 'approval_needed']],
+      ['the brief carries other content', { agent_completed: true }, ['agent_completed', 'brief_ready']],
+      ['the brief reports nothing', { agent_completed: true }, []],
+    ])('delivers when %s', async (_label, feedback, categories) => {
+      const { deps } = withFeedback(feedback);
+      await expect(deliverPush(blockEnd(categories), deps, logger)).resolves.toMatchObject({
+        status: 'sent',
+        delivered: 1,
+      });
+    });
+
+    it('delivers a brief_ready push that is not a block-end push', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      await expect(deliverPush(blockEnd(), deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+    });
+
+    it('still delivers the held-runs digest', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      const digest = { ...EVENT, category: 'agent_completed' as const, busyBlockDigest: true as const };
+      await expect(deliverPush(digest, deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+    });
+
+    it('reports a switched-off brief_ready as disabled, not as held', async () => {
+      const { deps } = withFeedback({ agent_completed: true }, { brief_ready: false });
+      await expect(deliverPush(blockEnd(['agent_completed']), deps, logger)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'category_disabled',
+      });
+    });
+  });
+
   it('drops the event when the user no longer exists', async () => {
     const { deps } = makeDeps([{ token: 'tok-a', environment: 'production' }], {
       loadRecipient: vi.fn(async () => null),
@@ -666,14 +795,30 @@ describe('loadPushRecipient', () => {
     await expect(loadPushRecipient('u1')).resolves.toEqual({
       preferences: { agent_message: false },
       redactContent: true,
+      inBusyBlock: false,
     });
     expect(h.orgFindById).toHaveBeenCalledWith('org-1');
   });
 
   it('does not redact for a user without an organization', async () => {
     h.userFindById.mockResolvedValue({ organizationId: null, preferences: null });
-    await expect(loadPushRecipient('u1')).resolves.toEqual({ preferences: undefined, redactContent: false });
+    await expect(loadPushRecipient('u1')).resolves.toEqual({
+      preferences: undefined,
+      redactContent: false,
+      inBusyBlock: false,
+    });
     expect(h.orgFindById).not.toHaveBeenCalled();
+  });
+
+  it('reports a user inside a freshly synced busy block', async () => {
+    const now = Date.now();
+    h.userFindById.mockResolvedValue({
+      organizationId: null,
+      preferences: { busyBlockBrief: { enabled: true } },
+      busyBlocks: [{ start: new Date(now - 60_000), end: new Date(now + 60_000) }],
+      busyBlocksSyncedAt: new Date(now - 60_000),
+    });
+    await expect(loadPushRecipient('u1')).resolves.toMatchObject({ inBusyBlock: true });
   });
 });
 

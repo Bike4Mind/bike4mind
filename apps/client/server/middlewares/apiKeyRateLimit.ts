@@ -1,7 +1,7 @@
 import { TooManyRequestsError } from '@bike4mind/utils';
 import { loadShadowTierSettings } from '@bike4mind/services/llm/shadowTier';
 import { adminSettingsRepository, cacheRepository } from '@bike4mind/database';
-import { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import {
   checkApiKeyRateLimit,
   rateLimitRefusalInfo,
@@ -12,6 +12,9 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { ApiKeyScope, API_KEY_RATE_LIMIT_HEADER_NAMES, isShadowTier } from '@bike4mind/common';
 import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
+import { Logger } from '@bike4mind/observability';
+
+const logger = new Logger({ metadata: { service: 'apiKeyRateLimit' } });
 
 export interface ApiKeyRateLimitOptions {
   /**
@@ -29,6 +32,8 @@ export interface ApiKeyRateLimitOptions {
    * routes that must stay reachable with an exhausted key.
    */
   counter?: RateLimitCounter;
+  /** Requests it returns true for are not charged to the key's counters. The key is still authenticated and scoped. */
+  skip?: (req: Request) => boolean;
 }
 
 /** RFC 7231 safe methods: no state change, so cheap to serve and safe to exempt. */
@@ -55,7 +60,7 @@ export const apiKeyRateLimit =
   (options: ApiKeyRateLimitOptions = {}): RequestHandler =>
   async (req, res, next) => {
     // Only apply to API key authenticated requests
-    if (!req.apiKeyInfo) {
+    if (!req.apiKeyInfo || options.skip?.(req)) {
       return next();
     }
 
@@ -129,7 +134,7 @@ export const apiKeyRateLimit =
       }
 
       // For other errors (e.g., database connection issues), log and pass through
-      console.error('[API_KEY_RATE_LIMIT] Error checking rate limit:', error);
+      logger.error('Error checking rate limit', { error });
       return next(error);
     }
   };

@@ -140,7 +140,9 @@ let any app or page open Bike4Mind with that URL. Server URIs are exact-match.
   `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set `DEVELOPMENT_TEAM`, `B4M_APP_BUNDLE_ID` and the personal
   entitlements (`Config/Entitlements/*.personal.entitlements`, empty because a free team signs none of these capabilities); see
   [DEVICE_TESTING.md](DEVICE_TESTING.md). `Tools/check-entitlements-parity.sh` checks the team entitlements against `B4MKit`, requires the
-  personal variants to declare nothing, and checks the xcconfig defaults point at the committed files. CI's `fastlane` passes
+  personal variants to declare nothing, checks the xcconfig defaults point at the committed files, and checks the
+  `AppSupport/Info.plist` `BGTaskSchedulerPermittedIdentifiers` entry against `BusyBlockBackgroundRefresh.identifierSuffix` and
+  that every app config's `INFOPLIST_KEY_UIBackgroundModes` includes `fetch`. CI's `fastlane` passes
   `DEVELOPMENT_TEAM` on the command line, which overrides the xcconfig.
 - Authorization: provisional (silent) on first signed-in moment; the system prompt appears once, when the user first
   opens a conversation (`PushRegistrationCoordinator.userDidReachValueMoment`).
@@ -208,7 +210,7 @@ in sync with the manifests and with what the build actually sends.
 ## fastlane and CI
 
 - `bundle install`, then `bundle exec fastlane test` (same as `make test`), `build` (simulator build) and `beta` (TestFlight). `beta` refuses to run until `IOS_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT_BASE64`, `B4M_MARKETING_VERSION` and `B4M_BUILD_NUMBER` are set. CI runs it from `.github/workflows/ios-testflight.yml` on a `mobile-v*` tag; the version scheme, parity gate and secrets are in [docs/mobile-release-train.md](../../docs/mobile-release-train.md).
-- `.github/workflows/ios.yml` runs on changes to `apps/ios/**`: the entitlements parity check (`Tools/check-entitlements-parity.sh`), `make lint`, `make test`,
+- `.github/workflows/ios.yml` runs on changes to `apps/ios/**`: the entitlements parity check (`Tools/check-entitlements-parity.sh`), `make lint` (swift-format plus `Tools/check-raw-colors.sh`, which rejects raw `.red`/`.systemRed`/`.accentColor` outside the palette tokens), `make test`,
   the generated-client reproducibility check (`make generate-client` then `git status --porcelain` must be empty) and `make build`, with SwiftPM cached.
   The workflow selects the newest installed Xcode 26.x and the first available iPhone simulator. The runner needs an Xcode that matches the project's SDK; adjust the runner image if it lags.
 

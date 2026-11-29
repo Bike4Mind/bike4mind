@@ -120,8 +120,14 @@ describe('related discovery', () => {
       else process.env.NODE_ENV = previous;
     }
   });
+  it('falls back to the full integration script with its shard', async () => {
+    const run = vi.fn().mockReturnValue({ status: 0 });
+    expect(await runRelated({ plan: null, script: 'test:integration', shard: '--shard=2/2', root, run })).toBe(0);
+    expect(run.mock.calls[0].slice(0, 2)).toEqual(['pnpm', ['--filter', '@bike4mind/client', 'test:integration', '--shard=2/2']]);
+  });
   it('rejects executable shard strings before invoking a command', async () => {
     await expect(runRelated({ script: 'test', shard: '--shard=1/3;echo bad' })).rejects.toThrow('invalid shard');
+    await expect(runRelated({ script: 'test:integration', shard: '--shard=3/2' })).rejects.toThrow('invalid shard');
   });
   it('probes the opposite lane before skipping an empty selection and closes both contexts', async () => {
     const file = 'apps/client/app/hooks/useDebouncedValue.ts';
@@ -173,6 +179,31 @@ describe('related discovery', () => {
       expect(create).toHaveBeenCalled();
       expect(run).not.toHaveBeenCalled();
       expect(close).toHaveBeenCalledOnce();
+    } finally {
+      if (previous === undefined) delete process.env.CLIENT_TEST_LANE;
+      else process.env.CLIENT_TEST_LANE = previous;
+    }
+  });
+  it('drops the module graph that selection built before running the selected tests', async () => {
+    const file = 'apps/client/app/constants/apiKeyScopeEndpoints.generated.test.ts';
+    const spec = { moduleId: resolve(root, file), project: { name: 'node' } };
+    const order = [];
+    const moduleGraph = () => ({ invalidateAll: () => order.push('invalidate') });
+    const create = vi.fn(async () => ({
+      config: {}, close: vi.fn(), standalone: async () => {},
+      projects: [
+        { vite: { environments: { ssr: { moduleGraph: moduleGraph() }, client: { moduleGraph: moduleGraph() } } } },
+        { vite: { environments: { ssr: { moduleGraph: moduleGraph() } } } },
+      ],
+      globTestSpecifications: async () => [spec],
+      getRelevantTestSpecifications: async () => { order.push('select'); return [spec]; },
+      runTestSpecifications: async () => { order.push('run'); return { testModules: [], unhandledErrors: [] }; },
+    }));
+    const previous = process.env.CLIENT_TEST_LANE;
+    try {
+      expect(await runRelated({ plan: { mode: 'related', files: [file] }, script: 'test:integration', root, create, run: vi.fn() })).toBe(0);
+      expect(order.slice(-4)).toEqual(['invalidate', 'invalidate', 'invalidate', 'run']);
+      expect(order.indexOf('invalidate')).toBeGreaterThan(order.lastIndexOf('select'));
     } finally {
       if (previous === undefined) delete process.env.CLIENT_TEST_LANE;
       else process.env.CLIENT_TEST_LANE = previous;
@@ -237,6 +268,7 @@ describe('related CI workflow guard', () => {
     }
     expect(ci).toContain('run: pnpm --recursive --if-present --workspace-concurrency=1 run test:repo');
     expect(ci).toContain('SHARD_ARGS: ${{ matrix.shard.args }}');
+    expect(ci).toContain('SHARD_ARGS: ${{ matrix.shard.integration-args }}');
   });
 });
 

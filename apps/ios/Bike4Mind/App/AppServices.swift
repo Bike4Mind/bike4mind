@@ -18,6 +18,7 @@ final class AppServices {
     let cache: FileSessionListCache
     let transcriptCache: SettledTranscriptCache
     let media: MediaClient
+    let artifacts: ArtifactsClient
     let studio: StudioClient
     let capture: CaptureStack
     let account: AccountClient
@@ -44,12 +45,22 @@ final class AppServices {
   let pendingActions: any PendingActionAPI
   /// The server-composed assistant brief, on whichever server the app currently points at.
   let briefs: any BriefAPI
+  /// Follow-up memos and their proposed action items, emails and reminders, on whichever server the app points at.
+  let briefFollowUps: any BriefFollowUpAPI
   /// The standing instructions the brief composer follows, on whichever server the app points at.
   let instructions: any InstructionAPI
   /// Answers an approval from a notification button.
   let approvalNotifications: ApprovalNotificationHandler
   /// Reads and saves when the server composes the user's brief.
   let briefSchedule: any BriefScheduleAPI
+  /// The busy-block brief opt-in and the device calendar it syncs from.
+  let busyBlocks: any BusyBlocksAPI
+  let busyBlockReader: any BusyBlockReader
+  let busyBlockSyncer: BusyBlockSyncer
+  /// Which run updates stay quiet after a busy block.
+  let interruptionFeedback: any InterruptionFeedbackAPI
+  /// Re-syncs busy blocks from a system background refresh while the app is not opened.
+  let busyBlockRefresh: BusyBlockBackgroundRefresh
   /// Answers a brief's single decision from a notification button.
   let briefNotifications: BriefNotificationHandler
   /// How many decisions wait on the user, for the lock-screen widget.
@@ -136,6 +147,7 @@ final class AppServices {
       return BriefClient(baseURL: auth.environment.baseURL, tokens: auth)
     }
     briefs = briefAPI
+    briefFollowUps = ForwardingBriefFollowUpAPI { BriefClient(baseURL: auth.environment.baseURL, tokens: auth) }
     instructions = ForwardingInstructionAPI {
       #if DEBUG
         if FixtureServices.isEnabled { return FixtureServices.instructionAPI }
@@ -149,6 +161,35 @@ final class AppServices {
       #endif
       return BriefScheduleClient(baseURL: auth.environment.baseURL, tokens: auth)
     }
+    #if DEBUG
+      let fixtureBusySessionID = UUID()
+    #endif
+    let busySession: @MainActor @Sendable () -> BusyBlockSession = {
+      #if DEBUG
+        if FixtureServices.isEnabled {
+          return BusyBlockSession(id: fixtureBusySessionID, api: FixtureServices.busyBlocks, isCurrent: { true })
+        }
+      #endif
+      return BusyBlocksClient.session(for: auth)
+    }
+    let busyBlocksAPI = ForwardingBusyBlocksAPI { busySession().api }
+    busyBlocks = busyBlocksAPI
+    busyBlockReader = EventKitBusyBlockReader()
+    let syncer = BusyBlockSyncer(api: busyBlocksAPI, reader: busyBlockReader, sessionFactory: busySession)
+    busyBlockSyncer = syncer
+    interruptionFeedback = ForwardingInterruptionFeedbackAPI {
+      #if DEBUG
+        if FixtureServices.isEnabled { return FixtureServices.interruptionFeedback }
+      #endif
+      return InterruptionFeedbackClient(baseURL: auth.environment.baseURL, tokens: auth)
+    }
+    busyBlockRefresh = BusyBlockBackgroundRefresh(
+      identifier: SystemBackgroundRefreshScheduler.busyBlockIdentifier, scheduler: SystemBackgroundRefreshScheduler(),
+      prepareSync: {
+        let admission = syncer.captureAdmission()
+        return { await syncer.syncJoiningInFlight(admission: admission) }
+      }
+    )
     accountProfiles = AccountProfileStore(
       resolveScope: {
         #if DEBUG
@@ -258,7 +299,37 @@ final class AppServices {
     await auth.signOut(reason: reason)
   }
 
+  /// Session end, whether the user signed out or the server ended it: Studio tiles and queued captures belong
+  /// to the account that made them, so the next one must not see or send them.
+  func discardAccountContent() async {
+    studioTrackerState?.tracker.reset()
+    studioTrackerState = nil
+    UserDefaultsGenerationStore(environment: auth.environment).save([])
+    await capture.signOut()
+  }
+
   var sessionListCache: any SessionListCache { current.cache }
+
+  @ObservationIgnored private var sessionsState: (environment: ServerEnvironment, model: SessionsViewModel)?
+
+  /// The one sessions list the drawer and the Notebooks screen share, so a rename or delete in one shows in
+  /// the other. One per server.
+  var sessionsModel: SessionsViewModel {
+    let environment = auth.environment
+    if let sessionsState, sessionsState.environment == environment { return sessionsState.model }
+    let widgets = widgets
+    let model = SessionsViewModel(
+      api: api, cache: sessionListCache,
+      onDeleted: { [weak self] sessionID in
+        self?.transcriptCache.remove(sessionID: sessionID)
+        await widgets.recordDeleted(sessionID: sessionID)
+      },
+      onRenamed: { sessionID, name in
+        await widgets.recordRename(sessionID: sessionID, title: name)
+      })
+    sessionsState = (environment, model)
+    return model
+  }
   var transcriptCache: SettledTranscriptCache { current.transcriptCache }
   var sessionHandoff: SessionHandoffClient {
     SessionHandoffClient(baseURL: auth.environment.baseURL, tokens: auth)
@@ -271,6 +342,26 @@ final class AppServices {
     return current.media
   }
 
+  var artifacts: any ArtifactsAPI {
+    #if DEBUG
+      if FixtureServices.isEnabled { return FixtureServices.artifacts }
+    #endif
+    return current.artifacts
+  }
+
+  /// `features.artifacts` for the signed-in server; the drawer shows its Artifacts row only while this is on.
+  private(set) var artifactsFeatureEnabled = false
+  @ObservationIgnored private var artifactsFeatureEnvironment: ServerEnvironment?
+
+  func refreshArtifactsFeature() async {
+    let environment = auth.environment
+    // A different server has its own flag, so the last answer must not carry over.
+    if artifactsFeatureEnvironment != environment { artifactsFeatureEnabled = false }
+    guard let enabled = try? await artifacts.artifactsEnabled() else { return }
+    artifactsFeatureEnvironment = environment
+    artifactsFeatureEnabled = enabled
+  }
+
   var studio: any StudioAPI {
     #if DEBUG
       if FixtureServices.isEnabled { return FixtureServices.studio }
@@ -278,25 +369,34 @@ final class AppServices {
     return current.studio
   }
 
-  /// Uploads a frame grabbed from a video so it can be edited or animated. The PUT carries no `Authorization`
-  /// header: the presigned signature is the credential.
+  /// Uploads a frame grabbed from a video so it can be edited or animated.
   var frameUploader: FrameUploader {
     #if DEBUG
       if FixtureServices.isEnabled { return FixtureServices.frameUploader }
     #endif
     return FrameUploader(
       capture: CaptureClient(baseURL: auth.environment.baseURL, tokens: auth), media: media,
-      put: { url, data, contentType in
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        // Create-only: the URL names a freshly minted key, so the PUT must never overwrite one.
-        request.setValue("*", forHTTPHeaderField: "If-None-Match")
-        let (_, response) = try await URLSession.shared.upload(for: request, from: data)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-          throw APIError.malformedResponse
-        }
-      })
+      put: Self.presignedPut)
+  }
+
+  /// Hands a scanned bill to the assistant. The scan is uploaded with the user's own token, like any capture.
+  func obligationHandoffModel(file: URL, text: String) -> ObligationHandoffModel {
+    ObligationHandoffModel(
+      file: file, text: text, api: CaptureClient(baseURL: auth.environment.baseURL, tokens: auth),
+      destinations: capture.destinations, put: Self.presignedPut)
+  }
+
+  /// The PUT carries no `Authorization` header: the presigned signature is the credential.
+  private static let presignedPut: FrameUploader.Put = { url, data, contentType in
+    var request = URLRequest(url: url)
+    request.httpMethod = "PUT"
+    request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    // Create-only: the URL names a freshly minted key, so the PUT must never overwrite one.
+    request.setValue("*", forHTTPHeaderField: "If-None-Match")
+    let (_, response) = try await URLSession.shared.upload(for: request, from: data)
+    guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+      throw APIError.malformedResponse
+    }
   }
 
   @ObservationIgnored private var studioTrackerState: (environment: ServerEnvironment, tracker: GenerationTracker)?
@@ -424,6 +524,7 @@ final class AppServices {
       cache: FileSessionListCache(directory: FileSessionListCache.defaultDirectory(), environment: environment),
       transcriptCache: transcriptCache,
       media: MediaClient(baseURL: environment.baseURL, tokens: auth),
+      artifacts: ArtifactsClient(baseURL: environment.baseURL, tokens: auth),
       studio: StudioClient(baseURL: environment.baseURL, tokens: auth),
       capture: .live(
         baseURL: environment.baseURL, tokens: auth, ownIdentifier: BackgroundSessionIdentifier.app,
@@ -489,6 +590,30 @@ struct ForwardingBriefScheduleAPI: BriefScheduleAPI {
   }
 }
 
+struct ForwardingBusyBlocksAPI: BusyBlocksAPI {
+  let provider: @MainActor @Sendable () -> any BusyBlocksAPI
+
+  func state() async throws -> BusyBlocksState {
+    try await provider().state()
+  }
+
+  func save(enabled: Bool, blocks: [BusyBlock]) async throws -> BusyBlocksState {
+    try await provider().save(enabled: enabled, blocks: blocks)
+  }
+}
+
+struct ForwardingInterruptionFeedbackAPI: InterruptionFeedbackAPI {
+  let provider: @MainActor @Sendable () -> any InterruptionFeedbackAPI
+
+  func feedback() async throws -> InterruptionFeedback {
+    try await provider().feedback()
+  }
+
+  func save(_ patch: InterruptionFeedback) async throws -> InterruptionFeedback {
+    try await provider().save(patch)
+  }
+}
+
 /// Routes the decisions-waiting count to whichever server the app currently points at.
 struct ForwardingPendingDecisionAPI: PendingDecisionAPI {
   let provider: @MainActor @Sendable () -> any PendingDecisionAPI
@@ -516,6 +641,25 @@ struct ForwardingBriefAPI: BriefAPI {
 
   func reply(briefID: String, decisionID: String, text: String, choiceIndex: Int?) async throws -> BriefReplyResult {
     try await provider().reply(briefID: briefID, decisionID: decisionID, text: text, choiceIndex: choiceIndex)
+  }
+}
+
+/// Routes follow-up calls to whichever server the app currently points at (it can change in debug builds).
+struct ForwardingBriefFollowUpAPI: BriefFollowUpAPI {
+  let provider: @MainActor @Sendable () -> any BriefFollowUpAPI
+
+  func followUp(transcript: String, timeZone: String?) async throws -> Brief {
+    try await provider().followUp(transcript: transcript, timeZone: timeZone)
+  }
+
+  func editDecision(briefID: String, decisionID: String, edit: BriefDecisionEdit) async throws -> BriefDecision {
+    try await provider().editDecision(briefID: briefID, decisionID: decisionID, edit: edit)
+  }
+
+  func resolveDecision(
+    briefID: String, decisionID: String, outcome: BriefDecisionOutcome
+  ) async throws -> BriefDecision {
+    try await provider().resolveDecision(briefID: briefID, decisionID: decisionID, outcome: outcome)
   }
 }
 

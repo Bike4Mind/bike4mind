@@ -38,6 +38,7 @@ import {
   type ChatSessionMode,
   type ChatSessionStatus,
   type ChatSessionSummary,
+  type OrchestratorLabel,
 } from '@shared/chat';
 import { useHasComposerDraft } from './composerDrafts';
 import { useLocalHistory } from './localHistory';
@@ -57,11 +58,15 @@ import {
   type ProjectGroup,
 } from './grouping';
 import { ImportedBadge } from './ImportedBadge';
+import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
+import { withRows } from './sessionPages';
+import { useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
 import { MessageSessionDialog } from './MessageSessionDialog';
 import {
+  AgentsIcon,
   ArrowLeftIcon,
   ArtifactIcon,
   CheckIcon,
@@ -74,6 +79,7 @@ import {
   SubSessionsIcon,
 } from './icons';
 import { foldedParents, toggleFolded, useFoldedParents, useNestedSessions } from './nestedSessions';
+import { orchestratorLabels, toggledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { matchSessionShortcut } from './rail/shortcuts';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionNameDialog, type SectionNameRequest } from './SectionNameDialog';
@@ -82,6 +88,8 @@ import { SessionBadge } from './SessionBadge';
 import { WORKING_COLOR_VAR } from './sessionStatus';
 import { PREPARING_WORKTREE } from './chipState';
 import { SESSION_DRAG_TYPE } from './sessionDrag';
+import { summaryHostId } from '../host/sessionDirectory';
+import { useHostSessionCapabilities } from '../host/sessionCapabilities';
 import {
   clampSidebarWidth,
   readSidebarWidth,
@@ -333,12 +341,32 @@ function FoldPill({
   );
 }
 
+/**
+ * Marks an orchestrator's row with the composer's Orchestrate icon, so it reads apart from a session
+ * that only nests plain sub-sessions. Named for assistive tech, since the badge beside it names only the status.
+ */
+function OrchestratorGlyph() {
+  return (
+    <Box
+      component="span"
+      role="img"
+      aria-label="Orchestrator"
+      title="Orchestrator"
+      data-testid="chat-session-orchestrator-glyph"
+      sx={{ display: 'grid', color: 'primary.plainColor', '& svg': { width: 13, height: 13 } }}
+    >
+      <AgentsIcon />
+    </Box>
+  );
+}
+
 /** One object for the whole list, stable across renders, so a memoized row only redraws when its own data does. */
 interface RowActions {
   select: (sessionId: string) => void;
   remove: (sessionId: string) => void;
   togglePin: (session: ChatSessionSummary) => void;
   toggleArchived: (session: ChatSessionSummary) => void;
+  setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   rename: (session: ChatSessionSummary, title: string) => void;
   download: (session: ChatSessionSummary) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
@@ -362,6 +390,10 @@ interface RowProps extends NestProps {
   actions: RowActions;
   /** Set on a search result found by issue or PR number: what it matched, e.g. `PR #1234`. */
   refChip?: string;
+  /** Marks the session as an orchestrator (orchestratorLabels), apart from one that only nests sub-sessions. */
+  orchestrator?: boolean;
+  /** What the automatic rule alone says, so the menu clears an override rather than setting a redundant one. */
+  orchestratorAutomatic?: boolean;
 }
 
 /** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
@@ -558,6 +590,8 @@ const SessionRow = memo(function SessionRow({
   subFoldable = true,
   hintTitle,
   refChip,
+  orchestrator = false,
+  orchestratorAutomatic = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move'>('main');
@@ -573,6 +607,8 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
+  // Pin and Download are Desktop's own calls, so a session on another host offers neither.
+  const { desktopChat } = useHostSessionCapabilities(summaryHostId(session));
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -645,15 +681,17 @@ const SessionRow = memo(function SessionRow({
                   />
                 ) : (
                   <>
-                    <MenuItem
-                      onClick={() => actions.togglePin(session)}
-                      data-testid="chat-pin-session-btn"
-                      data-shortcut="P"
-                      aria-keyshortcuts="P"
-                    >
-                      <Box sx={{ flex: 1 }}>{session.pinned ? 'Unpin' : 'Pin'}</Box>
-                      <MenuShortcut letter="P" />
-                    </MenuItem>
+                    {desktopChat && (
+                      <MenuItem
+                        onClick={() => actions.togglePin(session)}
+                        data-testid="chat-pin-session-btn"
+                        data-shortcut="P"
+                        aria-keyshortcuts="P"
+                      >
+                        <Box sx={{ flex: 1 }}>{session.pinned ? 'Unpin' : 'Pin'}</Box>
+                        <MenuShortcut letter="P" />
+                      </MenuItem>
+                    )}
                     <MenuItem
                       onClick={() => {
                         // Shut by hand: the Dropdown unmounts before it can report closing, and would
@@ -678,15 +716,35 @@ const SessionRow = memo(function SessionRow({
                       <Box sx={{ flex: 1 }}>Message session...</Box>
                       <MenuShortcut letter="M" />
                     </MenuItem>
-                    <MenuItem
-                      onClick={() => actions.download(session)}
-                      data-testid="chat-download-session-btn"
-                      data-shortcut="L"
-                      aria-keyshortcuts="L"
-                    >
-                      <Box sx={{ flex: 1 }}>Download</Box>
-                      <MenuShortcut letter="L" />
-                    </MenuItem>
+                    {desktopChat && (
+                      <>
+                        <MenuItem
+                          onClick={() => actions.download(session)}
+                          data-testid="chat-download-session-btn"
+                          data-shortcut="L"
+                          aria-keyshortcuts="L"
+                        >
+                          <Box sx={{ flex: 1 }}>Download</Box>
+                          <MenuShortcut letter="L" />
+                        </MenuItem>
+                        <MenuItem
+                          onClick={() =>
+                            actions.setOrchestratorLabel(
+                              session,
+                              toggledOrchestratorLabel(orchestrator, orchestratorAutomatic)
+                            )
+                          }
+                          data-testid="chat-session-orchestrator-label-btn"
+                          data-shortcut="O"
+                          aria-keyshortcuts="O"
+                        >
+                          <Box sx={{ flex: 1 }}>
+                            {orchestrator ? "Don't show as orchestrator" : 'Show as orchestrator'}
+                          </Box>
+                          <MenuShortcut letter="O" />
+                        </MenuItem>
+                      </>
+                    )}
                     {!session.pinned && !session.archived && (
                       <>
                         <ListDivider />
@@ -766,12 +824,16 @@ const SessionRow = memo(function SessionRow({
         data-session-pr-state={pr?.state}
       >
         <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0, width: '100%' }}>
-          <SessionBadge
-            status={status}
-            pr={pr}
-            outcome={session.lastOutcome}
-            deciding={pendingDecisionOf(session.workerTask) !== undefined}
-          />
+          {/* One Stack child, so the glyph sits closer to the badge than the Stack's spacing would put it. */}
+          <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <SessionBadge
+              status={status}
+              pr={pr}
+              outcome={session.lastOutcome}
+              deciding={pendingDecisionOf(session.workerTask) !== undefined}
+            />
+            {orchestrator && <OrchestratorGlyph />}
+          </Box>
           {editing ? (
             <RenameInput title={session.title} onDone={onRenameDone} />
           ) : (
@@ -1123,6 +1185,7 @@ export function SessionList({
   onDelete,
   onTogglePin,
   onToggleArchived,
+  onSetOrchestratorLabel,
   onRename,
   onDownload,
   renameError,
@@ -1134,6 +1197,8 @@ export function SessionList({
   userSections,
   sectionActions,
   syncHints,
+  paging,
+  searchSessions,
 }: {
   sessions: ChatSessionSummary[];
   mode: ChatSessionMode;
@@ -1150,12 +1215,15 @@ export function SessionList({
   onOpenArtifacts: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
-  onCreateInProject: (directory: string) => void;
+  /** New session in the project at `directory` on `hostId`; see ProjectGroup. */
+  onCreateInProject: (hostId: string, directory: string) => void;
   /** New session that starts inside the user section with this id. */
   onCreateInSection: (sectionId: string) => void;
   onDelete: (sessionId: string) => void;
   onTogglePin: (session: ChatSessionSummary) => void;
   onToggleArchived: (session: ChatSessionSummary) => void;
+  /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
+  onSetOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   onRename: (session: ChatSessionSummary, title: string) => void;
   onDownload: (session: ChatSessionSummary) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
@@ -1171,8 +1239,14 @@ export function SessionList({
   sectionActions: SidebarSectionActions;
   /** The sidebar's sync hint; `fallback` is the plain empty-list line, for it to replace or keep. */
   syncHints?: (empty: boolean, fallback: ReactNode) => ReactNode;
+  /** Set when `sessions` is the loaded pages of a longer list; the end of the list loads more. */
+  paging?: SessionListPaging;
+  /** Title search across the whole list, for matches no page has loaded yet. */
+  searchSessions?: SessionSearchFn;
 }) {
   const [query, setQuery] = useState('');
+  const remoteMatches = useSessionSearch(query, searchSessions);
+  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);
   // Declared above the collapsed early return, so collapsing and re-expanding comes back
   // to the width the user set rather than to the default.
@@ -1191,12 +1265,15 @@ export function SessionList({
     [sessions, mode, query, prSummaries]
   );
 
+  // Loaded rows first (they carry any local edit), then the host's matches from unloaded pages.
   const matching = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return sessions;
     const hitIds = new Set(refHits.map(hit => hit.session.id));
-    return sessions.filter(session => !hitIds.has(session.id) && session.title.toLowerCase().includes(needle));
-  }, [sessions, query, refHits]);
+    const matches = (session: ChatSessionSummary) =>
+      !hitIds.has(session.id) && session.title.toLowerCase().includes(needle);
+    return withRows(sessions.filter(matches), remoteMatches.sessions.filter(matches));
+  }, [sessions, query, refHits, remoteMatches]);
 
   const searchInput = useRef<HTMLInputElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -1239,6 +1316,7 @@ export function SessionList({
     () => (nested ? parentHints(sessions, sections.children) : new Map<string, string>()),
     [nested, sessions, sections.children]
   );
+  const orchestrators = useMemo(() => orchestratorLabels(sessions), [sessions]);
 
   const descendants = useMemo(() => {
     const cache = new Map<string, ChatSessionSummary[]>();
@@ -1307,6 +1385,7 @@ export function SessionList({
     onDelete,
     onTogglePin,
     onToggleArchived,
+    onSetOrchestratorLabel,
     onRename,
     onDownload,
     sectionActions,
@@ -1319,6 +1398,7 @@ export function SessionList({
     onDelete,
     onTogglePin,
     onToggleArchived,
+    onSetOrchestratorLabel,
     onRename,
     onDownload,
     sectionActions,
@@ -1339,6 +1419,7 @@ export function SessionList({
       remove: sessionId => target.current.onDelete(sessionId),
       togglePin: session => target.current.onTogglePin(session),
       toggleArchived: session => target.current.onToggleArchived(session),
+      setOrchestratorLabel: (session, label) => target.current.onSetOrchestratorLabel(session, label),
       rename: (session, title) => target.current.onRename(session, title),
       download: session => target.current.onDownload(session),
       message: session => setMessageTarget(session),
@@ -1445,6 +1526,8 @@ export function SessionList({
         subFolded={folded}
         subFoldable={!searching}
         hintTitle={hints.get(session.id)}
+        orchestrator={orchestrators.shown.has(session.id)}
+        orchestratorAutomatic={orchestrators.automatic.has(session.id)}
       />,
       ...(folded
         ? []
@@ -1467,6 +1550,8 @@ export function SessionList({
       subFoldable={false}
       hintTitle={hints.get(session.id)}
       refChip={refLabel(match.ref)}
+      orchestrator={orchestrators.shown.has(session.id)}
+      orchestratorAutomatic={orchestrators.automatic.has(session.id)}
     />
   );
 
@@ -1765,6 +1850,7 @@ export function SessionList({
         }}
         data-drop-target={dropTarget?.kind === 'default' ? 'true' : undefined}
         data-testid="sidebar-session-scroll"
+        ref={setScrollRoot}
       >
         {loading ? (
           <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1 }}>
@@ -1800,10 +1886,13 @@ export function SessionList({
             {sections.custom.map(customGroup)}
 
             {sections.projects.map(group => (
-              <Box key={group.directory} data-testid="project-group">
-                <ProjectHeader group={group} onCreateInProject={target => onCreateInProject(target.directory)} />
+              <Box key={group.key} data-testid="project-group">
+                <ProjectHeader
+                  group={group}
+                  onCreateInProject={target => onCreateInProject(target.hostId, target.directory)}
+                />
                 <CappedSessionRows
-                  groupKey={`project:${group.directory}`}
+                  groupKey={`project:${group.key}`}
                   testIdPrefix="sidebar-project"
                   sessions={group.sessions}
                   uncapped={searching}
@@ -1880,6 +1969,19 @@ export function SessionList({
               </Box>
             )}
           </>
+        )}
+        {/* Outside the empty check: a mode with no row in the loaded pages may still have older ones. */}
+        {!loading && !searching && paging && <SessionListFooter paging={paging} scrollRoot={scrollRoot} />}
+        {searching && remoteMatches.total > remoteMatches.sessions.length && (
+          <Typography
+            level="body-xs"
+            textColor="text.tertiary"
+            sx={{ px: 1, py: 0.75 }}
+            data-testid="sidebar-search-capped"
+          >
+            Showing the newest {remoteMatches.sessions.length} of {remoteMatches.total} matches. Type more to narrow the
+            search.
+          </Typography>
         )}
       </Box>
 

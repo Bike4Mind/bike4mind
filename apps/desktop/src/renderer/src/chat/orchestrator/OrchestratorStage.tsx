@@ -26,13 +26,15 @@ import { PinnedPane, type PaneSessionSource } from './PinnedPane';
 import { assignPersonas, type AgentPersona } from '@shared/agentPersona';
 import { formatRosterCost, summarizeRoster, type AgentView, type ParentView } from './roster';
 import { TableView } from './TableView';
-import { ORCHESTRATOR_VIEW_INFO, ViewSwitcher } from './ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO, ViewSwitcher, useSceneStageCopy, useSceneStageInfo } from './ViewSwitcher';
 import { useApplySkin, useSkinTheme } from './skins';
 import { SKIN_STAGE_VARIABLE } from './statePalette';
 import { useQuickApprovals } from './quickApprovals';
 import { runViewAction, toViewSnapshot } from './viewSnapshot';
 import { acceptViewAction, type ViewAction } from '@shared/viewSnapshot';
 import { useAvatarDetailsPosition } from './useAvatarDetailsPosition';
+import type { FillWindow } from './useFillWindow';
+import { ExpandIcon } from '../icons';
 
 export interface AgentActions {
   open(id: string): void;
@@ -67,6 +69,13 @@ export interface OrchestratorViewProps {
    * roster (Presenter mode's placeholder option labels); absent when the props are not redacted.
    */
   restoreAction?(action: ViewAction): ViewAction;
+  /**
+   * The view answers every request in its own scene (the Tavern's dialogue box), so the stage leaves out its
+   * Needs-you strip. Set only for a single unredacted view.
+   */
+  inSceneDecisions?: boolean;
+  /** Bumped when the "N need you" pill asks the in-scene requests to come forward. */
+  needsYouFocusRequest?: number;
 }
 
 /** The parent conversation's front door in the scene: one thread, reached from the bar as well as the composer. */
@@ -102,8 +111,16 @@ export interface StageAmbient {
   onToggle(on: boolean): void;
 }
 
+/** An agent archived out of the run; the empty stage lists these so they stay one click away. */
+export interface ArchivedAgent {
+  id: string;
+  title: string;
+}
+
 export interface OrchestratorStageProps {
   agents: readonly AgentView[];
+  /** Agents archived out of this run, newest first (archivedAgentsOf). Shown only on the empty stage. */
+  archivedAgents?: readonly ArchivedAgent[];
   selection?: { id: string | null; onChange(id: string | null): void };
   parent?: ParentView;
   /** Bring the parent's own conversation forward for an attention action. */
@@ -122,6 +139,11 @@ export interface OrchestratorStageProps {
   onFocusAgentConsumed?(): void;
   /** An example quest picked on the empty stage: put its prompt in the composer. */
   onExampleQuest?(prompt: string): void;
+  /**
+   * Whether this session could start an agent (ChatShell's orchestrateCapable). False when only the
+   * orchestratorLabel override offers Agent View, so the empty stage says why none can start.
+   */
+  canStartAgents?: boolean;
   /** The panes and the view in each (orchestratorLayout.ts); one pane is the stage as a single view. */
   layout: OrchestratorLayout;
   onLayoutChange(layout: OrchestratorLayout): void;
@@ -141,6 +163,11 @@ export interface OrchestratorStageProps {
   /** Showing the parent conversation takes precedence over an agent peek. */
   conversationRequest?: number;
   presenter?: StagePresenter;
+  /**
+   * Fill window (useFillWindow.ts): the shell hides everything around the stage, and the header slims to
+   * the view name, the counts and Exit. Without it the header offers no Fill window button.
+   */
+  fillWindow?: FillWindow;
   /**
    * The shell's sessions, so a pane in a split can be pinned to another session (panePins.ts) and draw its
    * roster. Without it every pane shows this stage's roster.
@@ -167,6 +194,8 @@ const pulse = keyframes`
 
 export function OrchestratorStage({
   agents: rosterAgents,
+  archivedAgents = NO_ARCHIVED,
+  canStartAgents = true,
   selection,
   parent: rosterParent = NO_PARENT,
   onParentFocus,
@@ -190,8 +219,10 @@ export function OrchestratorStage({
   conversationRequest,
   presenter,
   paneSessions,
+  fillWindow,
 }: OrchestratorStageProps) {
   const [prAgentId, setPrAgentId] = useState<string | null>(null);
+  const [needsYouFocusRequest, setNeedsYouFocusRequest] = useState(0);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const selectedId = selection ? selection.id : localSelectedId;
   const onSelectionChange = selection?.onChange;
@@ -205,6 +236,7 @@ export function OrchestratorStage({
   // The one place Presenter mode applies: everything below draws from `agents`, `parent`, `approvals` and
   // `desk`, except the peek drawer, which reads the real roster.
   const presenting = presenter?.on === true;
+  const filling = fillWindow?.on === true;
   const presenterNumbers = usePresenterNumbers(presenting, rosterAgents);
   const shown = useMemo((): PresentedStage => {
     const real = { agents: rosterAgents, parent: rosterParent, approvals: rosterApprovals, desk: rosterDesk };
@@ -316,14 +348,18 @@ export function OrchestratorStage({
   }, [finale.shown]);
   useAgentSoundEvents(agents, parentNeedsYou);
 
-  const parentScene = !split && (view === 'tavern' || view === 'office');
+  const sceneInfo = useSceneStageInfo(view);
+  const stageCopy = useSceneStageCopy(view);
+  const parentScene = !split && sceneInfo?.host === true;
   const bannerInScene = parentScene && renderView !== undefined && agents.length > 0 && !focused;
   const banner = finale.shown && report && (
     <FinaleBanner
       agents={quest}
       spend={presenting ? undefined : spend}
       placement={bannerInScene ? 'scene' : 'inline'}
-      look={view === 'office' ? 'office' : 'tavern'}
+      look={sceneInfo?.finale}
+      hostArt={sceneInfo?.hostArt}
+      title={stageCopy.finale}
       onRead={() => {
         finale.dismiss();
         onReadReport?.(report.id);
@@ -332,8 +368,17 @@ export function OrchestratorStage({
     />
   );
 
-  const detailsInScene =
-    (parentScene || (!split && view === 'aquarium')) && renderView !== undefined && agents.length > 0 && !focused;
+  // A scene that answers in place asks its requests in a dialogue box of its own (scene/SceneDialogue.tsx).
+  // Presenter mode keeps the strip off and the bubbles' Open-only answers, since the box would show the real requests.
+  const inSceneDecisions =
+    !split &&
+    sceneInfo?.inSceneDecisions === true &&
+    renderView !== undefined &&
+    agents.length > 0 &&
+    !focused &&
+    !presenting;
+
+  const detailsInScene = !split && sceneInfo !== undefined && renderView !== undefined && agents.length > 0 && !focused;
   const detailsPosition = useAvatarDetailsPosition(selected?.id, detailsInScene && !settled, view);
   const detailsOverlay = selected && (
     // Stay mounted while settled so waking restores the draft and selection.
@@ -389,6 +434,8 @@ export function OrchestratorStage({
     desk,
     settled: ambient?.settled === true,
     restoreAction,
+    inSceneDecisions,
+    needsYouFocusRequest,
   };
 
   // A pane pinned to another session draws that session's roster; the stage's selection, drawer, finale and
@@ -440,22 +487,18 @@ export function OrchestratorStage({
       openPr,
       openRoot: () => onParentFocus?.(),
       stop: actions.stop,
+      sessionOfApproval: approvalId => snapshot?.approvals?.find(entry => entry.id === approvalId)?.sessionId,
     });
   };
 
   // The parent first: it is the one whose answer everything else is waiting behind.
-  const askingAgent = parentNeedsYou ? undefined : firstNeedsYou;
+  // An agent's request is the scene dialogue box's to show; the card keeps the parent's.
+  const askingAgent = parentNeedsYou || inSceneDecisions ? undefined : firstNeedsYou;
   const needsYouCard = settled && (parentNeedsYou || askingAgent) && (
     <NeedsYouCard
       key={askingAgent?.id ?? 'parent'}
       agent={askingAgent}
-      name={
-        askingAgent
-          ? (personas.get(askingAgent.id)?.label ?? askingAgent.title)
-          : view === 'office'
-            ? 'The orchestrator'
-            : 'The Innkeeper'
-      }
+      name={askingAgent ? (personas.get(askingAgent.id)?.label ?? askingAgent.title) : stageCopy.host}
       onOpen={() => {
         ambient?.wake();
         if (askingAgent) setSelectedId(askingAgent.id);
@@ -494,20 +537,26 @@ export function OrchestratorStage({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, minWidth: 0 }}>
           {presenting && <PresentingBadge />}
           <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="orchestrator-ambient-status">
-            {summary || (view === 'office' ? 'The office is quiet' : 'The tavern is quiet')}
+            {summary || stageCopy.quiet}
           </Typography>
         </Box>
       ) : (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, minWidth: 0 }}>
-          <ViewSwitcher
-            layout={layout}
-            onLayoutChange={onLayoutChange}
-            ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
-            focus={focus}
-            presenter={presenter}
-            miniWindow={miniWindow}
-            paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
-          />
+          {filling ? (
+            <Typography level="title-sm" noWrap data-testid="orchestrator-fill-view-name" sx={{ flexShrink: 0 }}>
+              {ORCHESTRATOR_VIEW_INFO[view].label}
+            </Typography>
+          ) : (
+            <ViewSwitcher
+              layout={layout}
+              onLayoutChange={onLayoutChange}
+              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
+              focus={focus}
+              presenter={presenter}
+              miniWindow={miniWindow}
+              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
+            />
+          )}
           {presenting && <PresentingBadge />}
           <Typography
             level="body-sm"
@@ -536,7 +585,11 @@ export function OrchestratorStage({
               color="warning"
               variant="solid"
               data-testid="orchestrator-needs-you-pill"
-              onClick={() => (firstNeedsYou ? setSelectedId(firstNeedsYou.id) : onParentFocus?.())}
+              onClick={() => {
+                if (inSceneDecisions && firstNeedsYou) setNeedsYouFocusRequest(value => value + 1);
+                else if (firstNeedsYou) setSelectedId(firstNeedsYou.id);
+                else onParentFocus?.();
+              }}
               sx={{
                 flexShrink: 0,
                 animation: `${pulse} 1.6s ease-in-out infinite`,
@@ -547,10 +600,41 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
-          {dockControl}
+          {fillWindow &&
+            (filling ? (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                title="Exit full window (Esc)"
+                aria-keyshortcuts="Escape"
+                data-testid="orchestrator-fill-exit-btn"
+                data-fill-window-toggle
+                onClick={() => fillWindow.setOn(false)}
+                sx={{ flexShrink: 0 }}
+              >
+                Exit {'\u00b7'} Esc
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="primary"
+                title="Fill window (F)"
+                aria-keyshortcuts="F"
+                startDecorator={<ExpandIcon expanded={false} />}
+                data-testid="orchestrator-fill-window-btn"
+                data-fill-window-toggle
+                onClick={() => fillWindow.setOn(true)}
+                sx={{ flexShrink: 0 }}
+              >
+                Fill window
+              </Button>
+            ))}
+          {!filling && dockControl}
         </Box>
       )}
-      {!settled && !presenting && (
+      {!settled && !presenting && !inSceneDecisions && (
         // Off in Presenter mode: its cards would show the real requests the redacted stage hides.
         <NeedsYouStrip agents={rosterAgents} personas={personas} rootTitle={rootTitle} onOpenDetails={setSelectedId} />
       )}
@@ -573,7 +657,11 @@ export function OrchestratorStage({
           {agents.length === 0 ? (
             <EmptyStage
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
-              office={view === 'office'}
+              prompt={archivedAgents.length > 0 ? stageCopy.emptyArchived : stageCopy.empty}
+              archived={archivedAgents}
+              canStart={canStartAgents}
+              presenting={presenting}
+              onOpen={actions.open}
             />
           ) : snapshot ? (
             <FocusPanel snapshot={snapshot} onAction={onViewAction} />
@@ -623,7 +711,32 @@ function PresentingBadge() {
   );
 }
 
-function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
+const NO_ARCHIVED: readonly ArchivedAgent[] = [];
+
+interface EmptyStageProps {
+  scene: ReactNode;
+  /** The scene's own line under it (its copy.stage.empty, or emptyArchived once agents were archived). */
+  prompt: string;
+  archived: readonly ArchivedAgent[];
+  canStart: boolean;
+  presenting: boolean;
+  onOpen(id: string): void;
+}
+
+const CANNOT_START_HINT =
+  'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
+
+/** The wording for a stage with no scene, which has no host to name. */
+function plainEmptyHint(archivedCount: number): string {
+  return archivedCount > 0
+    ? 'Every agent has finished and been archived. Describe more work to start new ones.'
+    : 'No agents yet. Describe the work and it will be split across agents.';
+}
+
+function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+  const archivedList = archived.length > 0 && (
+    <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
+  );
   if (scene) {
     return (
       <Box
@@ -633,10 +746,9 @@ function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
         {scene}
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
           <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-            {office
-              ? 'No agents yet. Describe the work and it will be split across agents.'
-              : 'No quests yet. Describe the work and the Innkeeper will split it across agents.'}
+            {canStart ? prompt : CANNOT_START_HINT}
           </Typography>
+          {archivedList}
         </Box>
       </Box>
     );
@@ -655,8 +767,51 @@ function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
       }}
     >
       <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
-        No agents yet. Describe the work and it will be split across agents.
+        {canStart ? plainEmptyHint(archived.length) : CANNOT_START_HINT}
       </Typography>
+      {archivedList}
+    </Box>
+  );
+}
+
+/** Presenter mode hides titles, so it shows the count alone. */
+function ArchivedAgentList({
+  archived,
+  presenting,
+  onOpen,
+}: Pick<EmptyStageProps, 'archived' | 'presenting' | 'onOpen'>) {
+  const label = archived.length === 1 ? '1 archived agent' : `${archived.length} archived agents`;
+  if (presenting) {
+    return (
+      <Typography level="body-xs" textColor="text.tertiary" data-testid="orchestrator-archived-agents">
+        {label}
+      </Typography>
+    );
+  }
+  return (
+    <Box
+      data-testid="orchestrator-archived-agents"
+      sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 0.75 }}
+    >
+      <Typography level="body-xs" textColor="text.tertiary">
+        {label}:
+      </Typography>
+      {archived.map(agent => (
+        <Button
+          key={agent.id}
+          size="sm"
+          variant="soft"
+          color="neutral"
+          data-testid="orchestrator-archived-agent-open-btn"
+          title={`Open ${agent.title}`}
+          onClick={() => onOpen(agent.id)}
+          sx={{ maxWidth: 240, minWidth: 0 }}
+        >
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {agent.title}
+          </Box>
+        </Button>
+      ))}
     </Box>
   );
 }

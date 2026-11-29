@@ -6,6 +6,7 @@ import {
   type BriefDraftReply,
   type BriefItem,
   type DelegationStatus,
+  type PushNotificationCategory,
   type StoredBriefDecision,
 } from '@bike4mind/common';
 
@@ -56,6 +57,29 @@ export type BriefDelegation = {
   result: string | null;
 };
 
+/** An approved follow-up reminder that has come due; listed verbatim, never passed through the model. */
+export type BriefReminder = {
+  briefId: string;
+  decisionId: string;
+  text: string;
+};
+
+/**
+ * Obligations repeat in every brief until due, so they get at most half of `happened` and cannot crowd
+ * triaged emails and delegations out of it for the whole lead window.
+ */
+export const BRIEF_OBLIGATION_LIMIT = Math.floor(BRIEF_LIMITS.itemsPerSection / 2);
+
+export type BriefObligation = {
+  obligationId: string;
+  payee: string | null;
+  amount: number | null;
+  currency: string | null;
+  /** `YYYY-MM-DD`. */
+  dueDate: string;
+  summary: string;
+};
+
 export type BriefActivity = {
   periodStart: Date;
   periodEnd: Date;
@@ -64,6 +88,8 @@ export type BriefActivity = {
   questions: BriefQuestion[];
   emails: BriefEmail[];
   delegations: BriefDelegation[];
+  reminders: BriefReminder[];
+  obligations: BriefObligation[];
 };
 
 export type ComposedBrief = {
@@ -88,16 +114,33 @@ const clip = (text: string, limit: number): string => {
 };
 
 export const hasActivity = (activity: BriefActivity): boolean =>
+  hasModelActivity(activity) || activity.reminders.length > 0;
+
+/** Activity the model is asked to summarize; due reminders alone are listed without a model call. */
+export const hasModelActivity = (activity: BriefActivity): boolean =>
   activity.runs.length > 0 ||
   activity.approvals.length > 0 ||
   activity.questions.length > 0 ||
   activity.emails.length > 0 ||
-  activity.delegations.length > 0;
+  activity.delegations.length > 0 ||
+  activity.obligations.length > 0;
 
 /** What the brief says when nothing happened; no model call is made for it. */
 export const emptyBrief = (): ComposedBrief => ({
   headline: 'Nothing new since your last brief.',
   happened: [],
+  handled: [],
+  decisions: [],
+});
+
+const reminderItems = (activity: BriefActivity): UnnumberedItem[] =>
+  activity.reminders.map(reminder => ({ text: `Reminder: ${reminder.text.replace(/^remind me:\s*/i, '')}` }));
+
+/** A brief whose only news is due reminders. */
+export const reminderBrief = (activity: BriefActivity): ComposedBrief => ({
+  headline:
+    activity.reminders.length === 1 ? 'You have a reminder.' : `You have ${activity.reminders.length} reminders.`,
+  happened: toItems('h', reminderItems(activity), []),
   handled: [],
   decisions: [],
 });
@@ -169,8 +212,9 @@ export function buildBriefPrompt(activity: BriefActivity, instructions: readonly
     `Questions your agents asked the user and are waiting on: ${JSON.stringify(questions)}`,
     `Emails triaged for the user (counts only): ${JSON.stringify(emailCounts)}`,
     `Items the user delegated to you (counts only): ${JSON.stringify(delegationCounts)}`,
-    'The triaged emails and delegated items are listed in the brief separately: mention them in the headline if',
-    'notable, never in happened, handled or decisions.',
+    `Confirmed bills and payments coming due soon (count only): ${activity.obligations.length}`,
+    'The triaged emails, delegated items and bills coming due are listed in the brief separately: mention',
+    'them in the headline if notable, never in happened, handled or decisions.',
     '',
     'Reply with ONLY a JSON object, no code fence, in exactly this shape:',
     '{"headline": string (one sentence), "happened": string[] (notable events, at most 6),',
@@ -223,6 +267,27 @@ const delegationItem = (item: BriefDelegation): UnnumberedItem => ({
   text: item.result ?? `${DELEGATION_LEADS[item.status]}: "${item.intent}"`,
   source: { kind: 'delegation', delegationId: item.delegationId },
 });
+
+const formatAmount = (amount: number, currency: string): string => {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+};
+
+const formatDueDay = (day: string): string =>
+  new Date(`${day}T00:00:00.000Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** Written from the confirmed record, never by the model; null fields fall back to the extracted summary. */
+const obligationItem = (item: BriefObligation): UnnumberedItem => {
+  const amount = item.amount !== null && item.currency ? formatAmount(item.amount, item.currency) : null;
+  const what = item.payee && amount ? `${item.payee} ${amount}` : item.payee || amount || item.summary;
+  return {
+    text: `Due ${formatDueDay(item.dueDate)}: ${what || 'a payment'}`,
+    source: { kind: 'obligation', obligationId: item.obligationId },
+  };
+};
 
 /**
  * Validates the model reply and joins it to the real activity. Throws on a malformed reply so the
@@ -277,6 +342,9 @@ export function assembleBrief(reply: string, activity: BriefActivity): ComposedB
     happened: toItems(
       'h',
       [
+        // Reminders lead: the loader caps them at the section size, so the model can never push one out.
+        ...reminderItems(activity),
+        ...activity.obligations.slice(0, BRIEF_OBLIGATION_LIMIT).map(obligationItem),
         ...emailsOfKind(activity, 'fyi').map(emailItem),
         ...delegationsOf(activity, ['pending', 'failed']).map(delegationItem),
       ],
@@ -353,4 +421,31 @@ export function briefPushContent(
     if (asked) return { body: `Your agent asks: ${asked}`, briefAction: action };
   }
   return { body: briefPushBody(brief) };
+}
+
+/**
+ * The push categories a busy-block brief reports, which sendPush checks against the user's interruption
+ * feedback. Decisions count as approval_needed and every non-run section as brief_ready, so neither can be held.
+ * Only a terminal completed or failed run is teachable; any other status (in flight, paused at a gate, awaiting
+ * permission, aborted) counts as brief_ready so it never lets the push be held.
+ */
+export function blockBriefPushCategories(brief: ComposedBrief, activity: BriefActivity): PushNotificationCategory[] {
+  const categories = new Set<PushNotificationCategory>();
+  for (const run of activity.runs) {
+    if (run.status === 'completed') categories.add('agent_completed');
+    else if (run.status === 'failed') categories.add('agent_failed');
+    else categories.add('brief_ready');
+  }
+  if (brief.decisions.length > 0 || activity.approvals.length > 0 || activity.questions.length > 0) {
+    categories.add('approval_needed');
+  }
+  if (
+    activity.emails.length > 0 ||
+    activity.delegations.length > 0 ||
+    activity.reminders.length > 0 ||
+    activity.obligations.length > 0
+  ) {
+    categories.add('brief_ready');
+  }
+  return [...categories];
 }

@@ -13,6 +13,7 @@ import {
   ArtifactContent,
   CallableFunction,
   CallableFunctionCall,
+  UserApiKey,
   artifactContentRepository,
   artifactRepository,
   callableFunctionRepository,
@@ -24,12 +25,16 @@ import {
   deleteCallableFunction,
   getCallableFunction,
   listCallableFunctions,
+  listOfferedCallableFunctions,
   repinCallableFunction,
+  setCallableFunctionApproval,
   setCallableFunctionEnabled,
   setCallableFunctionExamples,
   summarizeCallableFunctionCalls,
 } from './registry';
 import { buildCallableFunctionStamp } from './dispatch';
+import { callableFunctionDataPrefix } from './dataKeys';
+import type { CallableFunctionDataStorage } from './dataPins';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -107,6 +112,10 @@ const save = (artifactId = 'artifact-1', overrides: Record<string, unknown> = {}
   createCallableFunction(OWNER, { artifactId, expectedVersion: 1, contract: contract(), ...overrides });
 
 const stored = (id: string) => CallableFunction.findById(id).lean<ICallableFunctionDocument>();
+const noData = () => {
+  const deletePrefix = vi.fn(async () => 0);
+  return Object.assign({ deletePrefix } as unknown as CallableFunctionDataStorage, { deletePrefix });
+};
 
 let mongoServer: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -288,7 +297,7 @@ describe('createCallableFunction', () => {
     await setCallableFunctionEnabled(OWNER, holder.id, false);
     await expect(save('copy')).rejects.toMatchObject({ statusCode: 409, additionalInfo: orphaned });
 
-    await deleteCallableFunction(OWNER, holder.id);
+    await deleteCallableFunction(OWNER, holder.id, noData());
     expect(await save('copy')).toMatchObject({ slug: 'beam_midspan_deflection', pin: { artifactId: 'copy' } });
   });
 
@@ -540,10 +549,35 @@ describe('ownership', () => {
 
   it('delete removes the record and leaves the artifact; a second delete is 404', async () => {
     const view = await save();
-    await deleteCallableFunction(OWNER, view.id);
+    const storage = noData();
+    await deleteCallableFunction(OWNER, view.id, storage);
+    // Even with no pins: a lost pin race or a failed unpin delete leaves objects no pin names.
+    expect(storage.deletePrefix).toHaveBeenCalledWith(callableFunctionDataPrefix(view.id));
     expect(await CallableFunction.countDocuments({})).toBe(0);
     expect(await artifactRepository.findOne({ id: 'artifact-1' })).toMatchObject({ version: 1 });
     await expect(deleteCallableFunction(OWNER, view.id)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("delete removes the function's data files with the record", async () => {
+    const view = await save();
+    const owner = { ownerType: 'user' as const, ownerKey: OWNER.id };
+    const fn = await callableFunctionRepository.findByIdForOwner(view.id, owner);
+    const pin = { name: 'points.csv', sha256: 'a'.repeat(64), bytes: 8, sourceFileId: 'file-1', pinnedAt: new Date() };
+    await callableFunctionRepository.setDataPins(view.id, owner, { updatedAt: fn!.updatedAt }, [pin]);
+    const deletePrefix = vi.fn(async () => 1);
+    await deleteCallableFunction(OWNER, view.id, { deletePrefix } as unknown as CallableFunctionDataStorage);
+    expect(deletePrefix).toHaveBeenCalledWith(callableFunctionDataPrefix(view.id));
+    expect(await CallableFunction.countDocuments({})).toBe(0);
+  });
+
+  it('delete removes the stored source bytes of a function that has declared sources, even after removing them', async () => {
+    const view = await save();
+    const read = await callableFunctionRepository.findByIdForOwner(view.id, OWNER_KEY);
+    await callableFunctionRepository.setSources(view.id, OWNER_KEY, read!, []);
+    const storage = { deletePrefix: vi.fn(async () => 1) };
+    await deleteCallableFunction(OWNER, view.id, storage as never);
+    expect(storage.deletePrefix.mock.calls).toEqual([[`data/${view.id}/`], [`data/.live/${view.id}/`]]);
+    expect(await CallableFunction.countDocuments({})).toBe(0);
   });
 });
 
@@ -580,8 +614,11 @@ async function promoteDirectly(id: string, seq = 1) {
       seq,
       runtime: { kind: 'pyodide-server', version: '0.25.1', packages: [] },
       lastServerRun: { at: new Date(), passed: 1, failed: 0, results: [] },
+      sourcePins: [],
       trustLabel: 'verified',
       contract: fn!.contract,
+      pin: fn!.pin,
+      description: fn!.description,
     }
   );
   expect(promoted).toMatchObject({ state: 'live', trustLabel: 'verified', pin: { seq } });
@@ -630,7 +667,7 @@ describe('repinning a promoted function', () => {
     expect(record?.pin.runtime).toBeUndefined();
   });
 
-  it('warns of a break with the promoted contract before the update, and updates to a draft once confirmed', async () => {
+  it('refuses an update that breaks the promoted contract, even when the caller asks to accept it', async () => {
     const view = await save();
     await promoteDirectly(view.id);
     const version = await addVersion('artifact-1', code('# reworked\n'));
@@ -642,6 +679,9 @@ describe('repinning a promoted function', () => {
       repinCallableFunction(OWNER, view.id, { expectedVersion: version, contract: next })
     ).rejects.toMatchObject({
       statusCode: 409,
+      message: expect.stringMatching(
+        /^Output deflection was removed since promotion 1, which could break callers of the tool, .* save this version as a new tool, give the function a new name in FUNCTION, save the artifact, and select Make this a tool\.$/
+      ),
       additionalInfo: {
         code: 'breaking_change',
         promotedSeq: 1,
@@ -650,12 +690,19 @@ describe('repinning a promoted function', () => {
     });
     expect(await stored(view.id)).toMatchObject({ state: 'live', pin: { version: 1 } });
 
-    const repinned = await repinCallableFunction(OWNER, view.id, {
-      expectedVersion: version,
-      contract: next,
-      acceptBreaking: true,
-    });
-    expect(repinned).toMatchObject({ state: 'draft', pin: { version: 2 } });
+    await expect(
+      repinCallableFunction(OWNER, view.id, {
+        expectedVersion: version,
+        contract: next,
+        acceptBreaking: true,
+      } as Parameters<typeof repinCallableFunction>[2])
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { code: 'breaking_change' } });
+    expect(await stored(view.id)).toMatchObject({ state: 'live', pin: { version: 1 } });
+
+    const compatible = contract();
+    Object.assign(compatible.inputs.properties, { depth: { type: 'number', unit: 'm' } });
+    const repinned = await repinCallableFunction(OWNER, view.id, { expectedVersion: version, contract: compatible });
+    expect(repinned.pin).toMatchObject({ version });
   });
 });
 
@@ -816,8 +863,11 @@ describe('callableFunctionRepository.promote', () => {
         seq: 1,
         runtime: { kind: 'pyodide-server', version: '0.25.1', packages: [] },
         lastServerRun: { at: new Date(), passed: 1, failed: 0, results: [] },
+        sourcePins: [],
         trustLabel: 'unverified',
         contract: read!.contract,
+        pin: read!.pin,
+        description: read!.description,
       }
     );
     expect(promoted).toBeNull();
@@ -855,9 +905,10 @@ describe('summarizeCallableFunctionCalls', () => {
   const row = (
     functionId: string,
     daysAgo: number,
-    outcome: 'ok' | 'error' | 'timeout',
+    outcome: 'ok' | 'error' | 'timeout' | 'refused',
     caller = OWNER.id,
-    op: 'call' | 'read_contract' = 'call'
+    op: 'call' | 'read_contract' = 'call',
+    reason?: 'not_caller'
   ) =>
     CallableFunctionCall.create({
       op,
@@ -870,6 +921,7 @@ describe('summarizeCallableFunctionCalls', () => {
       startedAt: new Date(NOW.getTime() - daysAgo * DAY),
       durationMs: 10,
       outcome,
+      ...(reason ? { reason } : {}),
     });
 
   afterEach(async () => {
@@ -890,7 +942,6 @@ describe('summarizeCallableFunctionCalls', () => {
       await row(view.id, days, outcome);
     }
     await row(view.id, 31, 'ok');
-    await row(view.id, 1, 'ok', STRANGER.id);
     await row('6650f0a1b2c3d4e5f6a7b8c9', 1, 'ok');
     await row(view.id, 0.5, 'ok', OWNER.id, 'read_contract');
 
@@ -903,11 +954,141 @@ describe('summarizeCallableFunctionCalls', () => {
       startedAt: new Date(NOW.getTime() - DAY),
       outcome: 'ok',
       surface: 'test',
+      byRecipient: false,
+      durationMs: 10,
     });
+  });
+
+  it("names the promotion that ran, its duration, and the owner's own API key, and never a recipient's", async () => {
+    const view = await save();
+    const ownKey = new mongoose.Types.ObjectId();
+    const deletedKey = new mongoose.Types.ObjectId();
+    const recipientKey = new mongoose.Types.ObjectId();
+    await UserApiKey.collection.insertMany([
+      { _id: ownKey, userId: OWNER.id, name: 'nightly-batch', keyPrefix: 'b4m_live_own' },
+      { _id: recipientKey, userId: STRANGER.id, name: 'their-key', keyPrefix: 'b4m_live_their' },
+    ]);
+    const keyed = async (daysAgo: number, caller: string, apiKeyId: string | undefined, pinSeq: number) => {
+      const created = await row(view.id, daysAgo, 'ok', caller);
+      await CallableFunctionCall.collection.updateOne(
+        { _id: created._id },
+        { $set: { pinSeq, durationMs: 1250, surface: 'rest', ...(apiKeyId ? { apiKeyId } : {}) } }
+      );
+    };
+    await keyed(1, OWNER.id, String(ownKey), 2);
+    await keyed(2, STRANGER.id, String(recipientKey), 2);
+    await keyed(3, OWNER.id, String(deletedKey), 1);
+    await keyed(4, OWNER.id, undefined, 1);
+
+    try {
+      const summary = await summarizeCallableFunctionCalls(OWNER, view.id, NOW);
+      expect(
+        summary.recent.map(({ byRecipient, pinSeq, durationMs, apiKey }) => ({
+          byRecipient,
+          pinSeq,
+          durationMs,
+          apiKey,
+        }))
+      ).toEqual([
+        { byRecipient: false, pinSeq: 2, durationMs: 1250, apiKey: { name: 'nightly-batch' } },
+        { byRecipient: true, pinSeq: 2, durationMs: 1250, apiKey: undefined },
+        { byRecipient: false, pinSeq: 1, durationMs: 1250, apiKey: { name: null } },
+        { byRecipient: false, pinSeq: 1, durationMs: 1250, apiKey: undefined },
+      ]);
+      expect(JSON.stringify(summary)).not.toContain('their-key');
+      expect(JSON.stringify(summary)).not.toContain(STRANGER.id);
+    } finally {
+      await UserApiKey.collection.deleteMany({});
+    }
+  });
+
+  it("counts a recipient's calls as the owner's to see, and leaves out a refused caller it was never shared with", async () => {
+    const view = await save();
+    await row(view.id, 1, 'ok');
+    await row(view.id, 0.5, 'ok', STRANGER.id);
+    await row(view.id, 0.25, 'refused', 'outsider-1', 'call', 'not_caller');
+
+    const summary = await summarizeCallableFunctionCalls(OWNER, view.id, NOW);
+    expect(summary).toMatchObject({ total: 2, outcomes: { ok: 2 } });
+    expect(summary.recent.map(call => call.byRecipient)).toEqual([true, false]);
+    await expect(summarizeCallableFunctionCalls(STRANGER, view.id, NOW)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it("answers 404 for another owner's function", async () => {
     const view = await save();
     await expect(summarizeCallableFunctionCalls(STRANGER, view.id, NOW)).rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
+describe('listOfferedCallableFunctions', () => {
+  const saveNamed = async (artifactId: string, name: string) => {
+    await seedArtifact(artifactId, { content: code().replace('beam_midspan_deflection', name) });
+    return save(artifactId, { contract: contract({ name }) });
+  };
+
+  it('offers live, turned-on functions with their contract and no pinned code; never a draft, disabled, or source_deleted one', async () => {
+    const live = await save();
+    await promoteDirectly(live.id);
+    await saveNamed('artifact-2', 'draft_tool');
+    const off = await saveNamed('artifact-3', 'off_tool');
+    await promoteDirectly(off.id);
+    await setCallableFunctionEnabled(OWNER, off.id, false);
+    const gone = await saveNamed('artifact-4', 'gone_tool');
+    await promoteDirectly(gone.id);
+    await artifactRepository.softDelete('artifact-4');
+
+    const liveAndOn = await callableFunctionRepository.listLiveForOwner(OWNER_KEY);
+    expect(liveAndOn.map(fn => fn.slug)).toEqual(['beam_midspan_deflection', 'gone_tool']);
+
+    const offered = await listOfferedCallableFunctions(OWNER);
+    expect(offered.map(fn => fn.slug)).toEqual(['beam_midspan_deflection']);
+    expect(offered[0]!.contract).toMatchObject({ name: 'beam_midspan_deflection' });
+    expect(offered[0]!.pin).not.toHaveProperty('source');
+    expect(await listOfferedCallableFunctions(STRANGER)).toEqual([]);
+  });
+
+  it('reads at most the limit, oldest first, and can leave always-ask functions out before the limit', async () => {
+    const first = await save();
+    await promoteDirectly(first.id);
+    await setCallableFunctionApproval(OWNER, first.id, 'always_ask');
+    for (const [artifactId, name] of [
+      ['artifact-2', 'second_tool'],
+      ['artifact-3', 'third_tool'],
+    ]) {
+      await promoteDirectly((await saveNamed(artifactId, name)).id);
+    }
+
+    const slugs = async (options: { limit?: number; excludeAlwaysAsk?: boolean }) =>
+      (await listOfferedCallableFunctions(OWNER, options)).map(fn => fn.slug);
+    expect(await slugs({ limit: 2 })).toEqual(['beam_midspan_deflection', 'second_tool']);
+    expect(await slugs({ limit: 2, excludeAlwaysAsk: true })).toEqual(['second_tool', 'third_tool']);
+  });
+
+  it('counts the limit over functions whose artifact is still in place', async () => {
+    const gone = await save();
+    await promoteDirectly(gone.id);
+    await artifactRepository.softDelete('artifact-1');
+    for (const [artifactId, name] of [
+      ['artifact-2', 'second_tool'],
+      ['artifact-3', 'third_tool'],
+      ['artifact-4', 'fourth_tool'],
+    ]) {
+      await promoteDirectly((await saveNamed(artifactId, name)).id);
+    }
+
+    const offered = await listOfferedCallableFunctions(OWNER, { limit: 2 });
+
+    expect(offered.map(fn => fn.slug)).toEqual(['second_tool', 'third_tool']);
+  });
+});
+
+describe('setCallableFunctionApproval', () => {
+  it('reads as default until set, stores the mode, and refuses another owner', async () => {
+    const view = await save();
+    expect(view.approval).toBe('default');
+    expect(await setCallableFunctionApproval(OWNER, view.id, 'always_ask')).toMatchObject({ approval: 'always_ask' });
+    expect((await stored(view.id))?.approval).toBe('always_ask');
+    await expect(setCallableFunctionApproval(STRANGER, view.id, 'default')).rejects.toMatchObject({ statusCode: 404 });
+    expect((await stored(view.id))?.approval).toBe('always_ask');
   });
 });

@@ -11,6 +11,7 @@ export { sessionCloneContract } from './contracts/sessionClone.contract';
 export { executeToolContract } from './contracts/tools.contract';
 export { searchWebContract, fetchWebPageContract, getCurrentWeatherContract } from './contracts/webTools.contract';
 export { createCompletionContract } from './contracts/completions.contract';
+export { createSessionTurnContract } from './contracts/sessionTurns.contract';
 export {
   createCompletionRunContract,
   getCompletionRunEvaluationContract,
@@ -25,14 +26,25 @@ export { getClientConfigContract, getPublicClientConfigContract } from './contra
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
 export {
   composeBriefContract,
+  composeFollowUpBriefContract,
   listBriefsContract,
   getBriefContract,
   getBriefScheduleContract,
   putBriefScheduleContract,
+  getBusyBlocksContract,
+  putBusyBlocksContract,
   replyToBriefDecisionContract,
+  editBriefDecisionContract,
+  resolveBriefDecisionContract,
   getPendingDecisionCountContract,
 } from './contracts/briefs.contract';
 export { createDelegationContract, getDelegationContract } from './contracts/delegations.contract';
+export {
+  getObligationContract,
+  handOffObligationContract,
+  listObligationsContract,
+  updateObligationContract,
+} from './contracts/obligations.contract';
 export { registerPushTokenContract, unregisterPushTokenContract } from './contracts/pushTokens.contract';
 export { listHandoffDevicesContract, sendSessionHandoffContract } from './contracts/sessionHandoff.contract';
 export {
@@ -40,6 +52,10 @@ export {
   createAssistantInstructionContract,
   deleteAssistantInstructionContract,
 } from './contracts/assistantInstructions.contract';
+export {
+  getInterruptionFeedbackContract,
+  putInterruptionFeedbackContract,
+} from './contracts/interruptionFeedback.contract';
 export { mintPersonaContract, deletePersonaContract } from './contracts/personas.contract';
 export { getCreditBalanceContract } from './contracts/credits.contract';
 export { listModelsContract } from './contracts/models.contract';
@@ -202,4 +218,31 @@ export {
   listSkillMarketReviewQueueContract,
   reviewSkillMarketVersionContract,
 } from './contracts/skillMarketReview.contract';
+export {
+  listFunctionsContract,
+  getFunctionContract,
+  reviewFunctionContract,
+  invokeFunctionContract,
+  getFunctionCallContract,
+  cancelFunctionCallContract,
+} from './contracts/functions.contract';
+export {
+  createFunctionContract,
+  listAuthoredFunctionsContract,
+  getAuthoredFunctionContract,
+  saveFunctionCodeContract,
+  updateFunctionContract,
+  deleteFunctionContract,
+  setFunctionExamplesContract,
+  runFunctionTestsContract,
+  pinFunctionDataContract,
+  unpinFunctionDataContract,
+  setFunctionSourcesContract,
+  promoteFunctionContract,
+  getFunctionShareContract,
+  shareFunctionContract,
+  unshareFunctionContract,
+  findFunctionRecipientContract,
+  getFunctionCallSummaryContract,
+} from './contracts/functionsAuthoring.contract';
 export { CONTRACTS } from './contracts';

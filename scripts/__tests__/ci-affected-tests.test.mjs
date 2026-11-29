@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { affectedPackages, planAffected, planShard, resolveFilter } from '../ci-affected-tests.mjs';
+import { planClientRelated, conservativeSeeds } from '../ci-related-tests.mjs';
 import { WHOLE_REPO_TEST_PACKAGES } from '../turbo-test-cache.mjs';
 import { readPackageDirs, readTurboJson } from '../verify-affected.mjs';
 
@@ -39,24 +40,58 @@ function legsFor(changedFiles) {
 }
 
 const clientLegs = ['client 1/3', 'client 2/3', 'client 3/3'];
+const clientIntegrationLegs = ['client-integration 1/2', 'client-integration 2/2'];
+const dataLegs = ['data 1/2', 'data 2/2'];
 
 describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', () => {
+  it.each([
+    'apps/workers/src/services/newProvider.ts',
+    'b4m-core/services/src/newProvider.ts',
+    'packages/server-utils/src/newProvider.ts',
+    'scripts/unmetered-provider-call-allowlist.txt',
+  ])('selects the client guard and full client lane for foreign input %s', file => {
+    const legs = legsFor([file]);
+    for (const name of clientLegs) expect(legs[name].unitFilter).toBe('--filter @bike4mind/client');
+    expect(planClientRelated([file], true)).toEqual({ mode: 'full' });
+  });
+
+  it('seeds the filesystem-reading provider guard for client-only related selection', () => {
+    const file = 'apps/client/server/__tests__/aiRoutesMeterPlatformCompletions.test.ts';
+    expect(conservativeSeeds([file], name => fs.readFileSync(path.join(repoRoot, name), 'utf8'))).toEqual([file]);
+  });
+
   it('reads every leg of the matrix', () => {
-    expect(readLegs().map(leg => leg.name)).toEqual(expect.arrayContaining([...clientLegs, 'misc']));
+    expect(readLegs().map(leg => leg.name)).toEqual(
+      expect.arrayContaining([...clientLegs, ...clientIntegrationLegs, ...dataLegs, 'misc'])
+    );
   });
 
   it('skips every client leg and the client integration lane for a desktop-only diff', () => {
     const legs = legsFor(['apps/desktop/src/main/index.ts']);
     for (const name of clientLegs) expect(legs[name], name).toMatchObject({ unitFilter: '', setup: false });
-    expect(legs['data-client-integration'].integrationFilter).toBe('');
+    for (const name of clientIntegrationLegs) {
+      expect(legs[name], name).toMatchObject({ unitFilter: '', integrationFilter: '', setup: false });
+    }
     expect(legs.desktop.unitFilter).toBe('--filter @bike4mind/desktop');
   });
 
   it('runs the client legs and workers (which reads apps/client) for a client server change', () => {
     const legs = legsFor(['apps/client/server/utils/foo.ts']);
     for (const name of clientLegs) expect(legs[name].unitFilter, name).toBe('--filter @bike4mind/client');
-    expect(legs['data-client-integration'].integrationFilter).toBe('--filter @bike4mind/client');
+    for (const name of clientIntegrationLegs) {
+      expect(legs[name], name).toMatchObject({
+        unitFilter: '',
+        integrationFilter: '--filter @bike4mind/client',
+        setup: true,
+      });
+    }
     expect(legs['cli-workers'].unitFilter).toContain('--filter @bike4mind/workers');
+  });
+
+  it('runs both data shards on the packages a database change reaches', () => {
+    const legs = legsFor(['packages/database/src/index.ts']);
+    for (const name of dataLegs)
+      expect(legs[name], name).toMatchObject({ unitFilter: '--filter @bike4mind/database', setup: true });
   });
 
   it('runs every dependent of b4m-core/common', () => {

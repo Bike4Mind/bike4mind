@@ -14,6 +14,7 @@
 
     static let api: any B4MAPI = FixtureAPI()
     static let media: any MediaAPI = FixtureMediaAPI()
+    static let artifacts: any ArtifactsAPI = FixtureArtifactsAPI()
     static let studio: any StudioAPI = FixtureStudioAPI()
     /// "Uploads" a frame by returning a fixture image, so the grab-a-frame flow runs offline.
     static let frameUploader = FrameUploader(
@@ -25,6 +26,8 @@
     static let pendingActionAPI: any PendingActionAPI = FixturePendingActionAPI()
     static let stepUp: any StepUpAPI = FixtureStepUpAPI()
     static let briefSchedule: any BriefScheduleAPI = FixtureBriefScheduleAPI()
+    static let busyBlocks: any BusyBlocksAPI = FixtureBusyBlocksAPI()
+    static let interruptionFeedback: any InterruptionFeedbackAPI = FixtureInterruptionFeedbackAPI()
     static let briefAPI: any BriefAPI = FixtureBriefAPI()
     static let instructionAPI: any InstructionAPI = FixtureInstructionAPI()
     /// The first fixture session's turn that starts out working and settles a few seconds after it is opened.
@@ -265,10 +268,13 @@
         }
       }
 
-      func generate(_ request: GenerationRequest) async throws -> GenerationHandle {
-        GenerationHandle(
-          kind: request.kind, id: "fixture-\(UUID().uuidString)", prompt: request.prompt, startedAt: Date(),
-          modelID: request.modelID, params: request.params)
+      func generate(_ request: GenerationRequest) async throws -> [GenerationHandle] {
+        let images = request.kind == .image ? Int(request.params[.count]?.number ?? 1) : 1
+        return (0..<images).map { _ in
+          GenerationHandle(
+            kind: request.kind, id: "fixture-\(UUID().uuidString)", prompt: request.prompt, startedAt: Date(),
+            modelID: request.modelID, params: request.params)
+        }
       }
 
       func editImage(_ request: ImageEditRequest) async throws -> GenerationHandle {
@@ -290,8 +296,6 @@
       }
 
       func cancel(_ handle: GenerationHandle) async throws {}
-
-      func createSession(name: String) async throws -> String { "fixture-session" }
     }
 
     private struct FixtureUploader: FileUploading {
@@ -342,6 +346,29 @@
       }
     }
 
+    private actor FixtureBusyBlocksAPI: BusyBlocksAPI {
+      private var stored = BusyBlocksState(enabled: false, blocks: [])
+
+      func state() async throws -> BusyBlocksState { stored }
+
+      func save(enabled: Bool, blocks: [BusyBlock]) async throws -> BusyBlocksState {
+        stored = BusyBlocksState(enabled: enabled, blocks: enabled ? blocks : [])
+        return stored
+      }
+    }
+
+    private actor FixtureInterruptionFeedbackAPI: InterruptionFeedbackAPI {
+      private var stored = InterruptionFeedback()
+
+      func feedback() async throws -> InterruptionFeedback { stored }
+
+      func save(_ patch: InterruptionFeedback) async throws -> InterruptionFeedback {
+        if let value = patch.agentCompleted { stored.agentCompleted = value }
+        if let value = patch.agentFailed { stored.agentFailed = value }
+        return stored
+      }
+    }
+
     private struct NoopPushTokenAPI: PushTokenAPI {
       func registerPushToken(_ token: String, environment: PushEnvironment, appVersion: String?) async throws {}
       func unregisterPushToken(_ token: String) async throws {}
@@ -386,6 +413,15 @@
         guard let session = page.items.first(where: { $0.id == id }) else { throw APIError.notFound }
         return session
       }
+
+      func renameSession(id: String, name: String) async throws -> SessionSummary {
+        let current = try await session(id: id)
+        return SessionSummary(
+          id: id, name: name, lastUsedModel: current.lastUsedModel, firstCreated: current.firstCreated,
+          lastUpdated: Date())
+      }
+
+      func deleteSession(id: String) async throws {}
 
       func listSessions(cursor: String?, limit: Int) async throws -> Page<SessionSummary> {
         let names = ["Trip planning", "Quarterly metrics review", "Untitled", "Recipe ideas", "Contract summary"]

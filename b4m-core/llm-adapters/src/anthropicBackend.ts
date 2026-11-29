@@ -1,4 +1,9 @@
-import { getAbortAwareRetrySignal, reportUsageOnAbort, retryAbortAware } from './abortAwareRetry';
+import {
+  assertMeasuredProviderUsage,
+  getAbortAwareRetrySignal,
+  reportUsageOnAbort,
+  retryAbortAware,
+} from './abortAwareRetry';
 import { Anthropic, RateLimitError } from '@anthropic-ai/sdk';
 import { providerFetchOptions } from './providerDispatcher';
 import { assertAnthropicEvaluationWire, anthropicEvaluationUsage } from './anthropicEvaluation';
@@ -14,6 +19,7 @@ import { CloudWatchClient, PutMetricDataCommand, StandardUnit } from '@aws-sdk/c
 import {
   ChatModels,
   BadRequestError,
+  EmptyConversationError,
   createThinkMarkerEscaper,
   IMessage,
   MessageContentText,
@@ -46,6 +52,8 @@ import {
   getLatestToolCallIdCanonical,
 } from './backend';
 import { Logger } from '@bike4mind/observability';
+import { normalizeProviderCredential, type ProviderCredentialSpec } from './providerAuth';
+import { resolveCredentialBeforeSend } from './providerCredentialResolution';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from './toolStreamingHelper';
 import {
   ensureToolPairingIntegrity,
@@ -264,7 +272,11 @@ export class AnthropicBackend implements ICompletionBackend {
   // Anthropic can attribute abuse to an individual user and scope enforcement
   // to them rather than the whole shared platform key. See `toProviderEndUserId`.
   private readonly _endUserId?: string;
-  private readonly usesFederatedCredentials: boolean;
+  private readonly credential: ProviderCredentialSpec;
+  // The federated client, or why it could not be built (then each request falls back).
+  private federatedApi?: Anthropic;
+  private federationSetupError: unknown;
+  private staticApi?: Anthropic;
   // Fairness bucket for the shared Anthropic semaphore: the account behind the request. Differs from
   // _endUserId only for a platform key's end user, whose requests still queue as the key owner's.
   private readonly _tenantKey?: string;
@@ -282,11 +294,76 @@ export class AnthropicBackend implements ICompletionBackend {
   };
 
   constructor(
-    apiKey: string | typeof ANTHROPIC_FEDERATED_KEY,
+    apiKey: string | typeof ANTHROPIC_FEDERATED_KEY | ProviderCredentialSpec,
     logger?: Logger,
     endUserId?: string,
     tenantKey?: string
   ) {
+    this.credential = normalizeProviderCredential(apiKey, ANTHROPIC_FEDERATED_KEY);
+    this._api = this.initialClient(this.credential);
+    this.logger = logger ?? new Logger();
+    this._endUserId = endUserId;
+    this._tenantKey = tenantKey ?? endUserId;
+  }
+
+  private initialClient(credential: ProviderCredentialSpec): Anthropic {
+    if (credential.kind !== 'federated') return this.staticClient(credential.key);
+    try {
+      this.federatedApi = this.buildClient(null);
+      return this.federatedApi;
+    } catch (err) {
+      // Without a fallback key a misconfigured federation is a hard error, as before.
+      if (credential.fallbackKey === null) throw err;
+      this.federationSetupError = err;
+      return this.staticClient(credential.fallbackKey);
+    }
+  }
+
+  /** True when this backend was told to authenticate through workload identity federation. */
+  private get usesFederatedCredentials(): boolean {
+    return this.credential.kind === 'federated';
+  }
+
+  /**
+   * Fix the credential for the next request and return the client that matches it. Runs
+   * before anything is sent; see ResolvedProviderCredential for why a later failure never
+   * falls back.
+   */
+  private async clientForNextRequest(signal: AbortSignal | undefined): Promise<Anthropic> {
+    const resolved = await resolveCredentialBeforeSend({
+      provider: 'anthropic',
+      spec: this.credential,
+      setupError: this.federationSetupError,
+      exchange: () => this.exchangeFederatedToken(),
+      logger: this.logger,
+      signal,
+    });
+    // A static or user key keeps the constructor's client; `_api` itself is never reassigned, so
+    // concurrent calls on this instance each send on the client their own credential resolved.
+    if (resolved.kind === 'static_fallback') return this.staticClient(resolved.key);
+    if (resolved.kind !== 'federated') return this._api;
+    if (!this.federatedApi) throw new Error('Federated Anthropic credential resolved without a federated client');
+    return this.federatedApi;
+  }
+
+  /**
+   * Run the token exchange up front. The SDK exchanges lazily inside the request, but the
+   * provider from federatedAnthropicCredentials caches the token process-wide, so the request
+   * then reuses it. The github-actions source (CI only) resolves inside the SDK from env files
+   * and has no up-front hook; its exchange failures surface from the request instead.
+   */
+  private async exchangeFederatedToken(): Promise<void> {
+    if (selectedWifTokenSource() !== 'aws-sts') return;
+    await federatedAnthropicCredentials()();
+  }
+
+  private staticClient(apiKey: string): Anthropic {
+    this.staticApi ??= this.buildClient(apiKey);
+    return this.staticApi;
+  }
+
+  /** A client for `apiKey`, or the federated client for null. */
+  private buildClient(apiKey: string | null): Anthropic {
     // Increase maxRetries from default (2) to 5 for better rate limit handling.
     // The SDK has built-in exponential backoff (500ms initial, 8s max, 25% jitter)
     // and respects Retry-After headers from 429 responses.
@@ -308,9 +385,8 @@ export class AnthropicBackend implements ICompletionBackend {
       }
       throw new TypeError('terminated');
     };
-    const federated = apiKey === ANTHROPIC_FEDERATED_KEY;
-    this.usesFederatedCredentials = federated;
-    this._api = new Anthropic({
+    const federated = apiKey === null;
+    return new Anthropic({
       // null, not undefined, so an ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in the env cannot win.
       ...(federated && selectedWifTokenSource() === 'aws-sts'
         ? { apiKey: null, authToken: null, credentials: federatedAnthropicCredentials() }
@@ -319,9 +395,6 @@ export class AnthropicBackend implements ICompletionBackend {
       fetch: retryFetch,
       fetchOptions: providerFetchOptions(),
     });
-    this.logger = logger ?? new Logger();
-    this._endUserId = endUserId;
-    this._tenantKey = tenantKey ?? endUserId;
   }
 
   /**
@@ -993,7 +1066,7 @@ export class AnthropicBackend implements ICompletionBackend {
     cb: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, true);
     if (retrySignal && this.usesFederatedCredentials) {
       throw new Error('Abort-aware completion retries do not support federated credentials');
     }
@@ -1282,7 +1355,7 @@ export class AnthropicBackend implements ICompletionBackend {
     }
 
     if (!filteredMessages.some(message => message.role === 'user' || message.role === 'assistant')) {
-      throw new BadRequestError('request must contain at least one non-empty user or assistant message');
+      throw new EmptyConversationError();
     }
 
     // Resolved here rather than at the thinking block below, because max_tokens needs it:
@@ -1756,6 +1829,8 @@ export class AnthropicBackend implements ICompletionBackend {
               const slotRequestedAt = Date.now();
               release = await acquireSlot({ tenantKey: this._tenantKey, signal: combinedSignal });
               options._internal?.turnTelemetry?.onSemaphoreWait(Date.now() - slotRequestedAt);
+              // After the slot, so a long queue wait cannot age the token past the SDK's refresh.
+              const client = await this.clientForNextRequest(combinedSignal);
               // Diagnostic logging: Capture payload size to help debug hanging issues
               const payloadForSize = { ...apiParams, stream: true };
               const payloadSizeBytes = Buffer.byteLength(JSON.stringify(payloadForSize), 'utf8');
@@ -1785,7 +1860,7 @@ export class AnthropicBackend implements ICompletionBackend {
               const stream = await withRetry(
                 () =>
                   openObservedMessageStream(
-                    this._api,
+                    client,
                     { ...apiParams, stream: true },
                     {
                       signal: combinedSignal,
@@ -2863,8 +2938,10 @@ export class AnthropicBackend implements ICompletionBackend {
         try {
           const slotRequestedAt = Date.now();
           release = await acquireSlot({ tenantKey: this._tenantKey, signal: options.abortSignal });
+          options._internal?.turnTelemetry?.onSemaphoreWait(Date.now() - slotRequestedAt);
+          // After the slot, so a long queue wait cannot age the token past the SDK's refresh.
+          const client = await this.clientForNextRequest(options.abortSignal);
           roundStart = Date.now();
-          options._internal?.turnTelemetry?.onSemaphoreWait(roundStart - slotRequestedAt);
           // Wrap with retry for transient network errors (TLS abort, fetch terminated)
           const evaluation = options._internal?.evaluation;
           if (evaluation) {
@@ -2873,7 +2950,7 @@ export class AnthropicBackend implements ICompletionBackend {
             assertAnthropicEvaluationWire(apiParams, info.contextWindow);
             await evaluation.admit(info, apiParams.model, apiParams.max_tokens);
           }
-          const singleAttempt = retrySignal ? this._api.withOptions({ fetch: this.fetchOnce }) : undefined;
+          const singleAttempt = retrySignal ? client.withOptions({ fetch: this.fetchOnce }) : undefined;
           response =
             retrySignal && singleAttempt
               ? await retryAbortAware(
@@ -2885,6 +2962,7 @@ export class AnthropicBackend implements ICompletionBackend {
                     }),
                   retrySignal,
                   {
+                    ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
                     onRetry: ({ error, delayMs }) => {
                       this.logger.warn('Retrying Anthropic completion', { model, delayMs });
                       options._internal?.turnTelemetry?.onRetry({ error, delayMs, model });
@@ -2893,7 +2971,7 @@ export class AnthropicBackend implements ICompletionBackend {
                 )
               : await withRetry(
                   () =>
-                    this._api.messages.create(apiParams, {
+                    client.messages.create(apiParams, {
                       signal: options.abortSignal,
                       ...(evaluation ? { maxRetries: 0 } : {}),
                       ...(requestExtraHeaders ? { headers: requestExtraHeaders } : {}),
@@ -2921,6 +2999,32 @@ export class AnthropicBackend implements ICompletionBackend {
           }
         } finally {
           release?.();
+        }
+        if (options.retryMode === 'single-attempt') {
+          if (!('model' in response) || response.model !== apiParams.model)
+            throw new Error('Provider response model identity is unverified');
+          const measured = 'usage' in response ? response.usage : undefined;
+          assertMeasuredProviderUsage({
+            inputTokens: measured?.input_tokens,
+            outputTokens: measured?.output_tokens,
+            ...(measured?.cache_read_input_tokens !== undefined
+              ? { cacheReadInputTokens: measured.cache_read_input_tokens }
+              : {}),
+            ...(measured?.cache_creation_input_tokens !== undefined
+              ? { cacheCreationInputTokens: measured.cache_creation_input_tokens }
+              : {}),
+            ...(measured?.cache_creation?.ephemeral_1h_input_tokens !== undefined
+              ? { cacheWrite1hInputTokens: measured.cache_creation.ephemeral_1h_input_tokens }
+              : {}),
+          });
+          if (!retrySignal?.aborted && measured) {
+            const turnUsage = appendAnthropicTurn(undefined, {
+              ...measured,
+              cache_read_input_tokens: measured.cache_read_input_tokens ?? undefined,
+              cache_creation_input_tokens: measured.cache_creation_input_tokens ?? undefined,
+            });
+            await cb([], { ...turnUsage[0], turnUsage });
+          }
         }
         if (retrySignal?.aborted) {
           const usage = 'usage' in response ? response.usage : undefined;

@@ -1,24 +1,19 @@
-import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { IPC_CHANNELS } from '@shared/ipc';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthService } from '../auth';
 
-type WindowFixture = {
-  close(): void;
-  crash(): void;
-  isDestroyed(): boolean;
-  show: ReturnType<typeof vi.fn>;
-  focus: ReturnType<typeof vi.fn>;
-};
 const h = vi.hoisted(() => ({
   handler: null as null | (() => Promise<void>),
-  listener: null as null | (() => void),
-  options: [] as Record<string, unknown>[],
-  windows: [] as WindowFixture[],
-  loadURL: vi.fn(),
-  close: vi.fn(),
-  clearStorageData: vi.fn<(partition: string) => Promise<void>>(),
-  fromPartition: vi.fn(),
+  openExternal: vi.fn<(url: string) => Promise<void>>(),
+  authListeners: [] as Array<(state: { status: string }) => void>,
+}));
+vi.mock('../auth', () => ({
+  onAuthStateChanged: (listener: (state: { status: string }) => void) => {
+    h.authListeners.push(listener);
+    return () => {};
+  },
 }));
 vi.mock('electron', () => ({
   ipcMain: {
@@ -26,332 +21,119 @@ vi.mock('electron', () => ({
       if (channel === 'handoff:open-server-sessions') h.handler = handler;
     },
   },
-  shell: { openExternal: vi.fn() },
-  session: { fromPartition: h.fromPartition },
-  BrowserWindow: class {
-    private closed: (() => void) | null = null;
-    private destroyed = false;
-    constructor(options: Record<string, unknown>) {
-      h.options.push(options);
-      h.windows.push(this);
-    }
-    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn(), getUserAgent: () => 'Electron' };
-    on(event: string, callback: () => void) {
-      if (event === 'closed') this.closed = callback;
-    }
-    loadURL = h.loadURL;
-    show = vi.fn();
-    focus = vi.fn();
-    isDestroyed = () => this.destroyed;
-    close() {
-      h.close();
-      this.destroyed = true;
-      this.closed?.();
-    }
-    /** Destroyed without the `closed` event having run yet, so the companion slot still points here. */
-    crash() {
-      this.destroyed = true;
-    }
-  },
+  shell: { openExternal: h.openExternal },
 }));
-vi.mock('../auth', () => ({
-  onAuthStateChanged: (listener: () => void) => {
-    h.listener = listener;
-  },
-}));
-vi.mock('../windows', () => ({ markCompanionWindow: vi.fn() }));
-import { registerSessionHandoff } from './index';
+import { purgeLegacyWebPartitions, registerSessionHandoff, webAppUrlFor } from './index';
 
-const initialState = () => ({
-  status: 'signed-in',
-  environment: { url: 'https://app.example.test' },
-  user: { id: 'user' },
-});
-type ApiFixture = { post: ReturnType<typeof vi.fn> } | null;
-/** An AuthService fixture; with no API client the window falls back to the plain web sign-in. */
-const authFor = (state: unknown, api: ApiFixture = null) =>
-  ({ getState: () => state, getSessionBoundApiClient: () => api }) as unknown as AuthService;
-const partitionAt = (index: number) => (h.options[index].webPreferences as { partition: string }).partition;
-const expectedPartition = (scope: string) =>
-  `persist:server-conversations-${createHash('sha256').update(scope).digest('hex')}`;
-const open = async () => {
+const authFor = (state: unknown) => ({ getState: () => state }) as unknown as AuthService;
+const signedInAt = (url: string) => ({ status: 'signed-in', environment: { url }, user: { id: 'user' } });
+
+let userDataDir = '';
+
+const open = async (state: unknown) => {
+  registerSessionHandoff(authFor(state), userDataDir);
   if (!h.handler) throw new Error('Handoff IPC was not registered');
   await h.handler();
 };
-const changed = () => {
-  if (!h.listener) throw new Error('Auth listener was not registered');
-  h.listener();
+
+beforeEach(() => {
+  userDataDir = mkdtempSync(join(tmpdir(), 'b4m-handoff-'));
+  h.authListeners.length = 0;
+  h.handler = null;
+  h.openExternal.mockReset().mockResolvedValue(undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  rmSync(userDataDir, { recursive: true, force: true });
+});
+
+const seedPartition = (name: string) => {
+  const dir = join(userDataDir, 'Partitions', name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'Cookies'), 'cookie');
+  return dir;
 };
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
-describe('desktop server conversations handoff surface', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    h.handler = null;
-    h.listener = null;
-    h.options.length = 0;
-    h.windows.length = 0;
-    h.clearStorageData.mockReset().mockResolvedValue(undefined);
-    h.loadURL.mockReset().mockResolvedValue(undefined);
-    h.fromPartition.mockImplementation((partition: string) => ({
-      clearStorageData: () => h.clearStorageData(partition),
-    }));
+describe('purgeLegacyWebPartitions', () => {
+  it('removes the web-window partitions earlier builds left behind and keeps the rest', async () => {
+    const legacy = seedPartition('server-conversations-0123abcd');
+    const other = seedPartition('something-else');
+    await purgeLegacyWebPartitions(userDataDir);
+    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(other)).toBe(true);
   });
 
-  it('uses a sandbox without a privileged preload and clears the captured owner on synchronous close', async () => {
-    const state = initialState();
-    registerSessionHandoff(authFor(state));
-    expect(IPC_CHANNELS.handoffOpenServerSessions).toBe('handoff:open-server-sessions');
-    await open();
-    expect(h.options[0].webPreferences).toEqual({
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      partition: expect.stringMatching(/^persist:server-conversations-[a-f0-9]{64}$/),
-    });
-    expect(h.loadURL).toHaveBeenCalledWith('https://app.example.test/notebooks', {
-      userAgent: 'Electron B4M-Server-Conversations',
-    });
-    const owner = partitionAt(0);
-    state.status = 'signed-out';
-    changed();
-    expect(h.close).toHaveBeenCalledOnce();
-    expect(h.fromPartition).toHaveBeenCalledExactlyOnceWith(owner);
-    expect(h.clearStorageData).toHaveBeenCalledExactlyOnceWith(owner);
+  it('does nothing when there is no Partitions directory', async () => {
+    await expect(purgeLegacyWebPartitions(userDataDir)).resolves.toBeUndefined();
   });
 
-  it.each(['sign-out', 'user', 'environment'] as const)(
-    'clears ownership after an ordinary close and %s change',
-    async change => {
-      const state = initialState();
-      registerSessionHandoff(authFor(state));
-      await open();
-      const owner = partitionAt(0);
-      h.windows[0].close();
-      if (change === 'sign-out') state.status = 'signed-out';
-      else if (change === 'user') state.user.id = 'another-user';
-      else state.environment.url = 'https://other.example.test';
-      changed();
-      expect(h.fromPartition).toHaveBeenCalledExactlyOnceWith(owner);
-      expect(h.clearStorageData).toHaveBeenCalledExactlyOnceWith(owner);
-    }
-  );
+  it('runs at startup and again on sign-out', async () => {
+    const first = seedPartition('server-conversations-aaaa');
+    registerSessionHandoff(authFor(signedInAt('https://app.example.test')), userDataDir);
+    await vi.waitFor(() => expect(existsSync(first)).toBe(false));
 
-  it('reopens a normally closed window in the same partition without clearing it', async () => {
-    const state = initialState();
-    registerSessionHandoff(authFor(state));
-    await open();
-    h.windows[0].close();
-    await open();
-    expect(h.options).toHaveLength(2);
-    expect(partitionAt(1)).toBe(partitionAt(0));
-    expect(h.clearStorageData).not.toHaveBeenCalled();
+    const second = seedPartition('server-conversations-bbbb');
+    for (const listener of h.authListeners) listener({ status: 'signed-in' });
+    expect(existsSync(second)).toBe(true);
+    for (const listener of h.authListeners) listener({ status: 'signed-out' });
+    await vi.waitFor(() => expect(existsSync(second)).toBe(false));
+  });
+});
+
+describe('webAppUrlFor', () => {
+  it.each([
+    ['https://app.bike4mind.com', 'https://app.bike4mind.com/notebooks'],
+    ['https://staging.example.test/', 'https://staging.example.test/notebooks'],
+    ['https://pr-123.preview.example.test:8443', 'https://pr-123.preview.example.test:8443/notebooks'],
+    ['http://localhost:3000', 'http://localhost:3000/notebooks'],
+    ['http://127.0.0.1:3000', 'http://127.0.0.1:3000/notebooks'],
+    ['http://[::1]:3000', 'http://[::1]:3000/notebooks'],
+  ])('opens %s at %s', (environmentUrl, expected) => {
+    expect(webAppUrlFor(environmentUrl)).toBe(expected);
   });
 
-  it('observes initialized auth ownership without opening a window', async () => {
-    const state = initialState();
-    state.status = 'signed-out';
-    registerSessionHandoff(authFor(state));
-    state.status = 'signed-in';
-    changed();
-    state.status = 'signed-out';
-    changed();
-    expect(h.options).toHaveLength(0);
-    expect(h.clearStorageData).toHaveBeenCalledExactlyOnceWith(expectedPartition('https://app.example.test:user'));
+  it('keeps only the origin of the environment url', () => {
+    expect(webAppUrlFor('https://user:secret@app.example.test/api/v1?x=1#y')).toBe(
+      'https://app.example.test/notebooks'
+    );
   });
 
-  it('waits for its own cleanup and creates only one window for concurrent opens', async () => {
-    const state = initialState();
-    registerSessionHandoff(authFor(state));
-    await open();
-    const pending = deferred();
-    h.clearStorageData.mockReturnValueOnce(pending.promise);
-    state.status = 'signed-out';
-    changed();
-    state.status = 'signed-in';
-    changed();
-    const first = open();
-    const second = open();
-    expect(h.loadURL).toHaveBeenCalledTimes(1);
-    pending.resolve();
-    await Promise.all([first, second]);
-    expect(h.loadURL).toHaveBeenCalledTimes(2);
-    expect(h.options).toHaveLength(2);
-    expect(h.windows[1].show).toHaveBeenCalledOnce();
+  it.each([
+    'http://app.example.test',
+    'http://localhost.example.test',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'ftp://app.example.test',
+    'not a url',
+    '',
+  ])('refuses %s', environmentUrl => {
+    expect(webAppUrlFor(environmentUrl)).toBeNull();
+  });
+});
+
+describe('registerSessionHandoff', () => {
+  it('opens the web app for the signed-in environment in the default browser', async () => {
+    await open(signedInAt('https://app.example.test'));
+    expect(h.openExternal).toHaveBeenCalledExactlyOnceWith('https://app.example.test/notebooks');
   });
 
-  it('invalidates an old open across sign-out and return to the same owner', async () => {
-    const state = initialState();
-    registerSessionHandoff(authFor(state));
-    await open();
-    const pending = deferred();
-    h.clearStorageData.mockReturnValueOnce(pending.promise);
-    state.status = 'signed-out';
-    changed();
-    state.status = 'signed-in';
-    changed();
-    const stale = open();
-    state.status = 'signed-out';
-    changed();
-    state.status = 'signed-in';
-    changed();
-    pending.resolve();
-    await stale;
-    expect(h.loadURL).toHaveBeenCalledTimes(1);
-    await open();
-    expect(h.loadURL).toHaveBeenCalledTimes(2);
+  it('follows the environment the user is signed in to at click time', async () => {
+    let state = signedInAt('https://app.example.test');
+    registerSessionHandoff({ getState: () => state } as unknown as AuthService, userDataDir);
+    state = signedInAt('https://staging.example.test');
+    await h.handler?.();
+    expect(h.openExternal).toHaveBeenCalledExactlyOnceWith('https://staging.example.test/notebooks');
   });
 
-  it('does not make a different account wait for the old partition cleanup', async () => {
-    const state = initialState();
-    registerSessionHandoff(authFor(state));
-    await open();
-    const owner = partitionAt(0);
-    const pending = deferred();
-    h.clearStorageData.mockReturnValueOnce(pending.promise);
-    state.user.id = 'another-user';
-    changed();
-    await open();
-    expect(h.loadURL).toHaveBeenCalledTimes(2);
-    expect(partitionAt(1)).not.toBe(owner);
-    expect(h.clearStorageData).toHaveBeenCalledExactlyOnceWith(owner);
-    pending.resolve();
-    await pending.promise;
+  it('opens nothing when signed out', async () => {
+    await open({ status: 'signed-out', environment: { url: 'https://app.example.test' } });
+    expect(h.openExternal).not.toHaveBeenCalled();
   });
 
-  it('retains failed cleanup for retry and never loads the dirty partition', async () => {
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const state = initialState();
-      registerSessionHandoff(authFor(state));
-      await open();
-      const owner = partitionAt(0);
-      const pending = deferred();
-      h.clearStorageData.mockReturnValueOnce(pending.promise);
-      state.status = 'signed-out';
-      changed();
-      state.status = 'signed-in';
-      changed();
-      const blocked = open();
-      expect(h.clearStorageData).toHaveBeenCalledWith(owner);
-      pending.reject(new Error('cleanup unavailable'));
-      await blocked;
-      expect(h.loadURL).toHaveBeenCalledTimes(1);
-      expect(warning).toHaveBeenCalledWith(
-        'handoff: could not clear server conversations storage',
-        'cleanup unavailable'
-      );
-      await open();
-      expect(h.clearStorageData).toHaveBeenNthCalledWith(2, owner);
-      expect(h.loadURL).toHaveBeenCalledTimes(2);
-    } finally {
-      warning.mockRestore();
-    }
-  });
-
-  it('does not open for a signed-out account', async () => {
-    registerSessionHandoff(authFor({ status: 'signed-out' }));
-    await open();
-    expect(h.options).toEqual([]);
-  });
-
-  describe('signing the window in from the Desktop session', () => {
-    it('redeems a minted code with a POST navigation, keeping the code out of the URL', async () => {
-      const api = { post: vi.fn().mockResolvedValue({ code: 'one-time-code', expiresInSeconds: 60 }) };
-      registerSessionHandoff(authFor(initialState(), api));
-      await open();
-
-      expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/auth/desktop-web-session');
-      expect(h.loadURL).toHaveBeenCalledExactlyOnceWith(
-        'https://app.example.test/api/auth/desktop-web-session/redeem',
-        {
-          userAgent: 'Electron B4M-Server-Conversations',
-          postData: [{ type: 'rawData', bytes: Buffer.from(JSON.stringify({ code: 'one-time-code' })) }],
-          extraHeaders: 'Content-Type: application/json',
-        }
-      );
-    });
-
-    it.each([
-      ['the mint request fails', vi.fn().mockRejectedValue(new Error('403'))],
-      ['the response has no code', vi.fn().mockResolvedValue({})],
-    ])('falls back to the plain web sign-in when %s', async (_label, post) => {
-      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      try {
-        registerSessionHandoff(authFor(initialState(), { post }));
-        await open();
-        expect(h.loadURL).toHaveBeenCalledExactlyOnceWith('https://app.example.test/notebooks', {
-          userAgent: 'Electron B4M-Server-Conversations',
-        });
-      } finally {
-        warning.mockRestore();
-      }
-    });
-
-    it('loads nothing when the account changes while the code is being minted', async () => {
-      const state = initialState();
-      const minted = deferred();
-      const api = { post: vi.fn(() => minted.promise.then(() => ({ code: 'one-time-code' }))) };
-      registerSessionHandoff(authFor(state, api));
-      const opening = open();
-      await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
-
-      state.user.id = 'another-user';
-      changed();
-      minted.resolve();
-      await opening;
-
-      expect(h.close).toHaveBeenCalledOnce();
-      expect(h.loadURL).not.toHaveBeenCalled();
-    });
-
-    it('loads nothing when the window is destroyed while the code is being minted', async () => {
-      const minted = deferred();
-      const api = { post: vi.fn(() => minted.promise.then(() => ({ code: 'one-time-code' }))) };
-      registerSessionHandoff(authFor(initialState(), api));
-      const opening = open();
-      await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
-
-      h.windows[0].crash();
-      minted.resolve();
-      await opening;
-
-      expect(h.loadURL).not.toHaveBeenCalled();
-    });
-
-    it('loads only the replacement window when the window is closed and reopened mid-mint', async () => {
-      const firstMint = deferred();
-      const secondMint = deferred();
-      const api = {
-        post: vi
-          .fn()
-          .mockImplementationOnce(() => firstMint.promise.then(() => ({ code: 'stale-code' })))
-          .mockImplementationOnce(() => secondMint.promise.then(() => ({ code: 'fresh-code' }))),
-      };
-      registerSessionHandoff(authFor(initialState(), api));
-      const firstOpening = open();
-      await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
-
-      h.windows[0].close();
-      const secondOpening = open();
-      await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
-      firstMint.resolve();
-      await firstOpening;
-      expect(h.loadURL).not.toHaveBeenCalled();
-
-      secondMint.resolve();
-      await secondOpening;
-      expect(h.windows).toHaveLength(2);
-      expect(h.loadURL).toHaveBeenCalledOnce();
-      expect(h.loadURL.mock.calls[0][1].postData[0].bytes.toString()).toContain('fresh-code');
-    });
+  it('opens nothing for an environment url that fails validation', async () => {
+    await open(signedInAt('http://app.example.test'));
+    expect(h.openExternal).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledOnce();
   });
 });
