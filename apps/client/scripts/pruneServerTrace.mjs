@@ -17,6 +17,8 @@
 //   never packages), so the postbuild hook can run unconditionally.
 //   --standalone-next=<dir>: the app's .next directory inside the standalone tree. When given,
 //   a file that several route traces list stays in one of them only (see pruneServerTrace).
+//   Run it after pruneTestRoutes.mjs: a test route still in that tree could be the one that keeps
+//   a file, and OpenNext never reads its trace once the route is deleted.
 
 import fs from 'node:fs';
 import path from 'node:path';
