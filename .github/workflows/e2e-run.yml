@@ -140,10 +140,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEV_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Capture the SHA under test BEFORE the suite runs, so a mid-run staging redeploy
-      # can't mislabel it. A given tested_sha is used when it carries a successful
-      # `staging/deploy` status; otherwise the newest main commit with one (the signal
-      # the console's staging gate reads), via GITHUB_TOKEN, no AWS/SSM.
+      # Resolve the newest staging-green main SHA before the suite via GITHUB_TOKEN.
+      # A given tested_sha must match that frontier; stale pins skip the commit status
+      # instead of attributing a rerun against newer staging to an older deployment.
+      # This snapshot does not lock staging against a deployment during the suite.
       # Only the full-suite dev/staging run stamps the promotable frontier (P0-2):
       # skip previews and scoped single-project dispatches. Best-effort by design.
       - name: Resolve tested SHA for e2e status

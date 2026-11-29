@@ -50,19 +50,19 @@ test('default path with no green commit warns and sets nothing', async () => {
   assert.match(f.warnings[0], /e2e\/core/);
 });
 
-test('given SHA with a staging success is used without listing commits', async () => {
+test('given SHA is used only when it matches the newest staging-green main commit', async () => {
   const f = fixture({ [a]: green, [b]: green });
   await resolve({ ...f, testedSha: a, statusContext: 'e2e/core' });
   assert.equal(f.outputs.sha, a);
-  assert.equal(f.calls.listCommits, 0);
+  assert.equal(f.calls.listCommits, 1);
   assert.deepEqual(f.calls.statusRefs, [a]);
 });
 
-test('given SHA without a staging success sets nothing and never searches', async () => {
+test('given SHA without a staging success sets nothing instead of using a different commit', async () => {
   const f = fixture({ [a]: red, [b]: green });
   await resolve({ ...f, testedSha: a, statusContext: 'e2e/core' });
   assert.deepEqual(f.outputs, {});
-  assert.equal(f.calls.listCommits, 0);
+  assert.equal(f.calls.listCommits, 1);
   assert.equal(f.warnings.length, 1);
 });
 
@@ -75,4 +75,22 @@ test('malformed SHA sets nothing and makes no API calls', async () => {
     assert.deepEqual(f.calls.statusRefs, []);
     assert.equal(f.warnings.length, 1);
   }
+});
+
+test('a rerun pinned to an older successful deployment sets no status SHA', async () => {
+  const f = fixture({ [b]: green, [a]: green });
+  await resolve({ ...f, testedSha: a, statusContext: 'e2e/core' });
+  assert.deepEqual(f.outputs, {});
+  assert.equal(f.calls.listCommits, 1);
+  assert.deepEqual(f.calls.statusRefs, [b]);
+  assert.equal(f.warnings.length, 1);
+  assert.match(f.warnings[0], /not the newest main commit/);
+});
+
+test('a pinned SHA with no recent successful deployment sets no status SHA', async () => {
+  const f = fixture({ [b]: red, [a]: [] });
+  await resolve({ ...f, testedSha: a, statusContext: 'e2e/core' });
+  assert.deepEqual(f.outputs, {});
+  assert.equal(f.warnings.length, 1);
+  assert.match(f.warnings[0], /No recent main commit/);
 });
