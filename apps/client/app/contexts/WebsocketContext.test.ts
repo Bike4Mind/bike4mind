@@ -494,7 +494,7 @@ describe('WebsocketProvider - connect URL carries a single-use ticket, never the
   it('mints a ticket and returns a URL carrying ?ticket= and no token=', async () => {
     const getUrl = mountAndGetUrlGetter() as () => Promise<string>;
     const resolved = await getUrl();
-    expect(h.apiPost).toHaveBeenCalledWith('/api/websocket/ticket', undefined, { timeout: 10_000 });
+    expect(h.apiPost).toHaveBeenCalledWith('/api/websocket/ticket', undefined, { timeout: 20_000 });
     const url = new URL(resolved);
     expect(url.origin + url.pathname).toBe('wss://example/ws');
     expect(Object.fromEntries(url.searchParams)).toEqual({

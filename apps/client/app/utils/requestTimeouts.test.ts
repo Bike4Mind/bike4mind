@@ -9,6 +9,6 @@ describe('request timeouts', () => {
   });
 
   it('bounds the websocket ticket mint well below that', () => {
-    expect(WEBSOCKET_TICKET_TIMEOUT_MS).toBe(10_000);
+    expect(WEBSOCKET_TICKET_TIMEOUT_MS).toBe(20_000);
   });
 });
