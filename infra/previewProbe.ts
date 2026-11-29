@@ -1,5 +1,5 @@
-// Disposable preview test target: a marker log group and a fixed-name table that waits on it.
-const marker = new aws.cloudwatch.LogGroup('PreviewProbeMarker', { retentionInDays: 1 });
+// Disposable preview test target: a marker log group, new on every deploy, and a fixed-name table that waits on it.
+const marker = new aws.cloudwatch.LogGroup(`PreviewProbeMarker${Date.now()}`, { retentionInDays: 1 });
 
 export const previewProbeTable = new aws.dynamodb.Table(
   'PreviewProbeTable',
