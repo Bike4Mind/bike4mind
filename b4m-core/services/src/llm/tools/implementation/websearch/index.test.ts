@@ -18,6 +18,7 @@ import {
   formatImageResults,
   searchCacheClear,
   searchWithHedge,
+  searchResearchPages,
 } from './index';
 import type { WebSearchProvider } from './providers';
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
@@ -1256,5 +1257,81 @@ describe('performWebSearch - Google redirect sources', () => {
 
     expect(result.formattedResults).toContain(`Source: [massive.com](${goto})`);
     expect(result.formattedResults).toContain('Source: [example.com](https://example.com/a)');
+  });
+});
+
+describe('searchResearchPages', () => {
+  const hits = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({ url: `https://example.com/${from + i}`, title: 't', snippet: 's' }));
+  // Serves `total` distinct hits, `pageSize` per call, keyed off the offset the provider receives.
+  const pagedProvider = (total: number, pageSize = 10) => {
+    const search = vi.fn(async (_q: string, _n?: number, options?: { pageOffset?: number }) => {
+      const offset = options?.pageOffset ?? 0;
+      return hits(offset, Math.max(0, Math.min(pageSize, total - offset)));
+    });
+    return { provider: { name: 'serpapi', search } as unknown as WebSearchProvider, search };
+  };
+
+  it('makes three calls for 30 results from a 10-per-page provider', async () => {
+    const { provider, search } = pagedProvider(100);
+
+    const outcome = await searchResearchPages(provider, null, 'q', 30);
+
+    expect(outcome.results).toHaveLength(30);
+    expect(outcome.calls).toBe(3);
+    expect(search.mock.calls.map(c => c[2]?.pageOffset)).toEqual([undefined, 10, 20]);
+  });
+
+  it('keeps the first request identical to a single search', async () => {
+    const { provider, search } = pagedProvider(100);
+
+    await searchResearchPages(provider, null, 'q', 30, { recencyDays: 7 });
+
+    expect(search.mock.calls[0]).toEqual(['q', 30, { recencyDays: 7 }]);
+  });
+
+  it('stops on a short page', async () => {
+    const { provider, search } = pagedProvider(14);
+
+    const outcome = await searchResearchPages(provider, null, 'q', 30);
+
+    expect(outcome.results).toHaveLength(14);
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops when a page adds no new URLs', async () => {
+    const search = vi.fn(async () => hits(0, 10));
+    const provider = { name: 'serpapi', search } as unknown as WebSearchProvider;
+
+    const outcome = await searchResearchPages(provider, null, 'q', 30);
+
+    expect(outcome.results).toHaveLength(10);
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps a 50-result request at five calls and trims to the request', async () => {
+    const { provider, search } = pagedProvider(500, 12);
+
+    const outcome = await searchResearchPages(provider, null, 'q', 50);
+
+    expect(search.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(outcome.results).toHaveLength(50);
+  });
+
+  it('keeps earlier pages when a later page fails', async () => {
+    const search = vi.fn().mockResolvedValueOnce(hits(0, 10)).mockRejectedValueOnce(new Error('boom'));
+    const provider = { name: 'serpapi', search } as unknown as WebSearchProvider;
+
+    const outcome = await searchResearchPages(provider, null, 'q', 30);
+
+    expect(outcome.results).toHaveLength(10);
+  });
+
+  it('makes one call when 10 or fewer are wanted', async () => {
+    const { provider, search } = pagedProvider(100);
+
+    await searchResearchPages(provider, null, 'q', 10);
+
+    expect(search).toHaveBeenCalledTimes(1);
   });
 });

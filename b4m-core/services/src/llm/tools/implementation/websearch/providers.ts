@@ -51,6 +51,11 @@ export interface WebSearchOptions {
   throwOnError?: boolean;
   /** Caps SerpAPI's organic attempts (default SERPAPI_MAX_ATTEMPTS). Used to bound a hedged backup. */
   maxAttempts?: number;
+  /**
+   * Skip this many results (SerpAPI `start`; SearXNG `pageno`, assuming ~10 per page). Absent or 0
+   * sends the same request as before. Only the lake research search pages through results.
+   */
+  pageOffset?: number;
 }
 
 /**
@@ -590,6 +595,7 @@ export async function serpApiSearch(
 
   const bucket = recencyBucket(options?.recencyDays);
   if (bucket) searchParams.set('tbs', SERPAPI_QDR[bucket]);
+  if (options?.pageOffset && options.pageOffset > 0) searchParams.set('start', String(options.pageOffset));
 
   url.search = searchParams.toString();
 
@@ -928,9 +934,11 @@ export function createSearxngProvider(baseUrl: string): WebSearchProvider {
       // SearXNG names the same four buckets directly, so no mapping table is needed here.
       const bucket = recencyBucket(options?.recencyDays);
       if (bucket) params.set('time_range', bucket);
+      const pageno = options?.pageOffset && options.pageOffset > 0 ? Math.floor(options.pageOffset / 10) + 1 : 1;
+      if (pageno > 1) params.set('pageno', String(pageno));
       url.search = params.toString();
 
-      const request = { q: query, ...(bucket && { time_range: bucket }), limit };
+      const request = { q: query, ...(bucket && { time_range: bucket }), ...(pageno > 1 && { pageno }), limit };
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);

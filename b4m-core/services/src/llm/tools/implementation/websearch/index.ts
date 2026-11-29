@@ -275,6 +275,57 @@ function logHedgedProviderFailure(provider: WebSearchProvider, error: unknown): 
   );
 }
 
+/** Hits Google returns per page; also the page size research paging assumes. */
+export const RESEARCH_SEARCH_PAGE_SIZE = 10;
+
+/**
+ * Lake research search: `searchWithHedge` for page one (identical request to a single call), then
+ * further pages from the provider that answered, until `maxResults` distinct URLs, a short page, a
+ * page with nothing new, or ceil(maxResults / 10) calls. A failed later page ends paging and keeps
+ * what was found. Chat web search does not use this and stays one call.
+ */
+export async function searchResearchPages(
+  lead: WebSearchProvider,
+  backup: WebSearchProvider | null,
+  query: string,
+  maxResults: number,
+  searchOptions?: WebSearchOptions
+): Promise<{ results: WebSearchProviderResult[]; servedBy: WebSearchProvider; calls: number }> {
+  const first = await searchWithHedge(lead, backup, query, maxResults, searchOptions);
+  const maxCalls = Math.ceil(maxResults / RESEARCH_SEARCH_PAGE_SIZE);
+  const seen = new Set(first.results.map(hit => hit.url));
+  const results = [...first.results];
+  let rawSeen = first.results.length;
+  let lastPageSize = first.results.length;
+  let calls = 1;
+  while (calls < maxCalls && results.length < maxResults && lastPageSize >= RESEARCH_SEARCH_PAGE_SIZE) {
+    let page: WebSearchProviderResult[];
+    try {
+      page = await first.servedBy.search(query, RESEARCH_SEARCH_PAGE_SIZE, {
+        ...searchOptions,
+        throwOnError: true,
+        pageOffset: rawSeen,
+      });
+    } catch (error) {
+      Logger.globalInstance.warn('WebSearch Tool: research page failed; keeping earlier pages', {
+        provider: first.servedBy.name,
+        call: calls + 1,
+        error: errorMessage(error),
+      });
+      break;
+    }
+    calls += 1;
+    rawSeen += page.length;
+    lastPageSize = page.length;
+    const fresh = page.filter(hit => !seen.has(hit.url));
+    if (fresh.length === 0) break;
+    for (const hit of fresh) seen.add(hit.url);
+    results.push(...fresh);
+  }
+  // A single-call run returns the provider's answer untouched, exactly as before.
+  return { results: calls > 1 ? results.slice(0, maxResults) : results, servedBy: first.servedBy, calls };
+}
+
 /**
  * Organic search as a hedged request: the lead starts at once, and the backup starts alongside it
  * once the lead has been silent for WEB_SEARCH_HEDGE_DELAY_MS, or as soon as the lead fails. The
