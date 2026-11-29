@@ -61,6 +61,8 @@ export interface ResearchCandidate {
   categories?: string[];
   /** Search path only: still a provider redirect link after the resolver gave up, so its host is unknown. */
   unresolvedRedirect?: boolean;
+  /** Search path only: the provider's label for an unresolved redirect. Can only ever drop the hit, see `displayHostDropVerdict`. */
+  displayHost?: string;
 }
 
 /** A feed could not be read. `message` is written for a lake manager and becomes the run's error. */
@@ -184,6 +186,22 @@ type FeedItemState = 'settled' | 'transient';
 const dropBucketFor = (
   verdict: Exclude<SourceVerdict, 'trusted' | 'review'>
 ): 'filteredBySource' | 'unlistedDropped' => (verdict === 'unlisted_dropped' ? 'unlistedDropped' : 'filteredBySource');
+
+const DISPLAY_HOST_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+/**
+ * The drop verdict the source lists give a redirect link by its provider-reported display host, or
+ * null when it would not be dropped (trusted, review, no host, or a label that is not a hostname).
+ * The label is not the page's address, so it may only ever drop a link: never judge, fetch, propose or trust one.
+ */
+export function displayHostDropVerdict(
+  displayHost: string | undefined,
+  storedLevers: LegacyResearchRunLevers
+): Exclude<SourceVerdict, 'trusted' | 'review'> | null {
+  if (!displayHost || !DISPLAY_HOST_PATTERN.test(displayHost)) return null;
+  const verdict = classifySource(`https://${displayHost}/`, upgradeLegacyResearchLevers(storedLevers));
+  return isQueueableVerdict(verdict) ? null : verdict;
+}
 
 /**
  * The trusted-list entry that admits `url`, or null. Shared by the run and by the worker's live
@@ -337,11 +355,16 @@ export async function executeResearchRun(
     candidates = await ports.search(levers.query, levers.maxResults, levers.recencyDays);
   }
   totals.searchHits = candidates.length;
+  await ports.onProgress?.(spentMicroUsd, totals);
 
   for (const [index, candidate] of candidates.entries()) {
     // A search link that never revealed its site has nothing a source rule or the judge could act on.
     if (candidate.unresolvedRedirect) {
-      totals.unresolvedRedirect += 1;
+      const displayVerdict = displayHostDropVerdict(candidate.displayHost, levers);
+      if (displayVerdict) {
+        const bucket = dropBucketFor(displayVerdict);
+        totals[bucket] = (totals[bucket] ?? 0) + 1;
+      } else totals.unresolvedRedirect += 1;
       markFeedItem(candidate, 'settled');
       await ports.onProgress?.(spentMicroUsd, totals);
       continue;
@@ -353,6 +376,7 @@ export async function executeResearchRun(
       const bucket = dropBucketFor(verdict);
       totals[bucket] = (totals[bucket] ?? 0) + 1;
       markFeedItem(candidate, 'settled');
+      await ports.onProgress?.(spentMicroUsd, totals);
       continue;
     }
 
@@ -374,7 +398,11 @@ export async function executeResearchRun(
       if (scored === 0 && totals.judgeFailed >= JUDGE_BREAKER_FAILURES) {
         for (const unreached of candidates.slice(index + 1)) {
           if (unreached.unresolvedRedirect) {
-            totals.unresolvedRedirect += 1;
+            const displayVerdict = displayHostDropVerdict(unreached.displayHost, levers);
+            if (displayVerdict) {
+              const bucket = dropBucketFor(displayVerdict);
+              totals[bucket] = (totals[bucket] ?? 0) + 1;
+            } else totals.unresolvedRedirect += 1;
             continue;
           }
           const unreachedVerdict = classifySource(unreached.url, levers);

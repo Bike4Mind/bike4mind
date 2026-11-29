@@ -76,7 +76,13 @@ export interface ResearchRunOutcome {
  */
 async function fetchSourceForProposal(url: string, logger: Logger) {
   try {
-    const { title, textContent, mimeType, finalUrl } = await fetchAndParseURL(url, { logger });
+    const { title, textContent, mimeType, finalUrl, chromeOnly } = await fetchAndParseURL(url, { logger });
+    // Only navigation survived pruning: the judge scored the search snippet, not this text, so a
+    // proposal built from it would carry site chrome as its excerpt. Counted as `fetchFailed`.
+    if (chromeOnly) {
+      logger.info('[lakeResearch] fetched page held only site chrome', { url });
+      return null;
+    }
     const isExtractableText = typeof textContent === 'string' && mimeType.startsWith('text/');
     return { title, finalUrl, text: isExtractableText ? textContent : undefined };
   } catch (error) {
@@ -550,8 +556,11 @@ export async function runLakeResearch(
           entries.push({ hit, position: index + 1, url, resolved, via, detail, cookies: retryCookies });
         }
 
+        // A link whose display host the source lists would drop gets no wait: the run drops it either way.
         const isRetryable = (entry: (typeof entries)[number]) =>
-          entry.resolved === 'unresolved' && dataLakeResearchService.isRetryableUnresolved(entry.detail);
+          entry.resolved === 'unresolved' &&
+          dataLakeResearchService.isRetryableUnresolved(entry.detail) &&
+          dataLakeResearchService.displayHostDropVerdict(entry.hit.displayHost, claimed.levers) === null;
         const eligible = entries.filter(isRetryable).length;
         const retryTargets = entries.filter(isRetryable).slice(0, GOTO_RETRY_MAX_LINKS);
         const timeLeft = () => options.remainingTimeMs?.() ?? Number.POSITIVE_INFINITY;
@@ -640,6 +649,7 @@ export async function runLakeResearch(
           url: hit.url,
           snippet: hit.snippet,
           ...(hit.unresolvedRedirect ? { unresolvedRedirect: true } : {}),
+          ...(hit.unresolvedRedirect && hit.displayHost ? { displayHost: hit.displayHost } : {}),
         }));
       },
       judge: async candidate => {

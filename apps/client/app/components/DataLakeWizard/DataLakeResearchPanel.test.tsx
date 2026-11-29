@@ -2164,13 +2164,13 @@ describe('DataLakeResearchPanel usability copy', () => {
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
     };
 
-    it('names who pays and that approving a proposal also costs indexing', () => {
+    it('names who pays and that indexing is not counted against the ceiling', () => {
       openNew();
       const text = screen
         .getByTestId('datalake-research-cost-ceiling-input')
         .closest('.MuiFormControl-root')?.textContent;
       expect(text).toContain("paid from the lake owner's credits (their organization's pool if they belong to one)");
-      expect(text).toContain('Approving a proposal also costs indexing.');
+      expect(text).toContain('Indexing an approved page is not counted against this ceiling.');
     });
 
     it('shows no monthly figure without a schedule', () => {

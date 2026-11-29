@@ -849,7 +849,15 @@ export function DataLakeSettingsModal({
                 onChange={(_e, value) => setTab(value as DataLakeSettingsTab)}
                 sx={{ mt: 1, background: 'transparent' }}
               >
-                <TabList sx={{ mb: 2, overflowX: 'auto', flexWrap: 'nowrap' }} data-testid="datalake-settings-tablist">
+                <TabList
+                  sx={{
+                    mb: 2,
+                    overflowX: 'auto',
+                    flexWrap: 'nowrap',
+                    '& .MuiTab-root': { flexShrink: 0, whiteSpace: 'nowrap' },
+                  }}
+                  data-testid="datalake-settings-tablist"
+                >
                   <Tab value="settings" data-testid="datalake-settings-tab-settings">
                     Settings
                   </Tab>

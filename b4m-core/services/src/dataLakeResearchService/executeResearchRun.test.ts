@@ -563,8 +563,76 @@ describe('executeResearchRun', () => {
 
     await executeResearchRun(levers(), 'run-1', ports);
 
-    expect(onProgress).toHaveBeenCalledTimes(2);
+    // One after the search, then one per settled candidate.
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(onProgress).toHaveBeenNthCalledWith(1, 0, expect.objectContaining({ searchHits: 2 }));
     expect(onProgress).toHaveBeenLastCalledWith(20, expect.objectContaining({ proposed: 1, belowRelevance: 1 }));
+  });
+
+  it('reports progress on each source-filter drop', async () => {
+    const onProgress = vi.fn(async () => {});
+    const { ports } = makePorts({ candidates: [hit(1, 'spam.net'), hit(2, 'spam.net')], onProgress });
+
+    await executeResearchRun(levers({ blockedDomains: ['spam.net'] }), 'run-1', ports);
+
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(onProgress).toHaveBeenLastCalledWith(0, expect.objectContaining({ filteredBySource: 2 }));
+  });
+
+  it('counts a chrome-only fetch (null from the port) as fetchFailed, with no proposal and no auto-admit', async () => {
+    const autoAdmit = vi.fn(async () => 'admitted' as const);
+    const { ports, calls } = makePorts({ autoAdmit });
+    (ports.fetchSource as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+
+    const result = await executeResearchRun(
+      levers({ trustedDomains: ['example.com'], autoAdmitTrusted: true, maxAutoAdmits: 5 }),
+      'run-1',
+      ports
+    );
+
+    expect(result.totals).toMatchObject({ fetchFailed: 1, proposed: 0, autoAdmitted: 0 });
+    expect(calls.proposals).toHaveLength(0);
+    expect(autoAdmit).not.toHaveBeenCalled();
+  });
+
+  describe('display host on an unresolved redirect', () => {
+    const redirect = (n: number, displayHost?: string): ResearchCandidate => ({
+      ...hit(n, 'www.google.com'),
+      unresolvedRedirect: true,
+      ...(displayHost ? { displayHost } : {}),
+    });
+
+    it('drops by display host into the verdict bucket, never as unresolvedRedirect', async () => {
+      const { ports, calls } = makePorts({ candidates: [redirect(1, 'spam.net'), redirect(2, 'other.com')] });
+
+      const result = await executeResearchRun(
+        levers({ blockedDomains: ['spam.net'], reviewDomains: ['example.com'], unlistedSources: 'drop' }),
+        'run-1',
+        ports
+      );
+
+      expect(result.totals).toMatchObject({ filteredBySource: 1, unlistedDropped: 1, unresolvedRedirect: 0 });
+      expect(calls.judged).toHaveLength(0);
+    });
+
+    it('never trusts, judges or fetches a link on its display host', async () => {
+      const { ports, calls } = makePorts({ candidates: [redirect(1, 'example.com')] });
+
+      const result = await executeResearchRun(levers({ trustedDomains: ['example.com'] }), 'run-1', ports);
+
+      expect(result.totals.unresolvedRedirect).toBe(1);
+      expect(calls.judged).toHaveLength(0);
+      expect(calls.fetched).toHaveLength(0);
+      expect(calls.proposals).toHaveLength(0);
+    });
+
+    it('keeps the unresolved count for a platform label that is not a hostname', async () => {
+      const { ports } = makePorts({ candidates: [redirect(1, 'Reddit')] });
+
+      const result = await executeResearchRun(levers({ unlistedSources: 'drop' }), 'run-1', ports);
+
+      expect(result.totals).toMatchObject({ unresolvedRedirect: 1, unlistedDropped: 0 });
+    });
   });
 
   it('settles as exhausted with zero totals when the search finds nothing', async () => {
