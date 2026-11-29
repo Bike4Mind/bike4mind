@@ -87,6 +87,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
       trustedEntryForUrl: real.trustedEntryForUrl,
       resolveSearchRedirect: (url: string, opts?: unknown) => h.resolveSearchRedirect(url, opts),
       isRetryableUnresolved: real.isRetryableUnresolved,
+      displayHostDropVerdict: real.displayHostDropVerdict,
     },
     recordOperationalUsage: h.recordOperationalUsage,
   };
@@ -915,6 +916,58 @@ describe('runLakeResearch', () => {
         expect(hits()).toEqual([{ title: 'T0', url: 'https://arxiv.org/abs/1', snippet: 's' }]);
       });
 
+      describe('display host from the provider', () => {
+        const provideWithHosts = (hosts: Array<string | undefined>) =>
+          h.resolveWebSearchProviders.mockResolvedValue([
+            {
+              name: 'serpapi',
+              search: vi.fn(async () =>
+                hosts.map((displayHost, i) => ({
+                  title: `T${i}`,
+                  url: link(i + 1),
+                  snippet: 's',
+                  ...(displayHost ? { displayHost } : {}),
+                }))
+              ),
+            },
+            null,
+          ]);
+
+        it('makes no retry wait when every display host would be dropped, and passes the host on', async () => {
+          h.claimForExecution.mockResolvedValue(
+            claimedRun({ levers: levers({ blockedDomains: ['spam.net'], unlistedSources: 'drop' }) })
+          );
+          provideWithHosts(['spam.net', 'other.com']);
+          const hits = searchOnce();
+          h.resolveSearchRedirect.mockImplementation(async (url: string) => waiting(url));
+          const { sleep, done } = run();
+          await done;
+
+          expect(sleep).not.toHaveBeenCalled();
+          expect(h.resolveSearchRedirect).toHaveBeenCalledTimes(2);
+          expect(hits()).toEqual([
+            { title: 'T0', url: link(1), snippet: 's', unresolvedRedirect: true, displayHost: 'spam.net' },
+            { title: 'T1', url: link(2), snippet: 's', unresolvedRedirect: true, displayHost: 'other.com' },
+          ]);
+        });
+
+        it('still retries a link whose display host is trusted, and does not trust it by that host', async () => {
+          h.claimForExecution.mockResolvedValue(
+            claimedRun({ levers: levers({ trustedDomains: ['example.com'], unlistedSources: 'drop' }) })
+          );
+          provideWithHosts(['example.com', undefined]);
+          const hits = searchOnce();
+          h.resolveSearchRedirect.mockImplementation(async (url: string) => waiting(url));
+          const { sleep, done } = run();
+          await done;
+
+          expect(sleep.mock.calls.map(c => c[0])).toContain(60_000);
+          expect(hits()[0]).toMatchObject({ unresolvedRedirect: true, displayHost: 'example.com' });
+          expect(hits()[0].url).toBe(link(1));
+          expect(h.resolveSearchRedirect.mock.calls.filter(c => c[0] === link(1)).length).toBeGreaterThan(1);
+        });
+      });
+
       it('sleeps the wait before the round and the spacing between links', async () => {
         provide([link(1), link(2), link(3)]);
         searchOnce();
@@ -1284,6 +1337,12 @@ describe('runLakeResearch', () => {
         title: 'A report',
         text: undefined,
       });
+    });
+
+    it('reports a page whose fetch held only site chrome as unreadable, not as a failed fetch', async () => {
+      expect(
+        await fetchVia({ title: 'A page', textContent: 'Home About', mimeType: 'text/plain', chromeOnly: true })
+      ).toEqual({ unreadable: true });
     });
 
     it('fails soft on a dead link, costing the candidate rather than the run', async () => {
