@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { Config } from '@bike4mind/server-utils/utils/config';
 /**
  * POST /api/v1/image-generations - queue an image generation; the caller polls the returned quest.
  * Also served at the legacy `/api/ai/generate-image` (pages/api/ai/generate-image.ts re-exports this).
@@ -119,6 +121,7 @@ const handler = nextRouteForContract(generateImageContract).post(async (req, res
           sessionSummary,
           logger: req.logger,
           endUserId: req.user?.id,
+          execution: { id: randomUUID(), stage: Config.STAGE },
         })
       : { rewrittenPrompt: originalPrompt ?? '', intent: 'fresh' };
 

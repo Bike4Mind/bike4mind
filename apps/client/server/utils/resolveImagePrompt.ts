@@ -1,18 +1,35 @@
-import { getLlmByModel } from '@bike4mind/llm-adapters';
+import {
+  buildApiKeyTable,
+  federatedSharedKeyProviders,
+  getLlmByModel,
+  isLlmTimeoutError,
+  SafetyRefusalError,
+  type ICompletionBackend,
+  type CompletionInfo,
+  withFederatedSharedKeys,
+} from '@bike4mind/llm-adapters';
+import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
+import { apiKeyService, PlatformCompletionMeter } from '@bike4mind/services';
 import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
 import { IChatHistoryItemDocument, PromptIntent } from '@bike4mind/common';
-import {
-  getEffectiveApiKeyByBackend,
-  OperationsModelService,
-} from '@bike4mind/server-utils/services/operationsModelService';
+import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
-import { isStoppedBeforeReply } from '@bike4mind/utils';
+import { getSettingsByNames, isStoppedBeforeReply } from '@bike4mind/utils';
+import {
+  assertImagePromptAdmission,
+  createImagePromptAccounting,
+  IMAGE_PROMPT_CALL_KEY,
+  IMAGE_PROMPT_PERSISTENCE_RESERVE_MS,
+  IMAGE_PROMPT_PROVIDER_TIMEOUT_MS,
+  isFatalImagePromptAccountingError,
+  recoverImagePromptAccounting,
+  type ImagePromptExecution,
+} from './imagePromptAccounting';
 import { stripToolOutputMarker } from '@bike4mind/utils/artifactParser';
 
 export const HISTORY_LOOKBACK = 6;
 const REPLY_TRUNCATE_CHARS = 250;
-const RESOLVER_TIMEOUT_MS = 5000;
 
 export type PromptResolution = {
   rewrittenPrompt: string;
@@ -143,7 +160,7 @@ export const tryParseJsonObject = (raw: string): unknown => {
  *   The session summary, if present, is included as long-term context - it's pre-computed by the chat
  *   path's `SummarizeNotebookFeature` and stored on the Session doc, so consuming it adds zero extra
  *   cost.
- * - Any error or malformed output falls back to a safe default that preserves the original prompt and
+ * - Provider errors with recorded outcomes or malformed output fall back to a safe default that preserves the original prompt and
  *   biases toward `continuation` (since the next-step pipeline gates image carryforward on this and
  *   silently dropping context is the bug we are fixing).
  *
@@ -160,6 +177,7 @@ export const resolveImagePrompt = async (args: {
   logger: Logger;
   /** End user the image request is on behalf of, for provider abuse attribution. */
   endUserId?: string;
+  execution: ImagePromptExecution;
 }): Promise<PromptResolution> => {
   const { originalPrompt, recentMessages, sessionSummary, logger, endUserId } = args;
 
@@ -170,14 +188,32 @@ export const resolveImagePrompt = async (args: {
   const fallback: PromptResolution = { rewrittenPrompt: originalPrompt, intent: 'continuation' };
 
   try {
+    const accounting = createImagePromptAccounting(args.execution);
+    await recoverImagePromptAccounting(accounting);
+    await assertImagePromptAdmission(accounting);
     const operationsModel = await OperationsModelService.getOperationsModel({ endUserId });
     const operationsModelInfo = operationsModel.modelInfo;
-    // Intent classification is a platform operation billed to the system key so quota stays
-    // consistent with other operations callers (summarization, auto-naming). Provider abuse
-    // attribution is separate from billing: the prompt content is user-authored, so the request
-    // still carries the end-user identifier.
-    const apiKey = await getEffectiveApiKeyByBackend('system', operationsModelInfo.backend);
-    const apiKeyTable = { [operationsModelInfo.backend]: apiKey };
+    const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', {
+      db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
+      getSettingsByNames,
+    });
+    const apiKeyTable = withFederatedSharedKeys(
+      buildApiKeyTable(coreKeys),
+      apiKeyService.sharedAdminKeyProviders(coreKeys)
+    );
+    const directProvider = operationsModelInfo.backend === 'openai' || operationsModelInfo.backend === 'anthropic';
+    const supportedFamily =
+      !operationsModelInfo.adapterFamily ||
+      (operationsModelInfo.backend === 'openai' &&
+        ['openai-chat', 'openai-responses'].includes(operationsModelInfo.adapterFamily)) ||
+      (operationsModelInfo.backend === 'anthropic' && operationsModelInfo.adapterFamily === 'anthropic-messages');
+    if (
+      !directProvider ||
+      !supportedFamily ||
+      federatedSharedKeyProviders(apiKeyTable)?.[operationsModelInfo.backend as 'openai' | 'anthropic']
+    ) {
+      return fallback;
+    }
     const llmBackend = getLlmByModel(apiKeyTable, { modelInfo: operationsModelInfo, logger, endUserId });
 
     if (!llmBackend) {
@@ -193,28 +229,80 @@ export const resolveImagePrompt = async (args: {
     const userMessage = `${summarySection}Recent turns (oldest first):\n${transcript}\n\nUser's latest message: "${originalPrompt}"\n\nReturn JSON only.`;
 
     let raw = '';
-    // Wrap the LLM call in a timeout race so resolver degradation can't silently consume Lambda
-    // time. Under normal conditions gpt-4o-mini responds in 1-3s; the 5s budget is generous enough
-    // to absorb tail latency while still failing fast into the safe fallback during API outages.
-    await Promise.race([
-      llmBackend.complete(
-        operationsModelInfo.id,
-        [
-          { role: 'system' as const, content: RESOLVER_SYSTEM_PROMPT },
-          { role: 'user' as const, content: userMessage },
-        ],
-        { temperature: 0.2, maxTokens: 500, stream: false },
-        async (textParts: (string | null | undefined)[]) => {
-          raw += textParts.filter(Boolean).join('');
+    accounting.deadlineAt = Date.now() + IMAGE_PROMPT_PROVIDER_TIMEOUT_MS + IMAGE_PROMPT_PERSISTENCE_RESERVE_MS;
+    async function completeWithErrorUsage(...parameters: Parameters<ICompletionBackend['complete']>): Promise<void> {
+      let usage: CompletionInfo | undefined;
+      let multipleTurns: CompletionInfo['turnUsage'];
+      let finished = false;
+      let failed = false;
+      let failure: unknown;
+      const capture = (info: CompletionInfo, terminal = false) => {
+        if (info.turnUsage && info.turnUsage.length > 1) multipleTurns = structuredClone(info.turnUsage);
+        const fields = [
+          'inputTokens',
+          'outputTokens',
+          'cacheReadInputTokens',
+          'cacheCreationInputTokens',
+          'cacheWrite1hInputTokens',
+        ] as const;
+        const aggregateChanged =
+          !info.turnUsage && fields.some(field => info[field] !== undefined && info[field] !== usage?.[field]);
+        if (terminal && usage) {
+          const {
+            turnUsage: _previousTurns,
+            inputTokens: _previousInput,
+            outputTokens: _previousOutput,
+            ...previous
+          } = usage;
+          usage = previous;
+        } else if (aggregateChanged && usage) {
+          const { turnUsage: _previousTurns, ...previous } = usage;
+          usage = previous;
         }
-      ),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`Resolver LLM call exceeded ${RESOLVER_TIMEOUT_MS}ms timeout`)),
-          RESOLVER_TIMEOUT_MS
-        )
-      ),
-    ]);
+        const snapshot: CompletionInfo = {};
+        for (const field of fields) {
+          if (info[field] !== undefined) snapshot[field] = info[field];
+        }
+        if (info.turnUsage) snapshot.turnUsage = structuredClone(info.turnUsage);
+        usage = { ...usage, ...snapshot };
+        if (multipleTurns) usage.turnUsage = structuredClone(multipleTurns);
+      };
+      try {
+        await llmBackend!.complete(parameters[0], parameters[1], parameters[2], async (texts, info) => {
+          if (finished) return;
+          if (info) capture(info);
+          await parameters[3](texts);
+        });
+      } catch (error) {
+        failed = true;
+        failure = error;
+        if ((isLlmTimeoutError(error) || error instanceof SafetyRefusalError) && error.usage) {
+          capture({ ...error.usage, turnUsage: error.usage.turnUsage?.slice() }, true);
+        }
+      } finally {
+        finished = true;
+      }
+      // The shared meter retains its first snapshot, so emit only the final observed usage.
+      if (usage) await parameters[3]([], structuredClone(usage));
+      if (failed) throw failure;
+    }
+    const errorUsageBackend = Object.assign(Object.create(llmBackend) as ICompletionBackend, {
+      complete: completeWithErrorUsage,
+    });
+    const meter = new PlatformCompletionMeter(accounting);
+    await meter.complete(
+      errorUsageBackend,
+      operationsModelInfo,
+      [
+        { role: 'system' as const, content: RESOLVER_SYSTEM_PROMPT },
+        { role: 'user' as const, content: userMessage },
+      ],
+      { temperature: 0.2, maxTokens: 500, stream: false },
+      async (textParts: (string | null | undefined)[]) => {
+        raw += textParts.filter(Boolean).join('');
+      },
+      IMAGE_PROMPT_CALL_KEY
+    );
 
     const parsed = tryParseJsonObject(raw);
     const validated = PromptResolutionSchema.safeParse(parsed);
@@ -237,6 +325,7 @@ export const resolveImagePrompt = async (args: {
 
     return validated.data;
   } catch (error) {
+    if (isFatalImagePromptAccountingError(error)) throw error;
     logger.error('[resolveImagePrompt] Error resolving prompt; using fallback', {
       error: serializeError(error),
     });

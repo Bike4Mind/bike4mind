@@ -31,6 +31,57 @@ const platformEntries = () =>
   ).filter(entry => platformFiles.some(file => entry.id.startsWith(`${file}#`)));
 
 describe('reviewed platform provider boundaries', () => {
+  it('requires the image resolver platform meter instead of trusting a factory witness', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(3);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, [])).toEqual([]);
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('new PlatformCompletionMeter', 'undefined') }),
+        entries,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Missing boundary call')]));
+  });
+
+  it('rejects bypassing the image platform meter even if its constructor remains', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('await meter.complete(', 'await llmBackend.complete(') }),
+        entries,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Unclassified provider site')]));
+  });
+
+  it('does not authorize a different owner through the image error-usage wrapper', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    const changed = entries.map(entry => ({
+      ...entry,
+      id: entry.id.replace('completeWithErrorUsage', 'otherCompletion'),
+    }));
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replaceAll('completeWithErrorUsage', 'otherCompletion') }),
+        changed,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Meter is outside call owner')]));
+  });
+
   it('recognizes the shared settlement and owned SRE and SecOps wrappers without retaining their debt', () => {
     const entries = platformEntries();
     const scan = scanProviderSources(platformSources());

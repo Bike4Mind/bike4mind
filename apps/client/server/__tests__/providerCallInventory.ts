@@ -30,9 +30,14 @@ const USAGE_BOUNDARIES = new Set([
   'settleCompletion',
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
   'b4m-core/services/src/sreAgentService/index.ts#SreAgentService/diagnose': 'new SreCompletionMeter',
   'b4m-core/services/src/billing/platformCompletionMeter.ts#PlatformCompletionMeter/complete':
     'this.context.accounting.settle',
+};
+const OWNED_METER_WRAPPERS: Record<string, string> = {
+  'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt/completeWithErrorUsage':
+    'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt::new PlatformCompletionMeter',
 };
 const isUsageBoundary = (call: string, owner: string) =>
   USAGE_BOUNDARIES.has(call.split('.').at(-1) ?? '') ||
@@ -293,7 +298,11 @@ export function validateProviderCatalog(scan: ProviderScan, entries: ProviderEnt
       const scope = entry.witness.slice(0, separator);
       const call = entry.witness.slice(separator + 2);
       if (separator < 0 || !scan.calls.get(scope)?.includes(call)) errors.push(`Missing boundary call: ${entry.id}`);
-      if (entry.classification === 'metered' && scope !== `${site.file}#${site.owner}`)
+      if (
+        entry.classification === 'metered' &&
+        scope !== `${site.file}#${site.owner}` &&
+        OWNED_METER_WRAPPERS[`${site.file}#${site.owner}`] !== entry.witness
+      )
         errors.push(`Meter is outside call owner: ${entry.id}`);
       if (entry.classification === 'metered' && !isUsageBoundary(call, scope))
         errors.push(`Unknown metering boundary: ${entry.id}`);

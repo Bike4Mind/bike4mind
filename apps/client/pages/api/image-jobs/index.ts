@@ -7,6 +7,8 @@
  * legacy /api/ai/generate-image and /api/ai/edit-image routes stay for API callers. Validation, billing and the job
  * lifecycle live in createImageJobs; a request the model cannot honour answers 422 with every why-not reason.
  */
+import { randomUUID } from 'node:crypto';
+import { Config } from '@bike4mind/server-utils/utils/config';
 import { z } from 'zod';
 import {
   ChatImageJobsBodySchema,
@@ -66,6 +68,7 @@ async function resolvePrompt(
     sessionId: string;
     contextSummary?: string | null;
     userId: string;
+    executionId: string;
     logger: Parameters<typeof resolveImagePrompt>[0]['logger'];
   }
 ): Promise<ResolvedPrompt> {
@@ -77,6 +80,7 @@ async function resolvePrompt(
     sessionSummary: context.contextSummary ?? null,
     logger: context.logger,
     endUserId: context.userId,
+    execution: { id: context.executionId, stage: Config.STAGE },
   });
   const useRewrite = resolution.intent === 'continuation' || body.promptEnhancement === true;
   const effectivePrompt = useRewrite ? resolution.rewrittenPrompt : body.prompt;
@@ -160,6 +164,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
         sessionId,
         contextSummary: session?.contextSummary || session?.summary,
         userId: req.user.id,
+        executionId: randomUUID(),
         logger: req.logger,
       });
       const jobPrompt = effectivePrompt.slice(0, IMAGE_JOB_PROMPT_MAX_CHARS);
