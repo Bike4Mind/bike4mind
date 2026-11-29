@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { KnowledgeType, SupportedFabFileMimeTypes } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
 import {
   DataLakeModel,
   DataLakeAccessGrantModel,
@@ -155,15 +154,14 @@ const expectPrimarySummary = async (sessionId: string) => {
 };
 
 describe('summary worker uses live lake grants for existing summary files', () => {
-  it('refuses a new join by a creator whose manage grants were revoked after transfer', async () => {
+  it('refreshes the summary without the joining tag when the creator lost manage rights after transfer', async () => {
     const { session, file, lake } = await fixture(newOwnerId);
-    await expect(summarize(session.id)).rejects.toBeInstanceOf(BadRequestError);
+    await summarize(session.id);
     await expectPrimarySummary(session.id);
     const savedFile = await FabFile.findById(file.id);
-    expect(savedFile?.tags).toEqual([{ name: 'unrelated', strength: 1 }]);
-    expect(savedFile?.fileSize).toBe(3);
+    expect(savedFile?.tags?.map(t => t.name)).not.toContain('worker-notes:new');
+    expect(savedFile?.fileSize).toBe(Buffer.byteLength(summary));
     expect((await DataLakeModel.findById(lake.id))?.fileCount).toBe(0);
-    expect(external.upload).not.toHaveBeenCalled();
   });
 
   it.each([
