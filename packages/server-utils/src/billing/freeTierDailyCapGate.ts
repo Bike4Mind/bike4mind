@@ -147,7 +147,7 @@ export async function checkFreeTierDailySpendCap({
       }
 
       const todaySpend = await usageEventRepository.findDailySpendByUser(user.id, startOfDay);
-      allowance = { limitCredits: cap, remainingCredits: Math.max(0, Math.floor(cap - todaySpend)), resetAt };
+      allowance = { limitCredits: cap, remainingCredits: Math.max(0, Math.ceil(cap - todaySpend)), resetAt };
       if (todaySpend >= cap) {
         await recordUserLimitEvent({
           userId: user.id,

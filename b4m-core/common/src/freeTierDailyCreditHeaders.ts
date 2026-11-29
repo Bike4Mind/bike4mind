@@ -7,7 +7,7 @@
 export const FREE_TIER_DAILY_CREDIT_HEADERS = Object.freeze({
   'X-Daily-Credits-Limit': 'Credits a Free-tier account may spend today, after the account-age ramp.',
   'X-Daily-Credits-Remaining':
-    "Credits left today, measured before this request ran, so it overstates what is left by this request's cost.",
+    "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
   'X-Daily-Credits-Reset': 'Unix epoch (seconds) of the next UTC midnight, when the allowance resets.',
 } as const);
 

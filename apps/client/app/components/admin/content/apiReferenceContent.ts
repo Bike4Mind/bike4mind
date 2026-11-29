@@ -121,14 +121,16 @@ per-minute one; the Rate limits section of the [generated API docs](/api/v1/docs
 ### Free-tier daily credits
 
 A Free-tier account also has a daily credit allowance that resets at midnight UTC. It is separate
-from the request ceilings above. \`POST /api/chat\`, \`POST /api/ai/llm\` and the streaming completions
-endpoint report it on every turn a Free-tier account starts:
+from the request ceilings above. \`POST /api/chat\`, \`POST /api/ai/llm\`, \`POST /api/v1/turns\` and the
+streaming completions endpoint report it on every turn a Free-tier account starts:
 
 ${FREE_TIER_DAILY_CREDIT_HEADER_NAMES.map(header => `- \`${header}\`: ${FREE_TIER_DAILY_CREDIT_HEADERS[header]}`).join('\n')}
 
 The allowance is checked before a turn starts, never during one. Once it is spent, the next turn
 gets \`429\` with \`errorCode: daily_free_limit_reached\`, a \`Retry-After\` until midnight UTC, and
-these headers with nothing remaining. Paid and organization-billed turns carry none of them.
+these headers with nothing remaining. Other endpoints that spend Free-tier credits send them on that
+\`429\` only. Paid and organization-billed turns carry none of them, and neither does a deployment
+that caps Free-tier spend only in system cost rather than credits.
 
 ---
 

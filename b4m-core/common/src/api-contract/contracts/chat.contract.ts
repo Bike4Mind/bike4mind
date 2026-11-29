@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
+import { FREE_TIER_DAILY_CREDIT_HEADERS } from '../../freeTierDailyCreditHeaders';
 import {
   SimplifiedChatRequestSchema,
   ChatAckSchema,
@@ -78,6 +79,7 @@ export const chatContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: {
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
       description:
         'Message accepted - NOT a completed turn. The default (async) path returns this queued ' +
         'ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` ' +
@@ -174,6 +176,7 @@ export const chatContract = defineEndpoint({
         '`X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal ' +
         'with nothing remaining.',
       schema: ApiErrorSchema,
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
     },
     502: {
       description:

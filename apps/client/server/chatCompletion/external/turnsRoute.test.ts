@@ -109,12 +109,15 @@ vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResol
 
 import {
   ApiKeyScope,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   FILE_READ_TOOL_NAMES,
   NotFoundError,
   SessionTurnStreamEventSchema,
+  TooManyRequestsError,
   UnauthorizedError,
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
+import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { registerTurnsRoutes } from './turnsRoute';
 
 const SESSION_ID = 'a'.repeat(24);
@@ -455,6 +458,45 @@ describe('POST /api/v1/turns', () => {
     expect(res.status).toBe(413);
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(resolveContractAuth).not.toHaveBeenCalled();
+  });
+
+  it('sends the daily allowance headers on an accepted turn', async () => {
+    vi.mocked(checkFreeTierDailySpendCap).mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+
+    const res = await post(VALID_BODY);
+    await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-daily-credits-limit')).toBe('2500');
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('640');
+    expect(res.headers.get('x-daily-credits-reset')).toBe(String(Date.parse('2026-11-25T00:00:00.000Z') / 1000));
+  });
+
+  it('sends the refusal headers on a daily cap 429', async () => {
+    vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free usage limit reached.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+        retryAfter: 3600,
+        rateLimitHeaders: { 'X-Daily-Credits-Limit': 2500, 'X-Daily-Credits-Remaining': 0 },
+      })
+    );
+
+    const res = await post(VALID_BODY);
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('0');
+    expect(await res.json()).not.toHaveProperty('rateLimitHeaders');
+  });
+
+  it('sends no allowance headers when the cap does not apply', async () => {
+    const res = await post(VALID_BODY);
+    await res.text();
+
+    expect(res.headers.get('x-daily-credits-remaining')).toBeNull();
   });
 
   it('answers another verb with 405', async () => {

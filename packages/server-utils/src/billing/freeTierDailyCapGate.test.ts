@@ -504,13 +504,13 @@ describe('checkFreeTierDailySpendCap', () => {
 
     beforeEach(() => resolveUserRateTierMock.mockResolvedValue('free'));
 
-    it('returns the limit, what is left rounded down, and the next UTC midnight', async () => {
+    it('returns the limit, what is left rounded up, and the next UTC midnight', async () => {
       creditCap(1000);
       findDailySpendByUserMock.mockResolvedValue(812.4);
 
       await expect(callGate(makeUser(10 * DAY_MS))).resolves.toEqual({
         limitCredits: 1000,
-        remainingCredits: 187,
+        remainingCredits: 188,
         resetAt: new Date('2026-10-28T00:00:00.000Z'),
       });
     });

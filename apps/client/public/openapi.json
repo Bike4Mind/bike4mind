@@ -45970,16 +45970,27 @@
         "responses": {
           "200": {
             "description": "Message accepted - NOT a completed turn. The default (async) path returns this queued ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` schema). With `wait: true` the body is instead the completed turn: the ACK fields plus the reply (`response`/`responses`), `toolPayloads`, `createdAt`, `performance` timings and, when requested, `promptDetails`/`promptText`. A turn that FAILS still resolves with `200`, never a 4xx, on both that `wait: true` body and the polled quest (`GET /api/v1/quests/{id}`) - the prose explaining why lands in `reply`/`response` like any other answer, so the reply text alone cannot tell a failure from an answer. `type` is the field that can: both surfaces carry it unconditionally, so match on `type: \"error\"` first - it covers credit exhaustion, a provider timeout or overload, and an in-process aborted turn; a real answer carries the turn's actual completion type instead (`\"message\"` for an ordinary reply). Two related states do NOT set `type: \"error\"`: a user-cancelled turn resolves as `status: \"stopped\"` with `type` left at `\"message\"`, and a recovered stuck quest that still has renderable content resolves as a success (`status: \"done\"`, no error) by design, to avoid destroying content to report a failure. The one exception is output-budget exhaustion: a `wait: true` request answers it with the 422 or 502 error envelope (plus `quest_id`) instead of this body. `errorCode` names a classified failure: `insufficient_credits` or `spend_frozen` (a spending pause that landed after the ACK). Other `type: \"error\"` turns may have no classifier, so never use its absence to infer success. On a real answer `errorCode` is absent from the `wait: true` body. The body also carries `sessionId`, the notebook the turn was recorded in - for an API-key caller that sent none (or any caller sending `newConversation: true`), that is the freshly created notebook's id; pass it back as the request's `sessionId` to continue. Contrast the tts/music/soundEffects contracts, which reject synchronously with a 422 carrying the same `errorCode` vocabulary.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/sendChatMessageResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
@@ -46018,6 +46029,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sendChatMessageResponse200"
                 }
               }
             },
@@ -46340,17 +46358,28 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
+            "description": "Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
@@ -46389,6 +46418,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -50831,18 +50867,36 @@
         "responses": {
           "200": {
             "description": "SSE stream of completion events (see the CompletionStreamEvent shape).",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/createCompletionResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/createCompletionResponse200"
                 }
               }
             }
@@ -51029,6 +51083,24 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "content": {
@@ -51128,18 +51200,36 @@
         "responses": {
           "200": {
             "description": "SSE stream of turn events (see the SessionTurnStreamEvent shape).",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/createSessionTurnResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/createSessionTurnResponse200"
                 }
               }
             }
@@ -51305,6 +51395,24 @@
               },
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
