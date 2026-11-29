@@ -46,8 +46,6 @@ const handler = adminApi({
   asyncHandler(async (req, res) => {
     const logger = new Logger({ metadata: { service: 'ContextTelemetryAnalyze' } });
     const { id, force } = paramsSchema.parse(req.query);
-    const accounting = createTelemetryAccounting('manual-analyze', randomUUID(), Config.STAGE);
-    await recoverTelemetryAccounting(accounting);
 
     const quest = isValidObjectId(id) ? await Quest.findById(id).select(TELEMETRY_SAFE_PROJECTION).lean() : null;
 
@@ -58,6 +56,9 @@ const handler = adminApi({
     if (!quest.promptMeta?.contextTelemetry) {
       throw new NotFoundError(`No telemetry data for quest: ${id}`);
     }
+
+    const accounting = createTelemetryAccounting('manual-analyze', randomUUID(), Config.STAGE);
+    await recoverTelemetryAccounting(accounting);
 
     // Cast is safe: contextTelemetry is stored as Mixed in Mongoose but always
     // written as ContextTelemetry by ChatCompletionProcess. The existence check

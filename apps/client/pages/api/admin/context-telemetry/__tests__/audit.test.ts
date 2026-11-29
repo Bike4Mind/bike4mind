@@ -291,6 +291,24 @@ describe('context telemetry admin audit', () => {
 });
 
 describe('telemetry analyze accounting', () => {
+  it.each([
+    ['junk id', 'not-an-objectid', null],
+    ['missing quest', QUEST_ID, null],
+    ['missing telemetry', QUEST_ID, { ...quest, promptMeta: {} }],
+  ])('validates telemetry resources before accounting: %s', async (_label, id, document) => {
+    h.findById.mockReturnValue(query(document));
+    const { createTelemetryAccounting, recoverTelemetryAccounting } =
+      await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+    await expect(run('analyze', 'post', { query: { id } })).rejects.toMatchObject({ statusCode: 404 });
+    if (id === 'not-an-objectid') expect(h.findById).not.toHaveBeenCalled();
+    else expect(h.findById).toHaveBeenCalledWith(id);
+    expect(createTelemetryAccounting).not.toHaveBeenCalled();
+    expect(recoverTelemetryAccounting).not.toHaveBeenCalled();
+    expect(h.getSettingsValue).not.toHaveBeenCalled();
+    expect(generateLLMAnalysis).not.toHaveBeenCalled();
+  });
+
   it('uses fresh server identities for separate intentional analyses', async () => {
     h.findById.mockReturnValue(query(quest));
     const { createTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
