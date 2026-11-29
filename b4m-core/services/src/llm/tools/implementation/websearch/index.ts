@@ -281,9 +281,10 @@ export const RESEARCH_SEARCH_PAGE_SIZE = 10;
 /**
  * Lake research search: `searchWithHedge` for page one (identical request to a single call), then
  * further pages from the provider that answered, until `maxResults` distinct URLs, a page with
- * nothing new (an empty page included), or ceil(maxResults / 10) calls. A short page does not stop
- * it: a provider can return fewer than a full page and still have more. A failed later page ends paging and keeps
- * what was found. Chat web search does not use this and stays one call.
+ * nothing new (an empty page included, page one too), or ceil(maxResults / 10) calls. A short page
+ * does not stop it: a provider can return fewer than a full page and still have more. A failed
+ * later page ends paging and keeps what was found. Chat web search does not use this and stays
+ * one call.
  */
 export async function searchResearchPages(
   lead: WebSearchProvider,
@@ -293,6 +294,7 @@ export async function searchResearchPages(
   searchOptions?: WebSearchOptions
 ): Promise<{ results: WebSearchProviderResult[]; servedBy: WebSearchProvider; calls: number }> {
   const first = await searchWithHedge(lead, backup, query, maxResults, searchOptions);
+  if (first.results.length === 0) return { results: first.results, servedBy: first.servedBy, calls: 1 };
   const maxCalls = Math.ceil(maxResults / RESEARCH_SEARCH_PAGE_SIZE);
   const seen = new Set(first.results.map(hit => hit.url));
   const results = [...first.results];
@@ -301,7 +303,7 @@ export async function searchResearchPages(
   while (calls < maxCalls && results.length < maxResults) {
     let page: WebSearchProviderResult[];
     try {
-      page = await first.servedBy.search(query, maxResults - results.length, {
+      page = await first.servedBy.search(query, maxResults, {
         ...searchOptions,
         throwOnError: true,
         pageOffset: rawSeen,
