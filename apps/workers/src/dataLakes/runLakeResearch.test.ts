@@ -1451,6 +1451,40 @@ describe('runLakeResearch', () => {
         expectStoppedForAuthor((await runWithPort()).result);
       });
 
+      const runTwoAdmits = async () => {
+        h.claimForExecution.mockResolvedValue(claimedRun({ levers: levers({ autoAdmitTrusted: true }) }));
+        const results: (string | undefined)[] = [];
+        h.executeResearchRun.mockImplementation(async (_l: unknown, _r: string, ports: AutoPorts) => {
+          for (const id of ['prop-1', 'prop-2']) {
+            results.push(await ports.autoAdmit?.({ id, sourceUrl: 'https://example.com/a' }, rule));
+          }
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        });
+        await runLakeResearch('run-1', logger);
+        return results;
+      };
+
+      it('reuses the owner lookups when the owner is the author', async () => {
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findUserById.mockClear();
+        h.findIdsWithAdminRights.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'admitted']);
+        expect(h.findIdsWithAdminRights).toHaveBeenCalledTimes(2);
+      });
+
+      it('resolves a non-owner author once per run while still checking live grants per admit', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.loadActiveLakeGrants
+          .mockResolvedValueOnce([{ principalType: 'user', principalId: 'curator-1', role: 'curator' }])
+          .mockResolvedValueOnce([]);
+        h.findUserById.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'left_pending']);
+        expect(h.findUserById.mock.calls.filter(([id]) => id === 'curator-1')).toHaveLength(1);
+      });
+
       it('admits while the author still holds a curator grant', async () => {
         h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
         h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));

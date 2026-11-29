@@ -296,7 +296,9 @@ export const handler = withEventContext(async (event, logger) => {
       if (fabfile) {
         // Re-summarizing sends only the session's own tags - reconcileLakeTags preserves any
         // `datalake:` meta-tag or prefix-arm content tag this file already holds regardless, so
-        // there is nothing to carry through by hand here.
+        // there is nothing to carry through by hand here. A session tag that would newly join a
+        // prefix lake the user cannot manage is dropped rather than refused, as on create below.
+        const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(user.id);
         await fabFilesService.updateFabFile(
           user,
           {
@@ -327,6 +329,9 @@ export const handler = withEventContext(async (event, logger) => {
               generateSignedUrl: (path: string, expireInSeconds: number) =>
                 getFilesStorage().getSignedUrl(path, undefined, { expiresIn: expireInSeconds }),
             },
+            administeredOrgIds,
+            dropRefusedPrefixArmJoins: true,
+            logger,
           }
         );
       } else {

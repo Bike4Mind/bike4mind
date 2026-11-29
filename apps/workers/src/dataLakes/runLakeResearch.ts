@@ -445,19 +445,37 @@ export async function runLakeResearch(
 
     // The trust rule is whoever last saved the config (any save re-submits its site lists), so
     // auto-admit acts only while that person can still manage the lake; otherwise results wait for review.
+    // The author's record and admin orgs are resolved once per run; grants stay live per admit.
+    const authorActors = new Map<string, Promise<dataLakeService.ManageActor | null>>();
+    const resolveAuthorActor = (authorId: string): Promise<dataLakeService.ManageActor | null> => {
+      let actor = authorActors.get(authorId);
+      if (!actor) {
+        actor = (async () => {
+          const author = await userRepository.findById(authorId);
+          if (!author || aiAccessDeniedMessage(author)) return null;
+          const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
+          return { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds };
+        })();
+        authorActors.set(authorId, actor);
+      }
+      return actor;
+    };
     const configAuthorCanManage = async (
       config: Pick<IDataLakeResearchConfigDocument, 'createdByUserId' | 'lastUpdatedByUserId'>,
-      grants: readonly dataLakeService.LakeGrant[]
+      grants: readonly dataLakeService.LakeGrant[],
+      owner: { user: { id: string; isAdmin?: boolean }; administeredOrgIds: string[] }
     ): Promise<boolean> => {
       const authorId = config.lastUpdatedByUserId || config.createdByUserId;
-      const author = authorId ? await userRepository.findById(authorId) : null;
-      if (!author || aiAccessDeniedMessage(author)) return false;
-      const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
-      return dataLakeService.canManageLake(
-        lake,
-        { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds },
-        grants
-      );
+      if (!authorId) return false;
+      const author =
+        authorId === owner.user.id
+          ? {
+              userId: owner.user.id,
+              isAdmin: owner.user.isAdmin === true,
+              administeredOrgIds: owner.administeredOrgIds,
+            }
+          : await resolveAuthorActor(authorId);
+      return author !== null && dataLakeService.canManageLake(lake, author, grants);
     };
 
     // Re-resolved on every admit: ownership can transfer mid-run, and the rule must act as whoever
@@ -477,7 +495,7 @@ export async function runLakeResearch(
           ? 'config_missing'
           : config.autoAdmitTrusted !== true
             ? 'auto_admit_off'
-            : !(await configAuthorCanManage(config, grants))
+            : !(await configAuthorCanManage(config, grants, { user: ownerUser, administeredOrgIds }))
               ? 'author_cannot_manage'
               : null;
         if (!config || stopReason) {
