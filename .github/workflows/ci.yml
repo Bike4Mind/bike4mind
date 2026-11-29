@@ -522,15 +522,17 @@ jobs:
   #     second step after the leg's own unit run. apps/client, apps/workers and
   #     packages/server-utils therefore each appear in two lanes; they are disjoint by
   #     construction (the unit lane excludes exactly the glob the integration lane
-  #     includes), so nothing runs twice and nothing is dropped. The shorter integration
-  #     lanes (apps/workers, packages/server-utils) ride on unit legs instead of their own
-  #     runners because each runner pays ~2-3 min of fixed setup and runner slots are the
-  #     queue's bottleneck.
+  #     includes), so nothing runs twice and nothing is dropped. The packages/server-utils
+  #     lane rides on its unit leg instead of a runner of its own, because each runner pays
+  #     ~1-3 min of fixed setup and runner slots are the queue's bottleneck.
   #   - services, server-utils, scripts: one heavy unit suite each (services-core,
   #     server-utils, scripts). A leg runs its packages one at a time (see the
   #     workspace-concurrency note on the test step), each with the whole runner's pool, so
   #     its runtime is the sum of its suites and two heavy suites never share a leg.
-  #     server-utils also carries its own integration lane, scripts the apps/workers one.
+  #     server-utils also carries its own integration lane.
+  #   - workers-integration: the apps/workers integration lane. It rode on the scripts leg,
+  #     which then ran both in series and set the matrix's floor; misc has no room either,
+  #     since its own unit run is uncached on exactly the core changes that select this lane.
   #   - data 1/2, 2/2: packages/database and the small common package, both split by
   #     `--shard=i/2` the same way as the client legs.
   #   - client-integration 1/2, 2/2: the apps/client integration lane split by `--shard=i/2`,
@@ -651,13 +653,10 @@ jobs:
             filter: '--filter @bike4mind/server-utils'
             workers: ''
             integration-filter: '--filter @bike4mind/server-utils'
-          # apps/workers' integration lane rides here, and its unit lane in cli-workers. The DST
-          # verification step below is keyed on this leg's name.
           - name: scripts
             tier: medium
             filter: '--filter @bike4mind/scripts'
             workers: ''
-            integration-filter: '--filter @bike4mind/workers'
           # apps/desktop has a leg of its own: 730+ files, 5-9 min on this runner, which made a
           # shared leg with cli and workers run 13-17 min with everything in series.
           - name: desktop
@@ -706,6 +705,14 @@ jobs:
             workers: ''
             integration-filter: '--filter @bike4mind/client'
             integration-args: '--shard=2/2'
+          # apps/workers' integration lane; its unit lane is in cli-workers. observability (seconds) is
+          # the unit `filter` for the reason above, and workers depends on it, so it never starts this
+          # runner on its own. The DST verification step below is keyed on this leg's name.
+          - name: workers-integration
+            tier: medium
+            filter: '--filter @bike4mind/observability'
+            workers: ''
+            integration-filter: '--filter @bike4mind/workers'
           # The catch-all: every workspace package the buckets above do not name. A `filter`
           # value reaches the step as an env var and is split on whitespace into argv, so the
           # tokens here must be BARE. Quotes around a pattern are not shell quoting at this
@@ -713,7 +720,7 @@ jobs:
           # nothing. `!` needs no quoting either: history expansion is interactive-only.
           - name: misc
             tier: medium
-            filter: '--filter !@bike4mind/client --filter !@bike4mind/services-core --filter !@bike4mind/server-utils --filter !@bike4mind/scripts --filter !@bike4mind/cli --filter !@bike4mind/slack --filter !@bike4mind/voice --filter !@bike4mind/desktop --filter !@bike4mind/workers --filter !@bike4mind/common --filter !@bike4mind/database --filter !@bike4mind/db-core --filter !@bike4mind/core'
+            filter: '--filter !@bike4mind/client --filter !@bike4mind/services-core --filter !@bike4mind/server-utils --filter !@bike4mind/scripts --filter !@bike4mind/cli --filter !@bike4mind/slack --filter !@bike4mind/voice --filter !@bike4mind/desktop --filter !@bike4mind/workers --filter !@bike4mind/common --filter !@bike4mind/database --filter !@bike4mind/db-core --filter !@bike4mind/core --filter !@bike4mind/observability'
             workers: ''
 
     steps:
@@ -971,7 +978,7 @@ jobs:
       # The scheduler suite is a unit test, so it runs under `test` (the integration lane collects
       # only *.e2e.test.ts). It sets TZ itself at runtime; this step's TZ is for the retention file.
       - name: Verify telemetry retention and worker scheduling across DST
-        if: matrix.shard.name == 'scripts' && steps.select.outputs.integration-filter != ''
+        if: matrix.shard.name == 'workers-integration' && steps.select.outputs.integration-filter != ''
         env:
           TZ: America/New_York
           VITEST_MAX_WORKERS: '2'
