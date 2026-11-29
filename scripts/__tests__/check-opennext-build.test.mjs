@@ -27,6 +27,11 @@ describe('parseOpenNextVersion', () => {
     expect(parseOpenNextVersion(source)).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
+  it('reads the pin as a property or as a constant', () => {
+    expect(parseOpenNextVersion("{ openNextVersion: '4.1.8' }")).toBe('4.1.8');
+    expect(parseOpenNextVersion("const openNextVersion = '4.1.8';\nnew X({ openNextVersion })")).toBe('4.1.8');
+  });
+
   it('throws when the pin is missing or not a literal', () => {
     expect(() => parseOpenNextVersion('new sst.aws.Nextjs("x", {})')).toThrow(/found 0/);
     expect(() => parseOpenNextVersion('openNextVersion: OPEN_NEXT,')).toThrow(/found 0/);
@@ -42,6 +47,13 @@ describe('openNextBuildCommand', () => {
     expect(openNextBuildCommand('4.1.8')).toBe('npx --yes @opennextjs/aws@4.1.8 build');
     expect(openNextBuildCommand('3.1.4')).toBe('npx --yes @opennextjs/aws@3.1.4 build');
     expect(openNextBuildCommand('3.1.3')).toBe('npx --yes open-next@3.1.3 build');
+  });
+
+  it('is the command infra/web.ts gives the Nextjs component, from the one pin', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'infra/web.ts'), 'utf8');
+    expect(source).toMatch(/^\s*openNextVersion,$/m);
+    expect(source).toMatch(/^\s*buildCommand: openNextBuildCommand\(openNextVersion\),$/m);
+    expect(source.match(/\bbuildCommand\b/g)).toHaveLength(1);
   });
 
   it('rejects anything that is not an exact version', () => {
