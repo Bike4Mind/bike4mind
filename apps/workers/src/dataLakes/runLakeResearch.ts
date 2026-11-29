@@ -20,7 +20,7 @@ import {
   recordOperationalUsage,
   spendFreezeService,
 } from '@bike4mind/services';
-import { resolveWebSearchProviders, safeHostname, searchWithHedge } from '@bike4mind/services/llm';
+import { resolveWebSearchProviders, safeHostname, searchResearchPages } from '@bike4mind/services/llm';
 import { getAvailableModels, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
@@ -523,9 +523,9 @@ export async function runLakeResearch(
       ...(isFeedRun ? { readFeed: (url: string) => readFeedFromUrl(url, logger) } : {}),
       search: async (query, maxResults, recencyDays) => {
         if (!provider) throw new Error('Web search is not available for this run');
-        let outcome: Awaited<ReturnType<typeof searchWithHedge>>;
+        let outcome: Awaited<ReturnType<typeof searchResearchPages>>;
         try {
-          outcome = await searchWithHedge(provider, backup, query, maxResults, { recencyDays });
+          outcome = await searchResearchPages(provider, backup, query, maxResults, { recencyDays });
         } catch (error) {
           logger.error('[lakeResearch] search failed', {
             runId,
@@ -536,7 +536,7 @@ export async function runLakeResearch(
           });
           throw error;
         }
-        const { results: rawHits, servedBy } = outcome;
+        const { results: rawHits, servedBy, calls: searchCalls } = outcome;
         // Classification reads the stored URL, so a provider redirect must be resolved here.
         // Sequential: concurrent requests to the redirect host may be refused. The log records why each one fails.
         const sleep = options.sleep ?? defaultSleep;
@@ -623,6 +623,7 @@ export async function runLakeResearch(
         logger.log('[lakeResearch] search', {
           runId,
           provider: servedBy.name,
+          searchCalls,
           query,
           maxResults,
           recencyDays,

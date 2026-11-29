@@ -710,6 +710,33 @@ describe('runLakeResearch', () => {
       expect(h.settleRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'completed' }));
     });
 
+    it('pages a larger request through the provider and returns every page once', async () => {
+      const lead = {
+        name: 'serpapi',
+        search: vi.fn(async (_q: string, _n?: number, options?: { pageOffset?: number }) => {
+          const offset = options?.pageOffset ?? 0;
+          return Array.from({ length: 10 }, (_, i) => ({
+            title: 't',
+            url: `https://paged.example/${offset + i}`,
+            snippet: 's',
+          }));
+        }),
+      };
+      h.resolveWebSearchProviders.mockResolvedValue([lead, null]);
+      let hits: unknown[] = [];
+      h.executeResearchRun.mockImplementation(
+        async (_l: unknown, _r: string, ports: { search: (q: string, n: number) => Promise<unknown[]> }) => {
+          hits = await ports.search('q', 30);
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        }
+      );
+
+      await runLakeResearch('run-1', logger);
+
+      expect(lead.search).toHaveBeenCalledTimes(3);
+      expect(hits).toHaveLength(30);
+    });
+
     it('maps lead hits to candidates when no backup is configured', async () => {
       const lead = {
         name: 'searxng',
@@ -1083,6 +1110,7 @@ describe('runLakeResearch', () => {
         {
           runId: 'run-1',
           provider: 'searxng',
+          searchCalls: 1,
           query: 'q',
           maxResults: 5,
           recencyDays: 30,
