@@ -7,7 +7,7 @@ import { Logger } from '@bike4mind/observability';
 vi.mock('../utils/config', () => ({
   Config: {
     B4M_ANALYTICS_ENABLED: 'true',
-    OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
+    OVERWATCH_INGEST_URL: 'https://overwatch.invalid/api/overwatch/v1/events',
     OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
     OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
     OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
@@ -31,7 +31,7 @@ import { Config } from '../utils/config';
 
 const CONFIGURED = {
   B4M_ANALYTICS_ENABLED: 'true',
-  OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
+  OVERWATCH_INGEST_URL: 'https://overwatch.invalid/api/overwatch/v1/events',
   OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
   OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
   OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
