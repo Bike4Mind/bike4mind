@@ -10,7 +10,7 @@ import Typography from '@mui/joy/Typography';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { HostEntry } from '@shared/hostConnection';
 import { useHostEntries } from '../host/hostRegistry';
-import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView, updateAvailable } from '../host/hostPresentation';
+import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView } from '../host/hostPresentation';
 import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunningWork';
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
@@ -98,8 +98,6 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
   const now = useNow();
   const view = hostStatusView(entry.state, desktopVersion, now);
   const text = hostBadgeText(entry.state, desktopVersion, now);
-  const tone =
-    updateAvailable(entry.state, desktopVersion) && entry.state.status === 'connected' ? 'primary' : view.tone;
   return (
     <>
       <Dropdown open={open} onOpenChange={(_event, next) => setOpen(next)}>
@@ -107,7 +105,7 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
           size="sm"
           variant="soft"
           color="neutral"
-          startDecorator={<HostStatusDot tone={tone} label={view.label} testId="host-badge-dot" />}
+          startDecorator={<HostStatusDot tone={view.tone} label={view.label} testId="host-badge-dot" />}
           sx={{ '--Button-minHeight': '20px', px: 0.75, py: 0, fontSize: 11, gap: 0.5, flexShrink: 0, maxWidth: 140 }}
           slotProps={{
             root: { 'data-testid': 'host-badge', 'data-host-id': entry.hostId, 'data-status': entry.state.status },

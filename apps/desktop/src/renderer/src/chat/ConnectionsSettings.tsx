@@ -5,7 +5,7 @@ import Chip from '@mui/joy/Chip';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { HostEntry, SshAliasDescription } from '@shared/hostConnection';
+import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/hostConnection';
 import { useHostEntries } from '../host/hostRegistry';
 import { accountLine, hostStatusView } from '../host/hostPresentation';
 import { useHostOperation } from '../host/hostOperations';
@@ -35,25 +35,25 @@ export function connectionsAttention(entries: readonly HostEntry[]): string | un
   return undefined;
 }
 
-/** What `ssh -G` resolves an alias to; absent while it loads or when ssh cannot say. */
-function useAliasDescription(alias: string | null): SshAliasDescription | null {
-  const [description, setDescription] = useState<SshAliasDescription | null>(null);
+/** What `ssh -G` resolves each alias to, fetched in one call (main caches it); absent while it loads. */
+function useAliasDescriptions(aliases: readonly SshAliasEntry[] | null): ReadonlyMap<string, SshAliasDescription> {
+  const [descriptions, setDescriptions] = useState<ReadonlyMap<string, SshAliasDescription>>(new Map());
+  const key = (aliases ?? []).map(entry => entry.alias).join('\n');
   useEffect(() => {
-    if (!alias) return;
+    if (!key) return;
     let live = true;
     window.b4m.host
-      .describeSshAlias(alias)
-      .then(next => live && setDescription(next))
-      .catch((failure: unknown) => console.warn(`Could not resolve the SSH alias ${alias}`, failure));
+      .describeSshAliases()
+      .then(next => live && setDescriptions(new Map(next.map(description => [description.alias, description]))))
+      .catch((failure: unknown) => console.warn('Could not resolve the SSH aliases', failure));
     return () => {
       live = false;
     };
-  }, [alias]);
-  return description;
+  }, [key]);
+  return descriptions;
 }
 
-function Endpoint({ alias }: { alias: string | null }) {
-  const description = useAliasDescription(alias);
+function Endpoint({ description }: { description: SshAliasDescription | undefined }) {
   if (!description) return null;
   const port = description.port === 22 ? '' : `:${description.port}`;
   return (
@@ -64,7 +64,15 @@ function Endpoint({ alias }: { alias: string | null }) {
   );
 }
 
-function HostRow({ entry, alias }: { entry: HostEntry; alias: string | null }) {
+function HostRow({
+  entry,
+  alias,
+  description,
+}: {
+  entry: HostEntry;
+  alias: string | null;
+  description: SshAliasDescription | undefined;
+}) {
   const desktopVersion = useDesktopVersion();
   const operation = useHostOperation(entry.hostId);
   const now = useNow();
@@ -87,7 +95,7 @@ function HostRow({ entry, alias }: { entry: HostEntry; alias: string | null }) {
             <Typography level="title-sm" noWrap data-testid="connections-host-name">
               {entry.label}
             </Typography>
-            <Endpoint alias={alias} />
+            <Endpoint description={description} />
           </Stack>
           <Chip
             size="sm"
@@ -118,7 +126,7 @@ function HostRow({ entry, alias }: { entry: HostEntry; alias: string | null }) {
   );
 }
 
-function AliasRow({ alias }: { alias: string }) {
+function AliasRow({ alias, description }: { alias: string; description: SshAliasDescription | undefined }) {
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const add = async () => {
@@ -144,7 +152,7 @@ function AliasRow({ alias }: { alias: string }) {
           <Typography level="title-sm" noWrap>
             {alias}
           </Typography>
-          <Endpoint alias={alias} />
+          <Endpoint description={description} />
         </Stack>
         <Chip size="sm" variant="soft" color="neutral">
           In your SSH config
@@ -171,6 +179,7 @@ export function ConnectionsSettings() {
   const entries = useHostEntries();
   const { aliases, error } = useSshAliases(entries);
   const hosts = useMemo(() => remoteHosts(entries), [entries]);
+  const descriptions = useAliasDescriptions(aliases);
   const unadded = (aliases ?? []).filter(entry => entry.hostId === null);
   const aliasOf = (entry: HostEntry): string | null =>
     (aliases ?? []).find(candidate => candidate.hostId === entry.hostId)?.alias ?? null;
@@ -183,10 +192,15 @@ export function ConnectionsSettings() {
         </Alert>
       )}
       {hosts.map(entry => (
-        <HostRow key={entry.hostId} entry={entry} alias={aliasOf(entry)} />
+        <HostRow
+          key={entry.hostId}
+          entry={entry}
+          alias={aliasOf(entry)}
+          description={descriptions.get(aliasOf(entry) ?? '')}
+        />
       ))}
       {unadded.map(entry => (
-        <AliasRow key={entry.alias} alias={entry.alias} />
+        <AliasRow key={entry.alias} alias={entry.alias} description={descriptions.get(entry.alias)} />
       ))}
       {hosts.length === 0 && unadded.length === 0 && aliases !== null && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="connections-empty">

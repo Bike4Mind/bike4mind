@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HostConnectionState } from '@shared/hostConnection';
 import { chatBackedHostBridge, fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
@@ -21,6 +22,7 @@ afterEach(async () => {
 });
 
 type Picks = { starts: string[]; adds: [string, string][] };
+let bridgeInUse: ReturnType<typeof chatBackedHostBridge> | undefined;
 async function mountMenu(state: HostConnectionState | null) {
   const picks: Picks = { starts: [], adds: [] };
   const bridge = chatBackedHostBridge({
@@ -41,6 +43,7 @@ async function mountMenu(state: HostConnectionState | null) {
         }
       : undefined,
   });
+  bridgeInUse = bridge;
   mounted = await mountHostUi(
     <HostNewMenu
       onNewSessionOnHost={id => picks.starts.push(id)}
@@ -80,6 +83,19 @@ describe('host new menu', () => {
     await click('add-project-continue-btn');
     await settle();
     expect(picks.adds).toEqual([['local', '/Users/me/app']]);
+  });
+
+  it('closes the Add project dialog when the last host drops, and keeps it closed on reconnect', async () => {
+    await mountMenu(connected);
+    await click('host-new-menu-btn');
+    await click('host-add-project');
+    expect(byTestId('add-project-dialog')).not.toBeNull();
+    await act(async () => bridgeInUse?.remote?.setConnected(false));
+    await settle();
+    expect(byTestId('add-project-dialog')).toBeNull();
+    await act(async () => bridgeInUse?.remote?.setConnected(true));
+    await settle();
+    expect(byTestId('add-project-dialog')).toBeNull();
   });
 
   it('browses the host to add a remote project', async () => {

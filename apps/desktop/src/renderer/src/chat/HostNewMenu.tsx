@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '@mui/joy/Button';
 import DialogActions from '@mui/joy/DialogActions';
 import DialogContent from '@mui/joy/DialogContent';
@@ -44,6 +44,13 @@ function AddProjectDialog({
   const [hostId, setHostId] = useState(LOCAL_HOST_ID);
   const [browsing, setBrowsing] = useState(false);
   const target = hosts.find(entry => entry.hostId === hostId);
+
+  // The chosen host can leave `connected` while the dialog is open; fall back to this computer.
+  useEffect(() => {
+    if (target) return;
+    setHostId(LOCAL_HOST_ID);
+    setBrowsing(false);
+  }, [target]);
 
   const next = async () => {
     if (hostId !== LOCAL_HOST_ID) return setBrowsing(true);
@@ -116,7 +123,14 @@ export function HostNewMenu({
   const entries = useHostEntries();
   const [adding, setAdding] = useState(false);
   const remote = remoteStartable(entries);
-  if (remote.length === 0) return null;
+  const hasRemote = remote.length > 0;
+
+  // No ghost dialog: closing with the last remote host, so a later reconnect does not reopen it.
+  useEffect(() => {
+    if (!hasRemote) setAdding(false);
+  }, [hasRemote]);
+
+  if (!hasRemote) return null;
   return (
     <>
       <Dropdown>

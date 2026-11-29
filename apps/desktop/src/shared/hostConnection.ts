@@ -70,7 +70,8 @@ export type HostConnectionsApi = {
   remove(hostId: string): Promise<void>;
   /** The concrete Host aliases of `~/.ssh/config` (no patterns), in file order. */
   sshAliases(): Promise<SshAliasEntry[]>;
-  describeSshAlias(alias: string): Promise<SshAliasDescription>;
+  /** What `ssh -G` resolves each alias of `sshAliases` to, resolved together and cached in main; an alias ssh cannot resolve is left out. */
+  describeSshAliases(): Promise<SshAliasDescription[]>;
   /**
    * Adds the machine an alias of `sshAliases` reaches and starts connecting; resolves with its
    * hostId. An alias that is already a route resolves with its host's id. A machine without the

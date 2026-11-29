@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostConnectionState } from '@shared/hostConnection';
 import { act } from 'react';
 import { chatBackedHostBridge, fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
@@ -97,6 +97,24 @@ describe('Connections page', () => {
     expect(bridge.management.added).toEqual(['gpu']);
   });
 
+  it('resolves every alias in one call to main', async () => {
+    const bridge = chatBackedHostBridge({
+      aliases: [
+        { alias: 'gpu', hostId: null },
+        { alias: 'build', hostId: null },
+      ],
+      descriptions: {
+        gpu: { alias: 'gpu', hostname: 'gpu.example.com', user: 'sam', port: 22 },
+        build: { alias: 'build', hostname: 'build.example.com', user: 'sam', port: 22 },
+      },
+    });
+    const describeAll = vi.spyOn(bridge, 'describeSshAliases');
+    mounted = await mountHostUi(<ConnectionsSettings />, bridge);
+    await settle();
+    expect(describeAll).toHaveBeenCalledTimes(1);
+    expect(allByTestId('connections-host-endpoint')).toHaveLength(2);
+  });
+
   it('asks for consent once, naming what is written and where, before installing', async () => {
     const bridge = await mountWith({ status: 'needsInstall' });
     await click('connections-action-install-btn');
@@ -191,6 +209,18 @@ describe('Connections page', () => {
     const bridge = await mountWith({ status: 'offline', reason: 'disconnected', lastSeenAt: null });
     await click('connections-action-connect-btn');
     expect(bridge.management.connects).toEqual([HOST_ID]);
+  });
+
+  it('drops a failed install once the host connects', async () => {
+    const bridge = await mountWith({ status: 'needsInstall' });
+    bridge.management.installResult = { status: 'failed', failure };
+    await click('connections-action-install-btn');
+    await click('host-install-consent-confirm-btn');
+    await settle();
+    expect(byTestId('connections-host-operation')).not.toBeNull();
+    await act(async () => bridge.remote?.setState(current));
+    await settle();
+    expect(byTestId('connections-host-operation')).toBeNull();
   });
 
   it('shows what ssh wrote as text, with a copyable ssh command', async () => {

@@ -1697,14 +1697,28 @@ export function ChatShell({
     [sessions, sessionDraft.start, clearCodeError, markSessionStart]
   );
 
-  /** A fresh Code draft on `hostId`, opened and focused; with a `directory`, already in that project. */
+  /**
+   * A fresh Code draft on `hostId`, opened and focused; with a `directory`, already in that
+   * project, with the worktree toggle following the user's default as the group "+" does.
+   */
   const startOnHost = useCallback(
-    (hostId: string, directory?: string) => {
+    async (hostId: string, directory?: string) => {
       clearCodeError();
       markSessionStart('new');
+      const inWorktree =
+        directory !== undefined &&
+        worktreeByDefault() &&
+        canHoldWorktree(await hostChat.inspectProject(hostId, directory));
       setScreen('conversation');
       setMode('code');
-      setActiveId(sessionDraft.start('code', directory ? { directory } : {}, undefined, hostId));
+      setActiveId(
+        sessionDraft.start(
+          'code',
+          directory ? { directory, ...(inWorktree && { workspace: true }) } : {},
+          undefined,
+          hostId
+        )
+      );
       setComposerFocus(request => request + 1);
     },
     [sessionDraft.start, clearCodeError, markSessionStart]
@@ -2008,8 +2022,8 @@ export function ChatShell({
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
             onCreateInSection={sectionId => void onCreateInSection(sectionId)}
-            onNewSessionOnHost={hostId => startOnHost(hostId)}
-            onAddProject={startOnHost}
+            onNewSessionOnHost={hostId => void startOnHost(hostId)}
+            onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
             onDelete={setDeleteSessionId}
             onTogglePin={session => void togglePin(session)}

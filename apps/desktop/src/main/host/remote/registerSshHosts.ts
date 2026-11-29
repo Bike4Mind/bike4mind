@@ -15,6 +15,7 @@ import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
 import { hostArtifactProvider, type HostArtifactSource } from './install/hostArtifact';
 import { HostInstaller } from './install/HostInstaller';
 import { HostProvisioner, queryRunningWork } from './install/HostProvisioner';
+import { createAliasDescriber } from './aliasDescriber';
 import { createProcessTransport } from './processTransport';
 import { listSshHosts } from './sshConfig';
 import { describeSshHost, requireSshAlias, sshScriptSpec, sshSpec } from './sshCommand';
@@ -81,9 +82,15 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     await loaded;
     return directory.aliasEntries();
   });
-  ipcMain.handle(IPC_CHANNELS.hostSshDescribe, (_event, alias: unknown): Promise<SshAliasDescription> =>
-    describeSshHost(requireSshAlias(alias))
-  );
+  const describeAliases = createAliasDescriber({
+    aliases: async () => {
+      await loaded;
+      return (await directory.aliasEntries()).map(entry => entry.alias);
+    },
+    describe: describeSshHost,
+    log,
+  });
+  ipcMain.handle(IPC_CHANNELS.hostSshDescribeAll, (): Promise<SshAliasDescription[]> => describeAliases());
   ipcMain.handle(IPC_CHANNELS.hostSshAdd, async (_event, alias: unknown): Promise<string> => {
     const valid = requireSshAlias(alias);
     await loaded;

@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { HostInstallApi, HostInstallFailure, HostInstallProgress, HostRunningWork } from '@shared/hostConnection';
+import { useHostEntries } from './hostRegistry';
 
 /**
  * Where one host's install or update stands in this window. The host's connection state stays
@@ -88,10 +89,23 @@ export function createHostOperations(source: Source): HostOperations {
 
 export const hostOperations: HostOperations = createHostOperations(() => window.b4m.host);
 
+/**
+ * The host's operation, with a failure dropped once the host connects: the user has fixed the
+ * machine, so the red block is stale. Only the move into `connected` clears it, because a failed
+ * update leaves the host connected on the build it had and must stay on screen.
+ */
 export function useHostOperation(hostId: string, operations: HostOperations = hostOperations): HostOperation {
-  return useSyncExternalStore(
+  const operation = useSyncExternalStore(
     operations.subscribe,
     () => operations.get(hostId),
     () => operations.get(hostId)
   );
+  const status = useHostEntries().find(entry => entry.hostId === hostId)?.state.status;
+  const previous = useRef(status);
+  useEffect(() => {
+    const justConnected = status === 'connected' && previous.current !== 'connected';
+    previous.current = status;
+    if (justConnected && operation.status === 'failed') operations.dismiss(hostId);
+  }, [status, operation.status, hostId, operations]);
+  return operation;
 }

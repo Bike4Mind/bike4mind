@@ -13,7 +13,7 @@ import {
   type HostConnectFailure,
   type HostTransport,
 } from '@shared/hostProtocol';
-import { compareVersions } from '@shared/update';
+import { isNewerRelease } from '@shared/update';
 import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } from '../../handshake';
 import type { HostArtifact } from './hostArtifact';
 import { HostInstallError, type HostInstaller } from './HostInstaller';
@@ -58,23 +58,28 @@ const failureOf = (error: unknown): HostInstallFailure =>
     ? error.failure
     : { kind: 'installFailed', detail: messageOf(error), stderrTail: '' };
 
-/** A daemon of another version, or one whose version could not be read, is still running. */
-const otherDaemonRuns = (probe: HostProbe, version: string): boolean =>
-  probe.daemon.state === 'unknown' || (probe.daemon.state === 'running' && probe.daemon.version !== version);
+/**
+ * A daemon that is not at `target` and not a newer release than it, or one whose version could not
+ * be read, is still running: it is restarted, never replaced by an older build.
+ */
+const otherDaemonRuns = (probe: HostProbe, target: string): boolean =>
+  probe.daemon.state === 'unknown' ||
+  (probe.daemon.state === 'running' &&
+    probe.daemon.version !== target &&
+    !isNewerRelease(probe.daemon.version, target));
 
-const activeIs = (probe: HostProbe, version: string): boolean =>
-  probe.launcher.state === 'works' && probe.launcher.version === version;
+/**
+ * The launcher is at this Desktop's version, or a newer release: it is kept, since an install
+ * would add nothing or be a downgrade. Releases are compared as `isNewerRelease` does, so a local
+ * build is not ranked below the release it was cut from.
+ */
+const launcherSuffices = (probe: HostProbe, version: string): boolean =>
+  probe.launcher.state === 'works' &&
+  (probe.launcher.version === version || isNewerRelease(probe.launcher.version, version));
 
-/** The version the host runs or would run, when it is newer than this Desktop's: never replaced by an older build. */
-const newerHostVersion = (probe: HostProbe, version: string): string | null => {
-  const versions = [
-    probe.launcher.state === 'works' ? probe.launcher.version : null,
-    probe.daemon.state === 'running' ? probe.daemon.version : null,
-  ];
-  return (
-    versions.find((candidate): candidate is string => !!candidate && compareVersions(candidate, version) === 1) ?? null
-  );
-};
+/** A running daemon is newer than this Desktop: a connection serves from it, and it is never stopped for an older build. */
+const daemonIsNewer = (probe: HostProbe, version: string): boolean =>
+  probe.daemon.state === 'running' && isNewerRelease(probe.daemon.version, version);
 
 /**
  * Keeps a remote machine's host program at this Desktop's version, and decides when that may
@@ -141,7 +146,7 @@ export class HostProvisioner {
       this.ready.add(hostId);
       return;
     }
-    if (activeIs(probe, version) || newerHostVersion(probe, version)) {
+    if (launcherSuffices(probe, version) || daemonIsNewer(probe, version)) {
       this.ready.add(hostId);
       return;
     }
@@ -202,25 +207,21 @@ export class HostProvisioner {
       const artifact = await this.artifact();
       emit({ phase: 'probing' });
       const probe = await installer.probe(alias);
-      const newer = newerHostVersion(probe, version);
-      if (newer) {
-        // A newer host is left as it is: installing this Desktop's build would be a downgrade.
-        this.ready.add(hostId);
-        emit({ phase: 'done', version: newer });
-        this.options.reconnect(hostId);
-        return { status: 'upToDate', version: newer };
-      }
-      const active = activeIs(probe, version);
-      const restart = otherDaemonRuns(probe, version);
+      const launcherOk = launcherSuffices(probe, version);
+      // What the launcher serves once the daemon is restarted: its own version when that is kept.
+      const kept = launcherOk && probe.launcher.state === 'works' ? probe.launcher.version : version;
+      const restart = otherDaemonRuns(probe, kept);
       // Only an install needs the login shell's Node.js; nothing has changed yet, so the host
       // stays usable on the build it has.
-      const blocker = active ? null : installBlocker(probe, alias);
+      const blocker = launcherOk ? null : installBlocker(probe, alias);
       if (blocker) throw new HostInstallError(blocker);
-      if (active && !restart) {
+      if (launcherOk && !restart) {
+        // Nothing to replace: a newer host is left as it is, as a downgrade would be no update.
+        const served = probe.daemon.state === 'running' ? probe.daemon.version : kept;
         this.ready.add(hostId);
-        emit({ phase: 'done', version });
+        emit({ phase: 'done', version: served });
         this.options.reconnect(hostId);
-        return { status: 'upToDate', version };
+        return { status: 'upToDate', version: served };
       }
       const confirmation = async (): Promise<HostInstallResult | null> => {
         if (!restart || force) return null;
@@ -232,7 +233,7 @@ export class HostProvisioner {
 
       // From here the machine changes; the next connection checks it again if this fails.
       const wasReady = this.ready.delete(hostId);
-      if (!active) await installer.install(alias, artifact, probe, emit, { activate: !restart });
+      if (!launcherOk) await installer.install(alias, artifact, probe, emit, { activate: !restart });
       if (restart) {
         // Work may have started during the upload; the new version stays unpacked if it has.
         const after = await confirmation();
@@ -241,15 +242,15 @@ export class HostProvisioner {
           if (wasReady) this.ready.add(hostId);
           return after;
         }
-        if (!active) await installer.activate(alias, version, probe, emit);
+        if (!launcherOk) await installer.activate(alias, version, probe, emit);
         emit({ phase: 'restarting' });
         await installer.stopDaemon(alias);
       }
       this.ready.add(hostId);
-      emit({ phase: 'done', version });
-      this.options.log(`HOST ${hostId}: installed the host program ${version} on ${alias}`);
+      emit({ phase: 'done', version: kept });
+      this.options.log(`HOST ${hostId}: installed the host program ${kept} on ${alias}`);
       this.options.reconnect(hostId);
-      return { status: 'installed', version, restarted: restart };
+      return { status: 'installed', version: kept, restarted: restart };
     } catch (error) {
       const failure = failureOf(error);
       emit({ phase: 'failed', failure });

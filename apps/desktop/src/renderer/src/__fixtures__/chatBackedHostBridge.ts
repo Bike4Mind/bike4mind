@@ -205,9 +205,7 @@ export const localHostConnections = (): HostConnectionsApi => ({
   disconnect: async () => undefined,
   remove: async () => undefined,
   sshAliases: async () => [],
-  describeSshAlias: async alias => {
-    throw new Error(`No SSH alias ${alias} in this test`);
-  },
+  describeSshAliases: async () => [],
   addSshHost: async alias => {
     throw new Error(`No SSH alias ${alias} in this test`);
   },
@@ -398,11 +396,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       management.removes.push(hostId);
     },
     sshAliases: async () => [...(options.aliases ?? [])],
-    describeSshAlias: async alias => {
-      const described = options.descriptions?.[alias];
-      if (!described) throw new Error(`No SSH alias ${alias} in this test`);
-      return described;
-    },
+    describeSshAliases: async () => Object.values(options.descriptions ?? {}),
     addSshHost: async alias => {
       management.added.push(alias);
       return `host-${alias}`;
