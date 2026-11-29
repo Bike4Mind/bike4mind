@@ -579,10 +579,10 @@ describe('executeResearchRun', () => {
     expect(onProgress).toHaveBeenLastCalledWith(0, expect.objectContaining({ filteredBySource: 2 }));
   });
 
-  it('counts a chrome-only fetch (null from the port) as fetchFailed, with no proposal and no auto-admit', async () => {
+  it('counts an unreadable fetch as fetchFailed, with no proposal and no auto-admit', async () => {
     const autoAdmit = vi.fn(async () => 'admitted' as const);
     const { ports, calls } = makePorts({ autoAdmit });
-    (ports.fetchSource as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    (ports.fetchSource as ReturnType<typeof vi.fn>).mockResolvedValue({ unreadable: true });
 
     const result = await executeResearchRun(
       levers({ trustedDomains: ['example.com'], autoAdmitTrusted: true, maxAutoAdmits: 5 }),
@@ -1154,6 +1154,21 @@ describe('executeResearchRun - feed source', () => {
       // Floor stops strictly below the failed item: only items older than it can move it.
       const settledOlder = failing[0] === 1 ? null : daysAgo(5);
       expect(cursor.newestPublishedAt).toEqual(settledOlder);
+    });
+
+    it('settles a feed item whose page is unreadable, still counting fetchFailed', async () => {
+      const l = feedLevers();
+      const { ports } = feedPorts([dated(1, 5), dated(2, 3)]);
+      ports.fetchSource = vi.fn(async url =>
+        url === hit(2).url ? { unreadable: true as const } : { title: 't', finalUrl: url, text: 'x' }
+      );
+
+      const result = await executeResearchRun(l, 'run-1', ports);
+      const cursor = result.feedCursor!;
+      expect(result.totals.fetchFailed).toBe(1);
+      expect(cursor.seenKeys).toContain(keyOf(2));
+      expect(cursor.retries).toEqual([]);
+      expect(cursor.newestPublishedAt).toEqual(daysAgo(3));
     });
 
     it('gives an item up after the max retries and records it as seen', async () => {

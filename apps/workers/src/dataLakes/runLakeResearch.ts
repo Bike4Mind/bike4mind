@@ -81,7 +81,7 @@ async function fetchSourceForProposal(url: string, logger: Logger) {
     // proposal built from it would carry site chrome as its excerpt. Counted as `fetchFailed`.
     if (chromeOnly) {
       logger.info('[lakeResearch] fetched page held only site chrome', { url });
-      return null;
+      return { unreadable: true as const };
     }
     const isExtractableText = typeof textContent === 'string' && mimeType.startsWith('text/');
     return { title, finalUrl, text: isExtractableText ? textContent : undefined };

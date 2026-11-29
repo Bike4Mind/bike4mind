@@ -108,7 +108,7 @@ export const RESEARCH_TOOL_META: ToolMeta[] = [
     description:
       'Start a run of a saved config. Returns at once with the run queued; the run executes in the background, so poll ' +
       'get_research_run with the returned id until status is completed or failed. A lake runs one at a time, and a run can ' +
-      "be refused for a daily cap, paused spending or too few credits. It spends the lake owner's credits, or their organization's credit pool when the lake belongs to an organization.",
+      "be refused for a daily cap, paused spending or too few credits. It is paid from the lake owner's credits, or their organization's pool if they belong to one.",
     scope: 'datalake:write',
   },
   {

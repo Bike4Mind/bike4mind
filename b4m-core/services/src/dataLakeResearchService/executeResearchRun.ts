@@ -86,6 +86,14 @@ export interface FetchedSource {
   text?: string;
 }
 
+/**
+ * The page was fetched but holds nothing a proposal could quote (site chrome only). Unlike a null
+ * fetch it will not read differently next run, so a feed item is settled rather than retried.
+ */
+export interface UnreadableSource {
+  unreadable: true;
+}
+
 export interface AutoAdmitRule {
   /** The trusted-list entry covering `finalUrl` (and not sitting above its registrable domain), else null. */
   isTrusted(finalUrl: string): string | null;
@@ -109,9 +117,10 @@ export interface ResearchRunPorts {
   /**
    * Retrieve the page. MUST use the same extractor the ingestion door uses
    * (`fetchAndParseURL` -> the chunker's text branch) or both of the queue's text-hash comparisons
-   * silently miss - see `ProposalCandidate.text`. Null when the page could not be fetched.
+   * silently miss - see `ProposalCandidate.text`. Null when the page could not be fetched (retried
+   * for a feed item); `UnreadableSource` when it was fetched but is not worth proposing (settled).
    */
-  fetchSource(url: string): Promise<FetchedSource | null>;
+  fetchSource(url: string): Promise<FetchedSource | UnreadableSource | null>;
   /** Hand the candidate to `proposeDataLakeContent`. The ONLY write this loop can cause. */
   propose(candidate: ProposalCandidate): Promise<ProposalOutcome>;
   /**
@@ -426,9 +435,9 @@ export async function executeResearchRun(
 
     // Rule 3: fetch only what cleared the judgment.
     const fetched = await ports.fetchSource(candidate.url);
-    if (!fetched) {
+    if (!fetched || 'unreadable' in fetched) {
       totals.fetchFailed += 1;
-      markFeedItem(candidate, 'transient');
+      markFeedItem(candidate, fetched ? 'settled' : 'transient');
       await ports.onProgress?.(spentMicroUsd, totals);
       continue;
     }

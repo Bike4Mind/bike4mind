@@ -964,6 +964,7 @@ describe('runLakeResearch', () => {
           expect(sleep.mock.calls.map(c => c[0])).toContain(60_000);
           expect(hits()[0]).toMatchObject({ unresolvedRedirect: true, displayHost: 'example.com' });
           expect(hits()[0].url).toBe(link(1));
+          expect(h.resolveSearchRedirect.mock.calls.filter(c => c[0] === link(1)).length).toBeGreaterThan(1);
         });
       });
 
@@ -1338,10 +1339,10 @@ describe('runLakeResearch', () => {
       });
     });
 
-    it('treats a page whose fetch held only site chrome as a failed fetch', async () => {
+    it('reports a page whose fetch held only site chrome as unreadable, not as a failed fetch', async () => {
       expect(
         await fetchVia({ title: 'A page', textContent: 'Home About', mimeType: 'text/plain', chromeOnly: true })
-      ).toBeNull();
+      ).toEqual({ unreadable: true });
     });
 
     it('fails soft on a dead link, costing the candidate rather than the run', async () => {
