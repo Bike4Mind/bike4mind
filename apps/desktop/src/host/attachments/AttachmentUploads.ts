@@ -113,6 +113,11 @@ export class AttachmentUploads {
         await this.remove(path);
         throw refuse('unknownUpload', 'The connection closed before the upload began.');
       }
+      if (this.store.isDiscardedDraft(sessionId)) {
+        await handle.close().catch(() => undefined);
+        await this.remove(path);
+        refuseDiscarded();
+      }
       const upload: Upload = {
         id,
         owner,

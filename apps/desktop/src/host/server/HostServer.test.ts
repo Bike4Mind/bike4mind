@@ -212,6 +212,17 @@ describe('HostServer', () => {
     expect(errorOf(response).code).toBe(HOST_ERROR_CODES.sessionNotFound);
   });
 
+  it.each([
+    ['turn/continue', {}],
+    ['turn/edit', { messageId: 'm1', text: 'hi' }],
+    ['turn/regenerate', { messageId: 'm1' }],
+  ] as const)('refuses %s for a session id that is not a safe id, before the runtime sees it', async (method, rest) => {
+    const { client, runtime } = serve();
+    const response = await client().call(method, { sessionId: '../x', ...rest });
+    expect(errorOf(response).code).toBe(HOST_ERROR_CODES.invalidParams);
+    for (const fn of Object.values(runtime)) if (vi.isMockFunction(fn)) expect(fn).not.toHaveBeenCalled();
+  });
+
   it('answers the attachment methods with capabilityUnavailable on a runtime without a store', async () => {
     const { call } = serve().client();
     const begin = await call('attachment/uploadBegin', { sessionId: 's1', name: 'a.txt', byteSize: 1 });

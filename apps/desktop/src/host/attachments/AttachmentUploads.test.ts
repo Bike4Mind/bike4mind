@@ -44,4 +44,16 @@ describe('AttachmentUploads', () => {
     await expect(begun).rejects.toMatchObject({ data: { reason: 'unknownUpload' } });
     expect(await readdir(staging)).toEqual([]);
   });
+
+  it('keeps no upload whose draft was discarded while the file was being opened', async () => {
+    const isDiscardedDraft = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const store: UploadStore = { stagingDirectory: staging, addStaged: vi.fn(), isDiscardedDraft };
+    const uploads = new AttachmentUploads(store, { logger: { warn: vi.fn() } });
+
+    await expect(uploads.begin({}, { sessionId: 'session-1', name: 'a.txt', byteSize: 4 })).rejects.toMatchObject({
+      data: { reason: 'draftDiscarded' },
+    });
+    expect(isDiscardedDraft).toHaveBeenCalledTimes(2);
+    expect(await readdir(staging)).toEqual([]);
+  });
 });

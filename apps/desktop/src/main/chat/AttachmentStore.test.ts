@@ -232,6 +232,33 @@ describe('AttachmentStore image handling', () => {
   });
 });
 
+describe('AttachmentStore staged upload classification', () => {
+  const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  async function stage(name: string, bytes: Buffer): Promise<string> {
+    await mkdir(store.stagingDirectory, { recursive: true });
+    const path = join(store.stagingDirectory, name);
+    await writeFile(path, bytes);
+    return path;
+  }
+
+  it('stores text bytes as text when the upload declares an image type', async () => {
+    const path = await stage('notes.txt', Buffer.from('not an image'));
+
+    const result = await store.addStaged(SESSION, { path, name: 'notes.txt', mediaType: 'image/png' });
+
+    expect(result.attachments[0]).toMatchObject({ kind: 'text', name: 'notes.txt' });
+  });
+
+  it('stores real image bytes as an image whatever the name says', async () => {
+    const path = await stage('upload.bin', Buffer.concat([PNG_SIGNATURE, Buffer.alloc(8, 0)]));
+
+    const result = await store.addStaged(SESSION, { path, name: 'upload', mediaType: 'image/png' });
+
+    expect(result.attachments[0]).toMatchObject({ kind: 'image', mediaType: 'image/png' });
+  });
+});
+
 describe('discarded draft intake', () => {
   it('refuses a picker result arriving after disposal without recreating its directory', async () => {
     const id = 'draft-late-picker';

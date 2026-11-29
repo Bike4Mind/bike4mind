@@ -295,9 +295,18 @@ export class HostServer {
         if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
         return { summary };
       },
-      'turn/continue': ({ sessionId }) => runtime.continueReply(sessionId),
-      'turn/edit': ({ sessionId, messageId, text }) => runtime.editMessage(sessionId, messageId, text),
-      'turn/regenerate': ({ sessionId, messageId }) => runtime.regenerateReply(sessionId, messageId),
+      'turn/continue': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.continueReply(sessionId);
+      },
+      'turn/edit': ({ sessionId, messageId, text }) => {
+        requireIds(sessionId);
+        return runtime.editMessage(sessionId, messageId, text);
+      },
+      'turn/regenerate': ({ sessionId, messageId }) => {
+        requireIds(sessionId);
+        return runtime.regenerateReply(sessionId, messageId);
+      },
       ...this.attachmentHandlers(),
     };
   }

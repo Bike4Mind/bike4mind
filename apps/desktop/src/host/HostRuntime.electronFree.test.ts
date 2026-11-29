@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import type { ChatSessionStatusEvent } from '@shared/chat';
 import { hostErrorData, hostMethods, type HostResult } from '@shared/hostProtocol';
+import { AttachmentStore } from '../main/chat/AttachmentStore';
 import { HostRuntime, hostProtectedLocations, type HostEnvironment, type HostEventSink } from '.';
 import { HostEventRelay, HostServer, createInProcessTransport } from './server';
 
@@ -47,7 +48,10 @@ function recordingSink() {
   return { events, statuses };
 }
 
-async function headlessRuntime(pullRequests?: { forget: (sessionId: string) => Promise<void> }) {
+async function headlessRuntime(
+  pullRequests?: { forget: (sessionId: string) => Promise<void> },
+  withAttachments = false
+) {
   const dataDirectory = await mkdtemp(join(tmpdir(), 'b4m-host-runtime-'));
   roots.push(dataDirectory);
   const environment: HostEnvironment = {
@@ -58,24 +62,26 @@ async function headlessRuntime(pullRequests?: { forget: (sessionId: string) => P
   };
   const logger = { debug: vi.fn(), warn: vi.fn() };
   const { events, statuses } = recordingSink();
+  const attachments = withAttachments ? new AttachmentStore(join(dataDirectory, 'attachments'), logger) : undefined;
   const runtime = new HostRuntime({
     environment,
     events,
     auth: { getApiClient: () => null, getState: () => signedOut },
     logger,
     protection: hostProtectedLocations(environment, logger),
-    collaborators: pullRequests
-      ? {
-          pullRequests: () => ({
-            bindForAgent: vi.fn(),
-            dismiss: vi.fn(),
-            forget: pullRequests.forget,
-          }),
-        }
-      : {},
+    collaborators: {
+      ...(pullRequests && {
+        pullRequests: () => ({
+          bindForAgent: vi.fn(),
+          dismiss: vi.fn(),
+          forget: pullRequests.forget,
+        }),
+      }),
+      ...(attachments && { attachments }),
+    },
   });
   runtimes.push(runtime);
-  return { runtime, dataDirectory, statuses };
+  return { runtime, dataDirectory, statuses, attachments };
 }
 
 describe('HostRuntime without Electron', () => {
@@ -239,6 +245,48 @@ describe('HostRuntime projects without Electron', () => {
     expect(result).toMatchObject({ ok: true, listing: { path: await realpath(home) } });
     expect(result.ok && result.listing.entries.map(entry => entry.name)).toEqual(['code']);
     await expect(runtime.browseDirectory('~/missing')).resolves.toMatchObject({ ok: false, reason: 'notFound' });
+  });
+});
+
+describe('HostRuntime readAttachment', () => {
+  async function runtimeWithAttachment(name: string, data: Uint8Array) {
+    const { runtime, attachments } = await headlessRuntime(undefined, true);
+    if (!attachments) throw new Error('expected an attachment store');
+    const session = await runtime.createSession();
+    const { attachments: added } = await attachments.add(session.id, [{ source: 'bytes', name, data }]);
+    return { runtime, attachments, sessionId: session.id, attachmentId: added[0].id };
+  }
+
+  it('refuses a stored PDF from its head, without reading the whole file', async () => {
+    const { runtime, attachments, sessionId, attachmentId } = await runtimeWithAttachment(
+      'doc.txt',
+      new TextEncoder().encode('%PDF-1.7 body')
+    );
+    const read = vi.spyOn(attachments, 'read');
+
+    await expect(runtime.readAttachment(sessionId, attachmentId)).resolves.toEqual({
+      ok: false,
+      reason: 'notReadable',
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('answers null content for an attachment whose file is gone', async () => {
+    const { runtime, sessionId } = await runtimeWithAttachment('notes.txt', new TextEncoder().encode('hi'));
+
+    await expect(runtime.readAttachment(sessionId, 'no-such-attachment')).resolves.toEqual({
+      ok: true,
+      content: null,
+    });
+  });
+
+  it('reads the text of a stored text file', async () => {
+    const { runtime, sessionId, attachmentId } = await runtimeWithAttachment(
+      'notes.txt',
+      new TextEncoder().encode('hi')
+    );
+
+    await expect(runtime.readAttachment(sessionId, attachmentId)).resolves.toEqual({ ok: true, content: 'hi' });
   });
 });
 

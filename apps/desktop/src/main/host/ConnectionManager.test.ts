@@ -666,6 +666,26 @@ describe('ConnectionManager: resuming across a cut', () => {
     expect([...manager.subscriptions(1, 'devbox')]).toEqual(['s1']);
   });
 
+  it('resumes from the epoch an event carried, not the one the subscribe answered with', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 3,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 3 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 3]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 3 } },
+    });
+  });
+
   it('loses and repeats no event when the resubscribe answer overtakes the replay', async () => {
     const { host, window } = await subscribedWindow();
     host.answerBeforeReplay = true;

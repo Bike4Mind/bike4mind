@@ -47,7 +47,12 @@ import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandR
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
-import { storedAttachmentContent, type StoredAttachmentContent } from './attachments/storedAttachmentContent';
+import {
+  PDF_SIGNATURE,
+  startsWithPdfSignature,
+  storedAttachmentContent,
+  type StoredAttachmentContent,
+} from './attachments/storedAttachmentContent';
 import type { SessionPageRequest } from '@shared/sessionPage';
 import type {
   HostAuth,
@@ -416,15 +421,21 @@ export class HostRuntime {
     sessionId: string,
     attachmentId: string
   ): Promise<StoredAttachmentContent | { ok: true; content: null }> {
-    const bytes = await this.attachmentStore().read(sessionId, attachmentId);
+    const store = this.attachmentStore();
+    // A PDF is refused anyway, so its signature is checked before the whole file is read.
+    const head = await store.readHead(sessionId, attachmentId, PDF_SIGNATURE.length);
+    if (head && startsWithPdfSignature(head)) return { ok: false, reason: 'notReadable' };
+    const bytes = head && (await store.read(sessionId, attachmentId));
     return bytes ? storedAttachmentContent(bytes) : { ok: true, content: null };
   }
 
-  /** Drops the draft's open uploads first, so none lands after its files are gone. */
+  /**
+   * disposeDraft marks the draft discarded before its first await, so it starts first: an upload
+   * that begins after that is refused, and the abort then drops the ones already open.
+   */
   async discardDraftAttachments(draftId: string): Promise<void> {
-    const store = this.attachmentStore();
-    await this.uploads?.abortSession(draftId);
-    await store.disposeDraft(draftId);
+    const disposing = this.attachmentStore().disposeDraft(draftId);
+    await Promise.all([disposing, this.uploads?.abortSession(draftId)]);
   }
 
   discardAttachment(sessionId: string, attachmentId: string): Promise<void> {

@@ -16,6 +16,10 @@ export function sniffImageMediaType(bytes: Buffer): ImageMediaType | null {
   return null;
 }
 
+export const PDF_SIGNATURE: readonly number[] = ascii('%PDF-');
+
+export const startsWithPdfSignature = (bytes: Buffer): boolean => startsWith(bytes, PDF_SIGNATURE);
+
 /**
  * A stored attachment as a client can show it: an image as a `data:` URL, text as text. The type
  * comes from the bytes, never from the caller, so no caller can choose what lands in that URL. A
@@ -24,6 +28,6 @@ export function sniffImageMediaType(bytes: Buffer): ImageMediaType | null {
 export function storedAttachmentContent(bytes: Buffer): StoredAttachmentContent {
   const imageType = sniffImageMediaType(bytes);
   if (imageType) return { ok: true, content: `data:${imageType};base64,${bytes.toString('base64')}` };
-  if (startsWith(bytes, ascii('%PDF-'))) return { ok: false, reason: 'notReadable' };
+  if (startsWithPdfSignature(bytes)) return { ok: false, reason: 'notReadable' };
   return { ok: true, content: bytes.toString('utf8') };
 }

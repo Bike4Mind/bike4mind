@@ -2,6 +2,7 @@ import { copyFile, open, mkdir, readdir, readFile, rm, stat, writeFile } from 'n
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import type { AddAttachmentsResult, ChatAttachmentInput } from '@shared/chat';
+import { sniffImageMediaType } from '../../host/attachments/storedAttachmentContent';
 import { isValidSessionId } from './SessionStore';
 import {
   IMAGE_INPUT_MAX,
@@ -189,6 +190,16 @@ export class AttachmentStore {
     return result;
   }
 
+  /** At most the first `length` bytes, or null when the file is gone. */
+  async readHead(sessionId: string, attachmentId: string, length: number): Promise<Buffer | null> {
+    try {
+      return await readFileHead(this.filePath(sessionId, attachmentId), length);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
   /** Raw bytes, or null when the file is gone. */
   async read(sessionId: string, attachmentId: string): Promise<Buffer | null> {
     try {
@@ -314,7 +325,8 @@ export class AttachmentStore {
    * there is more, without pulling 50MB into the main process to throw away.
    *
    * `label` classifies the file: its name (the path itself for a picked file) and, for an upload,
-   * the media type its sender gave, which counts only when it names an image type.
+   * the media type its sender gave. That counts only when it names an image type and the bytes
+   * are one; the image type stored is then the one the bytes say.
    */
   private async readPath(
     path: string,
@@ -326,8 +338,10 @@ export class AttachmentStore {
       return { ok: false, reason: 'That is a folder. Attach a file, or share the folder with the assistant.' };
     if (!info.isFile()) return { ok: false, reason: 'That is not a file.' };
 
+    const declaredImage = label.mediaType !== undefined && isImageMediaType(label.mediaType);
     const imageType =
-      label.mediaType && isImageMediaType(label.mediaType) ? label.mediaType : imageMediaTypeForName(name);
+      (declaredImage ? sniffImageMediaType(await readFileHead(path, IMAGE_SIGNATURE_BYTES)) : null) ??
+      imageMediaTypeForName(name);
     if (imageType) {
       if (info.size > IMAGE_INPUT_MAX) {
         return {
@@ -366,5 +380,19 @@ export class AttachmentStore {
     if (mediaType) return prepareImage(input.name, mediaType, bytes, this.shrink);
     if (looksLikePdf(input.name, input.mediaType, bytes)) return preparePdf(input.name, bytes);
     return prepareText(input.name, bytes.subarray(0, TEXT_BYTE_CAP + 1), bytes.length);
+  }
+}
+
+/** Enough for every signature sniffImageMediaType reads (WEBP ends at byte 12). */
+const IMAGE_SIGNATURE_BYTES = 12;
+
+async function readFileHead(path: string, length: number): Promise<Buffer> {
+  const handle = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(head, 0, length, 0);
+    return head.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
   }
 }
