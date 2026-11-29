@@ -50,6 +50,8 @@ import {
   fetchExistingTelemetryIssues,
   fetchRecentlyClosedIssues,
   createTelemetryIssue,
+  type CreateTelemetryIssueOptions,
+  type TelemetryIssueResult,
 } from '@bike4mind/server-utils/utils/telemetryIssueCreator';
 
 // Cache key prefixes
@@ -67,10 +69,10 @@ const CACHE_PREFIX_RATE_LIMIT = 'telemetry-rate-limit:';
  *
  * @returns Object with exceeded flag and current count
  */
-async function checkAndIncrementRateLimit(
-  config: ContextTelemetryAlerts,
-  logger: Logger
-): Promise<{ exceeded: boolean; count: number }> {
+type IssueRateLimit =
+  { exceeded: true; count: number } | { exceeded: false; count: number; reservationKey: string | null };
+
+async function checkAndIncrementRateLimit(config: ContextTelemetryAlerts, logger: Logger): Promise<IssueRateLimit> {
   const maxIssuesPerHour = config.maxIssuesPerHour ?? 50;
   const cacheKey = `${CACHE_PREFIX_RATE_LIMIT}${new Date().toISOString().slice(0, 13)}`; // Hour-level key
   const ttlMs = 3600 * 1000; // 1 hour TTL
@@ -87,23 +89,38 @@ async function checkAndIncrementRateLimit(
       return { exceeded: true, count: result.count };
     }
 
-    return { exceeded: false, count: result.count };
+    return { exceeded: false, count: result.count, reservationKey: cacheKey };
   } catch (error) {
     logger.warn('Failed to check/increment rate limit', { error });
-    return { exceeded: false, count: 0 }; // Allow creation on error
+    return { exceeded: false, count: 0, reservationKey: null }; // Allow creation on error
   }
 }
 
 /**
  * Decrement rate limit counter (rollback on failure).
  */
-async function decrementRateLimitCounter(logger: Logger): Promise<void> {
-  const cacheKey = `${CACHE_PREFIX_RATE_LIMIT}${new Date().toISOString().slice(0, 13)}`;
-
+async function decrementRateLimitCounter(reservationKey: string | null, logger: Logger): Promise<void> {
+  if (!reservationKey) return;
   try {
-    await cacheRepository.decrementCounter(cacheKey);
+    await cacheRepository.decrementCounter(reservationKey);
   } catch (error) {
     logger.warn('Failed to decrement rate limit counter', { error });
+  }
+}
+
+async function createRateLimitedTelemetryIssue(
+  config: ContextTelemetryAlerts,
+  options: CreateTelemetryIssueOptions
+): Promise<TelemetryIssueResult | null> {
+  const reservation = await checkAndIncrementRateLimit(config, options.logger);
+  if (reservation.exceeded) return null;
+  try {
+    const result = await createTelemetryIssue(options);
+    if (result.status !== 'created') await decrementRateLimitCounter(reservation.reservationKey, options.logger);
+    return result;
+  } catch (error) {
+    await decrementRateLimitCounter(reservation.reservationKey, options.logger);
+    throw error;
   }
 }
 
@@ -127,7 +144,13 @@ async function decrementRateLimitCounter(logger: Logger): Promise<void> {
 export const handler = withEventContext(async (event, logger) => {
   const { telemetry, alertConfig, requestId } = TelemetryEvents.Alert.schema.parse(event.properties);
   const accounting = createTelemetryAccounting('alert', event.eventId ?? '', Config.STAGE);
-  await recoverTelemetryAccounting(accounting);
+  let recovery: { ok: true } | { ok: false; error: unknown } = { ok: true };
+  try {
+    await recoverTelemetryAccounting(accounting);
+  } catch (error) {
+    recovery = { ok: false, error };
+    logger.error('Telemetry accounting recovery failed; only the independent notification may proceed', { error });
+  }
 
   // Add correlation metadata for tracing
   logger.updateMetadata({
@@ -168,6 +191,7 @@ export const handler = withEventContext(async (event, logger) => {
   // Process GitHub issue creation (if enabled)
   const issueThreshold = alertConfig.alertThreshold ?? ALERT_THRESHOLDS.warning;
   if (
+    recovery.ok &&
     alertConfig.autoCreateIssues &&
     telemetry.anomalies.anomalyScore >= issueThreshold &&
     alertConfig.githubOwner &&
@@ -381,9 +405,8 @@ export const handler = withEventContext(async (event, logger) => {
               wouldSendSlackAlert: !!(alertConfig.slackWorkspaceId && alertConfig.slackChannelId),
             });
           } else {
-            const rateLimit = await checkAndIncrementRateLimit(alertConfig, logger);
-            if (!rateLimit.exceeded) {
-              const result = await createTelemetryIssue({
+            {
+              const result = await createRateLimitedTelemetryIssue(alertConfig, {
                 accounting,
                 telemetry,
                 repository: repoFullName,
@@ -398,11 +421,8 @@ export const handler = withEventContext(async (event, logger) => {
                 logger,
               });
 
-              if (result.status === 'created') {
+              if (result?.status === 'created') {
                 githubIssueUrl = result.issue.html_url;
-              } else {
-                // Issue creation failed - rollback rate limit
-                await decrementRateLimitCounter(logger);
               }
             }
           }
@@ -430,9 +450,8 @@ export const handler = withEventContext(async (event, logger) => {
               anomalyScore: telemetry.anomalies.anomalyScore,
             });
           } else {
-            const rateLimit = await checkAndIncrementRateLimit(alertConfig, logger);
-            if (!rateLimit.exceeded) {
-              const result = await createTelemetryIssue({
+            {
+              const result = await createRateLimitedTelemetryIssue(alertConfig, {
                 accounting,
                 telemetry,
                 repository: repoFullName,
@@ -447,11 +466,8 @@ export const handler = withEventContext(async (event, logger) => {
                 logger,
               });
 
-              if (result.status === 'created') {
+              if (result?.status === 'created') {
                 githubIssueUrl = result.issue.html_url;
-              } else {
-                // Issue creation failed - rollback rate limit
-                await decrementRateLimitCounter(logger);
               }
             }
           }
@@ -591,4 +607,5 @@ export const handler = withEventContext(async (event, logger) => {
       questId: requestId,
     });
   }
+  if (!recovery.ok) throw recovery.error;
 });

@@ -1,4 +1,6 @@
-import type { PlatformAccounting } from '@bike4mind/services';
+import { apiKeyService, type PlatformAccounting } from '@bike4mind/services';
+import { getSettingsByNames } from '@bike4mind/utils';
+import { getLlmByModel } from '@bike4mind/llm-adapters';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ModelBackend,
@@ -16,7 +18,12 @@ const h = vi.hoisted(() => ({
   family: undefined as string | undefined,
   backend: 'anthropic',
   federated: undefined as undefined | { openai: boolean; anthropic: boolean },
+  userKeys: new Set<'anthropic'>(),
 }));
+vi.mock('@bike4mind/utils', async original => {
+  const actual = await original<typeof import('@bike4mind/utils')>();
+  return { ...actual, getSettingsByNames: vi.fn().mockResolvedValue({}) };
+});
 vi.mock('@bike4mind/database', () => ({
   Quest: {},
   apiKeyRepository: {},
@@ -29,7 +36,11 @@ vi.mock('@bike4mind/services', async () => {
   const meter = await import('../../../../b4m-core/services/src/billing/platformCompletionMeter');
   return {
     ...meter,
-    apiKeyService: { getEffectiveLLMApiKeys: async () => h.keys, sharedAdminKeyProviders: () => h.federated },
+    apiKeyService: {
+      getEffectiveLLMApiKeys: async () => h.keys,
+      sharedAdminKeyProviders: vi.fn(() => h.federated),
+      userKeyProviders: vi.fn(() => h.userKeys),
+    },
   };
 });
 vi.mock('@bike4mind/llm-adapters', async original => {
@@ -47,7 +58,7 @@ vi.mock('@bike4mind/llm-adapters', async original => {
         pricing: { 10000: { input: 1e-6, output: 2e-6 } },
       },
     ],
-    getLlmByModel: () => ({ complete: h.complete }),
+    getLlmByModel: vi.fn(() => ({ complete: h.complete })),
   };
 });
 
@@ -121,6 +132,11 @@ beforeEach(() => {
   h.family = undefined;
   h.backend = 'anthropic';
   h.federated = undefined;
+  h.userKeys = new Set<'anthropic'>();
+  vi.mocked(getSettingsByNames).mockReset().mockResolvedValue({});
+  vi.mocked(apiKeyService.sharedAdminKeyProviders).mockClear();
+  vi.mocked(apiKeyService.userKeyProviders).mockClear();
+  vi.mocked(getLlmByModel).mockClear();
   h.complete
     .mockReset()
     .mockImplementation(async (_model, _messages, _options, callback) =>
@@ -253,11 +269,37 @@ describe('telemetry analysis platform accounting', () => {
   });
   it('refuses shared federated credentials before dispatch', async () => {
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    vi.mocked(getSettingsByNames).mockResolvedValue({ anthropicCredentialMode: 'federated' });
     h.keys = { anthropic: 'test-key' };
     h.federated = { openai: false, anthropic: true };
     const x = harness();
     await expect(x.run()).rejects.toThrow('single-attempt');
     expect(x.accounting.claimDispatch).not.toHaveBeenCalled();
+    expect(h.complete).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['static mode on a capable deploy', 'federated', 'static', false],
+    ['federated mode without deploy capability', 'static', 'federated', false],
+    ['user key on a capable deploy', 'federated', 'federated', true],
+  ] as const)('retains direct metered analysis for %s', async (_label, capability, mode, userKey) => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', capability);
+    vi.mocked(getSettingsByNames).mockResolvedValue({ anthropicCredentialMode: mode });
+    h.keys = { anthropic: 'test-key' };
+    h.federated = { openai: false, anthropic: true };
+    h.userKeys = new Set<'anthropic'>(userKey ? ['anthropic'] : []);
+    const x = harness();
+    expect(await x.run()).toEqual(answer);
+    expect(x.accounting.register).toHaveBeenCalledOnce();
+    expect(h.complete).toHaveBeenCalledOnce();
+    expect(vi.mocked(apiKeyService.sharedAdminKeyProviders).mock.calls[0][0]).toBe(h.keys);
+    expect(vi.mocked(apiKeyService.userKeyProviders).mock.calls[0][0]).toBe(h.keys);
+  });
+  it('fails closed before backend construction or dispatch when credential settings cannot be read', async () => {
+    vi.mocked(getSettingsByNames).mockRejectedValueOnce(new Error('credential settings unavailable'));
+    const x = harness();
+    await expect(x.run()).rejects.toThrow('credential settings unavailable');
+    expect(getLlmByModel).not.toHaveBeenCalled();
+    expect(x.accounting.register).not.toHaveBeenCalled();
     expect(h.complete).not.toHaveBeenCalled();
   });
   it('fails closed when the accounting identity is missing', async () => {

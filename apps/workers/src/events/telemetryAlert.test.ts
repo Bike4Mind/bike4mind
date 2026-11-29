@@ -10,6 +10,10 @@ const QUEST_ID = '65f0c0ffee0123456789abcd';
 const h = vi.hoisted(() => ({
   cacheTelemetryAnalysisOnQuest: vi.fn(),
   createTelemetryIssue: vi.fn(),
+  dedup: vi.fn(),
+  incrementCounter: vi.fn(),
+  checkAndAlert: vi.fn(),
+  findWorkspace: vi.fn(),
   analysis: { findings: [], severity: 'warning' } as Record<string, unknown>,
 }));
 
@@ -53,19 +57,23 @@ vi.mock('@bike4mind/server-utils/services/githubService', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  slackDevWorkspaceRepository: {},
+  slackDevWorkspaceRepository: { findByIdWithCredentials: h.findWorkspace },
   telemetryDryRunResultRepository: { createResult: vi.fn() },
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(null) },
   cacheRepository: {
     claimDedup: vi.fn().mockResolvedValue({ claimed: true }),
-    incrementCounterConditional: async () => ({ success: true, count: 1 }),
+    incrementCounterConditional: h.incrementCounter,
     decrementCounter: vi.fn(),
   },
 }));
 
-vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({ decryptToken: vi.fn() }));
+vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({ decryptToken: vi.fn(() => 'test-token') }));
 vi.mock('@bike4mind/slack', () => ({ SlackClient: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({ AnomalyAlertService: vi.fn() }));
+vi.mock('@bike4mind/services', () => ({
+  AnomalyAlertService: class {
+    checkAndAlert = h.checkAndAlert;
+  },
+}));
 
 vi.mock('@bike4mind/server-utils/services/telemetryFingerprint', () => ({
   generateTelemetryFingerprint: () => 'fp',
@@ -75,7 +83,7 @@ vi.mock('@bike4mind/server-utils/services/telemetryFingerprint', () => ({
 }));
 
 vi.mock('@bike4mind/server-utils/services/issueDedup', () => ({
-  checkFingerprintDedup: () => ({ isDuplicate: false, isRegression: false }),
+  checkFingerprintDedup: h.dedup,
 }));
 
 import { handler } from './telemetryAlert';
@@ -107,6 +115,14 @@ const autoAlert = (requestId: string) => ({
     model: { modelId: 'm', provider: 'p' },
   },
   alertConfig: { autoCreateIssues: true, githubOwner: 'o', githubRepo: 'r', alertThreshold: 50 },
+});
+
+beforeEach(() => {
+  h.dedup.mockReset().mockReturnValue({ isDuplicate: false, isRegression: false });
+  h.incrementCounter.mockReset().mockResolvedValue({ success: true, count: 1 });
+  h.checkAndAlert.mockReset().mockResolvedValue(true);
+  h.findWorkspace.mockReset().mockResolvedValue({ slackBotToken: 'encrypted-test-token' });
+  vi.mocked(cacheRepository.decrementCounter).mockReset();
 });
 
 describe('telemetryAlert handler quest id wiring', () => {
@@ -174,4 +190,87 @@ describe('telemetry alert accounting boundary', () => {
       expect.objectContaining({ precomputedAnalysis: expect.objectContaining({ source: 'auto-rule-based' }) })
     );
   });
+});
+
+describe('telemetry alert reservation compensation and independent notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(recoverTelemetryAccounting).mockResolvedValue(undefined);
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(null);
+    vi.mocked(cacheRepository.claimDedup).mockResolvedValue({ claimed: true } as never);
+    vi.mocked(generateLLMAnalysis).mockReset();
+    h.createTelemetryIssue.mockReset().mockResolvedValue({ status: 'created', issue: { html_url: 'u' } });
+  });
+
+  it.each([false, true])(
+    'refunds the original hourly reservation if issue creation throws (regression=%s)',
+    async regression => {
+      const error = new Error('second accounting recovery failed');
+      error.name = 'PlatformCompletionAccountingError';
+      if (regression)
+        h.dedup.mockReturnValue({ isDuplicate: false, isRegression: true, matchedClosedIssue: { number: 7 } });
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-11-29T01:59:59Z'));
+      h.createTelemetryIssue.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2026-11-29T02:00:01Z'));
+        throw error;
+      });
+      try {
+        await expect(run(autoAlert(QUEST_ID))).rejects.toBe(error);
+        expect(cacheRepository.decrementCounter).toHaveBeenCalledExactlyOnceWith('telemetry-rate-limit:2026-11-29T01');
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('keeps successful issue reservations and refunds returned failures', async () => {
+    await run(autoAlert(QUEST_ID));
+    expect(cacheRepository.decrementCounter).not.toHaveBeenCalled();
+    h.createTelemetryIssue.mockResolvedValueOnce({ status: 'error', code: 'GITHUB_API_ERROR', message: 'failed' });
+    await run(autoAlert(QUEST_ID));
+    expect(cacheRepository.decrementCounter).toHaveBeenCalledOnce();
+  });
+
+  it('does not refund a reservation that was never acquired when the counter read failed open', async () => {
+    h.incrementCounter.mockRejectedValueOnce(new Error('counter unavailable'));
+    h.createTelemetryIssue.mockRejectedValueOnce(new Error('creator failed'));
+    await expect(run(autoAlert(QUEST_ID))).rejects.toThrow('creator failed');
+    expect(cacheRepository.decrementCounter).not.toHaveBeenCalled();
+  });
+
+  it('retains the original creation error when compensation also fails', async () => {
+    const error = new Error('creator failed');
+    h.createTelemetryIssue.mockRejectedValueOnce(error);
+    vi.mocked(cacheRepository.decrementCounter).mockRejectedValueOnce(new Error('refund failed'));
+    await expect(run(autoAlert(QUEST_ID))).rejects.toBe(error);
+    expect(logger.warn).toHaveBeenCalledWith('Failed to decrement rate limit counter', expect.any(Object));
+  });
+
+  it.each([false, true])(
+    'allows the independent Slack notification while surfacing recovery failure (auto=%s)',
+    async autoCreateIssues => {
+      const error = new Error('accounting storage unavailable');
+      vi.mocked(recoverTelemetryAccounting).mockRejectedValueOnce(error);
+      const base = autoAlert(QUEST_ID);
+      const properties = {
+        ...base,
+        alertConfig: {
+          ...base.alertConfig,
+          autoCreateIssues,
+          slackWorkspaceId: 'workspace',
+          slackChannelId: 'channel',
+        },
+      };
+      await expect(run(properties)).rejects.toBe(error);
+      expect(h.checkAndAlert).toHaveBeenCalledExactlyOnceWith(properties.telemetry, {
+        githubIssueUrl: undefined,
+        isRecurring: false,
+      });
+      expect(generateLLMAnalysis).not.toHaveBeenCalled();
+      expect(h.createTelemetryIssue).not.toHaveBeenCalled();
+      expect(h.incrementCounter).not.toHaveBeenCalled();
+      expect(cacheRepository.claimDedup).not.toHaveBeenCalled();
+    }
+  );
 });

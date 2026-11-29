@@ -128,8 +128,12 @@ const run = async (
   return { req, res };
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  const { recoverTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
+  const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+  vi.mocked(recoverTelemetryAccounting).mockReset().mockResolvedValue(undefined);
+  vi.mocked(generateLLMAnalysis).mockReset();
   h.audit.mockResolvedValue(null);
   h.auditLogCreate.mockResolvedValue(undefined);
   h.updateOne.mockResolvedValue({ modifiedCount: 1 });
@@ -311,6 +315,14 @@ describe('telemetry analyze accounting', () => {
 
   it('uses fresh server identities for separate intentional analyses', async () => {
     h.findById.mockReturnValue(query(quest));
+    h.getSettingsValue.mockResolvedValue({ modelId: 'analysis-model', llmAnalysisThreshold: 0 });
+    const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+    vi.mocked(generateLLMAnalysis).mockResolvedValue({
+      summary: 'fresh',
+      findings: [],
+      recommendations: [],
+      estimatedImpact: 'low',
+    });
     const { createTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
     await run('analyze', 'post');
     await run('analyze', 'post', { query: { id: QUEST_ID, force: 'true' } });
@@ -318,7 +330,7 @@ describe('telemetry analyze accounting', () => {
     expect(calls[0][0]).toBe('manual-analyze');
     expect(calls[0][1]).not.toBe(calls[1][1]);
   });
-  it('recovers pending accounting before cached analysis can return', async () => {
+  it('returns cached analysis without creating a new accounting identity or querying recovery', async () => {
     h.findById.mockReturnValue(
       query({
         ...quest,
@@ -327,9 +339,35 @@ describe('telemetry analyze accounting', () => {
         },
       })
     );
-    const { recoverTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
-    vi.mocked(recoverTelemetryAccounting).mockRejectedValueOnce(new Error('accounting pending'));
-    await expect(run('analyze', 'post')).rejects.toThrow('accounting pending');
+    const { createTelemetryAccounting, recoverTelemetryAccounting } =
+      await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    vi.mocked(recoverTelemetryAccounting).mockRejectedValue(new Error('accounting pending'));
+    try {
+      const { res } = await run('analyze', 'post');
+      expect(res._getJSONData()).toMatchObject({ cached: true });
+      expect(createTelemetryAccounting).not.toHaveBeenCalled();
+      expect(recoverTelemetryAccounting).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(recoverTelemetryAccounting).mockResolvedValue(undefined);
+    }
+  });
+  it('keeps rule-only analysis independent of accounting storage and fails paid admission closed', async () => {
+    h.findById.mockReturnValue(query(quest));
+    const { createTelemetryAccounting, recoverTelemetryAccounting } =
+      await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+    const error = new Error('accounting storage unavailable');
+    vi.mocked(recoverTelemetryAccounting).mockRejectedValue(error);
+    try {
+      const { res } = await run('analyze', 'post');
+      expect(res._getJSONData()).toMatchObject({ analysisSource: 'rule-based' });
+      expect(createTelemetryAccounting).not.toHaveBeenCalled();
+      h.getSettingsValue.mockResolvedValue({ modelId: 'analysis-model', llmAnalysisThreshold: 0 });
+      await expect(run('analyze', 'post')).rejects.toBe(error);
+      expect(generateLLMAnalysis).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(recoverTelemetryAccounting).mockResolvedValue(undefined);
+    }
   });
   it('propagates a settlement failure instead of returning rule analysis', async () => {
     h.findById.mockReturnValue(query(quest));

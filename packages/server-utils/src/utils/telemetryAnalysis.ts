@@ -12,7 +12,8 @@ import {
   getAvailableModels,
   getLlmByModel,
   federatedSharedKeyProviders,
-  withFederatedSharedKeys,
+  withProviderCredentialPlan,
+  parseProviderCredentialMode,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -587,7 +588,20 @@ export async function generateLLMAnalysis(
     getSettingsByNames,
   });
 
-  const apiKeyTable = withFederatedSharedKeys(coreKeys, apiKeyService.sharedAdminKeyProviders(coreKeys));
+  const credentialSettings = await getSettingsByNames(
+    ['openaiCredentialMode', 'anthropicCredentialMode'],
+    { adminSettings: adminSettingsRepository },
+    { logger }
+  );
+  const apiKeyTable = withProviderCredentialPlan(coreKeys, {
+    platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+    userKeys: apiKeyService.userKeyProviders(coreKeys),
+    modes: {
+      openai: parseProviderCredentialMode(credentialSettings.openaiCredentialMode),
+      anthropic: parseProviderCredentialMode(credentialSettings.anthropicCredentialMode),
+    },
+    logger,
+  });
   const availableModels = await getAvailableModels(apiKeyTable);
   const modelInfo = availableModels.find(m => m.id === config.modelId);
 

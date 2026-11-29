@@ -57,9 +57,6 @@ const handler = adminApi({
       throw new NotFoundError(`No telemetry data for quest: ${id}`);
     }
 
-    const accounting = createTelemetryAccounting('manual-analyze', randomUUID(), Config.STAGE);
-    await recoverTelemetryAccounting(accounting);
-
     // Cast is safe: contextTelemetry is stored as Mixed in Mongoose but always
     // written as ContextTelemetry by ChatCompletionProcess. The existence check
     // above guarantees the field is present.
@@ -133,6 +130,8 @@ const handler = adminApi({
     const llmModelId = config?.modelId;
     const shouldUseLlm = llmModelId && telemetry.anomalies.anomalyScore >= llmThreshold;
     if (shouldUseLlm) {
+      const accounting = createTelemetryAccounting('manual-analyze', randomUUID(), Config.STAGE);
+      await recoverTelemetryAccounting(accounting);
       try {
         logger.info(`[ContextTelemetry] Using LLM analysis with model: ${llmModelId}`);
         analysis = await generateLLMAnalysis(
