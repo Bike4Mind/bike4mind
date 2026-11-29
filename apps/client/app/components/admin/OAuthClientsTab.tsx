@@ -401,7 +401,7 @@ function UnpaidAccountsToggle({
         <FormLabel>{UNPAID_ACCOUNTS_LABEL}</FormLabel>
         <FormHelperText sx={{ mt: 0 }} data-testid={`${testid}-helper`}>
           Keys from this app&apos;s AI-token exchange work for accounts without a paid plan. Off requires a paid plan or
-          purchased credits for this app, whatever the API key access setting.
+          purchased credits for this app&apos;s keys under the open and paid API key settings.
         </FormHelperText>
       </Box>
       <Switch

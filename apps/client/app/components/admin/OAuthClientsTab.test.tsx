@@ -806,7 +806,7 @@ describe('edit modal scopes and federated trust', () => {
     api.fetchOAuthClients.mockResolvedValue([federatedClient]);
     await openEdit();
     const helper = screen.getByTestId('oauth-client-edit-unpaid-accounts-switch-helper');
-    expect(helper).toHaveTextContent('whatever the API key access setting');
+    expect(helper).toHaveTextContent('under the open and paid API key settings');
     expect(helper).not.toHaveTextContent('paid-only API key switch');
   });
 

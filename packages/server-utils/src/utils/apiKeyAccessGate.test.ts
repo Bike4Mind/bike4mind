@@ -384,6 +384,11 @@ describe('federated exchange keys under open access', () => {
     expect(await gate.isApiKeyAccessAllowed(USER, EXCHANGE)).toBe(false);
   });
 
+  it('refuses an unpaid owner when the client is not found', async () => {
+    clientRow(undefined);
+    expect(await gate.isApiKeyAccessAllowed(USER, EXCHANGE)).toBe(false);
+  });
+
   it('admits purchased credits and a paid subscription when the client opted out', async () => {
     clientRow({ clientId: 'client-1', unpaidAccountsAllowed: false });
     expect(await gate.isApiKeyAccessAllowed(CREDIT_BUYER, EXCHANGE)).toBe(true);
