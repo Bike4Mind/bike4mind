@@ -152,6 +152,8 @@ export async function isApiKeyAccessAllowed(
   if (mode === 'disabled') return false;
 
   if (mode === 'all') {
+    // Client first, so an admitting client skips the subscription read. The paid path below
+    // orders the checks the other way on purpose.
     const clientId = billing?.oauthExchangeClientId;
     if (!clientId || (await exchangeClientAdmitsUnpaid(clientId))) return true;
     return hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req));
