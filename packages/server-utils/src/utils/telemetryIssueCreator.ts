@@ -1,3 +1,5 @@
+import type { PlatformCompletionAccountingContext } from '@bike4mind/services';
+import { recoverTelemetryAccounting, isFatalTelemetryAccountingError } from './telemetryAccounting';
 /**
  * Shared Telemetry Issue Creator
  *
@@ -45,6 +47,7 @@ import {
 // Types
 
 export interface CreateTelemetryIssueOptions {
+  accounting?: PlatformCompletionAccountingContext;
   /** The telemetry data for the anomaly. */
   telemetry: ContextTelemetry;
   /** GitHub repository in owner/repo format. */
@@ -244,6 +247,7 @@ export async function ensureLabelsExist(
  * Returns a discriminated union result for proper error handling by each caller.
  */
 export async function createTelemetryIssue(options: CreateTelemetryIssueOptions): Promise<TelemetryIssueResult> {
+  if (options.accounting) await recoverTelemetryAccounting(options.accounting);
   const {
     telemetry,
     repository,
@@ -382,7 +386,8 @@ export async function createTelemetryIssue(options: CreateTelemetryIssueOptions)
           },
           logger,
           slos,
-          baselines
+          baselines,
+          options.accounting
         );
         // Force system-calculated severity (never LLM-determined)
         analysisResult = {
@@ -393,6 +398,7 @@ export async function createTelemetryIssue(options: CreateTelemetryIssueOptions)
         analysisSourceTag = `${sourcePrefix}-llm` as AnalysisSource;
         logger.info('LLM analysis completed', { latencyMs: Date.now() - analysisStart });
       } catch (error) {
+        if (isFatalTelemetryAccountingError(error)) throw error;
         const errorMessage = error instanceof Error ? error.message : String(error);
         logger.warn(`LLM analysis failed, falling back to rule-based`, {
           error: errorMessage,

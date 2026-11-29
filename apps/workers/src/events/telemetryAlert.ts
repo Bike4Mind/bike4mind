@@ -1,3 +1,9 @@
+import { Config } from '@bike4mind/server-utils/utils/config';
+import {
+  createTelemetryAccounting,
+  recoverTelemetryAccounting,
+  isFatalTelemetryAccountingError,
+} from '@bike4mind/server-utils/utils/telemetryAccounting';
 import { withEventContext } from '@workers/utils/eventContext';
 import { TelemetryEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
@@ -120,6 +126,8 @@ async function decrementRateLimitCounter(logger: Logger): Promise<void> {
  */
 export const handler = withEventContext(async (event, logger) => {
   const { telemetry, alertConfig, requestId } = TelemetryEvents.Alert.schema.parse(event.properties);
+  const accounting = createTelemetryAccounting('alert', event.eventId ?? '', Config.STAGE);
+  await recoverTelemetryAccounting(accounting);
 
   // Add correlation metadata for tracing
   logger.updateMetadata({
@@ -253,7 +261,8 @@ export const handler = withEventContext(async (event, logger) => {
                 },
                 logger,
                 slos,
-                baselines
+                baselines,
+                accounting
               );
               // Force system-calculated severity (never LLM-determined)
               analysisResult = {
@@ -264,6 +273,7 @@ export const handler = withEventContext(async (event, logger) => {
               analysisSourceTag = 'auto-llm';
               logger.info('LLM analysis completed', { latencyMs: Date.now() - analysisStart });
             } catch (error) {
+              if (isFatalTelemetryAccountingError(error)) throw error;
               const errorMessage = error instanceof Error ? error.message : String(error);
               logger.warn('LLM analysis failed, falling back to rule-based', {
                 error: errorMessage,
@@ -374,6 +384,7 @@ export const handler = withEventContext(async (event, logger) => {
             const rateLimit = await checkAndIncrementRateLimit(alertConfig, logger);
             if (!rateLimit.exceeded) {
               const result = await createTelemetryIssue({
+                accounting,
                 telemetry,
                 repository: repoFullName,
                 sourcePrefix: 'auto',
@@ -422,6 +433,7 @@ export const handler = withEventContext(async (event, logger) => {
             const rateLimit = await checkAndIncrementRateLimit(alertConfig, logger);
             if (!rateLimit.exceeded) {
               const result = await createTelemetryIssue({
+                accounting,
                 telemetry,
                 repository: repoFullName,
                 sourcePrefix: 'auto',

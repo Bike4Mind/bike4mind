@@ -18,6 +18,15 @@ const h = vi.hoisted(() => ({
   createIssue: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { STAGE: 'test' } }));
+
+vi.mock('@bike4mind/server-utils/utils/telemetryAccounting', () => ({
+  createTelemetryAccounting: vi.fn().mockReturnValue({ attribution: { executionId: 'manual' } }),
+  recoverTelemetryAccounting: vi.fn().mockResolvedValue(undefined),
+  isFatalTelemetryAccountingError: (error: unknown) =>
+    error instanceof Error && error.name === 'PlatformCompletionAccountingError',
+}));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const bucket: Record<string, Handler> = {};
@@ -278,5 +287,78 @@ describe('context telemetry admin audit', () => {
       details: { source: 'sample', sampleType: 'low', wouldCreateIssue: false },
     });
     expect(h.createResult.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('telemetry analyze accounting', () => {
+  it('uses fresh server identities for separate intentional analyses', async () => {
+    h.findById.mockReturnValue(query(quest));
+    const { createTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    await run('analyze', 'post');
+    await run('analyze', 'post', { query: { id: QUEST_ID, force: 'true' } });
+    const calls = vi.mocked(createTelemetryAccounting).mock.calls;
+    expect(calls[0][0]).toBe('manual-analyze');
+    expect(calls[0][1]).not.toBe(calls[1][1]);
+  });
+  it('recovers pending accounting before cached analysis can return', async () => {
+    h.findById.mockReturnValue(
+      query({
+        ...quest,
+        promptMeta: {
+          contextTelemetry: { ...telemetry, cachedAnalysis: { analysis: {}, analysisSource: 'llm', cachedAt: 'x' } },
+        },
+      })
+    );
+    const { recoverTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    vi.mocked(recoverTelemetryAccounting).mockRejectedValueOnce(new Error('accounting pending'));
+    await expect(run('analyze', 'post')).rejects.toThrow('accounting pending');
+  });
+  it('propagates a settlement failure instead of returning rule analysis', async () => {
+    h.findById.mockReturnValue(query(quest));
+    h.getSettingsValue.mockResolvedValue({ modelId: 'analysis-model', llmAnalysisThreshold: 0 });
+    const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+    const error = new Error('settlement failed');
+    error.name = 'PlatformCompletionAccountingError';
+    vi.mocked(generateLLMAnalysis).mockRejectedValueOnce(error);
+    await expect(run('analyze', 'post')).rejects.toBe(error);
+    expect(h.updateOne).not.toHaveBeenCalled();
+  });
+});
+
+describe('manual telemetry request identities', () => {
+  it('supplies a fresh issue operation identity to the shared creator', async () => {
+    h.findById.mockReturnValue(query(quest));
+    h.createIssue.mockResolvedValue({
+      status: 'duplicate',
+      existingIssue: { number: 7, html_url: 'https://example.invalid/7' },
+    });
+    const { createTelemetryAccounting } = await import('@bike4mind/server-utils/utils/telemetryAccounting');
+    await run('createIssue', 'post', { body: { repository: 'owner/repo' } });
+    expect(createTelemetryAccounting).toHaveBeenCalledWith('manual-issue', expect.any(String), expect.any(String));
+    expect(h.createIssue).toHaveBeenCalledWith(
+      expect.objectContaining({ accounting: { attribution: { executionId: 'manual' } } })
+    );
+  });
+  it('keeps cached analysis free and force re-analysis active', async () => {
+    h.findById.mockReturnValue(
+      query({
+        ...quest,
+        promptMeta: {
+          contextTelemetry: { ...telemetry, cachedAnalysis: { analysis: {}, analysisSource: 'llm', cachedAt: 'x' } },
+        },
+      })
+    );
+    h.getSettingsValue.mockResolvedValue({ modelId: 'analysis-model', llmAnalysisThreshold: 0 });
+    const { generateLLMAnalysis } = await import('@bike4mind/server-utils/utils/telemetryAnalysis');
+    vi.mocked(generateLLMAnalysis).mockResolvedValue({
+      summary: 'fresh',
+      findings: [],
+      recommendations: [],
+      estimatedImpact: 'low',
+    });
+    await run('analyze', 'post');
+    expect(generateLLMAnalysis).not.toHaveBeenCalled();
+    await run('analyze', 'post', { query: { id: QUEST_ID, force: 'true' } });
+    expect(generateLLMAnalysis).toHaveBeenCalledOnce();
   });
 });

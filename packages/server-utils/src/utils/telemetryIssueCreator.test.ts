@@ -5,6 +5,12 @@ import { getFallbackPriority, createTelemetryIssue } from './telemetryIssueCreat
 import { Logger } from '@bike4mind/observability';
 import { Quest } from '@bike4mind/database';
 
+vi.mock('./telemetryAccounting', () => ({
+  recoverTelemetryAccounting: vi.fn().mockResolvedValue(undefined),
+  isFatalTelemetryAccountingError: (error: unknown) =>
+    error instanceof Error && error.name === 'PlatformCompletionAccountingError',
+}));
+
 vi.mock('../services/githubService', () => ({
   GitHubService: {
     forSystem: vi.fn(),
@@ -245,6 +251,43 @@ describe('createTelemetryIssue', () => {
     });
   });
 
+  it('recovers accounting before duplicate/precomputed issue short circuits', async () => {
+    const { recoverTelemetryAccounting } = await import('./telemetryAccounting');
+    vi.mocked(recoverTelemetryAccounting).mockRejectedValueOnce(new Error('accounting pending'));
+    await expect(
+      createTelemetryIssue({
+        telemetry: createTestTelemetry(),
+        repository: 'owner/repo',
+        sourcePrefix: 'manual',
+        logger: createMockLogger(),
+        accounting: {} as never,
+        precomputedAnalysis: {
+          analysis: { summary: 'cached', findings: [], recommendations: [], estimatedImpact: 'low' },
+          source: 'auto-llm',
+          baselines: null,
+        },
+      })
+    ).rejects.toThrow('accounting pending');
+    expect(mockGithubService.createIssue).not.toHaveBeenCalled();
+  });
+  it('propagates settlement failure without creating an issue', async () => {
+    const { adminSettingsRepository } = await import('@bike4mind/database');
+    const { generateLLMAnalysis } = await import('./telemetryAnalysis');
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValueOnce({ modelId: 'analysis-model' });
+    const error = new Error('settlement failed');
+    error.name = 'PlatformCompletionAccountingError';
+    vi.mocked(generateLLMAnalysis).mockRejectedValueOnce(error);
+    await expect(
+      createTelemetryIssue({
+        telemetry: createTestTelemetry(),
+        repository: 'owner/repo',
+        sourcePrefix: 'manual',
+        logger: createMockLogger(),
+        accounting: {} as never,
+      })
+    ).rejects.toBe(error);
+    expect(mockGithubService.createIssue).not.toHaveBeenCalled();
+  });
   it('returns NO_GITHUB_CONNECTION when GitHubService.forSystem returns null', async () => {
     mockedGitHubService.forSystem.mockResolvedValue(null);
 

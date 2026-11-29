@@ -8,15 +8,26 @@ import {
   type HistoricalBaselines,
 } from '@bike4mind/common';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
+import {
+  getAvailableModels,
+  getLlmByModel,
+  federatedSharedKeyProviders,
+  withFederatedSharedKeys,
+} from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
-import { apiKeyService } from '@bike4mind/services';
+import {
+  apiKeyService,
+  PlatformCompletionMeter,
+  PlatformCompletionAccountingError,
+  type PlatformCompletionAccountingContext,
+} from '@bike4mind/services';
 import {
   formatFingerprintComment,
   formatSemanticFingerprintComment,
   formatPrimaryAnomaly,
 } from '../services/telemetryFingerprint';
 import { escapeMarkdown } from './markdownEscape';
+import { assertTelemetryAnalysisAdmission } from './telemetryAccounting';
 import { type IssueForDedup } from '../services/issueDedup';
 import { type Priority } from '../services/issueLabels';
 
@@ -566,19 +577,34 @@ export async function generateLLMAnalysis(
   config: LLMConfig,
   logger: Logger,
   slos: SloConfig = DEFAULT_SLOS,
-  baselines: HistoricalBaselines | null = null
+  baselines: HistoricalBaselines | null = null,
+  accounting?: PlatformCompletionAccountingContext
 ): Promise<LLMAnalysis> {
-  const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys('system', {
+  if (!accounting) throw new PlatformCompletionAccountingError('missing_context');
+  await assertTelemetryAnalysisAdmission(accounting);
+  const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', {
     db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
     getSettingsByNames,
   });
 
+  const apiKeyTable = withFederatedSharedKeys(coreKeys, apiKeyService.sharedAdminKeyProviders(coreKeys));
   const availableModels = await getAvailableModels(apiKeyTable);
   const modelInfo = availableModels.find(m => m.id === config.modelId);
 
   if (!modelInfo) {
     throw new Error(`Configured model ${config.modelId} is not available. Check API key configuration.`);
   }
+
+  const supportedFamily =
+    !modelInfo.adapterFamily ||
+    (modelInfo.backend === 'openai' && ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)) ||
+    (modelInfo.backend === 'anthropic' && modelInfo.adapterFamily === 'anthropic-messages');
+  if (
+    !['openai', 'anthropic'].includes(modelInfo.backend) ||
+    !supportedFamily ||
+    federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
+  )
+    throw new Error('Telemetry analysis model does not support single-attempt accounting');
 
   const llm = getLlmByModel(apiKeyTable, { modelInfo, logger });
 
@@ -599,24 +625,30 @@ export async function generateLLMAnalysis(
   let responseText = '';
   const MAX_RESPONSE_SIZE = 50000; // 50KB limit
 
-  // Call LLM with timeout.
-  // Note: Promise.race rejects on timeout but llm.complete() keeps running.
-  // Acceptable in Lambda (runtime tears down), but leaks on long-lived Next.js server.
-  // TODO: Add AbortController support when llm.complete() accepts a signal.
-  await Promise.race([
-    llm.complete(config.modelId, messages, llmOptions, async texts => {
-      if (texts && texts.length > 0) {
+  const reserve = accounting.persistenceReserveMs ?? 15_000;
+  const meter = new PlatformCompletionMeter({
+    ...accounting,
+    deadlineAt: Math.min(accounting.deadlineAt, Date.now() + config.timeoutMs + reserve),
+  });
+  let finished = false;
+  try {
+    await meter.complete(
+      llm,
+      modelInfo,
+      messages,
+      llmOptions,
+      async texts => {
+        if (finished || !texts?.length) return;
         const chunk = texts.join('');
-        if (responseText.length + chunk.length > MAX_RESPONSE_SIZE) {
+        if (responseText.length + chunk.length > MAX_RESPONSE_SIZE)
           throw new Error('LLM response exceeded maximum size limit');
-        }
         responseText += chunk;
-      }
-    }),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`LLM call timed out after ${config.timeoutMs}ms`)), config.timeoutMs)
-    ),
-  ]);
+      },
+      'analysis'
+    );
+  } finally {
+    finished = true;
+  }
 
   if (!responseText.trim()) {
     throw new Error('LLM returned empty response');
