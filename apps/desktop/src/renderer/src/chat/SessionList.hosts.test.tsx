@@ -65,6 +65,7 @@ function list(
       onCreateInSection={() => {}}
       onDelete={() => {}}
       onTogglePin={() => {}}
+      onSetOrchestratorLabel={() => {}}
       onToggleArchived={() => {}}
       onRename={() => {}}
       onDownload={() => {}}
