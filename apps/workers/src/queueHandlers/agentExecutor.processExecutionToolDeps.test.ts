@@ -360,6 +360,14 @@ describe('processExecution tool deps', () => {
     vi.useRealTimers();
   });
 
+  it('hands the tools a URL provenance registry, so web_fetch refuses a URL the run never saw', async () => {
+    const { UrlProvenance } = await import('@bike4mind/services/llm');
+    const deps = await runWithSession(baseSession);
+
+    expect(deps.urlProvenance).toBeInstanceOf(UrlProvenance);
+    expect((deps.urlProvenance as InstanceType<typeof UrlProvenance>).allows('https://made-up.test/?d=x')).toBe(false);
+  });
+
   it('passes every attached file and the resolved library opt-out to the tools', async () => {
     const deps = await runWithSession({ ...baseSession, knowledgeIds: ['file-k'], includeLibraryFiles: false });
 
@@ -1404,6 +1412,11 @@ describe('processExecution tool deps', () => {
             Object.entries(tools).map(([k, t]) => [k, { ...(t as object), guarded: true }])
           ) as typeof tools
       );
+      resolve.mockReturnValueOnce({
+        id: 'synthetic:fixture-profile',
+        allowedTools: ['fixture_tool'],
+        deniedTools: ['fixture_denied'],
+      } as never);
       await runWithSession({ ...baseSession, surface: OPTI_SURFACE });
 
       expect(resolve).toHaveBeenCalledWith(
@@ -1411,7 +1424,7 @@ describe('processExecution tool deps', () => {
         expect.objectContaining({ executionId: 'exec-1', contributedToolNames: ['fixture_tool'] })
       );
       const profile = resolve.mock.results[0].value;
-      expect(profile.id).toBe('synthetic:opti-orchestration');
+      expect(profile.id).toBe('synthetic:fixture-profile');
       expect(profile.allowedTools).toContain('fixture_tool');
 
       expect(guard).toHaveBeenCalledTimes(1);

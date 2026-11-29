@@ -1,10 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Context, SQSEvent } from 'aws-lambda';
 import { dispatch } from './whatsNewJob';
-import { AdminSettings, releaseNoteRepository, slackDevWorkspaceRepository } from '@bike4mind/database';
+import {
+  AdminSettings,
+  releaseNoteRepository,
+  slackDevWorkspaceRepository,
+  adminSettingsRepository,
+} from '@bike4mind/database';
 import { getAvailableModels, getLlmByModel, SafetyRefusalError } from '@bike4mind/llm-adapters';
 import { ChatModels } from '@bike4mind/common';
 import { apiKeyService } from '@bike4mind/services';
+import { getSettingsByNames } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { loadReleaseNotesConfig } from '@bike4mind/server-utils/releaseNotes/adminReleaseNotes';
@@ -24,6 +30,7 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: {
     sharedAdminKeyProviders: vi.fn(),
+    userKeyProviders: vi.fn(() => new Set<never>()),
     getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({ openai: 'sk-test' }),
   },
 }));
@@ -46,6 +53,11 @@ vi.mock('@bike4mind/observability', () => {
     { warn: vi.fn() }
   );
   return { Logger };
+});
+
+vi.mock('@bike4mind/utils', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/utils')>();
+  return { ...actual, getSettingsByNames: vi.fn().mockResolvedValue({}) };
 });
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
@@ -132,6 +144,9 @@ describe('whatsNewHighlights module', () => {
 describe('whatsNewHighlights queue handler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getSettingsByNames).mockResolvedValue({});
+    vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue(undefined);
+    vi.mocked(apiKeyService.userKeyProviders).mockReturnValue(new Set<never>());
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockImplementation(async (url: string) =>
       String(url).includes('getUploadURLExternal')
@@ -423,7 +438,12 @@ describe('whatsNewHighlights queue handler', () => {
 
   it('retains refusal usage without a replacement inference', async () => {
     mockNotes([note]);
-    const error = new SafetyRefusalError(ChatModels.GPT4o_MINI, { inputTokens: 9, outputTokens: 0 });
+    const error = new SafetyRefusalError(ChatModels.GPT4o_MINI, {
+      inputTokens: 9,
+      outputTokens: 0,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+    });
     complete.mockRejectedValue(error);
     await expect(dispatch(eventFor(basePayload), context)).rejects.toBe(error);
     expect(complete).toHaveBeenCalledOnce();
@@ -433,7 +453,13 @@ describe('whatsNewHighlights queue handler', () => {
       'Highlights provider completion finished',
       expect.objectContaining({
         failed: true,
-        usage: { inputTokens: 9, outputTokens: 0, stopReason: 'refusal' },
+        usage: {
+          inputTokens: 9,
+          outputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          stopReason: 'refusal',
+        },
       })
     );
   });
@@ -473,6 +499,7 @@ describe('whatsNewHighlights queue handler', () => {
 
   it('preserves federation provenance and refuses the unsupported shared transport before sending', async () => {
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    vi.mocked(getSettingsByNames).mockResolvedValue({ openaiCredentialMode: 'federated' });
     mockNotes([note]);
     vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
     await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
@@ -481,6 +508,34 @@ describe('whatsNewHighlights queue handler', () => {
     expect(getLlmByModel).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['static mode on a capable deploy', 'federated', 'static', false],
+    ['federated mode without deploy capability', 'static', 'federated', false],
+    ['a user key on a federated deploy', 'federated', 'federated', true],
+  ] as const)('keeps the direct transport for %s', async (_label, capability, mode, userKey) => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', capability);
+    vi.mocked(getSettingsByNames).mockResolvedValue({ openaiCredentialMode: mode });
+    vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
+    vi.mocked(apiKeyService.userKeyProviders).mockReturnValue(new Set<'openai'>(userKey ? ['openai'] : []));
+    mockNotes([note]);
+    await dispatch(eventFor(basePayload), context);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(getSettingsByNames).toHaveBeenCalledWith(
+      ['openaiCredentialMode', 'anthropicCredentialMode'],
+      { adminSettings: adminSettingsRepository },
+      { logger: expect.anything() }
+    );
+  });
+
+  it('fails before provider dispatch when credential settings cannot be read', async () => {
+    mockNotes([note]);
+    vi.mocked(getSettingsByNames).mockRejectedValueOnce(new Error('settings unavailable'));
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow('settings unavailable');
+    expect(getLlmByModel).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('rejects a payload that fails schema validation', async () => {

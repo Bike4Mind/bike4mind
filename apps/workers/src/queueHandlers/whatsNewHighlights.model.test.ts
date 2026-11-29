@@ -4,6 +4,7 @@ import { dispatch } from './whatsNewJob';
 import { AdminSettings, ModalModel, connectDB } from '@bike4mind/database';
 import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
 import { apiKeyService } from '@bike4mind/services';
+import { getSettingsByNames } from '@bike4mind/utils';
 
 vi.mock('./releaseNotes', () => ({ runReleaseNotesJob: vi.fn() }));
 
@@ -17,8 +18,17 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { sharedAdminKeyProviders: vi.fn(), getEffectiveLLMApiKeys: vi.fn() },
+  apiKeyService: {
+    sharedAdminKeyProviders: vi.fn(),
+    userKeyProviders: vi.fn(() => new Set<never>()),
+    getEffectiveLLMApiKeys: vi.fn(),
+  },
 }));
+
+vi.mock('@bike4mind/utils', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/utils')>();
+  return { ...actual, getSettingsByNames: vi.fn().mockResolvedValue({}) };
+});
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -56,6 +66,9 @@ describe('whatsNewHighlights configured model validation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getSettingsByNames).mockResolvedValue({});
+    vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue(undefined);
+    vi.mocked(apiKeyService.userKeyProviders).mockReturnValue(new Set<never>());
     (connectDB as any).mockResolvedValue(undefined);
   });
 

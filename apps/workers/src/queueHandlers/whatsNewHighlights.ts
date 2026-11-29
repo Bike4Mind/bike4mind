@@ -23,7 +23,8 @@ import {
   getAvailableModels,
   getLlmByModel,
   federatedSharedKeyProviders,
-  withFederatedSharedKeys,
+  withProviderCredentialPlan,
+  parseProviderCredentialMode,
   isLlmTimeoutError,
   SafetyRefusalError,
   type CompletionInfo,
@@ -233,7 +234,12 @@ async function processHighlightsGeneration(
 
   const dbAdapters = { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames };
   const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
-  const apiKeyTable = withFederatedSharedKeys(
+  const credentialSettings = await getSettingsByNames(
+    ['openaiCredentialMode', 'anthropicCredentialMode'],
+    { adminSettings: adminSettingsRepository },
+    { logger }
+  );
+  const apiKeyTable = withProviderCredentialPlan(
     {
       openai: coreKeys.openai || undefined,
       anthropic: coreKeys.anthropic || undefined,
@@ -242,7 +248,15 @@ async function processHighlightsGeneration(
       ollama: coreKeys.ollama || undefined,
       xai: coreKeys.xai || undefined,
     },
-    apiKeyService.sharedAdminKeyProviders(coreKeys)
+    {
+      platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+      userKeys: apiKeyService.userKeyProviders(coreKeys),
+      modes: {
+        openai: parseProviderCredentialMode(credentialSettings.openaiCredentialMode),
+        anthropic: parseProviderCredentialMode(credentialSettings.anthropicCredentialMode),
+      },
+      logger,
+    }
   );
 
   const models = await getAvailableModels(apiKeyTable);

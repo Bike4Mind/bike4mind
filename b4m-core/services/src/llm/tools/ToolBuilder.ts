@@ -145,6 +145,8 @@ type SendStatusUpdate = (
 // the deps for the lower-level buildSharedTools() function.
 export interface ToolBuilderConfig {
   user: IUserDocument;
+  /** Forwarded to buildSharedTools (see ToolContext.urlProvenance). */
+  urlProvenance?: ToolBuilderDeps['urlProvenance'];
   db: IChatCompletionServiceOptions['db'];
   /** Caller's resolved entitlement keys, forwarded to the tool context (see ToolContext). */
   entitlementKeys?: string[];
@@ -468,6 +470,8 @@ export interface BuildToolsArgs {
   sessionDisabledTools?: readonly string[];
   /** See `BuildSharedToolsOptions.orgToolPolicy`. */
   orgToolPolicy?: ReadOrgModelPolicy;
+  /** See `BuildSharedToolsOptions.contributedToolNames`. */
+  contributedToolNames?: ReadonlySet<string>;
   mcpToolsByServer?: Record<string, Array<{ name: string } & ICompletionOptionTools>>;
   quest: IChatHistoryItemDocument;
   saveQuest: (quest: IChatHistoryItemDocument) => Promise<IChatHistoryItemDocument | null>;
@@ -1005,6 +1009,7 @@ export class ToolBuilder {
     offerOnlyNamedTools,
     sessionDisabledTools,
     orgToolPolicy,
+    contributedToolNames,
     mcpToolsByServer = {},
     quest,
     saveQuest,
@@ -1063,6 +1068,7 @@ export class ToolBuilder {
         thinkingVisibility,
         agentStore,
         modelAdmission: this.deps.modelAdmission,
+        urlProvenance: this.deps.urlProvenance,
       },
       {
         onStatusUpdate: async (changes, status) => {
@@ -1250,6 +1256,7 @@ export class ToolBuilder {
         offerOnlyNamedTools,
         sessionDisabledTools,
         orgToolPolicy,
+        contributedToolNames,
         mcpToolsByServer,
         config,
         agentOnlyMcpServers,
