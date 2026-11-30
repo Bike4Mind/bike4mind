@@ -413,7 +413,8 @@ export interface LongContextGap {
 }
 
 /** Why a usable observation produced neither a row nor a flag. */
-export type PriceSkipReason = 'unknown-model' | 'operator-owned' | 'tiered-pricing' | 'untrusted' | 'unchanged';
+export type PriceSkipReason =
+  'unknown-model' | 'operator-owned' | 'tiered-pricing' | 'untrusted' | 'unchanged' | 'scheduled-pricing';
 
 export interface PriceSkip {
   modelId: string;

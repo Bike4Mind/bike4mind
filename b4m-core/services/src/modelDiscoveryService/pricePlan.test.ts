@@ -202,44 +202,66 @@ describe('planPriceWrites guardrails', () => {
   });
 
   describe('a model on an off-peak schedule', () => {
-    // DeepSeek Flash: the row in force holds the peak rate, which the adapter halves off-peak.
-    const peakRow = inForce(
-      { '1000000': { input: 0.3e-6, output: 1.2e-6, cache_read: 0.006e-6 } },
-      'adapter-seed',
-      'deepseek-flash'
-    );
-    const quotedByBoth = (price: DiscoveredPrice): Partial<PricePlanInput> => ({
+    // DeepSeek Flash: the build bills this peak rate and halves it off-peak.
+    const PEAK = { input: 0.3e-6, output: 1.2e-6, cache_read: 0.006e-6 };
+    const OFF_PEAK = { input: 0.15e-6, output: 0.6e-6, cache_read: 0.003e-6 };
+    const offPeakQuote = { inputPerMTok: 0.15, outputPerMTok: 0.6 };
+    const row = (tier: IModelPriceTier, note: string) => inForce({ '1000000': tier }, note, 'deepseek-flash');
+    const quotedByBoth = (price: DiscoveredPrice, rowsInForce: IModelPrice[]): Partial<PricePlanInput> => ({
       contributions: [modelsDev(price, 'deepseek-flash'), litellm(price, 'deepseek-flash')],
-      rowsInForce: [peakRow],
+      rowsInForce,
       knownModelIds: new Set(['deepseek-flash']),
       bandPct: 100,
+      adapterTiers: new Map([['deepseek-flash', PEAK]]),
+      adapterLadders: new Map([['deepseek-flash', { '1000000': PEAK }]]),
     });
     const scheduled = { scheduledModelIds: new Set(['deepseek-flash']) };
 
-    it('is never repriced, even when both aggregators agree on the off-peak rate', () => {
-      const offPeak = { inputPerMTok: 0.15, outputPerMTok: 0.6 };
-      expect(plan(quotedByBoth(offPeak)).rows).toHaveLength(1);
+    it('is never repriced by a feed, even when both aggregators agree on the off-peak rate', () => {
+      const seeded = [row(PEAK, 'adapter-seed')];
+      expect(plan(quotedByBoth(offPeakQuote, seeded)).rows).toHaveLength(1);
 
-      const result = plan({ ...quotedByBoth(offPeak), ...scheduled });
+      const result = plan({ ...quotedByBoth(offPeakQuote, seeded), ...scheduled });
 
       expect(result.rows).toEqual([]);
+      expect(result.flags).toEqual([]);
+      expect(result.skipped).toEqual([{ modelId: 'deepseek-flash', reason: 'scheduled-pricing' }]);
+    });
+
+    it("records the build's peak ladder, not the quote, when no row is in force", () => {
+      const result = plan({ ...quotedByBoth(offPeakQuote, []), ...scheduled });
+
+      expect(result.flags).toEqual([]);
+      expect(result.rows).toHaveLength(1);
+      expect(perMTok(result.rows[0].pricing)).toEqual({ '1000000': { input: 0.3, output: 1.2, cache_read: 0.006 } });
+      expect(result.rows[0].note).toContain('adapter-literal');
+    });
+
+    it('leaves a diverging operator row to the operator', () => {
+      const result = plan({
+        ...quotedByBoth(offPeakQuote, [row({ input: 0.2e-6, output: 1e-6 }, 'manual')]),
+        ...scheduled,
+      });
+
+      expect(result.rows).toEqual([]);
+      expect(result.flags).toEqual([expect.objectContaining({ kind: 'operator-owned-divergence' })]);
+    });
+
+    it('flags and rewrites an automation row holding the off-peak rate', () => {
+      const stale = row(OFF_PEAK, 'discovery:models.dev+litellm@2026-01-01T00:00:00.000Z');
+
+      const result = plan({ ...quotedByBoth(offPeakQuote, [stale]), ...scheduled });
+
       expect(result.flags).toEqual([
         expect.objectContaining({
           modelId: 'deepseek-flash',
           kind: 'scheduled-pricing',
-          proposed: offPeak,
-          current: { inputPerMTok: 0.3, outputPerMTok: 1.2 },
-          sources: ['models.dev', 'litellm'],
+          proposed: { inputPerMTok: 0.3, outputPerMTok: 1.2 },
+          current: { inputPerMTok: 0.15, outputPerMTok: 0.6 },
         }),
       ]);
-    });
-
-    it('raises nothing when the agreed quote is the peak rate the row already holds', () => {
-      const result = plan({ ...quotedByBoth({ inputPerMTok: 0.3, outputPerMTok: 1.2 }), ...scheduled });
-
-      expect(result.rows).toEqual([]);
-      expect(result.flags).toEqual([]);
-      expect(result.skipped).toEqual([{ modelId: 'deepseek-flash', reason: 'unchanged' }]);
+      expect(result.rows).toHaveLength(1);
+      expect(perMTok(result.rows[0].pricing)).toEqual({ '1000000': { input: 0.3, output: 1.2, cache_read: 0.006 } });
     });
   });
 
