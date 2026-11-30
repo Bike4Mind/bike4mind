@@ -17,6 +17,7 @@ import {
   type MarketActor,
 } from '@bike4mind/server-utils/skillMarket/market';
 import { similarListings } from './search';
+import { isSourceModified } from './sourceModified';
 
 /**
  * What a listing page shows a given viewer. Market viewers get only the current APPROVED version;
@@ -50,12 +51,13 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
     liveSubmitterId && liveSubmitterId !== listing.authorUserId
       ? await userDisplayNames([liveSubmitterId])
       : new Map<string, string>();
+
   const authorBase = listing.authorBaseVersionId ?? listing.currentApprovedVersionId;
 
   // Content hashes the viewer's copy or source skill is compared against.
   const pendingDoc =
     listing.pendingVersionId && myCopy && copyUsable
-      ? await SkillListingVersion.findById(listing.pendingVersionId)
+      ? await SkillListingVersion.findById(listing.pendingVersionId).select('contentHash')
       : null;
   const copyHash = myCopy && copyUsable ? skillContentHash(myCopy) : null;
   // Submitting a copy that already is the live or waiting version would only be refused.
@@ -63,14 +65,7 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
     copyHash && (copyHash === liveVersion?.contentHash || copyHash === pendingDoc?.contentHash)
   );
 
-  let sourceModified: boolean | undefined;
-  if (isAuthor && listing.sourceSkillId && authorBase) {
-    const [source, base] = await Promise.all([
-      skillRepository.findById(listing.sourceSkillId),
-      SkillListingVersion.findById(authorBase).select('contentHash'),
-    ]);
-    if (source && !source.deletedAt && base) sourceModified = skillContentHash(source) !== base.contentHash;
-  }
+  const sourceModified = isAuthor ? await isSourceModified(listing) : undefined;
 
   return {
     listing: serializeListing(listing, { privileged: isAuthor || canModerate }),

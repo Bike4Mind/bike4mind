@@ -2400,6 +2400,40 @@ describe('co-maintainers (real mongod)', () => {
       expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
     });
 
+    describe('over an edited source skill', () => {
+      async function editedSource() {
+        const { listing, source } = await spaceListing();
+        const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+        await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+        await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Edited in another tab.' } as never);
+        return { listing, source };
+      }
+
+      it('answers source_changed and leaves the source untouched without confirmation', async () => {
+        const { listing, source } = await editedSource();
+        await expect(call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id })).rejects.toMatchObject({
+          statusCode: 409,
+          additionalInfo: { code: 'source_changed' },
+        });
+        expect((await skillRepository.findById(source.id))!.body).toBe('Edited in another tab.');
+      });
+
+      it('overwrites when confirmed', async () => {
+        const { listing, source } = await editedSource();
+        const res = await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }, { confirmed: true });
+        expect(res._getStatusCode()).toBe(200);
+        expect((await skillRepository.findById(source.id))!.body).toBe('Format text v2.');
+      });
+
+      it('overwrites an unmodified source without confirmation', async () => {
+        const { listing, source } = await spaceListing();
+        const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+        await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+        expect((await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }))._getStatusCode()).toBe(200);
+        expect((await skillRepository.findById(source.id))!.body).toBe('Format text v2.');
+      });
+    });
+
     it('refuses a listing that is no longer live', async () => {
       const { listing } = await spaceListing();
       await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });

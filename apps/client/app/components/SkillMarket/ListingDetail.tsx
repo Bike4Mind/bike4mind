@@ -108,13 +108,17 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
     }
   };
 
-  const pullLiveIntoSkill = async () => {
+  const pullLiveIntoSkill = async (confirmed = false) => {
     setPullPrompt(false);
     setError(null);
     try {
-      const { version } = await pullLive.mutateAsync(listing.id);
+      const { version } = await pullLive.mutateAsync({ listingId: listing.id, ...(confirmed ? { confirmed } : {}) });
       toast.success(`Your skill now matches v${version}`);
     } catch (e) {
+      if (!confirmed && conflictInfo(e)?.code === 'source_changed') {
+        setPullPrompt(true);
+        return;
+      }
       setError(getErrorMessage(e));
     }
   };
@@ -173,7 +177,7 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
                       </Button>
                       <Button
                         color="warning"
-                        onClick={() => void pullLiveIntoSkill()}
+                        onClick={() => void pullLiveIntoSkill(true)}
                         data-testid="market-pull-live-confirm"
                       >
                         Replace my skill

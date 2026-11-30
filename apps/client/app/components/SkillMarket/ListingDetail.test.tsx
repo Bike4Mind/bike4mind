@@ -23,7 +23,7 @@ const hooks = vi.hoisted(() => ({
 }));
 
 vi.mock('@client/app/hooks/data/skillMarket', () => ({
-  conflictInfo: () => null,
+  conflictInfo: (e: { conflict?: { code?: string } }) => e.conflict ?? null,
   isOverwriteConflict: (e: { code?: string }) => e.code === 'stale_base' || e.code === 'pending_by_other',
   useSubmitNewVersion: () => ({ isPending: false, mutateAsync: hooks.submit }),
   usePullLiveVersion: () => ({ isPending: false, mutateAsync: hooks.pull }),
@@ -346,7 +346,22 @@ describe('ListingDetail co-maintainer actions', () => {
     expect(hooks.pull).not.toHaveBeenCalled();
     expect(screen.getByTestId('market-pull-live-dialog')).toHaveTextContent('body, description, tools and files');
     fireEvent.click(screen.getByTestId('market-pull-live-confirm'));
-    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith('l1'));
+    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith({ listingId: 'l1', confirmed: true }));
+  });
+
+  it('opens the confirm dialog on a source_changed refusal and resends with confirmed', async () => {
+    hooks.pull
+      .mockRejectedValueOnce(Object.assign(new Error('Your skill has edits'), { conflict: { code: 'source_changed' } }))
+      .mockResolvedValueOnce({ skill: { id: 's1', name: 'review-pr' }, version: 2 });
+    renderListing(behindAuthor(false));
+    fireEvent.click(screen.getByTestId('market-pull-live-btn'));
+    expect(await screen.findByTestId('market-pull-live-dialog')).toBeInTheDocument();
+    expect(hooks.pull).toHaveBeenLastCalledWith({ listingId: 'l1' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('market-pull-live-confirm'));
+    await waitFor(() => expect(hooks.pull).toHaveBeenCalledTimes(2));
+    expect(hooks.pull).toHaveBeenLastCalledWith({ listingId: 'l1', confirmed: true });
   });
 
   it('confirms when it is unknown whether the source skill was modified', () => {
@@ -360,7 +375,7 @@ describe('ListingDetail co-maintainer actions', () => {
     hooks.pull.mockResolvedValue({ skill: { id: 's1', name: 'review-pr' }, version: 2 });
     renderListing(behindAuthor(false));
     fireEvent.click(screen.getByTestId('market-pull-live-btn'));
-    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith('l1'));
+    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith({ listingId: 'l1' }));
     expect(screen.queryByTestId('market-pull-live-dialog')).not.toBeInTheDocument();
   });
 

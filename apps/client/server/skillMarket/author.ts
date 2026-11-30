@@ -34,6 +34,7 @@ import {
 } from '@bike4mind/server-utils/skillMarket/market';
 import { rescanVersion, submitListingVersion } from './submitVersion';
 import { getOperationsClassifierLlm } from './classifySkill';
+import { isSourceModified } from './sourceModified';
 
 /**
  * The author's side of the Skill Market, shared by the SPA routes under pages/api/skills/market/*
@@ -311,9 +312,10 @@ export async function rescanOwnVersion(user: MarketActor, versionId: string, log
 
 /**
  * Copy the live approved snapshot into the author's source skill (keeping the skill's own name) and
- * move the author's base to it, so their next submit does not trip `stale_base`.
+ * move the author's base to it, so their next submit does not trip `stale_base`. Refuses with
+ * `source_changed` over an edited source skill unless `confirmed`.
  */
-export async function pullLiveIntoSource(userId: string, listingId: string) {
+export async function pullLiveIntoSource(userId: string, listingId: string, confirmed = false) {
   const listing = await findListing(listingId);
   if (!listing) throw new NotFoundError('Listing not found');
   if (listing.authorUserId !== userId) throw new ForbiddenError('Only the author can pull the live version');
@@ -332,6 +334,13 @@ export async function pullLiveIntoSource(userId: string, listingId: string) {
     throw new BadRequestError(
       'This skill is shared with everyone, so it cannot be updated from the market. Edit it directly instead.'
     );
+  }
+
+  // The client's own check can be stale (an edit from another tab), so the server decides too.
+  if (!confirmed && (await isSourceModified(listing, skill)) !== false) {
+    throw new ConflictError('Your skill has edits that are not in the live version. Pulling will replace them.', {
+      code: 'source_changed',
+    });
   }
 
   const snap = live.snapshot;

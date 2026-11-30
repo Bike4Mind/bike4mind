@@ -255,10 +255,11 @@ export const useSubmitNewVersion = () => {
 export const usePullLiveVersion = () => {
   const invalidate = useInvalidateMarket();
   return useMutation({
-    mutationFn: async (listingId: string) =>
+    mutationFn: async ({ listingId, confirmed }: { listingId: string; confirmed?: boolean }) =>
       (
         await api.post<{ skill: { id: string; name: string }; version: number }>(
-          `/api/skills/market/${listingId}/pull-live`
+          `/api/skills/market/${listingId}/pull-live`,
+          confirmed ? { confirmed: true } : {}
         )
       ).data,
     onSuccess: invalidate,
