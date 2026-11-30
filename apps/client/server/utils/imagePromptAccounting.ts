@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
+import type { IPlatformAttempt } from '@bike4mind/common';
 import { platformAttemptRepository, usageEventRepository } from '@bike4mind/database';
 import {
   PlatformAccounting,
   createPlatformAttribution,
   PlatformCompletionAccountingError,
   isPlatformCompletionAccountingError,
+  createPlatformProviderCallId,
   type PlatformCompletionAccountingContext,
 } from '@bike4mind/services';
 
@@ -22,7 +24,7 @@ export function createImagePromptAccounting(execution: ImagePromptExecution): Pl
   const environment =
     execution.stage === 'production' || execution.stage === 'prod'
       ? 'production'
-      : execution.stage === 'staging'
+      : execution.stage === 'dev' || execution.stage === 'staging'
         ? 'staging'
         : execution.stage === 'test'
           ? 'test'
@@ -38,12 +40,13 @@ export function createImagePromptAccounting(execution: ImagePromptExecution): Pl
   };
 }
 
-export async function assertImagePromptAdmission(context: PlatformCompletionAccountingContext): Promise<void> {
-  const providerCallId = createHash('sha256')
-    .update(context.attribution.executionId + ':' + context.attribution.operation + ':' + IMAGE_PROMPT_CALL_KEY)
-    .digest('hex');
+export async function assertImagePromptAdmission(
+  context: PlatformCompletionAccountingContext,
+  snapshot?: IPlatformAttempt | null
+): Promise<void> {
+  const providerCallId = createPlatformProviderCallId(context.attribution, IMAGE_PROMPT_CALL_KEY);
   try {
-    const existing = await platformAttemptRepository.get(providerCallId);
+    const existing = snapshot === undefined ? await platformAttemptRepository.get(providerCallId) : snapshot;
     if (existing?.state === 'dispatched' || existing?.state === 'usage_known')
       throw new PlatformCompletionAccountingError('recovery_pending', providerCallId);
     if (existing) throw new PlatformCompletionAccountingError('admission_refused', providerCallId);
@@ -60,34 +63,33 @@ export function isFatalImagePromptAccountingError(error: unknown): boolean {
   );
 }
 
-export async function recoverImagePromptAccounting(context: PlatformCompletionAccountingContext): Promise<void> {
-  let afterProviderCallId: string | undefined;
+export async function recoverImagePromptAccounting(
+  context: PlatformCompletionAccountingContext
+): Promise<IPlatformAttempt | null> {
+  const providerCallId = createPlatformProviderCallId(context.attribution, IMAGE_PROMPT_CALL_KEY);
+  let existing: IPlatformAttempt | null;
   try {
-    for (let page = 0; page < 20; page++) {
-      if (Date.now() >= context.deadlineAt - IMAGE_PROMPT_PERSISTENCE_RESERVE_MS)
-        throw new PlatformCompletionAccountingError('recovery_deadline');
-      const recovered = await context.accounting.recover({
-        now: new Date(),
-        limit: 100,
-        executionId: context.attribution.executionId,
-        afterProviderCallId,
-      });
-      if (recovered.failed.length) throw new PlatformCompletionAccountingError('recovery_pending');
-      if (!recovered.nextCursor) {
-        const diagnostics = await context.accounting.diagnostics({
-          limit: 1,
-          executionId: context.attribution.executionId,
-        });
-        if (diagnostics.byState.dispatched || diagnostics.byState.usage_known)
-          throw new PlatformCompletionAccountingError('recovery_pending');
-        return;
-      }
-      if (recovered.nextCursor === afterProviderCallId) throw new PlatformCompletionAccountingError('recovery_cursor');
-      afterProviderCallId = recovered.nextCursor;
-    }
-    throw new PlatformCompletionAccountingError('recovery_page_limit');
+    existing = await platformAttemptRepository.get(providerCallId);
+  } catch (error) {
+    throw new PlatformCompletionAccountingError('admission_failed', providerCallId, { cause: error });
+  }
+  if (!existing || (existing.state !== 'dispatched' && existing.state !== 'usage_known')) return existing;
+  try {
+    if (Date.now() >= context.deadlineAt - IMAGE_PROMPT_PERSISTENCE_RESERVE_MS)
+      throw new PlatformCompletionAccountingError('recovery_deadline', providerCallId);
+    const recovered = await context.accounting.recover({
+      now: new Date(),
+      limit: 1,
+      executionId: context.attribution.executionId,
+    });
+    if (recovered.failed.length || recovered.nextCursor)
+      throw new PlatformCompletionAccountingError('recovery_pending', providerCallId);
+    existing = await platformAttemptRepository.get(providerCallId);
+    if (!existing || existing.state === 'dispatched' || existing.state === 'usage_known')
+      throw new PlatformCompletionAccountingError('recovery_pending', providerCallId);
+    return existing;
   } catch (error) {
     if (isPlatformCompletionAccountingError(error)) throw error;
-    throw new PlatformCompletionAccountingError('recovery_failed', undefined, { cause: error });
+    throw new PlatformCompletionAccountingError('recovery_failed', providerCallId, { cause: error });
   }
 }

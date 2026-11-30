@@ -189,8 +189,8 @@ export const resolveImagePrompt = async (args: {
 
   try {
     const accounting = createImagePromptAccounting(args.execution);
-    await recoverImagePromptAccounting(accounting);
-    await assertImagePromptAdmission(accounting);
+    const previousAttempt = await recoverImagePromptAccounting(accounting);
+    await assertImagePromptAdmission(accounting, previousAttempt);
     const operationsModel = await OperationsModelService.getOperationsModel({ endUserId });
     const operationsModelInfo = operationsModel.modelInfo;
     const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', {
@@ -212,6 +212,16 @@ export const resolveImagePrompt = async (args: {
       !supportedFamily ||
       federatedSharedKeyProviders(apiKeyTable)?.[operationsModelInfo.backend as 'openai' | 'anthropic']
     ) {
+      logger.warn(
+        '[resolveImagePrompt] Operations transport does not support durable single-attempt metering; using fallback',
+        {
+          backend: operationsModelInfo.backend,
+          model: operationsModelInfo.id,
+          adapterFamily: operationsModelInfo.adapterFamily,
+          federated:
+            !!federatedSharedKeyProviders(apiKeyTable)?.[operationsModelInfo.backend as 'openai' | 'anthropic'],
+        }
+      );
       return fallback;
     }
     const llmBackend = getLlmByModel(apiKeyTable, { modelInfo: operationsModelInfo, logger, endUserId });
@@ -247,14 +257,8 @@ export const resolveImagePrompt = async (args: {
         ] as const;
         const aggregateChanged =
           !info.turnUsage && fields.some(field => info[field] !== undefined && info[field] !== usage?.[field]);
-        if (terminal && usage) {
-          const {
-            turnUsage: _previousTurns,
-            inputTokens: _previousInput,
-            outputTokens: _previousOutput,
-            ...previous
-          } = usage;
-          usage = previous;
+        if (terminal) {
+          usage = undefined;
         } else if (aggregateChanged && usage) {
           const { turnUsage: _previousTurns, ...previous } = usage;
           usage = previous;

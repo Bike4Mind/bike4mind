@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   lookupFails: false,
   recoveryFails: false,
   settleDelay: 0,
+  getCalls: 0,
+  recoveryCalls: 0,
   factory: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
@@ -38,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   platformAttemptRepository: {
     get: async (id: string) => {
+      h.getCalls++;
       if (h.lookupFails) throw new Error('lookup failed');
       return h.attempts.get(id) ?? null;
     },
@@ -81,6 +84,7 @@ vi.mock('@bike4mind/database', () => ({
       attempt.unresolvedReason = reason;
     },
     recoverable: async ({ executionId, now }: { executionId: string; now: Date }) => {
+      h.recoveryCalls++;
       if (h.recoveryFails) throw new Error('recovery failed');
       return {
         attempts: [...h.attempts.values()].filter(
@@ -138,7 +142,8 @@ vi.mock('@bike4mind/llm-adapters', async original => ({
 const answer = { intent: 'continuation', rewrittenPrompt: 'A darker blue boat.' };
 const fallback = { intent: 'continuation', rewrittenPrompt: 'make it darker' };
 const history = [{ id: 'turn', prompt: 'a blue boat', reply: 'Done' }] as IChatHistoryItemDocument[];
-const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
+const loggerCalls = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+const logger = loggerCalls as never;
 const run = (id = 'intent') =>
   resolveImagePrompt({
     originalPrompt: 'make it darker',
@@ -148,6 +153,9 @@ const run = (id = 'intent') =>
     execution: { id, stage: 'test' },
   });
 beforeEach(() => {
+  loggerCalls.warn.mockClear();
+  loggerCalls.error.mockClear();
+  loggerCalls.log.mockClear();
   h.attempts.clear();
   h.facts.clear();
   h.federated = undefined;
@@ -156,6 +164,8 @@ beforeEach(() => {
   h.model = 'resolver-model';
   h.stageFails = h.writeFails = h.unresolvedFails = h.lookupFails = h.recoveryFails = false;
   h.settleDelay = 0;
+  h.getCalls = 0;
+  h.recoveryCalls = 0;
   h.factory.mockClear();
   h.complete
     .mockReset()
@@ -198,6 +208,12 @@ describe('image prompt durable platform metering', () => {
     expect(await run()).toEqual(answer);
     expect([...h.facts.values()][0]).toMatchObject({ provider: 'anthropic', creditsCharged: 0 });
     expect(h.factory.mock.calls[0][0]).toMatchObject({ anthropic: 'test-platform-anthropic-key' });
+  });
+
+  it('uses one preflight lookup and no custom recovery scan for a fresh intent', async () => {
+    expect(await run()).toEqual(answer);
+    expect(h.getCalls).toBe(1);
+    expect(h.recoveryCalls).toBe(0);
   });
 
   it('keeps different explicit HTTP intents distinct', async () => {
@@ -277,6 +293,12 @@ describe('image prompt durable platform metering', () => {
     expect(h.complete).toHaveBeenCalledTimes(1);
   });
   it.each(['lookupFails', 'recoveryFails'] as const)('refuses dispatch when %s', async field => {
+    if (field === 'recoveryFails') {
+      await run();
+      const prior = [...h.attempts.values()][0];
+      prior.state = 'usage_known';
+      h.complete.mockClear();
+    }
     h[field] = true;
     await expect(run()).rejects.toMatchObject({
       reason: field === 'lookupFails' ? 'admission_failed' : 'recovery_failed',
@@ -383,6 +405,44 @@ describe('image prompt durable platform metering', () => {
     expect([...h.attempts.values()][0].state).toBe('unresolved');
   });
 
+  it.each([undefined, 0])(
+    'does not retain prior cache counts when terminal cache fields are %s',
+    async terminalCache => {
+      h.complete.mockImplementation(async (_m, _s, _o, callback) => {
+        await callback([], {
+          inputTokens: 1000,
+          outputTokens: 0,
+          cacheReadInputTokens: 800,
+          cacheCreationInputTokens: 100,
+          cacheWrite1hInputTokens: 100,
+        });
+        const error = new LlmTimeoutError('request', 5000, 'provider timeout');
+        Object.defineProperty(error, 'usage', {
+          value: {
+            inputTokens: 1000,
+            outputTokens: 3,
+            ...(terminalCache === undefined
+              ? {}
+              : {
+                  cacheReadInputTokens: terminalCache,
+                  cacheCreationInputTokens: terminalCache,
+                  cacheWrite1hInputTokens: terminalCache,
+                }),
+          },
+        });
+        throw error;
+      });
+      expect(await run()).toEqual(fallback);
+      expect([...h.facts.values()][0]).toMatchObject({
+        providerInputTokens: 1000,
+        providerOutputTokens: 3,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+      });
+      expect(h.complete).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('ignores callback data arriving after the provider promise completes', async () => {
     let late: ((texts: string[], usage: object) => Promise<void>) | undefined;
     h.complete.mockImplementation(async (_m, _s, _o, callback) => {
@@ -470,6 +530,10 @@ describe('image prompt durable platform metering', () => {
   it.each(['gemini', 'bedrock'])('does not send an unsupported %s transport', async backend => {
     h.backend = backend;
     expect(await run()).toEqual(fallback);
+    expect(loggerCalls.warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not support durable single-attempt'),
+      expect.objectContaining({ backend })
+    );
     expect(h.factory).not.toHaveBeenCalled();
     expect(h.attempts.size).toBe(0);
   });
@@ -487,6 +551,7 @@ describe('image prompt durable platform metering', () => {
   });
   it('keeps first-turn skips free of provider and journal work', async () => {
     h.lookupFails = true;
+    h.recoveryFails = true;
     expect(
       await resolveImagePrompt({
         originalPrompt: 'boat',
@@ -498,6 +563,25 @@ describe('image prompt durable platform metering', () => {
     expect(h.complete).not.toHaveBeenCalled();
     expect(h.attempts.size).toBe(0);
   });
+  it('keeps a static shared admin key metered instead of treating provenance as federation', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'static');
+    h.federated = { openai: true, anthropic: false };
+    expect(await run()).toEqual(answer);
+    expect(h.complete).toHaveBeenCalledTimes(1);
+    expect(h.facts.size).toBe(1);
+  });
+  it.each(['dev', 'staging', 'production', 'test', 'personal-stage'])('maps actual deployment stage %s', stage => {
+    const expected =
+      stage === 'dev' || stage === 'staging'
+        ? 'staging'
+        : stage === 'production'
+          ? 'production'
+          : stage === 'test'
+            ? 'test'
+            : 'development';
+    expect(createImagePromptAccounting({ id: 'stage-check', stage }).attribution.environment).toBe(expected);
+  });
+
   it('requires a server-owned execution identity before using a provider', async () => {
     await expect(
       resolveImagePrompt({
