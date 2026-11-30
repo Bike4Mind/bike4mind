@@ -28,6 +28,12 @@ vi.mock('@client/app/hooks/data/invites', () => ({
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ currentUser: { username: 'me' } }),
 }));
+const sessionMocks = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock('@client/app/hooks/data/sessions', () => ({ getOrFetchSession: sessionMocks.fetch }));
+vi.mock('@client/app/hooks/useWorkspaceTargets', () => ({
+  useSessionHomeHref: () => (session: { id: string; surface?: string | null }) =>
+    `/${session.surface ?? 'notebooks'}/${session.id}`,
+}));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock,
   useParams: () => ({ id: mockId.value }),
@@ -157,6 +163,39 @@ describe('SharePage', () => {
     expect(card.textContent).toContain('someone-else invited you to a notebook');
     expect(screen.getByTestId('share-accept-btn').textContent).toBe('Join notebook');
     expect(screen.getByTestId('share-decline-btn')).toBeTruthy();
+  });
+
+  it('opens a joined notebook where it lives', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'someone-else',
+      documentId: 's1',
+    } as never);
+    inviteMutations.accept.mockResolvedValue({ type: 'Session', documentId: 's1' });
+    sessionMocks.fetch.mockResolvedValue({ id: 's1', surface: 'workspace' });
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ href: '/workspace/s1' }));
+    expect(navigateMock).not.toHaveBeenCalledWith({ to: '/' });
+  });
+
+  it('falls back to the notebook route when the joined notebook cannot be read', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'someone-else',
+      documentId: 's1',
+    } as never);
+    inviteMutations.accept.mockResolvedValue({ type: 'Session', documentId: 's1' });
+    sessionMocks.fetch.mockRejectedValue(new Error('boom'));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 's1' } }));
   });
 
   it('offers Copy link, not accept or decline, on your own invite', async () => {

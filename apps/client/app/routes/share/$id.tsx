@@ -11,7 +11,9 @@ import { useNavigate, useParams } from '@tanstack/react-router';
 import React from 'react';
 import { toast } from 'sonner';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getOrFetchSession } from '@client/app/hooks/data/sessions';
+import { useSessionHomeHref } from '@client/app/hooks/useWorkspaceTargets';
 
 // What the invite is for, as it reads after "invited you to", and the verb on the accept button.
 const INVITE_COPY: Record<string, { noun: string; accept: string }> = {
@@ -104,6 +106,16 @@ const SharePage = () => {
   const { id } = useParams({ strict: false });
   const { currentUser } = useUser();
   const goHome = () => navigate({ to: '/' });
+  const queryClient = useQueryClient();
+  const sessionHomeHref = useSessionHomeHref();
+  // A joined notebook opens where it lives; if it cannot be read yet, the notebook route still shows it.
+  const openSession = async (sessionId: string) => {
+    try {
+      navigate({ href: sessionHomeHref(await getOrFetchSession(queryClient, sessionId)) });
+    } catch {
+      navigate({ to: '/notebooks/$id', params: { id: sessionId } });
+    }
+  };
 
   // Parse multiple IDs from URL (comma-separated)
   const inviteIds = React.useMemo(() => {
@@ -206,6 +218,11 @@ const SharePage = () => {
           documentId: validInvites[0].invite?.documentId,
           inviteType: validInvites[0].invite?.type,
         });
+        return;
+      }
+      const joined = single && outcome.status === 'fulfilled' ? validInvites[0].invite : undefined;
+      if (joined?.type === 'Session' && joined.documentId) {
+        await openSession(joined.documentId);
         return;
       }
       goHome();

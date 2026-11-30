@@ -5,6 +5,7 @@ import {
   getWorkspaceSurface,
   isSurfaceHidden,
   OPTI_SURFACE,
+  sessionPath,
   WORKSPACE_SURFACES,
   type ISessionDocument,
   type SurfaceAccessUser,
@@ -84,6 +85,26 @@ export function useHideableWorkspaces(): WorkspaceSurface[] {
           surfaceRouteExists(surface) &&
           (surface.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, surface.id))
       ),
+    [accessUser, hasOptiAccess]
+  );
+}
+
+/**
+ * The client URL that opens a session where it lives: its workspace when this build ships that
+ * route and the current user can use it, the notebook route otherwise.
+ */
+export function useSessionHomeHref(): (session: Pick<ISessionDocument, 'id' | 'surface'>) => string {
+  const accessUser = useSurfaceAccessUser();
+  const hasOptiAccess = useOptiAccess();
+  return useCallback(
+    session => {
+      const registered = getWorkspaceSurface(session.surface);
+      const usable =
+        registered &&
+        surfaceRouteExists(registered) &&
+        (registered.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, registered.id));
+      return usable ? registered.sessionHref(session.id) : sessionPath(session.id);
+    },
     [accessUser, hasOptiAccess]
   );
 }
