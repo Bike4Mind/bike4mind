@@ -25,7 +25,9 @@ class TypographyTest {
         assertEquals(BrandTokens.Typography.Size.md, typography.bodyLarge.fontSize)
         assertEquals(BrandTokens.Typography.Size.sm, typography.bodyMedium.fontSize)
         assertEquals(BrandTokens.Typography.Size.xs, typography.bodySmall.fontSize)
-        assertEquals(FontWeight(BrandTokens.Typography.Weight.md), typography.bodyLarge.fontWeight)
+        assertEquals(FontWeight.Normal, typography.bodyLarge.fontWeight)
+        assertEquals(FontWeight.Normal, typography.bodyMedium.fontWeight)
+        assertEquals(FontWeight.Normal, typography.bodySmall.fontWeight)
     }
 
     @Test

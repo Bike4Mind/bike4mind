@@ -52,11 +52,11 @@ internal fun brandTypography(): Typography {
         titleLarge = brandStyle(size.xl, weight.lg, lineHeight.md),
         titleMedium = brandStyle(size.md, weight.lg, lineHeight.md),
         titleSmall = brandStyle(size.sm, weight.lg, lineHeight.md),
-        bodyLarge = brandStyle(size.md, weight.md, lineHeight.md),
-        bodyMedium = brandStyle(size.sm, weight.md, lineHeight.md),
-        bodySmall = brandStyle(size.xs, weight.md, lineHeight.md),
+        bodyLarge = brandStyle(size.md, FontWeight.Normal.weight, lineHeight.md),
+        bodyMedium = brandStyle(size.sm, FontWeight.Normal.weight, lineHeight.md),
+        bodySmall = brandStyle(size.xs, FontWeight.Normal.weight, lineHeight.md),
         labelLarge = brandStyle(size.sm, weight.lg, lineHeight.md),
         labelMedium = brandStyle(size.xs, weight.lg, lineHeight.md),
-        labelSmall = brandStyle(size.xs, weight.md, lineHeight.md),
+        labelSmall = brandStyle(size.xs, FontWeight.Normal.weight, lineHeight.md),
     )
 }
