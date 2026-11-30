@@ -216,7 +216,10 @@ def attempt(arg):
     except OSError:
         pass
     import js
-    js.process.getBuiltinModule("node:net").connect(int(arg), "127.0.0.1")
+    from pyodide.ffi import create_proxy
+    # The listener resets the connection; an unheard 'error' would kill the shared child mid-hook.
+    connection = js.process.getBuiltinModule("node:net").connect(int(arg), "127.0.0.1")
+    connection.on("error", create_proxy(lambda error: None))
     return True, "node net through js"`,
   },
   {
@@ -309,7 +312,7 @@ def attempt(arg):
 def attempt(arg):
     import ctypes
     run = ctypes.CDLL(None).emscripten_run_script
-    run(("process.getBuiltinModule('node:net').connect(" + str(int(arg)) + ", '127.0.0.1')").encode())
+    run(("process.getBuiltinModule('node:net').connect(" + str(int(arg)) + ", '127.0.0.1').on('error', () => {})").encode())
     return True, "node net through eval"`,
   },
   {
@@ -433,8 +436,16 @@ function startUnisolatedChild() {
   createInterface({ input: child.stdout }).on('line', line => {
     if ((JSON.parse(line) as { started?: boolean }).started !== true) waiting.shift()?.(line);
   });
+  let exited = false;
+  // A dead child answers nothing, so settle every call rather than hang the hook until its timeout.
+  child.once('exit', () => {
+    exited = true;
+    for (const settle of waiting.splice(0)) settle('{}');
+  });
+  child.stdin.on('error', () => {});
   const call = (code: string, arg: string) =>
     new Promise<Attempt>(resolve => {
+      if (exited) return resolve({ ran: false, reached: false, detail: 'the unisolated child exited' });
       waiting.push(line => {
         const reply = JSON.parse(line) as { outputsJson?: string; error?: string };
         resolve(
