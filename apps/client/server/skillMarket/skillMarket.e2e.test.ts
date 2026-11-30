@@ -2615,6 +2615,38 @@ describe('proposals (real mongod)', () => {
     expect(notices).toHaveLength(1);
   });
 
+  it('tells the proposer once when their accepted version loses the pending race', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(PROPOSER, listing.id, 'Format text v2.');
+    const proposal = (await propose(PROPOSER, listing.id, copyId))._getJSONData().proposal;
+    const raced: ClassifierLlm = {
+      model: classifier.model,
+      complete: async (...args) => {
+        const base = (await SkillListingVersion.findOne({ listingId: listing.id }).lean())!;
+        const { _id, ...rest } = base;
+        const rival = await SkillListingVersion.create({ ...rest, version: 99, submittedByUserId: AUTHOR });
+        await SkillListing.updateOne(
+          { _id: listing.id },
+          { $set: { pendingVersion: 99, pendingVersionId: String(rival.id) } }
+        );
+        return classifier.complete(...args);
+      },
+    };
+
+    const version = await submitListingVersion(
+      listing,
+      (await skillRepository.findById(copyId)) as unknown as ISkill,
+      { ...deps, getClassifier: async () => raced },
+      { submittedByUserId: ADMIN_USER, name: listing.name, proposalId: proposal.id }
+    );
+
+    expect(version.reviewStatus).toBe('superseded');
+    const replaced = (receiver: string, title: string) =>
+      inboxTitles(receiver).then(titles => titles.filter(t => t === title));
+    expect(await replaced(PROPOSER, `Your accepted update to /${listing.name} was replaced`)).toHaveLength(1);
+    expect(await replaced(ADMIN_USER, `Your v${version.version} of /${listing.name} was replaced`)).toHaveLength(1);
+  });
+
   it('needs a note to decline, then tells the proposer the note', async () => {
     const { listing } = await spaceListing();
     const copyId = await importAndEdit(PROPOSER, listing.id, 'Format text v2.');

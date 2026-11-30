@@ -60,7 +60,7 @@ describe('POST /api/skills/market/proposals/[pid]', () => {
   });
 
   it('refuses a decline without a note', async () => {
-    await expect(call('POST', 'p1', { action: 'decline', note: '   ' })).rejects.toThrow();
+    await expect(call('POST', 'p1', { action: 'decline', note: '   ', contentHash: 'h1' })).rejects.toThrow();
     expect(h.decide).not.toHaveBeenCalled();
   });
 
