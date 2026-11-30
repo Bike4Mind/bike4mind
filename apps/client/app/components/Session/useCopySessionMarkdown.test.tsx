@@ -174,20 +174,34 @@ describe('useCopySessionMarkdown', () => {
     });
 
     it('clears the pending reset when unmounted inside the 2s window', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const { result, unmount } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
-        await act(() => result.current.copyMarkdown());
-        expect(vi.getTimerCount()).toBe(1);
+      const { result, unmount } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
+      await act(() => result.current.copyMarkdown());
+      expect(vi.getTimerCount()).toBe(1);
 
-        unmount();
+      unmount();
 
-        expect(vi.getTimerCount()).toBe(0);
-        expect(() => vi.advanceTimersByTime(2000)).not.toThrow();
-        expect(consoleError).not.toHaveBeenCalled();
-      } finally {
-        consoleError.mockRestore();
-      }
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('arms no reset timer when the clipboard write finishes after unmount', async () => {
+      let finishWrite!: () => void;
+      writeText.mockReturnValueOnce(new Promise<void>(resolve => (finishWrite = resolve)));
+      const { result, unmount } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
+
+      let copy!: Promise<void>;
+      act(() => {
+        copy = result.current.copyMarkdown();
+      });
+      await act(async () => {});
+      expect(writeText).toHaveBeenCalledTimes(1);
+      unmount();
+
+      await act(async () => {
+        finishWrite();
+        await copy;
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it('restarts the 2s window on a repeated copy', async () => {

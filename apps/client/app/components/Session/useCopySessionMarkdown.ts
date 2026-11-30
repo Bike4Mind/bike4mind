@@ -25,7 +25,15 @@ export function useCopySessionMarkdown(getMarkdown?: GetCopyMarkdown) {
   const { currentSessionId } = useSessions();
   const queryClient = useQueryClient();
 
-  useEffect(() => () => clearTimeout(resetTimer.current), []);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(resetTimer.current);
+    };
+  }, []);
 
   const copyMarkdown = useCallback(async () => {
     try {
@@ -46,6 +54,8 @@ export function useCopySessionMarkdown(getMarkdown?: GetCopyMarkdown) {
       if (!markdown) return;
 
       await navigator.clipboard.writeText(markdown);
+      // A setState after unmount arms a timer nobody clears, and can fire after test teardown.
+      if (!mounted.current) return;
       setCopied(true);
       clearTimeout(resetTimer.current);
       resetTimer.current = setTimeout(() => setCopied(false), 2000);
