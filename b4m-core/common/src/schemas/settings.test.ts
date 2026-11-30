@@ -218,7 +218,7 @@ describe('releaseNotesConfig', () => {
   it('defaults to disabled', () => {
     expect(settingsMap.releaseNotesConfig.schema.parse('{}')).toEqual({
       enabled: false,
-      modelId: 'gpt-4o-mini',
+      modelId: 'gpt-6-luna',
       embargoHours: 12,
       denylist: [],
     });

@@ -651,7 +651,7 @@ describe('getLlmWithFallback - Bedrock cross-path fallback chains', () => {
   const bedrockModels = BEDROCK_TO_DIRECT_TWIN.map(([id]) => createModelInfo({ id, backend: ModelBackend.Bedrock }));
   const directModels = BEDROCK_TO_DIRECT_TWIN.map(([, id]) => createModelInfo({ id, backend: ModelBackend.Anthropic }));
   const openaiModels = [
-    createModelInfo({ id: 'gpt-5', backend: ModelBackend.OpenAI }),
+    createModelInfo({ id: 'gpt-6.2-sol', backend: ModelBackend.OpenAI }),
     createModelInfo({ id: 'gpt-4o-mini', backend: ModelBackend.OpenAI }),
   ];
   const allModels = [...bedrockModels, ...directModels, ...openaiModels];
@@ -672,7 +672,7 @@ describe('getLlmWithFallback - Bedrock cross-path fallback chains', () => {
     }
   );
 
-  it('skips key-less Anthropic targets and degrades to the cross-provider tail (gpt-5)', async () => {
+  it('skips key-less Anthropic targets and degrades to the cross-provider tail (gpt-6.2-sol)', async () => {
     // No Anthropic key: every direct-Anthropic twin in the chain is skipped by the key
     // gate, so the request degrades to the cross-provider tail that does have a key.
     const apiKeyTable = { openai: 'valid-key' } as Record<string, string>;
@@ -685,7 +685,7 @@ describe('getLlmWithFallback - Bedrock cross-path fallback chains', () => {
       { forceSwitch: true }
     );
     expect(result).not.toBeNull();
-    expect(result!.model.id).toBe('gpt-5');
+    expect(result!.model.id).toBe('gpt-6.2-sol');
   });
 });
 
@@ -694,7 +694,7 @@ describe('getLlmWithFallback - excludeBackends (provider spend limit)', () => {
   const opus5 = createModelInfo({ id: 'claude-opus-5', backend: ModelBackend.Anthropic });
   const opus55Bedrock = createModelInfo({ id: 'global.anthropic.claude-opus-5-5', backend: ModelBackend.Bedrock });
   const opus5Bedrock = createModelInfo({ id: 'global.anthropic.claude-opus-5', backend: ModelBackend.Bedrock });
-  const gpt5 = createModelInfo({ id: 'gpt-5', backend: ModelBackend.OpenAI });
+  const gptSol = createModelInfo({ id: 'gpt-6.2-sol', backend: ModelBackend.OpenAI });
   const apiKeyTable = { anthropic: 'valid-key', openai: 'valid-key' } as Record<string, string>;
   const anthropicOut = new Set<string>([ModelBackend.Anthropic]);
 
@@ -706,35 +706,35 @@ describe('getLlmWithFallback - excludeBackends (provider spend limit)', () => {
     });
 
   it('moves the same model to its Bedrock route even though Bedrock has no key', async () => {
-    const result = await fallBack([opus55, opus5, opus5Bedrock, opus55Bedrock, gpt5]);
+    const result = await fallBack([opus55, opus5, opus5Bedrock, opus55Bedrock, gptSol]);
     expect(result?.model.id).toBe(opus55Bedrock.id);
     expect(result?.attempt).toBe(1);
   });
 
   it('skips every model on the exhausted backend when no Bedrock route is listed', async () => {
-    const result = await fallBack([opus55, opus5, gpt5]);
-    expect(result?.model.id).toBe('gpt-5');
+    const result = await fallBack([opus55, opus5, gptSol]);
+    expect(result?.model.id).toBe('gpt-6.2-sol');
   });
 
   it('drops a frontend fallback on the exhausted backend in favour of the Bedrock route', async () => {
-    const result = await fallBack([opus55, opus5, opus55Bedrock, gpt5], {}, opus5.id);
+    const result = await fallBack([opus55, opus5, opus55Bedrock, gptSol], {}, opus5.id);
     expect(result?.model.id).toBe(opus55Bedrock.id);
   });
 
   it('does not return to a Bedrock route that already failed this request', async () => {
-    const result = await fallBack([opus55, opus5, opus55Bedrock, gpt5], {
+    const result = await fallBack([opus55, opus5, opus55Bedrock, gptSol], {
       excludeModelIds: new Set([opus55.id, opus55Bedrock.id]),
     });
-    expect(result?.model.id).toBe('gpt-5');
+    expect(result?.model.id).toBe('gpt-6.2-sol');
   });
 
   it('skips a disabled Bedrock route', async () => {
-    const result = await fallBack([opus55, { ...opus55Bedrock, disabled: true }, gpt5]);
-    expect(result?.model.id).toBe('gpt-5');
+    const result = await fallBack([opus55, { ...opus55Bedrock, disabled: true }, gptSol]);
+    expect(result?.model.id).toBe('gpt-6.2-sol');
   });
 
   it('keeps the direct tier chain when nothing is excluded', async () => {
-    const result = await fallBack([opus55, opus5, opus55Bedrock, gpt5], { excludeBackends: new Set() });
+    const result = await fallBack([opus55, opus5, opus55Bedrock, gptSol], { excludeBackends: new Set() });
     expect(result?.model.id).toBe(opus5.id);
   });
 });
@@ -746,8 +746,8 @@ describe('getLlmWithFallback - excludeModelIds (multi-hop traversal)', () => {
   const opus47 = createModelInfo({ id: 'claude-opus-4-7', backend: ModelBackend.Anthropic });
   const opus46 = createModelInfo({ id: 'claude-opus-4-6', backend: ModelBackend.Anthropic });
   const sonnet5 = createModelInfo({ id: 'claude-sonnet-5', backend: ModelBackend.Anthropic });
-  const gpt5 = createModelInfo({ id: 'gpt-5', backend: ModelBackend.OpenAI });
-  const allModels = [opus48, opus47, opus46, sonnet5, gpt5];
+  const gptSol = createModelInfo({ id: 'gpt-6.2-sol', backend: ModelBackend.OpenAI });
+  const allModels = [opus48, opus47, opus46, sonnet5, gptSol];
   const apiKeyTable = { anthropic: 'valid-key', openai: 'valid-key' } as Record<string, string>;
 
   it('skips an already-tried model and returns the next chain entry', async () => {
@@ -777,12 +777,12 @@ describe('getLlmWithFallback - excludeModelIds (multi-hop traversal)', () => {
     const result = await getLlmWithFallback(
       sonnet55,
       undefined,
-      [sonnet55, sonnet5, sonnet46, gpt5],
+      [sonnet55, sonnet5, sonnet46, gptSol],
       apiKeyTable,
       mockLogger,
       { forceSwitch: true, excludeModelIds: new Set(['claude-sonnet-5', 'claude-sonnet-4-6']) }
     );
-    expect(result?.model.id).toBe('gpt-5');
+    expect(result?.model.id).toBe('gpt-6.2-sol');
   });
 
   it('respects the exclusion on the last-resort path', async () => {
@@ -808,7 +808,7 @@ describe('getLlmWithFallback - excludeModelIds (multi-hop traversal)', () => {
       excludeModelIds: tried,
     });
     expect(result).not.toBeNull();
-    expect(result!.model.id).toBe('gpt-5');
+    expect(result!.model.id).toBe('gpt-6.2-sol');
     expect(result!.model.backend).toBe(ModelBackend.OpenAI);
   });
 
@@ -842,7 +842,7 @@ describe('getLlmWithFallback - cross-provider guarantee (preferUntriedBackend)',
   const fable = createModelInfo({ id: 'claude-fable-5', backend: ModelBackend.Anthropic });
   const roster = [
     ...anthropicIds.map(id => createModelInfo({ id, backend: ModelBackend.Anthropic })),
-    createModelInfo({ id: 'gpt-5', backend: ModelBackend.OpenAI }),
+    createModelInfo({ id: 'gpt-6.2-sol', backend: ModelBackend.OpenAI }),
   ];
   const apiKeyTable = { anthropic: 'valid-key', openai: 'valid-key' } as Record<string, string>;
 
@@ -871,7 +871,7 @@ describe('getLlmWithFallback - cross-provider guarantee (preferUntriedBackend)',
   it('reaches the cross-provider tail within the hop budget on the full roster', async () => {
     const { current, hops } = await runTraversal(true);
     expect(current.backend).toBe(ModelBackend.OpenAI);
-    expect(current.id).toBe('gpt-5');
+    expect(current.id).toBe('gpt-6.2-sol');
     expect(hops).toBeLessThanOrEqual(MAX_FALLBACK_HOPS);
   });
 
@@ -893,7 +893,7 @@ describe('getLlmWithFallback - cross-provider guarantee (preferUntriedBackend)',
       preferUntriedBackend: true,
     });
     expect(crossed!.model.backend).toBe(ModelBackend.OpenAI);
-    expect(crossed!.model.id).toBe('gpt-5');
+    expect(crossed!.model.id).toBe('gpt-6.2-sol');
   });
 
   it('returns null when every candidate is excluded (traversal exhausted)', async () => {
@@ -955,7 +955,7 @@ describe('findFallbackForMissingModel', () => {
   // shape - a catalog lifecycle row hid the Bedrock Haiku 4.5 id, and every consumer holding
   // that id (a rapid-reply mapping row, a session pin) needs a substitute rather than a throw.
   const haiku45Direct = createModelInfo({ id: 'claude-haiku-4-5-20251001', backend: ModelBackend.Anthropic });
-  const gptMini = createModelInfo({ id: 'gpt-4o-mini', backend: ModelBackend.OpenAI });
+  const gptMini = createModelInfo({ id: 'gpt-6-luna', backend: ModelBackend.OpenAI });
   const sonnet5 = createModelInfo({ id: 'claude-sonnet-5', backend: ModelBackend.Anthropic });
   const BEDROCK_HAIKU_45 = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 
@@ -981,7 +981,7 @@ describe('findFallbackForMissingModel', () => {
       mockLogger
     );
 
-    expect(result!.model.id).toBe('gpt-4o-mini');
+    expect(result!.model.id).toBe('gpt-6-luna');
   });
 
   it('skips a disabled chain entry rather than returning a model that must never run', () => {
@@ -995,7 +995,7 @@ describe('findFallbackForMissingModel', () => {
       mockLogger
     );
 
-    expect(result!.model.id).toBe('gpt-4o-mini');
+    expect(result!.model.id).toBe('gpt-6-luna');
   });
 
   it('returns null when no candidate has a usable key', () => {
@@ -1208,21 +1208,21 @@ describe('Fable 5.1 / 5.2 safety-classifier refusal fallback, end to end', () =>
   });
 
   it.each(['claude-fable-5-1', 'claude-fable-5-2'])(
-    'moves %s to gpt-5 when the Anthropic spend limit is hit',
+    'moves %s to gpt-6.2-sol when the Anthropic spend limit is hit',
     async id => {
       const gpt4oMini = createModelInfo({ id: 'gpt-4o-mini', backend: ModelBackend.OpenAI });
-      const gpt5 = createModelInfo({ id: 'gpt-5', backend: ModelBackend.OpenAI });
+      const gptSol = createModelInfo({ id: 'gpt-6.2-sol', backend: ModelBackend.OpenAI });
       const refused = roster.find(model => model.id === id)!;
       // gpt-4o-mini is listed first so a last-resort scan would pick it instead of the chain's tail.
       const result = await getLlmWithFallback(
         refused,
         undefined,
-        [gpt4oMini, ...roster, gpt5],
+        [gpt4oMini, ...roster, gptSol],
         { ...apiKeyTable, openai: 'valid-key' },
         mockLogger,
         { excludeModelIds: new Set([id]), excludeBackends: new Set<string>([ModelBackend.Anthropic]) }
       );
-      expect(result?.model.id).toBe('gpt-5');
+      expect(result?.model.id).toBe('gpt-6.2-sol');
     }
   );
 });

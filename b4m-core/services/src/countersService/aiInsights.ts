@@ -62,13 +62,14 @@ export async function generateAIInsights(
           .join('\n')}`;
 
     const response = await openai.chat.completions.create({
-      model: ChatModels.GPT4o,
+      // A reasoning model: no temperature, and the token cap covers its reasoning as well as the reply.
+      model: ChatModels.GPT6_LUNA,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      temperature: 0.7,
-      max_tokens: 500,
+      reasoning_effort: 'low',
+      max_completion_tokens: 2000,
       stream: false,
       store: false,
     });

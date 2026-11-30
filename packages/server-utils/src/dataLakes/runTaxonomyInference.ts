@@ -1,4 +1,4 @@
-import type { IFabFileDocument, IMessage, InferTaxonomyResponse } from '@bike4mind/common';
+import { ChatModels, type IFabFileDocument, type IMessage, type InferTaxonomyResponse } from '@bike4mind/common';
 import { withMeteredCompletion, type CompletionUsage, type MeteredCompletion } from '@bike4mind/services';
 import OpenAI from 'openai';
 import { Logger } from '@bike4mind/observability';
@@ -164,11 +164,13 @@ export async function runTaxonomyInference(
   const metered = await options?.reserve?.(messages, maxTokens);
   const completion = await withMeteredCompletion(metered, usage, async () => {
     const result = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      // Must match the model analyzeBatchTaxonomy meters. A reasoning model: no temperature, and
+      // max_completion_tokens covers its reasoning as well as the reply.
+      model: ChatModels.GPT6_LUNA,
       messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
       response_format: { type: 'json_object' },
-      temperature: 0.3,
-      max_tokens: maxTokens,
+      reasoning_effort: 'low',
+      max_completion_tokens: maxTokens,
       store: false,
     });
     usage.inputTokens = result.usage?.prompt_tokens;
