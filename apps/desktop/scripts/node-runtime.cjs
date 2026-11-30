@@ -17,6 +17,7 @@ const { homedir } = require('node:os');
 const { basename, isAbsolute, join, resolve } = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { URL } = require('node:url');
 const { crc32, gunzipSync, inflateRawSync } = require('node:zlib');
 
 const APP_DIR = resolve(__dirname, '..');
