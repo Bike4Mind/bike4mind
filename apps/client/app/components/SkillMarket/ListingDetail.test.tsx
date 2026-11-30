@@ -224,12 +224,12 @@ describe('ListingDetail review chip', () => {
   it('says a person reviewed a version approved by someone else', () => {
     renderListing(reviewed(false));
     expect(screen.getByText('Reviewed by a person')).toBeInTheDocument();
-    expect(screen.queryByText('Self-approved by the author')).not.toBeInTheDocument();
+    expect(screen.queryByText('Self-approved by the submitter')).not.toBeInTheDocument();
   });
 
   it('says self-approved when the author approved their own version', () => {
     renderListing(reviewed(true));
-    expect(screen.getByText('Self-approved by the author')).toBeInTheDocument();
+    expect(screen.getByText('Self-approved by the submitter')).toBeInTheDocument();
     expect(screen.queryByText('Reviewed by a person')).not.toBeInTheDocument();
   });
 });
@@ -279,9 +279,14 @@ describe('ListingDetail report dialog Escape handling', () => {
 });
 
 describe('ListingDetail co-maintainer actions', () => {
-  const maintainerData = (locallyModified = true) =>
+  const maintainerData = (locallyModified = true, matchesListing?: boolean) =>
     makeData({
-      myImport: { version: 1, skill: { id: 'copy-1', name: 'review-pr' }, locallyModified },
+      myImport: {
+        version: 1,
+        skill: { id: 'copy-1', name: 'review-pr' },
+        locallyModified,
+        ...(matchesListing === undefined ? {} : { matchesListing }),
+      },
       viewer: { ...makeData().viewer, canImport: false, canSubmitVersion: true },
     });
 
@@ -292,6 +297,11 @@ describe('ListingDetail co-maintainer actions', () => {
 
   it('offers Submit as new version only for an edited copy', () => {
     renderListing(maintainerData(false));
+    expect(screen.queryByTestId('market-submit-from-copy-btn')).not.toBeInTheDocument();
+  });
+
+  it('hides Submit as new version once the copy matches the live or waiting version', () => {
+    renderListing(maintainerData(true, true));
     expect(screen.queryByTestId('market-submit-from-copy-btn')).not.toBeInTheDocument();
   });
 
@@ -318,15 +328,40 @@ describe('ListingDetail co-maintainer actions', () => {
     expect(hooks.submit).toHaveBeenLastCalledWith({ listingId: 'l1', fromSkillId: 'copy-1', overwrite: true });
   });
 
-  it('shows pull-live to an author whose live version is behind, and pulls', async () => {
+  const behindAuthor = (sourceModified?: boolean) =>
+    makeData({
+      viewer: {
+        ...makeData().viewer,
+        isAuthor: true,
+        canImport: false,
+        liveBehindAuthor: true,
+        ...(sourceModified === undefined ? {} : { sourceModified }),
+      },
+    });
+
+  it('confirms before pulling when the source skill was modified, and pulls on confirm', async () => {
     hooks.pull.mockResolvedValue({ skill: { id: 's1', name: 'review-pr' }, version: 2 });
-    renderListing(
-      makeData({
-        viewer: { ...makeData().viewer, isAuthor: true, canImport: false, liveBehindAuthor: true },
-      })
-    );
+    renderListing(behindAuthor(true));
+    fireEvent.click(screen.getByTestId('market-pull-live-btn'));
+    expect(hooks.pull).not.toHaveBeenCalled();
+    expect(screen.getByTestId('market-pull-live-dialog')).toHaveTextContent('body, description, tools and files');
+    fireEvent.click(screen.getByTestId('market-pull-live-confirm'));
+    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith('l1'));
+  });
+
+  it('confirms when it is unknown whether the source skill was modified', () => {
+    renderListing(behindAuthor());
+    fireEvent.click(screen.getByTestId('market-pull-live-btn'));
+    expect(screen.getByTestId('market-pull-live-dialog')).toBeInTheDocument();
+    expect(hooks.pull).not.toHaveBeenCalled();
+  });
+
+  it('pulls without a confirm when the source skill is unmodified', async () => {
+    hooks.pull.mockResolvedValue({ skill: { id: 's1', name: 'review-pr' }, version: 2 });
+    renderListing(behindAuthor(false));
     fireEvent.click(screen.getByTestId('market-pull-live-btn'));
     await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith('l1'));
+    expect(screen.queryByTestId('market-pull-live-dialog')).not.toBeInTheDocument();
   });
 
   it('hides pull-live from an author who is current', () => {

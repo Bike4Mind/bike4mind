@@ -84,6 +84,7 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
   const [rename, setRename] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
+  const [pullPrompt, setPullPrompt] = useState(false);
   const { listing, myImport, viewer } = data;
 
   const submitFromCopy = async (overwrite = false) => {
@@ -108,6 +109,7 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
   };
 
   const pullLiveIntoSkill = async () => {
+    setPullPrompt(false);
     setError(null);
     try {
       const { version } = await pullLive.mutateAsync(listing.id);
@@ -150,11 +152,37 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
             <Button
               variant="outlined"
               loading={pullLive.isPending}
-              onClick={() => void pullLiveIntoSkill()}
+              onClick={() => (viewer.sourceModified === false ? void pullLiveIntoSkill() : setPullPrompt(true))}
               data-testid="market-pull-live-btn"
             >
               Pull the live version into my skill
             </Button>
+            {pullPrompt ? (
+              <Modal open onClose={() => setPullPrompt(false)}>
+                <ModalDialog sx={{ width: 460, maxWidth: '95vw' }} data-testid="market-pull-live-dialog">
+                  <ModalClose />
+                  <DialogTitle>Replace your skill with the live version?</DialogTitle>
+                  <DialogContent>
+                    <Typography level="body-sm">
+                      Your source skill&apos;s body, description, tools and files will be replaced by the live version.
+                      Edits you have not submitted are lost.
+                    </Typography>
+                    <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 2 }}>
+                      <Button variant="plain" color="neutral" onClick={() => setPullPrompt(false)}>
+                        Cancel
+                      </Button>
+                      <Button
+                        color="warning"
+                        onClick={() => void pullLiveIntoSkill()}
+                        data-testid="market-pull-live-confirm"
+                      >
+                        Replace my skill
+                      </Button>
+                    </Stack>
+                  </DialogContent>
+                </ModalDialog>
+              </Modal>
+            ) : null}
           </>
         ) : null}
         {error ? <Alert color="danger">{error}</Alert> : null}
@@ -192,7 +220,7 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         </Alert>
       ) : null}
 
-      {viewer.canSubmitVersion && myImport?.skill && myImport.locallyModified ? (
+      {viewer.canSubmitVersion && myImport?.skill && myImport.locallyModified && !myImport.matchesListing ? (
         <Button
           variant="outlined"
           loading={submitVersion.isPending && overwritePrompt === null}

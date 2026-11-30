@@ -98,7 +98,7 @@ import {
   writeSkillVersionScanVerdict,
 } from '@bike4mind/database';
 import type { ISkill, ISkillListing } from '@bike4mind/common';
-import { submitListingVersion, decideVersion, rescanVersion } from './submitVersion';
+import { submitListingVersion, decideVersion, rescanVersion, notifyLostSubmit } from './submitVersion';
 import { recommendListings, searchListings } from './search';
 import { attachMarketStatus } from './marketStatus';
 import { serializeListing, skillContentHash, withdrawAuthorListings } from '@bike4mind/server-utils/skillMarket/market';
@@ -2295,6 +2295,70 @@ describe('co-maintainers (real mongod)', () => {
     const authorView = (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
     expect(authorView.viewer.liveBehindAuthor).toBe(true);
     expect(authorView.version.submittedByName).toBe(MAINTAINER_NAME);
+  });
+
+  it('reports matchesListing once the maintainer copy is the live version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    const viewFor = async () => (await call(detailHandler, 'GET', MAINTAINER, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).myImport).toMatchObject({ locallyModified: true, matchesListing: false });
+
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await viewFor()).myImport).toMatchObject({ locallyModified: true, matchesListing: true });
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Format text v3.' } as never);
+    expect((await viewFor()).myImport.matchesListing).toBe(false);
+  });
+
+  it('reports matchesListing for a copy equal to the waiting version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await SkillListing.findById(listing.id))!.pendingVersionId).toBeTruthy();
+    const view = (await call(detailHandler, 'GET', MAINTAINER, { id: listing.id }))._getJSONData();
+    expect(view.myImport.matchesListing).toBe(true);
+  });
+
+  it('reports sourceModified to the author by comparing the source skill with its base version', async () => {
+    const { listing, source } = await spaceListing();
+    const viewFor = async () => (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).viewer.sourceModified).toBe(false);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text, edited.' } as never);
+    expect((await viewFor()).viewer.sourceModified).toBe(true);
+  });
+
+  describe('lost-race notices', () => {
+    const lost = (submittedByUserId: string) => ({ version: 1, submittedByUserId });
+    const replacedTitle = (name: string) => `Your v1 of /${name} was replaced`;
+
+    async function listingWithLiveV2() {
+      const { listing } = await spaceListing();
+      const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+      await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+      return (await SkillListing.findById(listing.id))!.toJSON() as unknown as ISkillListing;
+    }
+
+    it('tells a submitter a different submitter won', async () => {
+      const listing = await listingWithLiveV2();
+      expect(await notifyLostSubmit(listing, lost(AUTHOR))).toBe('replaced');
+      expect(await inboxTitles(AUTHOR)).toContain(replacedTitle(listing.name));
+    });
+
+    it('stays silent when the winner is the same submitter', async () => {
+      const listing = await listingWithLiveV2();
+      expect(await notifyLostSubmit(listing, lost(MAINTAINER))).toBe('own');
+      expect(await inboxTitles(MAINTAINER)).not.toContain(replacedTitle(listing.name));
+    });
+
+    it('says the listing no longer accepts versions when it is closed', async () => {
+      const listing = await listingWithLiveV2();
+      await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'withdrawn' } });
+      expect(await notifyLostSubmit(listing, lost(AUTHOR))).toBe('closed');
+      const titles = await inboxTitles(AUTHOR);
+      expect(titles).toContain(`/${listing.name} no longer accepts versions`);
+      expect(titles).not.toContain(replacedTitle(listing.name));
+    });
   });
 
   it('lists listings a user administers but did not write under "maintaining"', async () => {

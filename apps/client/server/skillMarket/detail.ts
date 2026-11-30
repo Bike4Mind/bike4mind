@@ -52,6 +52,26 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
       : new Map<string, string>();
   const authorBase = listing.authorBaseVersionId ?? listing.currentApprovedVersionId;
 
+  // Content hashes the viewer's copy or source skill is compared against.
+  const pendingDoc =
+    listing.pendingVersionId && myCopy && copyUsable
+      ? await SkillListingVersion.findById(listing.pendingVersionId)
+      : null;
+  const copyHash = myCopy && copyUsable ? skillContentHash(myCopy) : null;
+  // Submitting a copy that already is the live or waiting version would only be refused.
+  const matchesListing = Boolean(
+    copyHash && (copyHash === liveVersion?.contentHash || copyHash === pendingDoc?.contentHash)
+  );
+
+  let sourceModified: boolean | undefined;
+  if (isAuthor && listing.sourceSkillId && authorBase) {
+    const [source, base] = await Promise.all([
+      skillRepository.findById(listing.sourceSkillId),
+      SkillListingVersion.findById(authorBase).select('contentHash'),
+    ]);
+    if (source && !source.deletedAt && base) sourceModified = skillContentHash(source) !== base.contentHash;
+  }
+
   return {
     listing: serializeListing(listing, { privileged: isAuthor || canModerate }),
     version: liveVersion
@@ -78,6 +98,7 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
           locallyModified: Boolean(
             myCopy && copyUsable && myCopy.importedFrom && skillContentHash(myCopy) !== myCopy.importedFrom.contentHash
           ),
+          matchesListing,
         }
       : null,
     viewer: {
@@ -96,6 +117,8 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
         !listing.hiddenByReports &&
         String(liveVersion.id) !== authorBase
       ),
+      // The author's source skill differs from the version it was last synced to.
+      ...(sourceModified === undefined ? {} : { sourceModified }),
     },
     similar: visible
       ? await similarListings({ id: listingId, name: listing.name, tags: listing.tags }, actor.id, audience)

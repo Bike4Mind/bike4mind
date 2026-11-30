@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -113,6 +113,50 @@ describe('MyListingsPage maintaining', () => {
     expect(screen.queryByTestId('market-mine-resubmit-team-skill')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
     expect(screen.getByTestId('market-mine-version-submitter-2')).toHaveTextContent('by Dana');
+  });
+
+  it('shows the import hint only for a live, visible listing', () => {
+    renderPage();
+    expect(screen.getByTestId('market-mine-maintain-hint-team-skill')).toHaveTextContent('import it');
+    h.maintained = [listing('quiet', { status: 'in_review', visibility: 'space' })];
+    cleanup();
+    renderPage();
+    expect(screen.getByTestId('market-mine-maintain-hint-quiet')).toHaveTextContent('no live version to build on');
+    h.maintained = [listing('hidden', { status: 'approved', visibility: 'space', hiddenByReports: true })];
+    cleanup();
+    renderPage();
+    expect(screen.getByTestId('market-mine-maintain-hint-hidden')).toHaveTextContent('no live version to build on');
+  });
+
+  it('offers Retry scan only to the listing author or the version submitter', () => {
+    const errored = (submittedByUserId?: string) => ({
+      id: 've',
+      version: 3,
+      createdAt: '2026-01-03',
+      scanStatus: 'error',
+      reviewStatus: 'not_required',
+      scanFindings: [],
+      ...(submittedByUserId ? { submittedByUserId } : {}),
+    });
+    const withVersion = (v: ReturnType<typeof errored>, authorUserId: string) => [
+      listing('team-skill', { status: 'approved', visibility: 'space', authorUserId, versions: [v] }),
+    ];
+    h.maintained = withVersion(errored('someone-else'), 'author-1');
+    renderPage();
+    fireEvent.click(screen.getByTestId('market-mine-version-3'));
+    expect(screen.queryByTestId('market-rescan-btn')).toBeNull();
+    cleanup();
+
+    h.maintained = withVersion(errored('u1'), 'author-1');
+    renderPage();
+    fireEvent.click(screen.getByTestId('market-mine-version-3'));
+    expect(screen.getByTestId('market-rescan-btn')).toBeInTheDocument();
+    cleanup();
+
+    h.maintained = withVersion(errored(), 'u1');
+    renderPage();
+    fireEvent.click(screen.getByTestId('market-mine-version-3'));
+    expect(screen.getByTestId('market-rescan-btn')).toBeInTheDocument();
   });
 
   it('omits the section when there is nothing to maintain', () => {

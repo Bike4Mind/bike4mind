@@ -46,6 +46,8 @@ export type ListingDetail = {
     skill: { id: string; name: string } | null;
     /** The copy was edited since it was imported. */
     locallyModified?: boolean;
+    /** The copy is already the live or the waiting version, so there is nothing to submit. */
+    matchesListing?: boolean;
   } | null;
   viewer: {
     isAuthor: boolean;
@@ -58,6 +60,8 @@ export type ListingDetail = {
     canSubmitVersion?: boolean;
     /** The live version came from a maintainer and the author's source skill has not caught up. */
     liveBehindAuthor?: boolean;
+    /** The author's source skill was edited since it last synced with the listing. */
+    sourceModified?: boolean;
   };
   similar: MarketListing[];
 };

@@ -50,6 +50,9 @@ const STATUS: Record<SkillListingStatus, { label: string; color: 'success' | 'wa
 
 const VersionRow: FC<{ version: MyListing['versions'][number]; listing: MyListing }> = ({ version, listing }) => {
   const rescan = useRescanVersion();
+  const { currentUser } = useUser();
+  const canRescan =
+    (version.submittedByUserId ?? listing.authorUserId) === currentUser?.id || listing.authorUserId === currentUser?.id;
   const outcome = versionOutcome(version, listing.visibility, listing.authorUserId);
   return (
     <Accordion>
@@ -87,7 +90,11 @@ const VersionRow: FC<{ version: MyListing['versions'][number]; listing: MyListin
           visibility={listing.visibility}
           authorUserId={listing.authorUserId}
           rescanning={rescan.isPending}
-          onRescan={() => void rescan.mutateAsync(version.id).catch(e => toast.error(getErrorMessage(e)))}
+          onRescan={
+            canRescan
+              ? () => void rescan.mutateAsync(version.id).catch(e => toast.error(getErrorMessage(e)))
+              : undefined
+          }
         />
         {version.reviewNote && version.reviewStatus !== 'rejected' ? (
           <Typography level="body-sm" sx={{ mt: 1 }}>
@@ -253,9 +260,11 @@ const ListingRow: FC<{ listing: MyListing; maintained?: boolean }> = ({ listing,
         </Stack>
       </Stack>
       {open && maintained ? (
-        <Typography level="body-xs" textColor="text.tertiary">
-          {listing.authorName ? `By ${listing.authorName}. ` : ''}To submit a new version, import it, edit your copy and
-          submit it from the listing page.
+        <Typography level="body-xs" textColor="text.tertiary" data-testid={`market-mine-maintain-hint-${listing.name}`}>
+          {listing.authorName ? `By ${listing.authorName}. ` : ''}
+          {listing.status === 'approved' && !listing.hiddenByReports
+            ? 'To submit a new version, import it, edit your copy and submit it from the listing page.'
+            : 'It has no live version to build on yet, or it is hidden, so there is nothing to import and edit.'}
         </Typography>
       ) : null}
       {open && !maintained ? (

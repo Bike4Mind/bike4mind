@@ -4,6 +4,7 @@ import {
   SkillListingVersion,
   approvePendingListingVersion,
   claimSkillVersionScan,
+  CLOSED_LISTING_STATUSES,
   clearPendingListingVersion,
   setPendingListingVersion,
   writeSkillVersionScanVerdict,
@@ -96,16 +97,55 @@ const versionParties = (listing: ISkillListing, version: Pick<ISkillListingVersi
   ...new Set([versionSubmitterId(version, listing.authorUserId), listing.authorUserId]),
 ];
 
-/** Tells a version's submitter that a newer submission replaced it before a decision. */
+/** Tells a version's submitter that a newer submission replaced it; `waiting` is true for a held version. */
 export const notifySuperseded = (
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'version'>,
+  { waiting = true }: { waiting?: boolean } = {}
+) =>
+  notifyUser(
+    versionSubmitterId(version, listing.authorUserId),
+    `Your v${version.version} of /${listing.name} was replaced`,
+    `Someone else submitted a newer version ${waiting ? 'while yours was waiting for review' : 'before yours went live'}. Open the listing to see the live version and resubmit your changes if you still want them.`
+  );
+
+const notifyListingClosed = (
   listing: ISkillListing,
   version: Pick<ISkillListingVersion, 'submittedByUserId' | 'version'>
 ) =>
   notifyUser(
     versionSubmitterId(version, listing.authorUserId),
-    `Your v${version.version} of /${listing.name} was replaced`,
-    'Someone else submitted a newer version while yours was waiting for review. Open the listing to see the live version and resubmit your changes if you still want them.'
+    `/${listing.name} no longer accepts versions`,
+    `Your v${version.version} was not published because the listing was withdrawn or removed from the Skill Market.`
   );
+
+type LostSubmitOutcome = 'closed' | 'replaced' | 'own';
+
+/** Why a version lost its race to go pending or live: the listing closed, someone else's newer version won, or the submitter's own did. */
+async function lostSubmitOutcome(
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'version'>
+): Promise<LostSubmitOutcome> {
+  const fresh = await SkillListing.findById(listing.id);
+  if (!fresh || fresh.deletedAt || (CLOSED_LISTING_STATUSES as readonly string[]).includes(fresh.status)) {
+    return 'closed';
+  }
+  const winnerIds = [fresh.pendingVersionId, fresh.currentApprovedVersionId].filter((id): id is string => Boolean(id));
+  const winners = await SkillListingVersion.find({ _id: { $in: winnerIds }, version: { $gt: version.version } });
+  const submitterId = versionSubmitterId(version, listing.authorUserId);
+  return winners.some(w => versionSubmitterId(w, listing.authorUserId) !== submitterId) ? 'replaced' : 'own';
+}
+
+/** Notice for a version that lost the race; nothing when the submitter's own newer version won. */
+export async function notifyLostSubmit(
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'version'>
+): Promise<LostSubmitOutcome> {
+  const outcome = await lostSubmitOutcome(listing, version);
+  if (outcome === 'closed') await notifyListingClosed(listing, version);
+  else if (outcome === 'replaced') await notifySuperseded(listing, version, { waiting: false });
+  return outcome;
+}
 
 /** The author's base follows a version only when the author submitted it. */
 const authorBaseFor = (listing: ISkillListing, version: Pick<ISkillListingVersion, 'id' | 'submittedByUserId'>) =>
@@ -314,7 +354,7 @@ async function scanAndDecide(
   const pending = await setPendingListingVersion(listingId, versionId, version.version);
   if (pending === false) {
     await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
-    await notifySuperseded(listing, version);
+    await notifyLostSubmit(listing, version);
     return reload(versionId);
   }
   if (pending.displacedVersionId) {
@@ -343,7 +383,7 @@ async function scanAndDecide(
     );
     if (!won) {
       await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
-      await notifySuperseded(listing, version);
+      await notifyLostSubmit(listing, version);
       return reload(versionId);
     }
     await notifyVersionParties(
