@@ -19,11 +19,11 @@ object ArtifactDocuments {
     // connect-src 'none' blocks fetch/XHR/WebSocket; img-src stays open to https because pages embed photos.
     private val PAGE_POLICY = listOf(
         "default-src 'none'",
-        "script-src 'unsafe-inline' 'unsafe-eval' $SCRIPT_HOSTS",
-        "style-src 'unsafe-inline' https://fonts.googleapis.com",
+        "script-src 'unsafe-inline' 'unsafe-eval' https:",
+        "style-src 'unsafe-inline' https:",
         "img-src data: blob: https:",
-        "font-src data: https://fonts.gstatic.com",
-        "media-src data: blob:",
+        "font-src data: https:",
+        "media-src data: blob: https:",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",
@@ -35,6 +35,9 @@ object ArtifactDocuments {
 
     private val DIAGRAM_POLICY = "default-src 'none'; script-src 'unsafe-inline' https://$ASSET_HOST; style-src 'unsafe-inline'; img-src data:; " +
         "font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+
+    /** Shown in place of a diagram the renderer rejects; same wording as the iOS page. */
+    private const val DIAGRAM_FAILED = "This diagram could not be drawn."
 
     private const val VIEWPORT = """<meta name="viewport" content="width=device-width, initial-scale=1">"""
 
@@ -51,14 +54,21 @@ object ArtifactDocuments {
     private val HEAD_OPEN = Regex("<head\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val HTML_OPEN = Regex("<html\\b[^>]*>", RegexOption.IGNORE_CASE)
 
+    // What may precede the policy: a meta policy only governs markup the parser reaches after it.
+    private val BEFORE_HEAD = Regex("^\\s*(?:<!doctype[^>]*>\\s*)?(?:<html\\b[^>]*>\\s*)?$", RegexOption.IGNORE_CASE)
+    private val BEFORE_HTML = Regex("^\\s*(?:<!doctype[^>]*>\\s*)?$", RegexOption.IGNORE_CASE)
+
     /** An interactive page: scripts run, but only the page's own and those from a few common CDNs, with no network calls. */
     fun page(content: String): String {
         var markup = content
         STRIPPED_PAIRS.forEach { markup = it.replace(markup, "") }
         STRIPPED_SINGLES.forEach { markup = it.replace(markup, "") }
         val guard = policyMeta(PAGE_POLICY) + VIEWPORT
-        HEAD_OPEN.find(markup)?.let { return markup.replaceRange(it.range.last + 1, it.range.last + 1, guard) }
-        HTML_OPEN.find(markup)?.let { return markup.replaceRange(it.range.last + 1, it.range.last + 1, "<head>$guard</head>") }
+        // Insert only where nothing but a doctype or whitespace precedes; otherwise wrap, so no script runs unguarded.
+        HEAD_OPEN.find(markup)?.takeIf { BEFORE_HEAD.matches(markup.substring(0, it.range.first)) }
+            ?.let { return markup.replaceRange(it.range.last + 1, it.range.last + 1, guard) }
+        HTML_OPEN.find(markup)?.takeIf { BEFORE_HTML.matches(markup.substring(0, it.range.first)) }
+            ?.let { return markup.replaceRange(it.range.last + 1, it.range.last + 1, "<head>$guard</head>") }
         return "<!doctype html><html><head>$guard</head><body>$markup</body></html>"
     }
 
@@ -86,10 +96,14 @@ object ArtifactDocuments {
     /** A diagram: the source is text inside a `<pre>`, drawn by the bundled renderer in its strict mode. */
     fun mermaid(source: String): String =
         "<!doctype html><html><head>${policyMeta(DIAGRAM_POLICY)}$VIEWPORT" +
-            "<style>html,body{margin:0;background:#fff}pre.mermaid{margin:0;padding:16px;text-align:center}</style></head><body>" +
-            "<pre class=\"mermaid\">${escape(source)}</pre>" +
+            "<style>html,body{margin:0;background:#fff}pre.mermaid{margin:0;padding:16px;text-align:center}" +
+            "#error{display:none;margin:0;padding:16px;font:16px sans-serif;color:#555;text-align:center}</style></head><body>" +
+            "<pre class=\"mermaid\">${escape(source)}</pre><p id=\"error\">$DIAGRAM_FAILED</p>" +
             "<script src=\"$MERMAID_SCRIPT_URL\"></script>" +
-            "<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict'});mermaid.run({querySelector:'pre.mermaid'});</script>" +
+            "<script>" +
+            "function failed(){document.querySelector('pre.mermaid').style.display='none';document.getElementById('error').style.display='block';}" +
+            "try{mermaid.initialize({startOnLoad:false,securityLevel:'strict'});mermaid.run({querySelector:'pre.mermaid'}).catch(failed);}catch(e){failed();}" +
+            "</script>" +
             "</body></html>"
 
     private fun policyMeta(policy: String) = """<meta http-equiv="Content-Security-Policy" content="$policy">"""

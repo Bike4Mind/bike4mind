@@ -89,10 +89,12 @@ sealed interface ArtifactError {
     data object Offline : ArtifactError
     data object NotFound : ArtifactError
     data object RateLimited : ArtifactError
+    /** The server answered, but with a body this build cannot read; retrying cannot help. */
+    data object Unreadable : ArtifactError
     data class Server(val status: Int) : ArtifactError
 
     val isRetryable: Boolean
-        get() = this != NotFound
+        get() = this != NotFound && this != Unreadable
 
     companion object {
         fun from(failure: Exception): ArtifactError = when (failure) {
@@ -101,7 +103,8 @@ sealed interface ArtifactError {
                 429 -> RateLimited
                 else -> Server(failure.status)
             }
-            else -> Offline
+            is java.io.IOException -> Offline
+            else -> Unreadable
         }
     }
 }

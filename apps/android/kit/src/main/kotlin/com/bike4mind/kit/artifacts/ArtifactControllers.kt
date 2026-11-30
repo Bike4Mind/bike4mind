@@ -18,6 +18,8 @@ data class ArtifactListState(
     val loadingMore: Boolean = false,
     /** The last load failed; kept beside [items] so a failed page 2 does not blank the list. */
     val error: ArtifactError? = null,
+    /** [error] came from a refresh, not a next page, so "Try again" must reload page 1. */
+    val errorFromRefresh: Boolean = false,
     /** True once a load has finished, so an empty list reads as "nothing here" and not as "not loaded". */
     val loaded: Boolean = false,
 ) {
@@ -39,7 +41,7 @@ class ArtifactListController(private val backend: ArtifactsBackend, private val 
     /** Page 1 again; also "Try again" after a failed first load. */
     fun refresh() {
         job?.cancel()
-        mutableState.update { it.copy(loading = true, loadingMore = false, error = null) }
+        mutableState.update { it.copy(loading = true, loadingMore = false, error = null, errorFromRefresh = false) }
         job = scope.launch {
             try {
                 val page = backend.list(cursor = null)
@@ -50,7 +52,7 @@ class ArtifactListController(private val backend: ArtifactsBackend, private val 
                 // The upgrade screen covers the app; there is nothing to say here.
                 mutableState.update { it.copy(loading = false) }
             } catch (failure: Exception) {
-                mutableState.update { it.copy(loading = false, error = ArtifactError.from(failure)) }
+                mutableState.update { it.copy(loading = false, error = ArtifactError.from(failure), errorFromRefresh = true) }
             }
         }
     }
@@ -69,7 +71,7 @@ class ArtifactListController(private val backend: ArtifactsBackend, private val 
     }
 
     private fun fetchMore(cursor: String) {
-        mutableState.update { it.copy(loadingMore = true, error = null) }
+        mutableState.update { it.copy(loadingMore = true, error = null, errorFromRefresh = false) }
         job = scope.launch {
             try {
                 val page = backend.list(cursor)

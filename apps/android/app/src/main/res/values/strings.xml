@@ -365,5 +365,6 @@
     <string name="artifacts_error_offline">Couldn\'t reach Bike4Mind. Check your connection and try again.</string>
     <string name="artifacts_error_not_found">This artifact is no longer available to you.</string>
     <string name="artifacts_error_rate_limited">Too many requests. Try again in a moment.</string>
+    <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
 </resources>

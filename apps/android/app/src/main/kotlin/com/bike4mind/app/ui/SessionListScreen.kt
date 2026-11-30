@@ -33,6 +33,7 @@ import com.bike4mind.app.R
 import com.bike4mind.kit.networking.UpgradeRequiredException
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,9 +57,17 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
     private val mutableState = MutableStateFlow(SessionListState())
     val state: StateFlow<SessionListState> = mutableState.asStateFlow()
 
+    private var configLoaded = false
+    private var configJob: Job? = null
+
     init {
         refresh()
-        viewModelScope.launch {
+    }
+
+    /** Client-config drives the Artifacts entry and the default model; refetched by [refresh] until one load succeeds. */
+    private fun loadConfig() {
+        if (configLoaded || configJob?.isActive == true) return
+        configJob = viewModelScope.launch {
             val config = try {
                 graph.clientConfig()
             } catch (upgrade: UpgradeRequiredException) {
@@ -68,11 +77,15 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
             } catch (failure: Exception) {
                 null
             }
+            configLoaded = config != null
             mutableState.update { it.copy(defaultModel = config?.models?.defaultId, artifactsEnabled = config?.features?.artifacts == true) }
         }
     }
 
-    fun refresh() = load(cursor = null)
+    fun refresh() {
+        loadConfig()
+        load(cursor = null)
+    }
 
     fun loadMore() {
         val cursor = state.value.nextCursor ?: return

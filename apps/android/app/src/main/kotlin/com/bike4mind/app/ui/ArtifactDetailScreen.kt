@@ -18,28 +18,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.artifacts.ArtifactDetail
 import com.bike4mind.kit.artifacts.ArtifactDetailState
 import com.bike4mind.kit.artifacts.ArtifactDocuments
 import com.bike4mind.kit.artifacts.ArtifactPresentation
-
-class ArtifactDetailViewModel(graph: AppGraph, id: String) : ViewModel() {
-    val controller = graph.artifactDetail(id, viewModelScope).also { it.load() }
-}
 
 /**
  * One artifact, drawn by type: pages, pictures and diagrams in a locked-down WebView, code and prose as selectable
@@ -48,8 +44,12 @@ class ArtifactDetailViewModel(graph: AppGraph, id: String) : ViewModel() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
-    val model = viewModel(key = "artifact-$id") { ArtifactDetailViewModel(graph, id) }
-    val state by model.controller.state.collectAsStateWithLifecycle()
+    // Scoped to this composition, not the Artifacts screen: closing the artifact frees its content, and opening it
+    // again fetches it fresh, so an artifact edited on the web in the meantime is not shown stale.
+    val scope = rememberCoroutineScope()
+    val controller = remember(id) { graph.artifactDetail(id, scope) }
+    LaunchedEffect(controller) { controller.load() }
+    val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val openFullVersion = { openInCustomTab(context, graph.artifactFullVersionUrl(id)) }
     val loaded = (state as? ArtifactDetailState.Loaded)?.detail
@@ -77,7 +77,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
                     title = stringResource(R.string.artifacts_open_failed),
                     body = errorMessage(current.error),
                     tag = "artifact-detail-error",
-                    action = if (current.error.isRetryable) stringResource(R.string.action_try_again) to model.controller::retry else null,
+                    action = if (current.error.isRetryable) stringResource(R.string.action_try_again) to controller::retry else null,
                     actionTag = "artifact-detail-retry-btn",
                 )
                 is ArtifactDetailState.Loaded -> ArtifactBody(current.detail, openFullVersion, onOpenLink = { openInCustomTab(context, it) })
@@ -107,13 +107,19 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
     when (presentation) {
         // Keyed on the content so a reload builds a fresh WebView.
         ArtifactPresentation.WEB_PAGE -> key(content) {
-            ArtifactWebView(ArtifactDocuments.page(content), ArtifactWebAccess.PAGE, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
+            // Built once per content: the WebView reads the document only when it is created.
+            val document = remember(content) { ArtifactDocuments.page(content) }
+            ArtifactWebView(document, ArtifactWebAccess.PAGE, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
         }
         ArtifactPresentation.IMAGE -> key(content) {
-            ArtifactWebView(ArtifactDocuments.svg(content), ArtifactWebAccess.PICTURE, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
+            // Built once per content: the WebView reads the document only when it is created.
+            val document = remember(content) { ArtifactDocuments.svg(content) }
+            ArtifactWebView(document, ArtifactWebAccess.PICTURE, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
         }
         ArtifactPresentation.DIAGRAM -> key(content) {
-            ArtifactWebView(ArtifactDocuments.mermaid(content), ArtifactWebAccess.DIAGRAM, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
+            // Built once per content: the WebView reads the document only when it is created.
+            val document = remember(content) { ArtifactDocuments.mermaid(content) }
+            ArtifactWebView(document, ArtifactWebAccess.DIAGRAM, onOpenLink, Modifier.fillMaxSize().testTag("artifact-detail-web"))
         }
         ArtifactPresentation.TEXT, ArtifactPresentation.MARKDOWN -> SelectionContainer(modifier = Modifier.fillMaxSize()) {
             Text(
@@ -128,7 +134,10 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
 
 private fun openInCustomTab(context: Context, url: String) {
     try {
-        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+        val tab = CustomTabsIntent.Builder().build()
+        // By package, as MainActivity does: a link the manifest claims would otherwise resolve back into this app.
+        tab.intent.setPackage(context.browserPackage() ?: return)
+        tab.launchUrl(context, Uri.parse(url))
     } catch (noBrowser: ActivityNotFoundException) {
         // A device with no browser has nowhere to send the link; the artifact itself stays on screen.
     }

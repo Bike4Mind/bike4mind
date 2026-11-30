@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +63,8 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
     // Saved so a rotation keeps the open artifact; its controller is the detail screen's own view model.
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Above the early return below, so paging down 70 rows survives opening one and coming back.
+    val listState = rememberLazyListState()
 
     openId?.let { id ->
         BackHandler { openId = null }
@@ -82,6 +86,7 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
             onLoadMore = controller::loadMore,
             onRetryLoadMore = controller::retryLoadMore,
             onOpen = { openId = it },
+            listState = listState,
             modifier = Modifier.padding(padding),
         )
     }
@@ -97,6 +102,7 @@ internal fun ArtifactListContent(
     onRetryLoadMore: () -> Unit,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         val error = state.error
@@ -120,7 +126,7 @@ internal fun ArtifactListContent(
                 tag = "artifacts-empty",
             )
             else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(modifier = Modifier.fillMaxSize().testTag("artifacts-list")) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("artifacts-list")) {
                     items(state.items, key = { it.id }) { artifact ->
                         ArtifactRow(artifact, onClick = { onOpen(artifact.id) })
                         HorizontalDivider()
@@ -138,7 +144,8 @@ internal fun ArtifactListContent(
                                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
                             ) {
                                 Text(errorMessage(error))
-                                if (error.isRetryable) OutlinedButton(onClick = onRetryLoadMore) { Text(stringResource(R.string.action_try_again)) }
+                                // A failed refresh reloads page 1; only a failed next page retries from the cursor.
+                                if (error.isRetryable) OutlinedButton(onClick = if (state.errorFromRefresh) onRefresh else onRetryLoadMore) { Text(stringResource(R.string.action_try_again)) }
                             }
                         }
                     }
@@ -193,5 +200,6 @@ internal fun errorMessage(error: ArtifactError): String = when (error) {
     ArtifactError.Offline -> stringResource(R.string.artifacts_error_offline)
     ArtifactError.NotFound -> stringResource(R.string.artifacts_error_not_found)
     ArtifactError.RateLimited -> stringResource(R.string.artifacts_error_rate_limited)
+    ArtifactError.Unreadable -> stringResource(R.string.artifacts_error_unreadable)
     is ArtifactError.Server -> stringResource(R.string.artifacts_error_server, error.status)
 }

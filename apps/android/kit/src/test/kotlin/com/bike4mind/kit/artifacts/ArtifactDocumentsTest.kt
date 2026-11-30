@@ -76,4 +76,34 @@ class ArtifactDocumentsTest {
         // Only the bundled renderer's host may serve a script besides the inline ones.
         assertContains(html, "script-src 'unsafe-inline' https://${ArtifactDocuments.ASSET_HOST};")
     }
+
+    @Test
+    fun markupBeforeTheHeadIsWrappedSoNoScriptRunsUnguarded() {
+        val leading = ArtifactDocuments.page("<script>early()</script><html><head><title>t</title></head><body>x</body></html>")
+        assertTrue(leading.indexOf("Content-Security-Policy") < leading.indexOf("early()"))
+
+        val late = ArtifactDocuments.page("<body><script>early()</script></body><head></head>")
+        assertTrue(late.indexOf("Content-Security-Policy") < late.indexOf("early()"))
+
+        val doctyped = ArtifactDocuments.page("<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>t</title></head><body>x</body></html>")
+        assertTrue(doctyped.startsWith("<!DOCTYPE html>"))
+        assertTrue(doctyped.indexOf("Content-Security-Policy") < doctyped.indexOf("<title>"))
+    }
+
+    @Test
+    fun thePagePolicyAllowsHttpsAssetsLikeTheIosOne() {
+        val html = ArtifactDocuments.page("<html><head></head><body></body></html>")
+        assertContains(html, "script-src 'unsafe-inline' 'unsafe-eval' https:;")
+        assertContains(html, "style-src 'unsafe-inline' https:;")
+        assertContains(html, "font-src data: https:;")
+        assertContains(html, "media-src data: blob: https:;")
+        assertContains(html, "connect-src 'none'")
+    }
+
+    @Test
+    fun aDiagramTheRendererRejectsShowsAMessage() {
+        val html = ArtifactDocuments.mermaid("graph TD; nonsense")
+        assertContains(html, ".catch(failed)")
+        assertContains(html, "This diagram could not be drawn.")
+    }
 }

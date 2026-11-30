@@ -150,4 +150,39 @@ class ArtifactControllersTest {
         assertEquals(ArtifactError.Server(503), outage)
         assertTrue(outage.isRetryable)
     }
+
+    @Test
+    fun aFailedRefreshIsMarkedSoTryAgainReloadsPageOne() = runTest {
+        val backend = FakeBackend(mapOf(null to ArtifactPage(listOf(summary("a")), "c1"), "c1" to ArtifactPage(listOf(summary("b")), null)))
+        val list = ArtifactListController(backend, this)
+        list.load()
+        runCurrent()
+
+        backend.failure = IOException("offline")
+        list.refresh()
+        runCurrent()
+        assertEquals(ArtifactError.Offline, list.state.value.error)
+        assertTrue(list.state.value.errorFromRefresh)
+        assertEquals(listOf("a"), list.state.value.items.map { it.id })
+
+        backend.failure = null
+        list.refresh()
+        runCurrent()
+        assertEquals(null, list.state.value.error)
+        assertFalse(list.state.value.errorFromRefresh)
+
+        backend.failure = IOException("offline")
+        list.loadMore()
+        runCurrent()
+        assertEquals(ArtifactError.Offline, list.state.value.error)
+        assertFalse(list.state.value.errorFromRefresh)
+    }
+
+    @Test
+    fun aBodyTheClientCannotReadIsNotReportedAsOffline() {
+        assertEquals(ArtifactError.Offline, ArtifactError.from(IOException("reset")))
+        val unreadable = ArtifactError.from(IllegalStateException("bad body"))
+        assertEquals(ArtifactError.Unreadable, unreadable)
+        assertFalse(unreadable.isRetryable)
+    }
 }
