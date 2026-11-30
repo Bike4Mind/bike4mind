@@ -1,24 +1,26 @@
 import { FC, type ReactNode } from 'react';
-import { Box, Typography, useTheme } from '@mui/joy';
-import { useGetUser } from '@client/app/hooks/data/user';
-import { collaboratorColor } from '@client/app/utils/collaboratorColor';
+import { Box, Typography } from '@mui/joy';
+import { useUser } from '@client/app/contexts/UserContext';
+import { useCollaborator } from '@client/app/hooks/useCollaborator';
 
 interface PromptAuthorProps {
-  /** Who sent the message. */
-  userId: string;
+  /** Who sent the message, where the turn recorded it. */
+  senderId: string | undefined;
   children: ReactNode;
 }
 
 /**
- * Wraps a message someone else sent in a shared notebook: their name above it and a thin outline
- * on its bubble, both in that person's colour. The viewer's own messages are never wrapped.
+ * Signs a message someone else sent in a shared notebook: their name above it and a thin outline on
+ * its bubble, both in that person's colour. The viewer's own messages pass through untouched.
  */
-const PromptAuthor: FC<PromptAuthorProps> = ({ userId, children }) => {
-  const theme = useTheme();
-  const { data: user } = useGetUser(userId);
-  const color = collaboratorColor(userId, theme.palette.mode === 'dark' ? 'dark' : 'light');
-  const name = user?.name || user?.username;
+const PromptAuthor: FC<PromptAuthorProps> = ({ senderId, children }) => {
+  const viewerId = useUser(s => s.currentUser)?.id;
+  if (!senderId || !viewerId || senderId === viewerId) return <>{children}</>;
+  return <Signed userId={senderId}>{children}</Signed>;
+};
 
+const Signed: FC<{ userId: string; children: ReactNode }> = ({ userId, children }) => {
+  const { name, color } = useCollaborator(userId);
   return (
     <Box
       data-testid="prompt-author"

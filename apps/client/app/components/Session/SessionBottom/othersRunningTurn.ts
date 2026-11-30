@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { IChatHistoryItem } from '@bike4mind/common';
 
 /**
@@ -27,4 +28,16 @@ export function othersRunningTurn(
     if (now - savedAt(turn) <= OTHERS_TURN_STALE_MS) return senderId;
   }
   return null;
+}
+
+/** othersRunningTurn for a live list of turns; lets go of a stalled turn with no new data to re-render on. */
+export function useOthersRunningTurn(turns: readonly Turn[], viewerId: string | null | undefined): string | null {
+  const senderId = othersRunningTurn(turns, viewerId);
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    if (!senderId) return;
+    const timer = setTimeout(() => recheck(n => n + 1), OTHERS_TURN_STALE_MS + 1_000);
+    return () => clearTimeout(timer);
+  }, [senderId, turns]);
+  return senderId;
 }

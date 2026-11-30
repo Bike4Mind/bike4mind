@@ -10,12 +10,15 @@ const users = vi.hoisted(() => ({ byId: {} as Record<string, { name?: string; us
 vi.mock('@client/app/hooks/data/user', () => ({
   useGetUser: (id: string) => ({ data: users.byId[id] }),
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: (pick: (s: { currentUser: { id: string } }) => unknown) => pick({ currentUser: { id: 'user-1' } }),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderAuthor = (userId: string) =>
+const renderAuthor = (userId: string | undefined) =>
   render(
     <CssVarsProvider theme={appTheme}>
-      <PromptAuthor userId={userId}>
+      <PromptAuthor senderId={userId}>
         <div data-testid="prompt-body">What if oven 2 is down?</div>
       </PromptAuthor>
     </CssVarsProvider>
@@ -40,6 +43,17 @@ describe('PromptAuthor', () => {
     users.byId = {};
     renderAuthor('user-3');
     expect(screen.queryByTestId('prompt-author-name')).toBeNull();
+    expect(screen.getByTestId('prompt-body')).toBeTruthy();
+  });
+
+  it("leaves the viewer's own message, and one with no recorded sender, unsigned", () => {
+    const { unmount } = renderAuthor('user-1');
+    expect(screen.queryByTestId('prompt-author')).toBeNull();
+    expect(screen.getByTestId('prompt-body')).toBeTruthy();
+    unmount();
+
+    renderAuthor(undefined);
+    expect(screen.queryByTestId('prompt-author')).toBeNull();
     expect(screen.getByTestId('prompt-body')).toBeTruthy();
   });
 });

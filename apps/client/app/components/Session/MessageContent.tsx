@@ -961,26 +961,18 @@ const MessageContent: React.FC<ContentProps> = memo(
             loading={snipSession.isPending}
           />
         )}
-        {messageData.prompt &&
-          (() => {
-            const prompt = (
-              <UserPrompt
-                prompt={messageData.prompt}
-                messageFiles={messageFiles}
-                onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
-                onSendMessage={onSendMessage}
-                search={search}
-                messageId={messageData.id}
-              />
-            );
-            // In a shared notebook a turn records who sent it; only someone else's is signed.
-            const senderId = messageData.promptMeta?.session?.userId;
-            return senderId && currentUser?.id && senderId !== currentUser.id ? (
-              <PromptAuthor userId={senderId}>{prompt}</PromptAuthor>
-            ) : (
-              prompt
-            );
-          })()}
+        {messageData.prompt && (
+          <PromptAuthor senderId={messageData.promptMeta?.session?.userId}>
+            <UserPrompt
+              prompt={messageData.prompt}
+              messageFiles={messageFiles}
+              onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
+              onSendMessage={onSendMessage}
+              search={search}
+              messageId={messageData.id}
+            />
+          </PromptAuthor>
+        )}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
             it precedes. Only the streaming message is handed a chatCompletion. */}
         {chatCompletion && <RapidReplyBubble chatCompletion={chatCompletion} />}
