@@ -111,6 +111,26 @@ export class KimiBackend implements ICompletionBackend {
           "Moonshot's Kimi K3 flagship. 1M context with native vision, tool use, and selectable reasoning effort (low/high/max). Always reasons - effort sets depth, not whether.",
       },
       {
+        id: ChatModels.KIMI_K3_1_PRO,
+        type: 'text' as const,
+        name: 'Kimi K3.1 Pro',
+        backend: ModelBackend.Kimi,
+        contextWindow: 1048576,
+        max_tokens: 131072,
+        can_stream: true,
+        pricing: {
+          // $2 / 1M in, $10 / 1M out, $0.20 / 1M cache read.
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.2 / 1000000 },
+        },
+        can_think: true,
+        supportsVision: true,
+        supportsTools: true,
+        supportsImageVariation: false,
+        releaseDate: '2026-10-23',
+        description:
+          "Moonshot's Kimi K3.1 Pro. 1M context with native vision, tool use, and selectable reasoning effort (low/high/max), priced below K3.",
+      },
+      {
         id: ChatModels.KIMI_K2_7_CODE,
         type: 'text' as const,
         name: 'Kimi K2.7 Code',

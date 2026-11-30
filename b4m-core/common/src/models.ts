@@ -199,6 +199,11 @@ export enum ChatModels {
   GPT5_6_LUNA = 'gpt-5.6-luna',
   GPT5_6_TERRA = 'gpt-5.6-terra',
 
+  // GPT 6 (Astra / Sol / Luna): the same request surface as 5.6.
+  GPT6_2_ASTRA = 'gpt-6.2-astra',
+  GPT6_2_SOL = 'gpt-6.2-sol',
+  GPT6_LUNA = 'gpt-6-luna',
+
   LLAMA3_INSTRUCT_8B_V1 = 'meta.llama3-8b-instruct-v1:0',
   LLAMA3_INSTRUCT_70B_V1 = 'meta.llama3-70b-instruct-v1:0',
 
@@ -324,6 +329,7 @@ export enum ChatModels {
   // Moonshot AI (Kimi) models, direct from api.moonshot.ai. Ids are unversioned
   // and unhyphenated-date, matching what GET /v1/models returns verbatim.
   KIMI_K3 = 'kimi-k3',
+  KIMI_K3_1_PRO = 'kimi-k3.1-pro',
   KIMI_K2_7_CODE = 'kimi-k2.7-code',
   KIMI_K2_7_CODE_HIGHSPEED = 'kimi-k2.7-code-highspeed',
   KIMI_K2_6 = 'kimi-k2.6',
@@ -396,6 +402,9 @@ export const REASONING_SUPPORTED_MODELS: ReadonlySet<string> = new Set([
   ChatModels.GPT5_6_SOL,
   ChatModels.GPT5_6_LUNA,
   ChatModels.GPT5_6_TERRA,
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_LUNA,
 ]);
 
 /**
@@ -503,6 +512,9 @@ export const REASONING_EFFORT_INCOMPATIBLE_WITH_TOOLS_MODELS: ReadonlySet<string
   ChatModels.GPT5_6_SOL,
   ChatModels.GPT5_6_LUNA,
   ChatModels.GPT5_6_TERRA,
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_LUNA,
 ]);
 
 /**
@@ -536,6 +548,9 @@ export const RESPONSES_API_TOOL_MODELS: ReadonlySet<string> = new Set([
   ChatModels.GPT5_6_SOL,
   ChatModels.GPT5_6_LUNA,
   ChatModels.GPT5_6_TERRA,
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_LUNA,
 ]);
 
 /**
@@ -592,6 +607,7 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
   // `temperature: true`; the primary docs are the authority and the aggregator is
   // the outlier.
   ChatModels.KIMI_K3,
+  ChatModels.KIMI_K3_1_PRO,
   ChatModels.KIMI_K2_7_CODE,
   ChatModels.KIMI_K2_7_CODE_HIGHSPEED,
   ChatModels.KIMI_K2_6,

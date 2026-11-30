@@ -96,15 +96,9 @@ const O1_MODELS: string[] = [
   ChatModels.O4_MINI,
 ];
 
-const GPT5_MODELS: string[] = [
-  ChatModels.GPT5,
-  ChatModels.GPT5_2025_08_07,
-  ChatModels.GPT5_MINI,
-  ChatModels.GPT5_NANO,
-  ChatModels.GPT5_CHAT_LATEST,
-];
+const GPT5_MODELS: string[] = [ChatModels.GPT5, ChatModels.GPT5_2025_08_07, ChatModels.GPT5_MINI, ChatModels.GPT5_NANO];
 
-const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1, ChatModels.GPT5_1_CHAT_LATEST];
+const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1];
 
 const GPT5_2_MODELS: string[] = [ChatModels.GPT5_2, ChatModels.GPT5_2_CHAT_LATEST];
 
@@ -118,6 +112,8 @@ const GPT5_4_MODELS: string[] = [
 const GPT5_5_MODELS: string[] = [ChatModels.GPT5_5];
 
 const GPT5_6_MODELS: string[] = [ChatModels.GPT5_6_SOL, ChatModels.GPT5_6_LUNA, ChatModels.GPT5_6_TERRA];
+
+const GPT6_MODELS: string[] = [ChatModels.GPT6_2_ASTRA, ChatModels.GPT6_2_SOL, ChatModels.GPT6_LUNA];
 
 // Map complexity to reasoning effort.
 // Supported values: 'none', 'low', 'medium', 'high', 'xhigh'
@@ -679,6 +675,74 @@ export class OpenAIBackend implements ICompletionBackend {
         description:
           "OpenAI's compact reasoning model optimized for fast, cost-efficient performance with strong multimodal and agentic capabilities. Excellent for STEM tasks and coding.",
         isSlowModel: true,
+      },
+
+      // GPT 6 (Astra / Sol / Luna). Tiered like 5.6: the higher rate applies past 272k prompt tokens.
+      {
+        id: ChatModels.GPT6_2_ASTRA,
+        type: 'text' as const,
+        name: 'GPT-6.2 Astra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cache_read: 0.4 / 1_000_000 },
+          1_050_000: { input: 16.0 / 1_000_000, output: 60.0 / 1_000_000, cache_read: 0.8 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 0,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Astra - flagship of the GPT-6 family for the hardest reasoning, coding, and vision work, with a 1M+ context window and native tool use.",
+      },
+      {
+        id: ChatModels.GPT6_2_SOL,
+        type: 'text' as const,
+        name: 'GPT-6.2 Sol',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 2.0 / 1_000_000, output: 10.0 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+          1_050_000: { input: 4.0 / 1_000_000, output: 15.0 / 1_000_000, cache_read: 0.2 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 1,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Sol - the everyday GPT-6 model, balancing reasoning depth, speed, and cost across a 1M+ context window with vision and tool use.",
+      },
+      {
+        id: ChatModels.GPT6_LUNA,
+        type: 'text' as const,
+        name: 'GPT-6 Luna',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 0.1 / 1_000_000, output: 0.5 / 1_000_000, cache_read: 0.01 / 1_000_000 },
+          1_050_000: { input: 0.2 / 1_000_000, output: 0.75 / 1_000_000, cache_read: 0.02 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-09-22',
+        description:
+          "OpenAI's GPT-6 Luna - the small, fast GPT-6 model for high-volume and latency-sensitive work, with reasoning, vision, and tool use.",
       },
 
       // GPT 5.6 (Sol / Luna / Terra) - reasoning flagships. Tiered pricing: the higher
@@ -1343,7 +1407,8 @@ export class OpenAIBackend implements ICompletionBackend {
           GPT5_2_MODELS.includes(model) ||
           GPT5_4_MODELS.includes(model) ||
           GPT5_5_MODELS.includes(model) ||
-          GPT5_6_MODELS.includes(model);
+          GPT5_6_MODELS.includes(model) ||
+          GPT6_MODELS.includes(model);
     // GPT-5.1/5.2/5.4 share the same complexity->reasoning-effort mapping (effortMap_GPT5_1_2).
     const usesGPT5EffortMap = this.usesGPT5EffortMap(model);
 

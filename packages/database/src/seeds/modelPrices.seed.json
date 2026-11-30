@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T04:40:02.864Z",
+  "generatedAt": "2026-11-30T05:42:47.285Z",
   "entries": [
     {
       "modelId": "claude-fable-5",
@@ -54,16 +54,6 @@
         "1000000": {
           "input": 5e-7,
           "output": 0.0000025
-        }
-      }
-    },
-    {
-      "modelId": "claude-opus-4-5-20251101",
-      "unit": "per_token",
-      "pricing": {
-        "200000": {
-          "input": 0.000005,
-          "output": 0.000025
         }
       }
     },
@@ -784,6 +774,54 @@
       }
     },
     {
+      "modelId": "gpt-6-luna",
+      "unit": "per_token",
+      "pricing": {
+        "272000": {
+          "input": 1.0000000000000001e-7,
+          "output": 5e-7,
+          "cache_read": 1e-8
+        },
+        "1050000": {
+          "input": 2.0000000000000002e-7,
+          "output": 7.5e-7,
+          "cache_read": 2e-8
+        }
+      }
+    },
+    {
+      "modelId": "gpt-6.2-astra",
+      "unit": "per_token",
+      "pricing": {
+        "272000": {
+          "input": 0.000008,
+          "output": 0.00004,
+          "cache_read": 4.0000000000000003e-7
+        },
+        "1050000": {
+          "input": 0.000016,
+          "output": 0.00006,
+          "cache_read": 8.000000000000001e-7
+        }
+      }
+    },
+    {
+      "modelId": "gpt-6.2-sol",
+      "unit": "per_token",
+      "pricing": {
+        "272000": {
+          "input": 0.000002,
+          "output": 0.00001,
+          "cache_read": 1.0000000000000001e-7
+        },
+        "1050000": {
+          "input": 0.000004,
+          "output": 0.000015,
+          "cache_read": 2.0000000000000002e-7
+        }
+      }
+    },
+    {
       "modelId": "gpt-realtime-1.5",
       "unit": "per_token",
       "pricing": {
@@ -890,6 +928,17 @@
           "input": 0.000003,
           "output": 0.000015,
           "cache_read": 3e-7
+        }
+      }
+    },
+    {
+      "modelId": "kimi-k3.1-pro",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 0.000002,
+          "output": 0.00001,
+          "cache_read": 2.0000000000000002e-7
         }
       }
     },
