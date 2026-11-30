@@ -432,21 +432,24 @@ function startUnisolatedChild() {
     env: process.env,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const waiting: Array<(line: string) => void> = [];
+  const waiting: Array<(line: string | undefined) => void> = [];
   createInterface({ input: child.stdout }).on('line', line => {
     if ((JSON.parse(line) as { started?: boolean }).started !== true) waiting.shift()?.(line);
   });
+  const exitedAttempt: Attempt = { ran: false, reached: false, detail: 'the unisolated child exited' };
   let exited = false;
   // A dead child answers nothing, so settle every call rather than hang the hook until its timeout.
-  child.once('exit', () => {
+  // 'close' rather than 'exit': it fires after stdout is drained, so a last reply is not lost.
+  child.once('close', () => {
     exited = true;
-    for (const settle of waiting.splice(0)) settle('{}');
+    for (const settle of waiting.splice(0)) settle(undefined);
   });
   child.stdin.on('error', () => {});
   const call = (code: string, arg: string) =>
     new Promise<Attempt>(resolve => {
-      if (exited) return resolve({ ran: false, reached: false, detail: 'the unisolated child exited' });
+      if (exited) return resolve(exitedAttempt);
       waiting.push(line => {
+        if (line === undefined) return resolve(exitedAttempt);
         const reply = JSON.parse(line) as { outputsJson?: string; error?: string };
         resolve(
           reply.outputsJson ? asAttempt(JSON.parse(reply.outputsJson)) : { ran: false, reached: false, detail: 'error' }
