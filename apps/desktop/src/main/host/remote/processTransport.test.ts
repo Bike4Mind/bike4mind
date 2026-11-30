@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  HOST_ERROR_CODES,
   HostConnectError,
   HostRequestError,
   type HostCloseReason,
@@ -114,6 +115,44 @@ describePosix('createProcessTransport', () => {
     expect(second).toEqual({ method: 'session/get', params: { sessionId: 's1' } });
     await expect(transport.request('fail')).rejects.toBeInstanceOf(HostRequestError);
     expect(notifications.map(notification => notification.method)).toEqual(['host/stateChanged']);
+    transport.close();
+  });
+
+  it("answers the host's own requests, whose ids never collide with the client's", async () => {
+    // On the client's request id 1, the host first asks the client a request of its own (id
+    // h:1, then h:2 for an unknown method) and only then answers id 1 with what came back.
+    const asking = nodeSpec(`
+      const send = message => process.stdout.write(JSON.stringify(message) + '\\n');
+      let clientRequest = null;
+      const answers = [];
+      lines.on('line', line => {
+        const message = JSON.parse(line);
+        if ('method' in message) {
+          clientRequest = message;
+          send({ jsonrpc: '2.0', id: 'h:1', method: 'client/screen.capture', params: {} });
+          send({ jsonrpc: '2.0', id: 'h:2', method: 'client/teleport', params: {} });
+          return;
+        }
+        answers.push(message);
+        if (answers.length === 2) send({ jsonrpc: '2.0', id: clientRequest.id, result: { answers } });
+      });
+    `);
+    const transport = await createProcessTransport(asking);
+    transport.onRequest(async method => {
+      if (method !== 'client/screen.capture') {
+        throw new HostRequestError({ code: HOST_ERROR_CODES.methodNotFound, message: 'unknown' });
+      }
+      return { mediaType: 'image/png', base64: 'AA==' };
+    });
+
+    const result = await transport.request('host/info');
+
+    expect(result).toEqual({
+      answers: [
+        { jsonrpc: '2.0', id: 'h:1', result: { mediaType: 'image/png', base64: 'AA==' } },
+        { jsonrpc: '2.0', id: 'h:2', error: { code: HOST_ERROR_CODES.methodNotFound, message: 'unknown' } },
+      ],
+    });
     transport.close();
   });
 

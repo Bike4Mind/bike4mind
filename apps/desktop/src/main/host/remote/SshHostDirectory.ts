@@ -205,6 +205,7 @@ export class SshHostDirectory {
         return result;
       },
       onNotification: listener => transport.onNotification(listener),
+      onRequest: handler => transport.onRequest(handler),
       onClose: listener => transport.onClose(listener),
       close: () => transport.close(),
     };

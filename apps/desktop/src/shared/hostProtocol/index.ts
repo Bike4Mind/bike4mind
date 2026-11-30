@@ -1,4 +1,5 @@
 export * from './attachments';
+export * from './clientRequests';
 export * from './cursor';
 export * from './envelope';
 export * from './framing';

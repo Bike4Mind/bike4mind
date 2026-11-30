@@ -130,6 +130,7 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', patch: { model: 'm', colour: 'red' } },
     result: { summary },
   },
+  'client/focus': { params: {}, badParams: { extra: 1 }, result: {} },
   'turn/continue': { params: { sessionId: 's1' }, badParams: { sessionId: 's1', extra: 1 }, result: turnResult },
   'turn/edit': {
     params: { sessionId: 's1', messageId: 'm1', text: 'again' },

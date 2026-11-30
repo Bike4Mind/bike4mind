@@ -2,15 +2,19 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   HostConnectError,
   HostRequestError,
+  answerHostRequest,
   createHostFrameDecoder,
   encodeHostFrame,
   hostRequest,
   isHostNotification,
+  isHostRequest,
   isHostResponse,
   type HostCloseReason,
   type HostConnectFailure,
   type HostConnectFailureKind,
   type HostNotification,
+  type HostRequest,
+  type HostRequestHandler,
   type HostTransport,
 } from '@shared/hostProtocol';
 import { HOST_EXIT_CODES } from '../../../host/headless/exitCodes';
@@ -135,6 +139,7 @@ export function createProcessTransport(
     const closeListeners = new Set<(reason: HostCloseReason) => void>();
     const decoder = createHostFrameDecoder();
     let stderr = '';
+    let requestHandler: HostRequestHandler | null = null;
     let nextId = 1;
     let started = false;
     let ended = false;
@@ -143,6 +148,7 @@ export function createProcessTransport(
     const finish = (reason: HostCloseReason, error: HostConnectError) => {
       if (ended) return;
       ended = true;
+      requestHandler = null;
       const waiting = [...pending.values()];
       pending.clear();
       for (const entry of waiting) entry.reject(error);
@@ -150,6 +156,12 @@ export function createProcessTransport(
       const notify = [...closeListeners];
       closeListeners.clear();
       for (const listener of notify) listener(reason);
+    };
+
+    // The host's own requests (since 1.6); the answer is dropped if the connection ended meanwhile.
+    const answer = async (request: HostRequest) => {
+      const response = await answerHostRequest(requestHandler, request);
+      if (!ended) child.stdin.write(encodeHostFrame(response));
     };
 
     const deliver = (chunk: string) => {
@@ -162,6 +174,10 @@ export function createProcessTransport(
         const { message } = frame;
         if (isHostNotification(message)) {
           for (const listener of listeners) listener(message);
+          continue;
+        }
+        if (isHostRequest(message)) {
+          void answer(message);
           continue;
         }
         const id = isHostResponse(message) && typeof message.id === 'number' ? message.id : null;
@@ -236,6 +252,13 @@ export function createProcessTransport(
         if (ended) return () => undefined;
         listeners.add(listener);
         return () => listeners.delete(listener);
+      },
+      onRequest(handler) {
+        if (ended) return () => undefined;
+        requestHandler = handler;
+        return () => {
+          if (requestHandler === handler) requestHandler = null;
+        };
       },
       onClose(listener) {
         if (ended) return () => undefined;

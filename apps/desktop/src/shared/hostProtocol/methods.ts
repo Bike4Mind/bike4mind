@@ -3,6 +3,7 @@ import { CONTEXT_NOTICE_KINDS } from '../chat';
 import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
 import { attachmentMethods } from './attachments';
+import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
@@ -99,6 +100,10 @@ export const hostMethods = {
       clientName: z.string(),
       clientVersion: z.string(),
       protocol: hostProtocolVersionSchema,
+      // Since 1.6: the client capabilities this connection serves (see clientRequests). Optional
+      // and additive: this schema strips keys it does not know, as every host before 1.6 does,
+      // so an older host ignores the field and sends nothing back.
+      clientCapabilities: clientCapabilitiesSchema.optional(),
     }),
     result: hostInfoSchema,
   },
@@ -242,6 +247,7 @@ export const hostMethods = {
   },
   ...attachmentMethods,
   ...sessionSettingsMethods,
+  ...clientFocusMethods,
   ...turnRevisionMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 

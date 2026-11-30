@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ipcMain, type WebContents } from 'electron';
+import { app, ipcMain, type WebContents } from 'electron';
 import type { AuthState } from '@shared/auth';
 import type { AttachmentUploadResult, ChatAttachmentInput } from '@shared/chat';
 import type { HostBridgeResponse } from '@shared/hostBridge';
@@ -98,6 +98,8 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     { label: LOCAL_HOST_LABEL, kind: 'local' }
   );
 
+  // Where the local host sends its next client request.
+  app.on('browser-window-focus', (_event, window) => manager.windowFocused(window.webContents.id));
   ipcMain.handle(
     IPC_CHANNELS.hostRequest,
     (event, hostId: unknown, method: unknown, params: unknown): Promise<HostBridgeResponse> =>

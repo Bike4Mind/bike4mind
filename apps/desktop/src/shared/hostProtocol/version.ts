@@ -19,7 +19,7 @@ export const hostProtocolVersionSchema = z.object({
 });
 export type HostProtocolVersion = z.infer<typeof hostProtocolVersionSchema>;
 
-export const HOST_PROTOCOL_VERSION = { major: 1, minor: 5 } as const satisfies HostProtocolVersion;
+export const HOST_PROTOCOL_VERSION = { major: 1, minor: 6 } as const satisfies HostProtocolVersion;
 
 export type HostProtocolNegotiation =
   { ok: true; minor: number } | { ok: false; reason: 'client-too-old' | 'host-too-old' };
@@ -46,6 +46,9 @@ export const KNOWN_HOST_CAPABILITIES = [
   'sessionSettings',
   // Since 1.4: turn/continue, turn/edit, turn/regenerate.
   'turnRevision',
+  // Since 1.6: the host sends client/* requests to a client that lists clientCapabilities, and
+  // serves client/focus.
+  'clientRequests',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

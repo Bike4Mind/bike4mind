@@ -510,6 +510,7 @@ describe('queryRunningWork', () => {
         return answer();
       },
       onNotification: () => () => undefined,
+      onRequest: () => () => undefined,
       onClose: () => () => undefined,
       close,
     };
