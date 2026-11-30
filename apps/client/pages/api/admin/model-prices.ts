@@ -16,6 +16,7 @@ import {
   ModelPriceTier,
   PRICE_ROW_BILLED_MODEL_TYPES,
   billableRealtimeVoiceTier,
+  hasZeroTierBesideHigher,
   type ModelPriceUnit,
 } from '@bike4mind/common';
 import { REALTIME_VOICE_PRICING, resolveCatalogRecords, staticAdapterModels } from '@bike4mind/llm-adapters';
@@ -222,6 +223,10 @@ async function knownModelType(modelId: string): Promise<string | undefined> {
   return typeof record.type === 'string' ? record.type : 'unknown';
 }
 
+const ZERO_TIER_MESSAGE =
+  'a tier keyed 0 beside higher tiers would bill the higher tier for every prompt: tier keys are inclusive upper ' +
+  'bounds, so key the base rate at the token count where the next tier starts';
+
 const NON_TEXT_PRICE_MESSAGE = "Prices for non-text models come from this build's model tables";
 
 /** A first price is per token, for a text model an adapter literal or catalog row knows. */
@@ -338,6 +343,9 @@ const handler = adminApi({
         `tier key '${leadingZeroTier}' has a leading zero; write the threshold as '${Number(leadingZeroTier)}' ` +
           'so one threshold has exactly one spelling in the map'
       );
+    }
+    if (hasZeroTierBesideHigher(Object.keys(pricing))) {
+      throw new BadRequestError(ZERO_TIER_MESSAGE);
     }
 
     // A typoed modelId must not mint a phantom in-force row: a reprice needs a seed entry or a row

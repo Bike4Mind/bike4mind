@@ -1,7 +1,7 @@
 import { useDialogRequestScope } from '../useDialogRequestScope';
 import { useMemo, useState } from 'react';
 import { Alert, Autocomplete, Box, Button, FormControl, FormLabel, Input, Stack, Typography } from '@mui/joy';
-import { getPriceMargin } from '@bike4mind/common';
+import { getPriceMargin, hasZeroTierBesideHigher, type IModelPriceTier } from '@bike4mind/common';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { LOOKUP_TRUNCATED_NOTICE, useAdminModelsOfType } from '@client/app/hooks/data/adminModels';
@@ -12,12 +12,15 @@ import {
   VOICE_REQUIRED_FIELDS,
   apiErrorMessage,
   bandConfirmToken,
+  formatRate,
   markedUpRate,
+  toDisplayedRate,
   toStoredRate,
   voiceRateProblem,
   type RateField,
 } from '../../CreditAnalysis/components/ModelPricingCatalog';
 import { ActionDialog } from '../../shared';
+import { TOP_TIER_KEY, fromStoredPricing, rangePreview, toUpperBoundPricing } from './priceTiers';
 
 const REASON_PRESETS = ['Provider published price list', 'Matches the provider invoice', 'New model, price confirmed'];
 /** POST /api/admin/model-prices takes any non-blank note, the same rule as the table's Reprice. */
@@ -25,32 +28,78 @@ const NOTE_MIN_LENGTH = 1;
 const REQUIRED_FIELDS: readonly RateField[] = ['input', 'output'];
 const UNIT = 'per_token';
 
-type TierDraft = { threshold: string; rates: Partial<Record<RateField, string>> };
+type Rates = Partial<Record<RateField, string>>;
+/** `threshold` is the "Above N tokens" entry; the base tier (index 0) has none. */
+type TierDraft = { threshold: string; rates: Rates };
+type StoredPricing = Record<string, IModelPriceTier>;
+
+const ZERO_TIER_MESSAGE =
+  'A tier keyed 0 beside higher tiers bills the higher tier for every prompt. Key the base rate at the token count where the next tier starts.';
+
+/** Why a stored pricing map has a 0 key beside higher ones (mirrors the API's refusal), or null. */
+export const zeroTierProblem = (pricing: Record<string, unknown>): string | null =>
+  hasZeroTierBesideHigher(Object.keys(pricing)) ? ZERO_TIER_MESSAGE : null;
 
 const isRate = (raw: string | undefined) =>
   raw !== undefined && raw.trim() !== '' && Number(raw) >= 0 && Number.isFinite(Number(raw));
 
-/** The drafts as the stored pricing map the API takes; blank optional rates are left out. */
-const toPricing = (tiers: TierDraft[]) => {
-  const pricing: Record<string, Record<string, number>> = {};
-  for (const tier of tiers) {
-    const entry: Record<string, number> = {};
-    for (const field of RATE_FIELDS) {
-      const raw = tier.rates[field]?.trim();
-      if (raw) entry[field] = toStoredRate(UNIT, Number(raw));
-    }
-    pricing[String(Number(tier.threshold))] = entry;
+const ratesToStored = (rates: Rates) => {
+  const entry: Record<string, number> = {};
+  for (const field of RATE_FIELDS) {
+    const raw = rates[field]?.trim();
+    if (raw) entry[field] = toStoredRate(UNIT, Number(raw));
   }
-  return pricing;
+  return entry;
 };
 
+/**
+ * The drafts as the stored pricing map the API takes (inclusive upper-bound keys, see toUpperBoundPricing); blank
+ * optional rates are left out. `singleKey` keys a single-tier price: 0, unless the seed already keys it elsewhere.
+ */
+export const toPricing = (tiers: TierDraft[], contextWindow?: number, singleKey = 0) =>
+  toUpperBoundPricing(
+    tiers.map((tier, i) => ({ ...(i > 0 ? { above: Number(tier.threshold) } : {}), rates: ratesToStored(tier.rates) })),
+    contextWindow,
+    singleKey
+  );
+
+/** Drafts for a stored price (a row in force or the build's literal), and whether its keys were read as lower bounds. */
+export const draftsFromPricing = (pricing: StoredPricing): { tiers: TierDraft[]; legacy: boolean } => {
+  const { tiers, legacy } = fromStoredPricing(pricing);
+  return {
+    legacy,
+    tiers: tiers.map(tier => {
+      const rates: Rates = {};
+      for (const field of RATE_FIELDS) {
+        const value = tier.rates[field];
+        if (value !== undefined) rates[field] = String(toDisplayedRate(UNIT, value));
+      }
+      return { threshold: tier.above === undefined ? '' : String(tier.above), rates };
+    }),
+  };
+};
+
+const BLANK_TIERS: TierDraft[] = [{ threshold: '', rates: {} }];
+
+const previewTier = (tier: IModelPriceTier) =>
+  `${formatRate(UNIT, tier.input)} in / ${formatRate(UNIT, tier.output)} out per 1M`;
+
+/** The resolved ranges for valid drafts, as the server will bill them (via pricingTierForTokens). */
+export const tierPreview = (tiers: TierDraft[], contextWindow?: number): string =>
+  rangePreview(toPricing(tiers, contextWindow) as StoredPricing, previewTier);
+
 /** Why the tier drafts cannot be sent yet, or null. */
-const draftProblem = (tiers: TierDraft[], voice: boolean): string | null => {
-  const thresholds = new Set<string>();
-  for (const tier of tiers) {
-    if (!/^\d+$/.test(tier.threshold.trim())) return 'Tier thresholds are whole token counts.';
-    if (thresholds.has(String(Number(tier.threshold)))) return 'Each tier needs its own threshold.';
-    thresholds.add(String(Number(tier.threshold)));
+export const draftProblem = (tiers: TierDraft[], voice: boolean): string | null => {
+  let previous = 0;
+  for (const [index, tier] of tiers.entries()) {
+    if (index > 0) {
+      const raw = tier.threshold.trim();
+      if (!/^\d+$/.test(raw)) return 'Enter the whole token count each added tier starts above.';
+      const above = Number(raw);
+      if (above <= previous) return 'Each tier must start above the previous one.';
+      if (above >= TOP_TIER_KEY) return `Tiers start below ${TOP_TIER_KEY.toLocaleString('en-US')} tokens.`;
+      previous = above;
+    }
     if (!REQUIRED_FIELDS.every(field => isRate(tier.rates[field]))) return 'Enter input and output rates of 0 or more.';
     const optionalBad = RATE_FIELDS.some(field => {
       const raw = tier.rates[field]?.trim();
@@ -62,7 +111,8 @@ const draftProblem = (tiers: TierDraft[], voice: boolean): string | null => {
   if (!tiers.some(tier => Number(tier.rates.input) > 0 || Number(tier.rates.output) > 0)) {
     return 'Enter an input or output rate above 0: a price of 0 everywhere makes every call free.';
   }
-  return voice ? voiceRateProblem(toPricing(tiers)) : null;
+  const pricing = toPricing(tiers);
+  return zeroTierProblem(pricing) ?? (voice ? voiceRateProblem(pricing) : null);
 };
 
 type AddPriceDialogProps = {
@@ -91,35 +141,57 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
     () => new Set((voice.data?.rows ?? []).filter(model => model.price?.source === 'build').map(model => model.id)),
     [voice.data]
   );
+  // A row keyed 0 beside higher tiers bills wrongly and cannot be edited in place (the API refuses that shape), so
+  // it is corrected here: the same pick lists it, prefilled as lower bounds.
   const ids = useMemo(
     () => [
-      ...(text.data?.rows ?? []).filter(model => model.price?.source !== 'row').map(model => model.id),
+      ...(text.data?.rows ?? [])
+        .filter(model => model.price?.source !== 'row' || hasZeroTierBesideHigher(Object.keys(model.price.pricing)))
+        .map(model => model.id),
       ...voiceIds,
     ],
     [text.data, voiceIds]
   );
   const [picked, setPicked] = useState<string | null>(null);
   const modelId = picked ?? (presetModelId && ids.includes(presetModelId) ? presetModelId : null);
-  const [tiers, setTiers] = useState<TierDraft[]>([{ threshold: '0', rates: {} }]);
+  const modelRow = useMemo(
+    () => [...(text.data?.rows ?? []), ...(voice.data?.rows ?? [])].find(model => model.id === modelId),
+    [text.data, voice.data, modelId]
+  );
+  const prefill = useMemo(
+    () =>
+      modelRow?.price && Object.keys(modelRow.price.pricing).length > 0
+        ? draftsFromPricing(modelRow.price.pricing)
+        : null,
+    [modelRow]
+  );
+  // null until the admin edits; then the drafts are theirs and a model change starts over from that model's price.
+  const [edited, setEdited] = useState<{ modelId: string | null; tiers: TierDraft[] } | null>(null);
+  const tiers = edited && edited.modelId === modelId ? edited.tiers : (prefill?.tiers ?? BLANK_TIERS);
   const [error, setError] = useState<string | null>(null);
   const [confirmToken, setConfirmToken] = useState<string | null>(null);
 
   const edit = (update: (current: TierDraft[]) => TierDraft[]) => {
     setConfirmToken(null);
-    setTiers(update);
+    setEdited({ modelId, tiers: update(tiers) });
   };
+  const contextWindow = modelRow?.contextWindow;
+  // A seed keyed at one non-zero key (the model's context window) keeps it, so the ladder check stays quiet.
+  const buildKeys = modelRow?.price?.source === 'build' ? Object.keys(modelRow.price.pricing) : [];
+  const singleKey = buildKeys.length === 1 ? Number(buildKeys[0]) : 0;
   const setRate = (index: number, field: RateField, value: string) =>
     edit(current =>
       current.map((tier, i) => (i === index ? { ...tier, rates: { ...tier.rates, [field]: value } } : tier))
     );
 
   const isVoice = modelId !== null && voiceIds.has(modelId);
-  const blockedReason = !modelId ? 'Choose a model.' : draftProblem(tiers, isVoice);
+  const draftError = draftProblem(tiers, isVoice);
+  const blockedReason = !modelId ? 'Choose a model.' : draftError;
 
   const submit = async (reason: string) => {
     const isCurrent = captureRequest();
     if (!modelId) return;
-    const pricing = toPricing(tiers);
+    const pricing = toPricing(tiers, contextWindow, singleKey);
     setError(null);
     try {
       await api.post('/api/admin/model-prices', {
@@ -179,22 +251,36 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
           </Typography>
         )}
       </FormControl>
+      {prefill?.legacy && (
+        <Alert color="warning" size="sm" data-testid="add-price-legacy-note">
+          The price in force bills its second tier for every prompt, because its tiers were keyed as lower bounds. The
+          tiers below are read that way; saving corrects it.
+        </Alert>
+      )}
       <Stack gap={2}>
         {tiers.map((tier, index) => (
           <Box key={index} data-testid={`add-price-tier-${index}`}>
             <Stack direction="row" alignItems="flex-end" gap={1} flexWrap="wrap" sx={{ mb: 1 }}>
-              <FormControl sx={{ width: 160 }}>
-                <FormLabel>Tier from tokens</FormLabel>
-                <Input
-                  size="sm"
-                  value={tier.threshold}
-                  disabled={index === 0}
-                  onChange={event =>
-                    edit(current => current.map((t, i) => (i === index ? { ...t, threshold: event.target.value } : t)))
-                  }
-                  slotProps={{ input: { inputMode: 'numeric', 'data-testid': `add-price-threshold-${index}` } }}
-                />
-              </FormControl>
+              {index === 0 ? (
+                <Typography level="title-sm" data-testid="add-price-base-label">
+                  Base rate
+                </Typography>
+              ) : (
+                <FormControl sx={{ width: 200 }}>
+                  <FormLabel>Above N tokens</FormLabel>
+                  <Input
+                    size="sm"
+                    value={tier.threshold}
+                    placeholder="e.g. 272000"
+                    onChange={event =>
+                      edit(current =>
+                        current.map((t, i) => (i === index ? { ...t, threshold: event.target.value } : t))
+                      )
+                    }
+                    slotProps={{ input: { inputMode: 'numeric', 'data-testid': `add-price-threshold-${index}` } }}
+                  />
+                </FormControl>
+              )}
               {index > 0 && (
                 <Button
                   size="sm"
@@ -245,6 +331,11 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
             Add tier
           </Button>
         </Box>
+        {draftError === null && (
+          <Typography level="body-sm" data-testid="add-price-preview">
+            {tierPreview(tiers, contextWindow)}
+          </Typography>
+        )}
       </Stack>
       {error && (
         <Alert color="danger" size="sm" sx={{ whiteSpace: 'pre-line' }} data-testid="add-price-error">

@@ -662,6 +662,19 @@ describe('POST /api/admin/model-prices', () => {
     expect(Object.keys(mockAppend.mock.calls[0][0].pricing)).toEqual(['272000']);
   });
 
+  it('rejects a 0 key beside higher keys: keys are upper bounds, so it would bill the higher tier for every prompt', async () => {
+    mockRowsInForce.mockResolvedValue([grokInForce]);
+    const err = await post({
+      modelId: 'grok-4.5',
+      unit: 'per_token',
+      pricing: { '0': { input: 2e-6, output: 6e-6 }, '272000': { input: 4e-6, output: 12e-6 } },
+      note: 'lower-bound entry',
+    });
+    expect(err.statusCode).toBe(400);
+    expect(err.message).toContain('keyed 0 beside higher tiers');
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
   it('rejects a leading-zero tier key: one threshold must have exactly one spelling in the map', async () => {
     mockRowsInForce.mockResolvedValue([grokInForce]);
     const err = await post({
