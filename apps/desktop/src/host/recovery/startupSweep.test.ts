@@ -137,7 +137,7 @@ describe('startupSweep', () => {
     expect(pendingDecisionsOf({ session: { id, workerTask: undefined }, messages: swept?.messages })).toEqual([
       expect.objectContaining({ kind: 'stopped', stopReason: HOST_STOPPED_STOP }),
     ]);
-    expect(reports).toEqual([{ settled: 1, notices: 0 }]);
+    expect(reports).toEqual([{ settled: 1, notices: 0, blockedTasks: [] }]);
   });
 
   it('fails a tool call the stored reply left running or waiting', async () => {
@@ -176,6 +176,7 @@ describe('startupSweep', () => {
     const swept = await restart().get(id);
 
     const notices = swept?.messages.filter(message => message.system) ?? [];
+    expect(notices.every(message => message.hostStopped)).toBe(true);
     expect(notices.map(message => [message.id, message.display])).toEqual([
       [
         'host-stopped-approval-a1',
@@ -188,7 +189,7 @@ describe('startupSweep', () => {
     ]);
     expect(swept?.messages.at(-1)?.stopReason).toBe(HOST_STOPPED_STOP);
     expect(await journalFiles()).toEqual([]);
-    expect(reports).toEqual([{ settled: 1, notices: 2 }]);
+    expect(reports).toEqual([{ settled: 1, notices: 2, blockedTasks: [] }]);
   });
 
   it('settles a worker task left running the way a turn that ended without a result does', async () => {
@@ -203,6 +204,8 @@ describe('startupSweep', () => {
     });
     // The transcript itself had finished, so it is left as it was.
     expect(swept?.messages.map(message => message.id)).toEqual(['p1', 'r1']);
+    // Named, so its parent can be told once this run is serving.
+    expect(reports).toEqual([{ settled: 1, notices: 0, blockedTasks: [id] }]);
   });
 
   it('turns a torn journal line into a notice rather than failing the start', async () => {
@@ -258,6 +261,26 @@ describe('startupSweep', () => {
     );
   });
 
+  it('sweeps a session the previous release indexed, which recorded nothing about work in flight', async () => {
+    const interrupted = await session([prompt('p1')]);
+    const answered = await session([prompt('p2'), reply('r2')]);
+    await crashed.list();
+    // The index as the previous release wrote it: same version and entries, no `inFlight`.
+    const indexPath = join(scopeDirectory, '.summary-index');
+    const index = JSON.parse(await readFile(indexPath, 'utf8')) as { entries: Record<string, Record<string, unknown>> };
+    for (const entry of Object.values(index.entries)) delete entry.inFlight;
+    await writeFile(indexPath, JSON.stringify(index));
+    const answeredBefore = await snapshot(answered.id);
+
+    const store = restart();
+    const listed = await store.list();
+
+    expect(listed.map(summary => summary.id).sort()).toEqual([interrupted.id, answered.id].sort());
+    expect((await store.get(interrupted.id))?.messages.at(-1)?.stopReason).toBe(HOST_STOPPED_STOP);
+    expect(await snapshot(answered.id)).toEqual(answeredBefore);
+    expect(reports).toEqual([{ settled: 1, notices: 0, blockedTasks: [] }]);
+  });
+
   it('drops the journal of a conversation that no longer exists', async () => {
     await crashed.appendApprovalJournal(
       'deleted-session',
@@ -282,7 +305,7 @@ describe('startupSweep', () => {
     await restart('launch-three').list();
 
     expect([await snapshot(interrupted.id), await snapshot(task.id)]).toEqual(after);
-    expect(reports.at(-1)).toEqual({ settled: 0, notices: 0 });
+    expect(reports.at(-1)).toEqual({ settled: 0, notices: 0, blockedTasks: [] });
     expect(await journalFiles()).toEqual([]);
   });
 
@@ -315,7 +338,7 @@ describe('startupSweep', () => {
 
     await restart('launch-two').list();
     expect(await Promise.all(clean.map(({ id }) => snapshot(id)))).toEqual(before);
-    expect(reports).toEqual([{ settled: 0, notices: 0 }]);
+    expect(reports).toEqual([{ settled: 0, notices: 0, blockedTasks: [] }]);
 
     reads.paths = [];
     await restart('launch-three').get(answered.id);

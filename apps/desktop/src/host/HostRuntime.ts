@@ -125,6 +125,8 @@ export class HostRuntime {
   readonly service: ChatService;
   /** One sequence per session across the service and the emitters that bypass it. */
   readonly eventLog = new SessionEventLog();
+  /** Tasks the startup sweep blocked before ChatService existed to tell their parents; see agentsRecovered. */
+  private recoveredAgents: string[] = [];
   /** The folders Code sessions were recently grounded in; also the allow-list for repository operations. */
   readonly recentFolders: RecentFolderStore;
   private readonly pullRequests: HostCollaborators['pullRequests'];
@@ -192,7 +194,7 @@ export class HostRuntime {
       REASONING_EFFORT,
       new PromptCacheTtlPreference(join(dataDirectory, 'prompt-cache-ttl.json')),
       // Runs before anything in this run reads a session folder: the last run may have stopped mid-turn.
-      scope => startupSweep(scope, { logger }).then(() => undefined)
+      async scope => this.agentsRecovered((await startupSweep(scope, { logger })).blockedTasks)
     );
     keepSessionWritesIn(this.store);
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
@@ -302,6 +304,21 @@ export class HostRuntime {
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     });
+    if (this.recoveredAgents.length > 0) this.agentsRecovered(this.recoveredAgents.splice(0));
+  }
+
+  /**
+   * Runs inside the store's first use of a scope folder, so it must not wait on the store: the
+   * report is sent once that folder is ready, by a call left running.
+   */
+  private agentsRecovered(childIds: readonly string[]): void {
+    if (childIds.length === 0) return;
+    // A scope swept while ChatService was still being built is reported once it exists.
+    if (!this.service) {
+      this.recoveredAgents.push(...childIds);
+      return;
+    }
+    void this.service.reportRecoveredAgents(childIds);
   }
 
   listSessions() {

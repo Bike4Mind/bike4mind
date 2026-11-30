@@ -24,6 +24,12 @@ export type StartupSweepReport = {
   settled: number;
   /** Notices added for approval cards the host stopped under. */
   notices: number;
+  /**
+   * Worker tasks blocked because the host stopped under them. Their parents never heard, since
+   * the report a live run sends is held in memory; HostRuntime has ChatService.reportRecoveredAgents
+   * send it once this run is serving.
+   */
+  blockedTasks: string[];
 };
 
 export type StartupSweepOptions = {
@@ -38,13 +44,14 @@ export async function startupSweep(scope: RecoveryScope, options: StartupSweepOp
     scope.sessionsWithApprovalJournal(),
   ]);
   const journaledIds = new Set(journaled);
-  const report: StartupSweepReport = { settled: 0, notices: 0 };
+  const report: StartupSweepReport = { settled: 0, notices: 0, blockedTasks: [] };
   const at = now().toISOString();
   for (const id of new Set([...inFlight, ...journaled])) {
     try {
       const outcome = await sweepSession(scope, id, journaledIds.has(id), at);
       if (outcome.written) report.settled += 1;
       report.notices += outcome.notices;
+      if (outcome.blockedTask) report.blockedTasks.push(id);
     } catch (error) {
       // Left as it is, journal included, and tried again on the next start.
       logger.warn(`RECOVERY: could not settle session ${id}: ${String(error)}`);
@@ -63,13 +70,13 @@ async function sweepSession(
   id: string,
   hasJournal: boolean,
   at: string
-): Promise<{ written: boolean; notices: number }> {
+): Promise<{ written: boolean; notices: number; blockedTask: boolean }> {
   const journal = hasJournal ? await scope.readApprovalJournal(id) : null;
   const session = await scope.read(id);
   if (!session) {
     // The conversation is gone, so there is nowhere to say anything.
     if (journal !== null) await scope.deleteApprovalJournal(id);
-    return { written: false, notices: 0 };
+    return { written: false, notices: 0, blockedTask: false };
   }
 
   const notices =
@@ -83,7 +90,8 @@ async function sweepSession(
   // Only once what it reported is stored: a stop before this leaves it for the next sweep, which
   // finds its notices already there.
   if (journal !== null) await scope.deleteApprovalJournal(id);
-  return { written: settled !== null, notices: notices.length };
+  const blockedTask = settled !== null && settled.workerTask?.state !== session.workerTask?.state;
+  return { written: settled !== null, notices: notices.length, blockedTask };
 }
 
 /**
@@ -131,5 +139,5 @@ function journalNotices(reading: ApprovalJournalReading, text: string, at: strin
 }
 
 function notice(id: string, at: string, display: string, content: string): ChatMessage {
-  return { id, role: 'user', system: true, content, display, createdAt: at };
+  return { id, role: 'user', system: true, hostStopped: true, content, display, createdAt: at };
 }

@@ -8481,6 +8481,33 @@ export class ChatService {
     await this.wakeParentForAgents(parentId);
   }
 
+  /**
+   * The half of settleSpawnedTurn a host that stopped never got to: the startup sweep
+   * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
+   * and wakes an Orchestrate parent whose agents have now all settled.
+   */
+  async reportRecoveredAgents(childIds: readonly string[]): Promise<void> {
+    const parents = new Set<string>();
+    for (const childId of childIds) {
+      try {
+        const child = await this.deps.store.get(childId);
+        const parentId = child?.origin?.parentSessionId;
+        if (!child || !parentId) continue;
+        this.emitSummary(summarizeSession(child));
+        if (pendingDecisionOf(child.workerTask)) continue;
+        await this.reportSettledAgent(parentId, child, isLocalModel(child.model));
+        parents.add(parentId);
+      } catch (error) {
+        this.deps.logger.warn(`CHAT: could not report recovered task ${childId}: ${String(error)}`);
+      }
+    }
+    for (const parentId of parents) {
+      await this.wakeParentForAgents(parentId).catch(error =>
+        this.deps.logger.warn(`CHAT: could not wake ${parentId} after recovery: ${String(error)}`)
+      );
+    }
+  }
+
   /** Tell the parent how a spawned session ended, and count it toward the parent's next wake. */
   private async reportSettledAgent(parentId: string, child: ChatSession, localOnly: boolean): Promise<void> {
     const details = await childReportDetails(child);

@@ -589,7 +589,7 @@ const AssistantTurn = memo(function AssistantTurn({
 
 /**
  * A message the app put in the thread rather than either speaker: a spawned session reporting
- * back to the conversation that started it.
+ * back to the conversation that started it, or a notice about work the host stopped under.
  *
  * Centred and quiet, on neither side of the conversation, because it is neither: drawn as a
  * user bubble it would read as something the user typed, and as an assistant turn as something
@@ -606,7 +606,7 @@ const SystemTurn = memo(function SystemTurn({ message }: { message: ChatMessage 
       data-testid="chat-message-system"
     >
       <Typography level="body-xs" textColor="text.tertiary" sx={{ fontWeight: 'lg', mb: 0.5 }}>
-        From a session you started
+        {message.hostStopped ? 'After the host stopped' : 'From a session you started'}
       </Typography>
       <Typography
         level="body-sm"

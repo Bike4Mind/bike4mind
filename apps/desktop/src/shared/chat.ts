@@ -908,6 +908,8 @@ export interface ChatMessage {
   childReport?: ChatChildReport;
   /** The child this settled report is from. Set even when `childReport` is withheld from a hosted parent. */
   reportedChildId?: string;
+  /** A notice the startup sweep left about work the host stopped under; see host/recovery/startupSweep. */
+  hostStopped?: true;
   /**
    * Set with `system` on the notice a spawned session leaves when it starts waiting on the user,
    * so the thread can fold every notice from one child into its live card (ChildSessionCards).
