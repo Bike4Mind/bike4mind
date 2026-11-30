@@ -232,6 +232,27 @@ describe('deleteModal title resolution', () => {
     expect(model.findByIdAndDelete).not.toHaveBeenCalled();
   });
 
+  it('deletes nothing when the only match is not an exact one', async () => {
+    model.find.mockResolvedValue([{ _id: ID, title: 'Launch v1' }]);
+
+    const result = await deleteModal(undefined, { title: 'Launch' });
+
+    expect(result).toMatchObject({ success: false });
+    expect((result as { error: string }).error).toContain('No modal matches "Launch" exactly');
+    expect((result as { data: { candidates: unknown[] } }).data.candidates).toEqual([{ id: ID, title: 'Launch v1' }]);
+    expect(model.findByIdAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('reports not found when nothing matches the title', async () => {
+    model.find.mockResolvedValue([]);
+
+    await expect(deleteModal(undefined, { title: 'Launch' })).resolves.toEqual({
+      success: false,
+      error: 'Modal not found',
+    });
+    expect(model.findByIdAndDelete).not.toHaveBeenCalled();
+  });
+
   it('requires an id or a title', async () => {
     await expect(deleteModal(undefined, {})).resolves.toEqual({
       success: false,

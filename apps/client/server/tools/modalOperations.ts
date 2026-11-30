@@ -195,8 +195,10 @@ export async function listModals(filter?: any) {
   }
 }
 
+const isModalId = (v: string | undefined): v is string => !!v && /^[0-9a-fA-F]{24}$/.test(v);
+
 async function findModalCandidates(modalId: string | undefined, title: unknown) {
-  if (modalId && modalId.match(/^[0-9a-fA-F]{24}$/)) {
+  if (isModalId(modalId)) {
     const modal = await ModalModel.findById(modalId);
     return modal ? [modal] : [];
   }
@@ -328,13 +330,17 @@ export async function deleteModal(modalId: string | undefined, params?: { title?
     let candidates = await findModalCandidates(modalId, params?.title);
     const term = String(params?.title || modalId);
 
-    if (candidates.length > 1) {
+    // A title-based delete needs exactly one exact match; a contains-match alone is too loose to delete.
+    if (!isModalId(modalId) && candidates.length > 0) {
       const norm = (v?: string | null) => (v ?? '').trim().toLowerCase();
       const exact = candidates.filter(m => norm(m.title) === norm(term) || norm(m.textMessage) === norm(term));
       if (exact.length !== 1) {
         return {
           success: false,
-          error: `Multiple modals match "${term}"; specify one by ID`,
+          error:
+            candidates.length > 1
+              ? `Multiple modals match "${term}"; specify one by ID`
+              : `No modal matches "${term}" exactly; specify one by ID`,
           data: { candidates: candidates.map(m => ({ id: m._id, title: m.title || m.textMessage })) },
         };
       }
