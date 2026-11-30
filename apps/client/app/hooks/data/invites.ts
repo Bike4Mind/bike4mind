@@ -49,7 +49,10 @@ interface DataInput {
 export function useGetUserInvites(userId: string) {
   return useQuery({
     queryKey: ['invites', 'inbox'],
-    queryFn: () => fetchUserInvites(userId),
+    // Once this page holds a list, every later fetch is a re-read: an invalidation after an invite
+    // event or an answer, or a return to the tab. Those must not get the server's cached copy.
+    queryFn: ({ client, queryKey }) =>
+      fetchUserInvites(userId, { fresh: (client.getQueryState(queryKey)?.dataUpdatedAt ?? 0) > 0 }),
     // A cached list can outlive an invite's expiry between refetches, so expired invites are
     // dropped here as well as in the REST query.
     select: invites => invites.filter(i => !i.expiresAt || new Date(i.expiresAt).getTime() > Date.now()),

@@ -11,6 +11,8 @@ import { CacheKeys } from '@server/utils/cacheKeys';
 const paginationSchema = z.object({
   limit: z.coerce.number().min(1).max(100).prefault(20),
   page: z.coerce.number().min(1).prefault(1),
+  // An open page re-reading its list after something changed; see fetchUserInvites.
+  fresh: z.literal('1').optional(),
 });
 
 const handler = baseApi().get(async (req, res) => {
@@ -19,7 +21,7 @@ const handler = baseApi().get(async (req, res) => {
 
   const currentUser = req.user;
   const id = req.query.id! as string;
-  const { limit, page } = paginationSchema.parse(req.query);
+  const { limit, page, fresh } = paginationSchema.parse(req.query);
 
   if (!((currentUser && currentUser?.id === id) || currentUser?.isAdmin)) throw new UnauthorizedError('Unauthorized');
 
@@ -44,6 +46,9 @@ const handler = baseApi().get(async (req, res) => {
     {
       db: { caches: cacheRepository },
       expiry: 60 * 1000, // 1 minute
+      // Nothing clears this entry when an invite is sent, cancelled or answered, so a re-read
+      // prompted by one of those would get the list from before it.
+      recache: fresh === '1',
     }
   );
 
