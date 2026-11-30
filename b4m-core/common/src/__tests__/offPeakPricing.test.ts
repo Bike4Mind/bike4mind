@@ -80,6 +80,12 @@ describe('offPeakMultiplierAt', () => {
     ['an unpadded hour', { multiplier: 0.5, peakWindows: [{ start: '1:00', end: '04:00' }] }],
     ['a weekday out of range', { multiplier: 0.5, peakWindows: [{ days: [7], start: '01:00', end: '04:00' }] }],
     ['an empty weekday list', { multiplier: 0.5, peakWindows: [{ days: [], start: '01:00', end: '04:00' }] }],
+    [
+      'a weekday list that is not an array',
+      { multiplier: 0.5, peakWindows: [{ days: '1-5', start: '01:00', end: '04:00' }] },
+    ],
+    ['a null window', { multiplier: 0.5, peakWindows: [null] }],
+    ['peak windows that are not an array', { multiplier: 0.5, peakWindows: 'weekdays' }],
     ['no peak windows', { multiplier: 0.5, peakWindows: [] }],
     ['a zero multiplier', { ...weekdayPeaks, multiplier: 0 }],
     ['a multiplier of 1', { ...weekdayPeaks, multiplier: 1 }],
@@ -87,7 +93,7 @@ describe('offPeakMultiplierAt', () => {
     ['a NaN multiplier', { ...weekdayPeaks, multiplier: Number.NaN }],
   ])('bills peak around the clock on a malformed schedule (%s)', (_label, schedule) => {
     // Saturday noon is off-peak under every well-formed schedule above.
-    expect(offPeakMultiplierAt(schedule as OffPeakPricing, utc('2026-12-05T12:00:00'))).toBe(1);
+    expect(offPeakMultiplierAt(schedule as unknown as OffPeakPricing, utc('2026-12-05T12:00:00'))).toBe(1);
   });
 
   it('bills peak at an invalid date', () => {

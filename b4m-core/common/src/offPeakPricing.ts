@@ -37,11 +37,13 @@ const isWeekday = (day: number) => Number.isInteger(day) && day >= 0 && day <= 6
 export function parsePricingWindow(
   window: PricingWindow
 ): { start: number; end: number; days: readonly number[] } | null {
+  if (!window || typeof window !== 'object') return null;
   const start = minuteOfDay(window.start);
   const end = minuteOfDay(window.end);
   if (start === null || end === null) return null;
-  if (window.days && (window.days.length === 0 || !window.days.every(isWeekday))) return null;
-  return { start, end, days: window.days ?? EVERY_DAY };
+  if (window.days === undefined) return { start, end, days: EVERY_DAY };
+  if (!Array.isArray(window.days) || window.days.length === 0 || !window.days.every(isWeekday)) return null;
+  return { start, end, days: window.days };
 }
 
 // A malformed window counts as covering every instant, so a bad schedule bills peak instead of free hours.
@@ -63,7 +65,8 @@ const inPeakWindow = (window: PricingWindow, at: Date): boolean => {
 export function offPeakMultiplierAt(schedule: OffPeakPricing | undefined, at: Date | readonly Date[]): number {
   if (!schedule) return 1;
   const { multiplier, peakWindows } = schedule;
-  if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier >= 1 || peakWindows.length === 0) return 1;
+  if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier >= 1) return 1;
+  if (!Array.isArray(peakWindows) || peakWindows.length === 0) return 1;
   const instants = at instanceof Date ? [at] : at;
   if (instants.length === 0 || instants.some(instant => !Number.isFinite(instant.getTime()))) return 1;
   return instants.some(instant => peakWindows.some(window => inPeakWindow(window, instant))) ? 1 : multiplier;

@@ -1,6 +1,7 @@
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
   CompletionReasoningEffortSchema,
+  parsePricingWindow,
   supportsOneHourPromptCache,
   type OffPeakPricing,
   type ReasoningEffort,
@@ -467,7 +468,8 @@ export function parseReasoningPage(
 
 /**
  * Only well-formed tiers, so a malformed row prices nothing rather than a wrong figure. The off-peak
- * schedule rides along only with a price; a malformed one bills at peak (offPeakMultiplierAt).
+ * schedule rides along only with a price and only when well-formed; without it the model prices at
+ * its list (peak) rate, as offPeakMultiplierAt treats a malformed one.
  */
 function pricingOf(wire: unknown, offPeak: unknown): Pick<ChatModelOption, 'pricing' | 'offPeak'> {
   if (!wire || typeof wire !== 'object') return {};
@@ -498,14 +500,11 @@ function isOffPeakPricing(wire: unknown): wire is OffPeakPricing {
   const { multiplier, peakWindows } = wire as { multiplier?: unknown; peakWindows?: unknown };
   return (
     typeof multiplier === 'number' &&
+    multiplier > 0 &&
+    multiplier < 1 &&
     Array.isArray(peakWindows) &&
-    peakWindows.every(
-      window =>
-        !!window &&
-        typeof window === 'object' &&
-        typeof (window as { start?: unknown }).start === 'string' &&
-        typeof (window as { end?: unknown }).end === 'string'
-    )
+    peakWindows.length > 0 &&
+    peakWindows.every(window => parsePricingWindow(window) !== null)
   );
 }
 
