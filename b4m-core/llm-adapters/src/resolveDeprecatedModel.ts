@@ -1,5 +1,5 @@
 import { Logger } from '@bike4mind/observability';
-import type { ModelInfo, SupersededModelInfo } from '@bike4mind/common';
+import { isModelDeprecated, type ModelInfo, type SupersededModelInfo } from '@bike4mind/common';
 import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
 /**
  * Runtime safety net for deprecated model IDs.
@@ -19,6 +19,7 @@ import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
  * mapping here, enforced by a test in resolveDeprecatedModel.test.ts. A model
  * hidden from the picker is still reachable through a session's pinned
  * `lastUsedModel`, so hiding it without mapping it strands existing sessions.
+ * A mapping for a model still served waits for its date (REDIRECT_NOT_BEFORE).
  *
  * Mappings must not silently raise a user's cost. Where the modern equivalent
  * is more expensive than what the user chose, prefer the cheapest CURRENT
@@ -125,6 +126,37 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Deprecated by xAI on 2026-02-28 with no cheaper successor. Grok 4.5 raises input cost 6.7x and
   // output 12x ($0.30/$0.50 -> $2/$6 per 1M), accepted so a budget pin does not land on a retired model.
   'grok-3-mini': 'grok-4.5',
+  // Scheduled OpenAI and Google sunsets, each held until its date by REDIRECT_NOT_BEFORE.
+  // OpenAI names gpt-6.1-sol, superseded at the same price by 6.2 Sol: $2/$10 against $1.25/$10 per 1M.
+  'gpt-5': 'gpt-6.2-sol',
+  // OpenAI's named replacement, at $1/$5 against $0.25/$2 per 1M.
+  'gpt-5-mini': 'gpt-6.1-terra',
+  // OpenAI's named replacement for all three, its cheapest current model. Nano rises from $0.05/$0.40
+  // to $0.10/$0.50 per 1M; 4o and 4o mini get cheaper.
+  'gpt-5-nano': 'gpt-6-luna',
+  'gpt-4o': 'gpt-6-luna',
+  'gpt-4o-mini': 'gpt-6-luna',
+  // OpenAI names the 2.6 Sunburst/Flare pair, which the catalog does not ship; 2.5 Sunburst is the same price.
+  'gpt-image-2': 'gpt-image-2.5-sunburst',
+  // Google names 3.1 Flash-Lite Image, which the catalog does not serve. 3.1 Flash Image is the
+  // served flash-tier successor, at $0.50/$60 against $0.30/$30 per 1M.
+  'gemini-2.5-flash-image': 'gemini-3.1-flash-image',
+};
+
+/**
+ * Map keys whose table entry is still served (not disabled) and carries a future deprecationDate,
+ * with that date. The static map holds each until the same UTC day getAvailableModels stops listing
+ * it (isModelDeprecated), so a model still served is never redirected early. Must equal the entry's
+ * deprecationDate, which resolveDeprecatedModel.test.ts enforces.
+ */
+export const REDIRECT_NOT_BEFORE: Readonly<Record<string, string>> = {
+  'gpt-5': '2026-12-11',
+  'gpt-5-mini': '2026-12-11',
+  'gpt-5-nano': '2026-12-11',
+  'gpt-4o': '2027-01-14',
+  'gpt-4o-mini': '2027-01-14',
+  'gpt-image-2': '2027-02-10',
+  'gemini-2.5-flash-image': '2027-03-15',
 };
 
 /**
@@ -156,8 +188,14 @@ export function replacedByOverlayEntries(): ReadonlyMap<string, string> {
  */
 const MAX_RESOLUTION_HOPS = 5;
 
+const staticSuccessorOf = (modelId: string): string | undefined => {
+  const notBefore = REDIRECT_NOT_BEFORE[modelId];
+  if (notBefore && !isModelDeprecated({ deprecationDate: notBefore })) return undefined;
+  return DEPRECATED_MODEL_MAP[modelId];
+};
+
 const successorOf = (modelId: string): string | undefined =>
-  replacedByOverlay.get(modelId) ?? DEPRECATED_MODEL_MAP[modelId];
+  replacedByOverlay.get(modelId) ?? staticSuccessorOf(modelId);
 
 /**
  * The resolution walk without the operator warning. Index builders resolve every

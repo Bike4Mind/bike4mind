@@ -199,9 +199,10 @@ export enum ChatModels {
   GPT5_6_LUNA = 'gpt-5.6-luna',
   GPT5_6_TERRA = 'gpt-5.6-terra',
 
-  // GPT 6 (Astra / Sol / Luna): the same request surface as 5.6.
+  // GPT 6 (Astra / Sol / Terra / Luna): the same request surface as 5.6.
   GPT6_2_ASTRA = 'gpt-6.2-astra',
   GPT6_2_SOL = 'gpt-6.2-sol',
+  GPT6_1_TERRA = 'gpt-6.1-terra',
   GPT6_LUNA = 'gpt-6-luna',
 
   LLAMA3_INSTRUCT_8B_V1 = 'meta.llama3-8b-instruct-v1:0',
@@ -404,6 +405,7 @@ export const REASONING_SUPPORTED_MODELS: ReadonlySet<string> = new Set([
   ChatModels.GPT5_6_TERRA,
   ChatModels.GPT6_2_ASTRA,
   ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
   ChatModels.GPT6_LUNA,
 ]);
 
@@ -514,6 +516,7 @@ export const REASONING_EFFORT_INCOMPATIBLE_WITH_TOOLS_MODELS: ReadonlySet<string
   ChatModels.GPT5_6_TERRA,
   ChatModels.GPT6_2_ASTRA,
   ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
   ChatModels.GPT6_LUNA,
 ]);
 
@@ -550,6 +553,7 @@ export const RESPONSES_API_TOOL_MODELS: ReadonlySet<string> = new Set([
   ChatModels.GPT5_6_TERRA,
   ChatModels.GPT6_2_ASTRA,
   ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
   ChatModels.GPT6_LUNA,
 ]);
 
@@ -1063,7 +1067,7 @@ export interface SupersededModelInfo {
 }
 
 /** Returns true if the model is deprecated on or before the provided date (default: now). */
-export const isModelDeprecated = (model: ModelInfo, now: Date = new Date()): boolean => {
+export const isModelDeprecated = (model: Pick<ModelInfo, 'deprecationDate'>, now: Date = new Date()): boolean => {
   if (!model.deprecationDate) return false;
   const todayYMD = new Date(now.toISOString().slice(0, 10));
   const cutoff = new Date(model.deprecationDate + 'T00:00:00Z');

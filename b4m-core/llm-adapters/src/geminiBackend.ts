@@ -174,6 +174,7 @@ export class GeminiBackend implements ICompletionBackend {
         rank: 15,
         releaseDate: '2025-08-26',
         trainingCutoff: '2025-05-01',
+        deprecationDate: '2027-03-15',
         description:
           "Google's Gemini 2.5 Flash image generation and editing model (Nano Banana). Supports text-to-image, image editing with natural language, multi-image composition, and character consistency.",
       },

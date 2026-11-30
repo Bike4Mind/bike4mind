@@ -113,7 +113,12 @@ const GPT5_5_MODELS: string[] = [ChatModels.GPT5_5];
 
 const GPT5_6_MODELS: string[] = [ChatModels.GPT5_6_SOL, ChatModels.GPT5_6_LUNA, ChatModels.GPT5_6_TERRA];
 
-const GPT6_MODELS: string[] = [ChatModels.GPT6_2_ASTRA, ChatModels.GPT6_2_SOL, ChatModels.GPT6_LUNA];
+const GPT6_MODELS: string[] = [
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
+  ChatModels.GPT6_LUNA,
+];
 
 // Map complexity to reasoning effort.
 // Supported values: 'none', 'low', 'medium', 'high', 'xhigh'
@@ -723,6 +728,28 @@ export class OpenAIBackend implements ICompletionBackend {
           "OpenAI's GPT-6.2 Sol - the everyday GPT-6 model, balancing reasoning depth, speed, and cost across a 1M+ context window with vision and tool use.",
       },
       {
+        id: ChatModels.GPT6_1_TERRA,
+        type: 'text' as const,
+        name: 'GPT-6.1 Terra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 1.0 / 1_000_000, output: 5.0 / 1_000_000, cache_read: 0.05 / 1_000_000 },
+          1_050_000: { input: 2.0 / 1_000_000, output: 7.5 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-10-26',
+        description:
+          "OpenAI's GPT-6.1 Terra - the mid-priced GPT-6 model, between Sol and Luna, with reasoning, vision, and tool use across a 1M+ context window.",
+      },
+      {
         id: ChatModels.GPT6_LUNA,
         type: 'text' as const,
         name: 'GPT-6 Luna',
@@ -1015,6 +1042,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-10-01',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's advanced language model with exceptional reasoning, creativity, and multimodal capabilities. Ideal for complex tasks requiring deep understanding.",
         isSlowModel: true,
@@ -1039,6 +1067,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Efficient multimodal model with vision and tool support, suitable for cost-sensitive tasks requiring image analysis and extended context.',
       },
@@ -1062,6 +1091,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 3,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Ultra-efficient GPT-5 variant designed for lightweight tasks and edge deployment. Exceptional value for routine operations.',
       },
@@ -1083,6 +1113,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's multimodal model with strong vision capabilities and reasoning. Good for tasks requiring image understanding and complex tool use.",
       },
@@ -1104,6 +1135,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's cost-effective multimodal model with vision capabilities. Good for routine tasks requiring image understanding at lower cost.",
       },
@@ -1202,6 +1234,7 @@ export class OpenAIBackend implements ICompletionBackend {
         pricing: {
           1: { input: 8 / 1000000, output: 30 / 1000000 },
         },
+        deprecationDate: '2027-02-10', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'OpenAI GPT-Image-2 - State-of-the-art image generation with flexible resolutions up to 4K, improved quality, and fast generation. Supports editing and multi-image reference inputs.',
         rank: 8,

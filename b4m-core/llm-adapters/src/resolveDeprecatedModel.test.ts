@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { isModelDeprecated, pricingTierForTokens, type ModelInfo } from '@bike4mind/common';
 import {
   DEPRECATED_MODEL_MAP,
+  REDIRECT_NOT_BEFORE,
   buildSupersededIndex,
   catalogSuccessors,
   resetReplacedByOverlay,
@@ -32,6 +33,39 @@ describe('resolveDeprecatedModelId', () => {
   afterEach(() => {
     resetReplacedByOverlay();
     vi.restoreAllMocks();
+  });
+
+  describe('a mapping held until its deprecationDate', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps the model through the day before its date and redirects from the date on', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-10T23:59:59Z'));
+      expect(resolveDeprecatedModelId('gpt-5')).toBe('gpt-5');
+      expect(recordDeprecatedModelRequest).not.toHaveBeenCalled();
+
+      vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
+      expect(resolveDeprecatedModelId('gpt-5')).toBe('gpt-6.2-sol');
+    });
+
+    it('never holds an id with no table entry, whatever the date', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2020-01-01T00:00:00Z'));
+      expect(resolveDeprecatedModelId('gpt-5-chat-latest')).toBe('gpt-5.5');
+    });
+
+    it('leaves a held id out of the superseded index until its date', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const gpt5 = { id: 'gpt-5', name: 'GPT-5' } as ModelInfo;
+      const sol = { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' } as ModelInfo;
+      vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+      expect(buildSupersededIndex([gpt5, sol], [gpt5, sol]).some(e => e.id === 'gpt-5')).toBe(false);
+
+      vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+      expect(buildSupersededIndex([gpt5, sol], [sol]).find(e => e.id === 'gpt-5')?.replacementId).toBe('gpt-6.2-sol');
+    });
   });
 
   it('should resolve deprecated Bedrock model IDs', () => {
@@ -67,7 +101,7 @@ describe('resolveDeprecatedModelId', () => {
 
   it('should pass through unknown model IDs unchanged', () => {
     expect(resolveDeprecatedModelId('claude-sonnet-4-6')).toBe('claude-sonnet-4-6');
-    expect(resolveDeprecatedModelId('gpt-4o')).toBe('gpt-4o');
+    expect(resolveDeprecatedModelId('gpt-5.5')).toBe('gpt-5.5');
     expect(resolveDeprecatedModelId('some-future-model')).toBe('some-future-model');
   });
 
@@ -191,6 +225,10 @@ const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
   'gemini-2.5-flash-lite -> gemini-3.1-flash-lite',
   'grok-3-mini -> grok-4.5',
   'grok-4-0709 -> grok-4.5',
+  'gpt-5 -> gpt-6.2-sol',
+  'gpt-5-mini -> gpt-6.1-terra',
+  'gpt-5-nano -> gpt-6-luna',
+  'gemini-2.5-flash-image -> gemini-3.1-flash-image',
 ]);
 
 describe('DEPRECATED_MODEL_MAP invariants', () => {
@@ -225,6 +263,23 @@ describe('DEPRECATED_MODEL_MAP invariants', () => {
       unmapped,
       `models carrying a deprecationDate with no DEPRECATED_MODEL_MAP entry: ${unmapped.join(', ')}`
     ).toEqual([]);
+  });
+
+  it('holds the redirect of every mapped, still-served model until its deprecationDate', async () => {
+    const { models } = await staticCatalog();
+    const byId = new Map(models.map(m => [String(m.id), m]));
+    const unheld = models
+      .filter(m => m.deprecationDate && !isModelDeprecated(m) && !m.disabled && DEPRECATED_MODEL_MAP[m.id])
+      .filter(m => REDIRECT_NOT_BEFORE[m.id] !== m.deprecationDate)
+      .map(m => `${m.id} (${m.deprecationDate})`);
+    const drifted = Object.entries(REDIRECT_NOT_BEFORE)
+      .filter(
+        ([id, date]) => byId.get(id)?.deprecationDate !== date || byId.get(id)?.disabled || !DEPRECATED_MODEL_MAP[id]
+      )
+      .map(([id, date]) => `${id} (${date})`);
+
+    expect(unheld, `future-dated mappings missing from REDIRECT_NOT_BEFORE: ${unheld.join(', ')}`).toEqual([]);
+    expect(drifted, `REDIRECT_NOT_BEFORE entries out of sync with the tables: ${drifted.join(', ')}`).toEqual([]);
   });
 
   it('keeps the legacy exemption list honest', async () => {

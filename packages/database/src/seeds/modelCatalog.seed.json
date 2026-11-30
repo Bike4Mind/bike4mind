@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T05:42:45.916Z",
+  "generatedAt": "2026-11-30T07:27:28.486Z",
   "notice": "Fallback defaults last maintained on 2026-11-30. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
   "entries": [
     {
@@ -1168,7 +1168,8 @@
         "supportsImageVariation": true,
         "supportsSafetyTolerance": true,
         "lifecycle": {
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2027-03-15"
         },
         "description": "Google's Gemini 2.5 Flash image generation and editing model (Nano Banana). Supports text-to-image, image editing with natural language, multi-image composition, and character consistency.",
         "logoFile": "Google_logo.png",
@@ -2434,7 +2435,8 @@
         "supportsImageVariation": false,
         "lifecycle": {
           "isSuperseded": true,
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2027-01-14"
         },
         "description": "OpenAI's multimodal model with strong vision capabilities and reasoning. Good for tasks requiring image understanding and complex tool use.",
         "logoFile": "OpenAI_Logo.svg",
@@ -2464,7 +2466,8 @@
         "supportsImageVariation": false,
         "lifecycle": {
           "isSuperseded": true,
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2027-01-14"
         },
         "description": "OpenAI's cost-effective multimodal model with vision capabilities. Good for routine tasks requiring image understanding at lower cost.",
         "logoFile": "OpenAI_Logo.svg",
@@ -2498,7 +2501,8 @@
         "supportsImageVariation": false,
         "lifecycle": {
           "isSuperseded": true,
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2026-12-11"
         },
         "description": "OpenAI's advanced language model with exceptional reasoning, creativity, and multimodal capabilities. Ideal for complex tasks requiring deep understanding.",
         "logoFile": "OpenAI_Logo.svg",
@@ -2535,7 +2539,8 @@
         "supportsImageVariation": false,
         "lifecycle": {
           "isSuperseded": true,
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2026-12-11"
         },
         "description": "Efficient multimodal model with vision and tool support, suitable for cost-sensitive tasks requiring image analysis and extended context.",
         "logoFile": "OpenAI_Logo.svg",
@@ -2571,7 +2576,8 @@
         "supportsImageVariation": false,
         "lifecycle": {
           "isSuperseded": true,
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2026-12-11"
         },
         "description": "Ultra-efficient GPT-5 variant designed for lightweight tasks and edge deployment. Exceptional value for routine operations.",
         "logoFile": "OpenAI_Logo.svg",
@@ -2977,6 +2983,40 @@
       }
     },
     {
+      "modelId": "gpt-6.1-terra",
+      "ownedGroups": [
+        "identity",
+        "limits",
+        "modalities",
+        "reasoning",
+        "lifecycle",
+        "presentation"
+      ],
+      "patch": {
+        "id": "gpt-6.1-terra",
+        "vendor": "openai",
+        "backend": "openai",
+        "type": "text",
+        "name": "GPT-6.1 Terra",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "canStream": true,
+        "reasoning": {
+          "supported": true
+        },
+        "supportsVision": true,
+        "supportsTools": true,
+        "supportsImageVariation": false,
+        "lifecycle": {
+          "status": "active"
+        },
+        "description": "OpenAI's GPT-6.1 Terra - the mid-priced GPT-6 model, between Sol and Luna, with reasoning, vision, and tool use across a 1M+ context window.",
+        "logoFile": "OpenAI_Logo.svg",
+        "rank": 2,
+        "releaseDate": "2026-10-26"
+      }
+    },
+    {
       "modelId": "gpt-6.2-astra",
       "ownedGroups": [
         "identity",
@@ -3142,7 +3182,8 @@
         "maxOutputTokens": 10000,
         "supportsImageVariation": true,
         "lifecycle": {
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2027-02-10"
         },
         "description": "OpenAI GPT-Image-2 - State-of-the-art image generation with flexible resolutions up to 4K, improved quality, and fast generation. Supports editing and multi-image reference inputs.",
         "rank": 8,
