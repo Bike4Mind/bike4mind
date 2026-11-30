@@ -9,7 +9,8 @@ const { join } = require('node:path');
 const { crc32, deflateRawSync, gzipSync } = require('node:zlib');
 const { Arch } = require('electron-builder');
 const runtime = require('./node-runtime.cjs');
-const { withNodeRuntimeEntitlements, NODE_ENTITLEMENTS } = require('./mac-sign.cjs');
+const afterPack = require('./after-pack.cjs');
+const { NODE_ENTITLEMENTS, signMacApp, withNodeRuntimeSigning } = require('./mac-sign.cjs');
 
 const VERSION = '24.1.2';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -213,6 +214,27 @@ test('a cached archive is checked on every use, so a corrupted cache fails packa
   }
 });
 
+test('beforePack names the runtime by its pinned archive hash and its binary as extracted', async () => {
+  const archive = nodeZip('win32-arm64');
+  const pins = pinsFor({ 'win32-arm64': archive });
+  const root = scratch();
+  try {
+    const cacheDir = join(root, 'cache');
+    seedCache(cacheDir, pins.targets['win32-arm64'], archive);
+    const context = { electronPlatformName: 'win32', arch: Arch.arm64 };
+    const node = await runtime.prepareNodeRuntime(context, { pins, cacheDir, download: noDownload, outputRoot: join(root, 'out') });
+    assert.deepEqual(node, {
+      version: VERSION,
+      platform: 'win32-arm64',
+      archiveSha256: sha256(archive),
+      binarySha256: sha256(BINARIES['win32-arm64']),
+    });
+    assert.deepEqual(readFileSync(join(root, 'out', 'win-arm64', 'node.exe')), BINARIES['win32-arm64']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('extraction writes only the binary and LICENSE, from tarballs and zips alike', () => {
   for (const key of ['darwin-arm64', 'linux-x64', 'win32-x64', 'win32-arm64']) {
     const root = scratch();
@@ -257,62 +279,115 @@ test('an archive without the binary, or with an ambiguous one, is refused', () =
   }
 });
 
-/** A packed app's layout around `runtimeFiles`, plus the extracted runtime it was packed from. */
+/** A packed app's layout around `runtimeFiles`, with a host manifest naming `manifestNode`. */
 function packedApp(key, runtimeFiles, manifestNode) {
   const root = scratch();
   const electronPlatformName = key.split('-')[0];
   const appOutDir = join(root, 'app');
-  const resources =
-    electronPlatformName === 'darwin' ? join(appOutDir, 'Bike4Mind.app', 'Contents', 'Resources') : join(appOutDir, 'resources');
+  const app = join(appOutDir, 'Bike4Mind.app');
+  const resources = electronPlatformName === 'darwin' ? join(app, 'Contents', 'Resources') : join(appOutDir, 'resources');
   mkdirSync(join(resources, 'node-runtime'), { recursive: true });
   mkdirSync(join(resources, 'host'), { recursive: true });
   for (const [name, data] of Object.entries(runtimeFiles)) writeFileSync(join(resources, 'node-runtime', name), data);
-  writeFileSync(join(resources, 'host', 'manifest.json'), JSON.stringify({ schema: 1, node: manifestNode }));
+  const manifestPath = join(resources, 'host', 'manifest.json');
+  writeFileSync(manifestPath, JSON.stringify({ schema: 1, node: manifestNode }));
   const context = { electronPlatformName, appOutDir, packager: { appInfo: { productFilename: 'Bike4Mind' } } };
-  return { root, context, outputRoot: join(root, 'node-runtime') };
+  const readNode = () => JSON.parse(readFileSync(manifestPath, 'utf8')).node;
+  return { root, app, resources, context, readNode };
 }
 
-test('afterPack accepts an app holding its own arch\'s runtime and refuses one with another arch\'s', () => {
+/** What signing does to a binary, as far as these checks can tell: its bytes change, its header does not. */
+const signed = bytes => Buffer.concat([bytes, Buffer.from(`signature ${bytes.length}`)]);
+
+const LICENSE = Buffer.from('Node.js license');
+
+/** The manifest entry before-pack.cjs writes for `key`: both hashes as of extraction. */
+function extractedEntry(pins, key) {
+  return {
+    version: VERSION,
+    platform: key,
+    archiveSha256: pins.targets[key].sha256,
+    binarySha256: sha256(BINARIES[key]),
+  };
+}
+
+test('afterPack checks the runtime by what signing cannot change and records the binary as shipped', async () => {
   const archives = { 'win32-x64': nodeZip('win32-x64'), 'win32-arm64': nodeZip('win32-arm64'), 'darwin-arm64': nodeTarball('darwin-arm64') };
   const pins = pinsFor(archives);
-  const entry = key => ({ version: VERSION, sha256: pins.targets[key].sha256, platform: key });
-  const check = (key, runtimeFiles, manifestNode = entry(key)) => {
+  const pack = async (key, runtimeFiles, { node = extractedEntry(pins, key), reports = null } = {}) => {
     const archName = key.split('-')[1];
-    const { root, context, outputRoot } = packedApp(key, runtimeFiles, manifestNode);
-    const { outDir } = runtime.packTarget(context, archName, outputRoot);
+    const { root, context, readNode } = packedApp(key, runtimeFiles, node);
     try {
-      runtime.extractRuntime(archives[key], { version: VERSION, key, outDir });
-      runtime.verifyPackedNodeRuntime(context, { pins, archName, outputRoot });
+      const verify = packed => runtime.verifyPackedNodeRuntime(packed, { pins, archName, readVersion: () => reports });
+      await afterPack(context, { verify });
+      return readNode();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   };
-  const license = Buffer.from('Node.js license');
 
-  check('win32-x64', { 'node.exe': BINARIES['win32-x64'], LICENSE: license });
-  check('win32-arm64', { 'node.exe': BINARIES['win32-arm64'], LICENSE: license });
-  check('darwin-arm64', { node: BINARIES['darwin-arm64'], LICENSE: license });
+  for (const key of ['win32-x64', 'win32-arm64', 'darwin-arm64']) {
+    const binary = key.startsWith('win32') ? 'node.exe' : 'node';
+    assert.deepEqual(await pack(key, { [binary]: BINARIES[key], LICENSE }), extractedEntry(pins, key));
+  }
 
-  assert.throws(() => check('win32-arm64', { 'node.exe': BINARIES['win32-x64'], LICENSE: license }), /is not a win32-arm64 executable/);
-  assert.throws(() => check('win32-arm64', {}), /must hold exactly LICENSE and node\.exe, found \[\]/);
-  assert.throws(
-    () => check('darwin-arm64', { node: BINARIES['darwin-arm64'], LICENSE: license, npm: license }),
+  // electron-builder signs each extraResources .exe as it copies it: the bytes changed after
+  // extraction, the archive hash still proves provenance and the manifest names what ships.
+  const shipped = signed(BINARIES['win32-arm64']);
+  assert.deepEqual(await pack('win32-arm64', { 'node.exe': shipped, LICENSE }, { reports: `v${VERSION}` }), {
+    ...extractedEntry(pins, 'win32-arm64'),
+    binarySha256: sha256(shipped),
+  });
+
+  await assert.rejects(pack('win32-arm64', { 'node.exe': BINARIES['win32-x64'], LICENSE }), /is not a win32-arm64 executable/);
+  await assert.rejects(pack('win32-arm64', {}), /must hold exactly LICENSE and node\.exe, found \[\]/);
+  await assert.rejects(
+    pack('darwin-arm64', { node: BINARIES['darwin-arm64'], LICENSE, npm: LICENSE }),
     /must hold exactly LICENSE and node/
   );
-  assert.throws(
-    () => check('win32-arm64', { 'node.exe': BINARIES['win32-arm64'], LICENSE: license }, entry('win32-x64')),
+  await assert.rejects(
+    pack('win32-arm64', { 'node.exe': BINARIES['win32-arm64'], LICENSE }, { node: extractedEntry(pins, 'win32-x64') }),
     /does not name the win32-arm64 runtime/
   );
+  await assert.rejects(
+    pack('win32-arm64', { 'node.exe': BINARIES['win32-arm64'], LICENSE }, { node: { ...extractedEntry(pins, 'win32-arm64'), archiveSha256: 'f'.repeat(64) } }),
+    /does not name the win32-arm64 runtime/
+  );
+  await assert.rejects(pack('win32-x64', { 'node.exe': BINARIES['win32-x64'], LICENSE }, { reports: 'v22.0.0' }), /reports v22\.0\.0, not v24\.1\.2/);
 });
 
-test('macOS signing gives the Node runtime its own entitlements and leaves every other file alone', () => {
-  const app = '/build/mac-arm64/Bike4Mind.app';
+/**
+ * Stands in for electron-builder's macCodeSign.sign: like @electron/osx-sign, it asks optionsForFile
+ * about each file just before signing it, nested files first and the app last.
+ */
+function fakeOsxSign(calls, { eager = false } = {}) {
+  return async options => {
+    const node = join(options.app, 'Contents', 'Resources', 'node-runtime', 'node');
+    const files = [node, join(options.app, 'Contents', 'Frameworks', 'Bike4Mind Helper.app'), options.app];
+    const perFile = eager ? new Map(files.map(file => [file, options.optionsForFile(file)])) : null;
+    for (const file of files) {
+      calls.push([file, perFile ? perFile.get(file) : options.optionsForFile(file)]);
+      if (file === node) writeFileSync(node, signed(readFileSync(node)));
+    }
+  };
+}
+
+test('macOS signing gives the Node runtime its own entitlements and records its signed hash before the app is sealed', async () => {
+  const pins = pinsFor({ 'darwin-arm64': nodeTarball('darwin-arm64') });
+  const { root, app, readNode } = packedApp('darwin-arm64', { node: BINARIES['darwin-arm64'], LICENSE }, extractedEntry(pins, 'darwin-arm64'));
   const inherited = { entitlements: '/build/entitlements.mac.plist', hardenedRuntime: true, timestamp: 'http://ts' };
-  const signed = withNodeRuntimeEntitlements({ app, identity: '-', optionsForFile: () => inherited });
-  assert.deepEqual(signed.optionsForFile(join(app, 'Contents', 'Resources', 'node-runtime', 'node')), { ...inherited, entitlements: NODE_ENTITLEMENTS });
-  assert.deepEqual(signed.optionsForFile(join(app, 'Contents', 'Frameworks', 'Bike4Mind Helper.app')), inherited);
-  assert.deepEqual(signed.optionsForFile(app), inherited);
-  assert.equal(signed.identity, '-');
+  try {
+    const calls = [];
+    await signMacApp({ app, identity: '-', optionsForFile: () => inherited }, fakeOsxSign(calls));
+    assert.deepEqual(calls.map(([, fileOptions]) => fileOptions), [{ ...inherited, entitlements: NODE_ENTITLEMENTS }, inherited, inherited]);
+    assert.deepEqual(readNode(), { ...extractedEntry(pins, 'darwin-arm64'), binarySha256: sha256(signed(BINARIES['darwin-arm64'])) });
+    assert.equal(withNodeRuntimeSigning({ app, identity: '-' }).identity, '-');
+
+    // A signer that settled every file's options up front would record the unsigned binary.
+    await assert.rejects(signMacApp({ app, identity: '-' }, fakeOsxSign([], { eager: true })), /records Node runtime [0-9a-f]{64}, but the packed binary is/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
   assert.ok(existsSync(NODE_ENTITLEMENTS));
   assert.match(readFileSync(NODE_ENTITLEMENTS, 'utf8'), /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>\s*<\/dict>/);
   assert.equal(readFileSync(NODE_ENTITLEMENTS, 'utf8').match(/<key>/g).length, 1);

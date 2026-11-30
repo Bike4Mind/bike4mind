@@ -68,7 +68,7 @@ test('refuses a build without the entry and a version that is not one', () => {
   }
 });
 
-const NODE = { version: '24.22.3', sha256: 'a'.repeat(64), platform: 'win32-arm64' };
+const NODE = { version: '24.22.3', platform: 'win32-arm64', archiveSha256: 'a'.repeat(64), binarySha256: 'b'.repeat(64) };
 
 test('the manifest round-trips the Node runtime entry, and leaves it out without one', () => {
   const { root, source, out } = fakeBuild();
@@ -90,7 +90,7 @@ test('the manifest round-trips the Node runtime entry, and leaves it out without
 test('refuses a Node runtime entry that is not one', () => {
   const { root, source, out } = fakeBuild();
   try {
-    for (const node of [null, {}, { ...NODE, sha256: 'xyz' }, { ...NODE, version: 'v24.22.3' }, { ...NODE, platform: '../x' }]) {
+    for (const node of [null, {}, { ...NODE, archiveSha256: 'xyz' }, { ...NODE, binarySha256: undefined }, { ...NODE, version: 'v24.22.3' }, { ...NODE, platform: '../x' }]) {
       assert.throws(() => packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out, node }), /Not a Node runtime entry/);
     }
   } finally {

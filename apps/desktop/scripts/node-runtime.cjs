@@ -6,11 +6,18 @@
 // then checks the copy landed and is built for that arch. On macOS, mac-sign.cjs gives the binary
 // its own entitlements (build/entitlements.node.plist) when the app is signed.
 //
+// Provenance is proven once, against the pinned archive hash, when the archive is loaded. Signing
+// rewrites the binary afterwards (Windows signs each extraResources .exe as it is copied, macOS
+// signs after afterPack), so nothing after packing compares bytes with the extracted copy. The host
+// manifest's `node` entry carries both hashes: `archiveSha256`, the pinned upstream archive, and
+// `binarySha256`, the binary as shipped, which recordShippedNodeRuntime writes once it is final.
+//
 // A target without a pin fails packaging: an app built for it would have no runtime to start its
 // local host with, and nothing else would notice.
 
 const { Buffer } = require('node:buffer');
 const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const { closeSync, createWriteStream, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } =
   require('node:fs');
 const { homedir } = require('node:os');
@@ -26,6 +33,7 @@ const OUTPUT_ROOT = join(APP_DIR, 'out', 'node-runtime');
 /** The directory under the app's resources that holds the runtime (electron-builder.yml `extraResources`). */
 const RESOURCE_DIR = 'node-runtime';
 const LICENSE_FILE = 'LICENSE';
+const MANIFEST_PATH = ['host', 'manifest.json'];
 const CACHE_ENV = 'B4M_NODE_RUNTIME_CACHE';
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -322,7 +330,13 @@ async function prepareNodeRuntime(
   extractRuntime(archive, { version: pins.version, key, outDir });
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   console.log(`  - Node ${pins.version} runtime for ${key} ${downloaded ? 'downloaded' : 'from cache'}, extracted in ${seconds}s`);
-  return { version: pins.version, sha256: pin.sha256, platform: key };
+  return {
+    version: pins.version,
+    platform: key,
+    archiveSha256: pin.sha256,
+    // As extracted; recordShippedNodeRuntime replaces it once signing has had its turn.
+    binarySha256: sha256(readFileSync(join(outDir, binaryName(key)))),
+  };
 }
 
 function readHead(path, position, length) {
@@ -355,15 +369,32 @@ function resourcesDirOf(context) {
 }
 
 /**
+ * The version the packed binary reports, or null when this machine cannot run it. Only the
+ * platform/arch packaging runs on is tried; the binary's header check covers the rest.
+ */
+function runnableVersion(binary, key) {
+  if (key !== `${process.platform}-${process.arch}`) return null;
+  const env = { ...process.env };
+  delete env.NODE_OPTIONS;
+  return execFileSync(binary, ['--version'], { encoding: 'utf8', env, timeout: 30_000, windowsHide: true }).trim();
+}
+
+function readManifest(resourcesDir) {
+  const path = join(resourcesDir, ...MANIFEST_PATH);
+  return { path, manifest: JSON.parse(readFileSync(path, 'utf8')) };
+}
+
+/**
  * The afterPack step: the packed app must hold exactly the runtime for its own platform/arch, and
  * its host manifest must name that runtime. electron-builder only warns when an extraResources
- * source is missing, so this is what turns a missing runtime into a failed build.
+ * source is missing, so this is what turns a missing runtime into a failed build. It checks only
+ * what signing cannot change: the file set, the executable format and machine, and the version.
  */
 function verifyPackedNodeRuntime(
   context,
-  { pins = loadPins(), archName = archNameOf(context), outputRoot = OUTPUT_ROOT } = {}
+  { pins = loadPins(), archName = archNameOf(context), readVersion = runnableVersion } = {}
 ) {
-  const { key, outDir } = packTarget(context, archName, outputRoot);
+  const { key } = packTarget(context, archName);
   const pin = requirePin(pins, key);
   const resourcesDir = resourcesDirOf(context);
   const runtimeDir = join(resourcesDir, RESOURCE_DIR);
@@ -377,13 +408,47 @@ function verifyPackedNodeRuntime(
   if (format !== TARGETS[key].format || machine !== TARGETS[key].machine) {
     throw new Error(`${binary} is not a ${key} executable (${format}, machine 0x${machine.toString(16)})`);
   }
-  if (sha256(readFileSync(binary)) !== sha256(readFileSync(join(outDir, binaryName(key))))) {
-    throw new Error(`${binary} differs from the runtime extracted for ${key}`);
+  const reported = readVersion(binary, key);
+  if (reported !== null && reported !== `v${pins.version}`) {
+    throw new Error(`${binary} reports ${reported}, not v${pins.version}`);
   }
-  const manifest = JSON.parse(readFileSync(join(resourcesDir, 'host', 'manifest.json'), 'utf8'));
-  const node = manifest.node;
-  if (node?.platform !== key || node?.version !== pins.version || node?.sha256 !== pin.sha256) {
+  const { node } = readManifest(resourcesDir).manifest;
+  if (node?.platform !== key || node?.version !== pins.version || node?.archiveSha256 !== pin.sha256) {
     throw new Error(`The host manifest in ${resourcesDir} does not name the ${key} runtime (node: ${JSON.stringify(node)})`);
+  }
+}
+
+/** The hash of the runtime binary packed in `resourcesDir`, and the manifest's record of it. */
+function shippedNodeRuntime(resourcesDir) {
+  const { path, manifest } = readManifest(resourcesDir);
+  const key = manifest.node?.platform;
+  if (typeof key !== 'string' || !Object.hasOwn(TARGETS, key)) {
+    throw new Error(`${path} names no packed Node runtime (node: ${JSON.stringify(manifest.node)})`);
+  }
+  const actual = sha256(readFileSync(join(resourcesDir, RESOURCE_DIR, binaryName(key))));
+  return { path, manifest, actual, recorded: manifest.node.binarySha256 };
+}
+
+/**
+ * Writes the hash of the runtime binary as it now is into the packed host manifest
+ * (`node.binarySha256`). Call it once nothing will change the binary again: afterPack does on
+ * Windows and Linux, and mac-sign.cjs does after signing it, before the app's seal covers the
+ * manifest. Returns that hash.
+ */
+function recordShippedNodeRuntime(resourcesDir) {
+  const { path, manifest, actual, recorded } = shippedNodeRuntime(resourcesDir);
+  if (recorded !== actual) {
+    manifest.node = { ...manifest.node, binarySha256: actual };
+    writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+  }
+  return actual;
+}
+
+/** Fails unless the packed host manifest records the runtime binary exactly as it is packed. */
+function assertShippedNodeRuntimeRecorded(resourcesDir) {
+  const { path, actual, recorded } = shippedNodeRuntime(resourcesDir);
+  if (recorded !== actual) {
+    throw new Error(`${path} records Node runtime ${recorded}, but the packed binary is ${actual}`);
   }
 }
 
@@ -392,6 +457,7 @@ module.exports = {
   RESOURCE_DIR,
   TARGETS,
   archiveMembers,
+  assertShippedNodeRuntimeRecorded,
   binaryMachine,
   cacheRoot,
   extractRuntime,
@@ -403,6 +469,8 @@ module.exports = {
   prepareNodeRuntime,
   readTarMembers,
   readZipMembers,
+  recordShippedNodeRuntime,
   requirePin,
+  resourcesDirOf,
   verifyPackedNodeRuntime,
 };

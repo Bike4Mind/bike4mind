@@ -107,9 +107,14 @@ describe('readHostArtifact', () => {
       return artifact;
     };
     const plain = await read('plain');
-    expect(await read('with-node', { version: '24.22.3', sha256: 'a'.repeat(64), platform: 'darwin-arm64' })).toEqual(
-      plain
-    );
+    expect(
+      await read('with-node', {
+        version: '24.22.3',
+        platform: 'darwin-arm64',
+        archiveSha256: 'a'.repeat(64),
+        binarySha256: 'b'.repeat(64),
+      })
+    ).toEqual(plain);
 
     // A later app may change the entry's shape; a reader that predates it must still install.
     const manifestPath = join(root, 'with-node', 'manifest.json');

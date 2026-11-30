@@ -108,18 +108,19 @@ function packTarball(root, files) {
 
 /** The manifest's `node` entry: the pinned Node build the app ships for its local host. */
 function requireNodeRuntime(node) {
-  const { version, sha256, platform } = node ?? {};
+  const { version, platform, archiveSha256, binarySha256 } = node ?? {};
+  const isSha256 = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   if (
     typeof version !== 'string' ||
     !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
-    typeof sha256 !== 'string' ||
-    !/^[0-9a-f]{64}$/.test(sha256) ||
     typeof platform !== 'string' ||
-    !/^[a-z0-9]+-[a-z0-9]+$/.test(platform)
+    !/^[a-z0-9]+-[a-z0-9]+$/.test(platform) ||
+    !isSha256(archiveSha256) ||
+    !isSha256(binarySha256)
   ) {
     throw new Error(`Not a Node runtime entry: ${JSON.stringify(node)}`);
   }
-  return { version, sha256, platform };
+  return { version, platform, archiveSha256, binarySha256 };
 }
 
 /**

@@ -35,7 +35,8 @@ files:
 # beforePack hook with the version being packaged, so the two always match. The same hook puts the
 # Node runtime pinned in node-runtime.json for the platform/arch being packed in
 # out/node-runtime/<os>-<arch>; a target with no pin fails there, and afterPack fails the build
-# unless the packed app holds that target's runtime.
+# unless the packed app holds that target's runtime. The binary is signed after extraction, so the
+# host manifest's binarySha256 is written once it is final (afterPack, or mac-sign.cjs on macOS).
 beforePack: scripts/before-pack.cjs
 afterPack: scripts/after-pack.cjs
 extraResources:
