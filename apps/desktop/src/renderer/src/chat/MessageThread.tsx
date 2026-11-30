@@ -20,6 +20,8 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  HOST_STOPPED_LABEL,
+  HOST_STOPPED_STOP,
   isTurnBudgetStop,
   lastBoundaryIndex,
   RUN_BUDGET_STOP,
@@ -144,6 +146,20 @@ function StopReasonRow({
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
         <Chip size="sm" color="neutral" variant="soft" data-testid="chat-session-expired-chip">
           Paused - sign in again, then continue
+        </Chip>
+        {onContinue && (
+          <Button size="sm" variant="soft" color="primary" onClick={onContinue} data-testid="chat-continue-reply-btn">
+            Continue
+          </Button>
+        )}
+      </Stack>
+    );
+  }
+  if (reason === HOST_STOPPED_STOP) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-host-stopped-chip">
+          {HOST_STOPPED_LABEL}
         </Chip>
         {onContinue && (
           <Button size="sm" variant="soft" color="primary" onClick={onContinue} data-testid="chat-continue-reply-btn">

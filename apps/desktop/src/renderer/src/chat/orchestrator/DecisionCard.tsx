@@ -4,7 +4,7 @@ import Button from '@mui/joy/Button';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { SESSION_EXPIRED_STOP, type SendMessageResult } from '@shared/chat';
+import { HOST_STOPPED_LABEL, HOST_STOPPED_STOP, SESSION_EXPIRED_STOP, type SendMessageResult } from '@shared/chat';
 import { hostChat } from '../../host/hostChat';
 import type { ErrorPendingDecision, PendingDecision, StoppedPendingDecision } from '@shared/pendingDecisions';
 import { ASK_USER_TOOL_NAME } from '@shared/questions';
@@ -196,7 +196,9 @@ function RerunCard({
     ? `The last turn failed: ${decision.error}`
     : decision.stopReason === SESSION_EXPIRED_STOP
       ? 'Paused - sign in again, then continue'
-      : 'Paused before finishing its turn';
+      : decision.stopReason === HOST_STOPPED_STOP
+        ? HOST_STOPPED_LABEL
+        : 'Paused before finishing its turn';
 
   return (
     <Sheet variant="outlined" color={retry ? 'danger' : 'warning'} sx={{ borderRadius: 'md', p: 1.25 }}>

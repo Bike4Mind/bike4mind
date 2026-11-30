@@ -46,6 +46,7 @@ import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessR
 import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandRegistry';
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
+import { startupSweep } from './recovery/startupSweep';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
 import {
   PDF_SIGNATURE,
@@ -189,7 +190,9 @@ export class HostRuntime {
       () => sessionScopeForChat(auth.getState()),
       approvalModes,
       REASONING_EFFORT,
-      new PromptCacheTtlPreference(join(dataDirectory, 'prompt-cache-ttl.json'))
+      new PromptCacheTtlPreference(join(dataDirectory, 'prompt-cache-ttl.json')),
+      // Runs before anything in this run reads a session folder: the last run may have stopped mid-turn.
+      scope => startupSweep(scope, { logger }).then(() => undefined)
     );
     keepSessionWritesIn(this.store);
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
@@ -213,6 +216,9 @@ export class HostRuntime {
         requested: sessionId => this.activity.approvalRequested(sessionId),
         settled: sessionId => this.activity.approvalSettled(sessionId),
       },
+      this.store,
+      undefined,
+      // Read back by the startup sweep above when this run stops with a card still open.
       this.store
     );
 

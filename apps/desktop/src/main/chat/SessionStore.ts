@@ -11,7 +11,7 @@ import {
   type WorkerTask,
   type ModelSelection,
 } from '@shared/orchestration';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
@@ -35,7 +35,9 @@ import { isImportedMessageId, normalizeImportOrigin } from '@shared/claudeImport
 import { normalizeGeneration, type GenerationSettings } from '@shared/generation';
 import { storedReasoningEffortSetting } from './reasoningEffort';
 import { isPromptCacheTtl, type PromptCacheTtl } from '@bike4mind/common';
+import type { ApprovalJournalStore } from './tools/approvalJournal';
 import type { ChatAllowanceStore, StoredChatAllowances } from './tools/chatAllowances';
+import { hasInterruptedWork } from './interruptedWork';
 import type { SessionWritesStore, StoredSessionWrites } from './tools/sessionScripts';
 import type { LocalUsageScope } from '@shared/usage';
 import {
@@ -152,13 +154,41 @@ const SUMMARY_INDEX_VERSION = 8;
 const SESSION_WRITES = '.session-writes';
 /** Per-session "Allow in this chat" records (see tools/chatAllowances), likewise skipped by `list`. */
 const CHAT_ALLOWANCES = '.chat-allowances';
+/** Per-session approval journals (see tools/approvalJournal), `<id>.jsonl`, likewise skipped by `list`. */
+const APPROVAL_JOURNAL = '.approval-journal';
 const LIST_READ_CONCURRENCY = 16;
 
 interface IndexedSummary {
   size: number;
   mtimeMs: number;
   summary: ChatSessionSummary;
+  /** hasInterruptedWork for this content. Absent on entries indexed before it was recorded. */
+  inFlight?: boolean;
 }
+
+/**
+ * One scope directory as the startup sweep sees it, before anything else in this run reads or
+ * writes there. Its reads and writes go straight to that directory: the store's own operations
+ * are all waiting on the sweep, so routing these through them would deadlock.
+ */
+export interface RecoveryScope {
+  /**
+   * Sessions whose stored transcript shows work in flight (see hasInterruptedWork), from the
+   * summary index: only transcripts changed since they were last indexed are read.
+   */
+  sessionsWithInterruptedWork(): Promise<string[]>;
+  /** Sessions with an approval journal left behind. */
+  sessionsWithApprovalJournal(): Promise<string[]>;
+  /** The journal's text, or null when there is none. */
+  readApprovalJournal(id: string): Promise<string | null>;
+  deleteApprovalJournal(id: string): Promise<void>;
+  /** Null when the file is missing; throws when it does not parse. */
+  read(id: string): Promise<ChatSession | null>;
+  write(session: ChatSession): Promise<void>;
+}
+
+/** Run once per scope directory and run, before the store first uses it; see RecoveryScope. */
+export type ScopeRecovery = (scope: RecoveryScope) => Promise<void>;
 
 interface SummaryIndexFile {
   version: number;
@@ -423,7 +453,7 @@ export interface PromptCacheTtlMemory {
  * directly in `baseDirectory`, which is what a test that does not care builds and what every
  * install before this looked like on disk.
  */
-export class SessionStore implements SessionWritesStore, ChatAllowanceStore {
+export class SessionStore implements SessionWritesStore, ChatAllowanceStore, ApprovalJournalStore {
   private readonly studioFamilies = new StudioFamilyStore();
 
   /** One preparation - the mkdir, and the legacy migration - per scope directory, not per call. */
@@ -481,7 +511,9 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore {
      */
     private readonly defaultReasoningEffort: ReasoningEffortSetting = 'default',
     /** Absent means new conversations start at '5m' and a pick is not remembered. */
-    private readonly promptCacheTtls?: PromptCacheTtlMemory
+    private readonly promptCacheTtls?: PromptCacheTtlMemory,
+    /** Absent means nothing is swept: what a stopped host left in flight stays as it was. */
+    private readonly recovery?: ScopeRecovery
   ) {}
 
   /**
@@ -532,7 +564,108 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore {
   private async prepare(directory: string, adoptLegacy: boolean): Promise<string> {
     await mkdir(directory, { recursive: true });
     if (adoptLegacy) await migrateLegacySessions(this.baseDirectory, directory);
+    if (this.recovery) {
+      try {
+        await this.recovery(this.recoveryScope(directory));
+      } catch (error) {
+        // A sweep that fails must not keep the user out of their conversations.
+        console.warn(`SESSIONS: the startup sweep failed for a session folder: ${String(error)}`);
+      }
+    }
     return directory;
+  }
+
+  private recoveryScope(directory: string): RecoveryScope {
+    return {
+      sessionsWithInterruptedWork: () => this.sessionsWithInterruptedWork(directory),
+      sessionsWithApprovalJournal: async () => {
+        try {
+          const names = await readdir(join(directory, APPROVAL_JOURNAL));
+          return names
+            .filter(name => name.endsWith('.jsonl'))
+            .map(name => name.slice(0, -'.jsonl'.length))
+            .filter(isValidSessionId);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+          throw err;
+        }
+      },
+      readApprovalJournal: async id => {
+        try {
+          return await readFile(this.approvalJournalPath(directory, id), 'utf8');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+          throw err;
+        }
+      },
+      deleteApprovalJournal: id => rm(this.approvalJournalPath(directory, id), { force: true }),
+      read: id => this.read(directory, id),
+      write: session => this.write(directory, session),
+    };
+  }
+
+  private async sessionsWithInterruptedWork(directory: string): Promise<string[]> {
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    const index = await this.summaryIndex(directory);
+    const ids = entries.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length));
+    const found: string[] = [];
+    let changed = false;
+    let next = 0;
+    const worker = async () => {
+      while (next < ids.length) {
+        const id = ids[next++];
+        try {
+          const indexed = await this.indexEntry(directory, id, index, true);
+          if (!indexed) continue;
+          changed ||= indexed.changed;
+          if (indexed.entry.inFlight) found.push(id);
+        } catch {
+          // Unreadable here is unreadable to `list` too: the sweep has nothing it could settle in it.
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LIST_READ_CONCURRENCY, ids.length) }, worker));
+    if (changed) await this.saveSummaryIndex(directory, index);
+    return found;
+  }
+
+  /**
+   * One file's index entry: the cached one while the file's size and mtime still match (and it
+   * records `inFlight` when `needInFlight`), otherwise read fresh and put in `index`, with
+   * `changed` set so the caller saves it. Null when the file is gone.
+   */
+  private async indexEntry(
+    directory: string,
+    id: string,
+    index: Map<string, IndexedSummary>,
+    needInFlight: boolean
+  ): Promise<{ entry: IndexedSummary; changed: boolean } | null> {
+    const info = await stat(this.filePath(directory, id));
+    const cached = index.get(id);
+    if (
+      cached &&
+      cached.size === info.size &&
+      cached.mtimeMs === info.mtimeMs &&
+      (!needInFlight || cached.inFlight !== undefined)
+    ) {
+      return { entry: cached, changed: false };
+    }
+    const session = await this.read(directory, id);
+    if (!session) return null;
+    const entry: IndexedSummary = {
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      summary: summarizeSession(session),
+      inFlight: hasInterruptedWork(session),
+    };
+    index.set(id, entry);
+    return { entry, changed: true };
   }
 
   /**
@@ -863,18 +996,10 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore {
         const position = next++;
         const id = ids[position];
         try {
-          const info = await stat(this.filePath(directory, id));
-          const cached = index.get(id);
-          if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
-            sessions[position] = cached.summary;
-            continue;
-          }
-          const session = await this.read(directory, id);
-          if (!session) continue;
-          const summary = summarizeSession(session);
-          index.set(id, { size: info.size, mtimeMs: info.mtimeMs, summary });
-          changed = true;
-          sessions[position] = summary;
+          const indexed = await this.indexEntry(directory, id, index, false);
+          if (!indexed) continue;
+          changed ||= indexed.changed;
+          sessions[position] = indexed.entry.summary;
         } catch {
           sessions[position] = null;
         }
@@ -1667,6 +1792,31 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore {
 
   private chatAllowancesPath(directory: string, id: string): string {
     return join(directory, CHAT_ALLOWANCES, basename(this.filePath(directory, id)));
+  }
+
+  /**
+   * The folder each session's journal was opened in, so the lines that settle it land in the
+   * same file even if the scope changed meanwhile; see ApprovalJournalStore.
+   */
+  private readonly journalDirectories = new Map<string, string>();
+
+  /** Appended, not rewritten: see approvalJournal for why a torn last line is harmless. */
+  async appendApprovalJournal(id: string, lines: string): Promise<void> {
+    const directory = this.journalDirectories.get(id) ?? (await this.directoryFor(false));
+    if (!directory) return;
+    this.journalDirectories.set(id, directory);
+    await mkdir(join(directory, APPROVAL_JOURNAL), { recursive: true });
+    await appendFile(this.approvalJournalPath(directory, id), lines, 'utf8');
+  }
+
+  async deleteApprovalJournal(id: string): Promise<void> {
+    const directory = this.journalDirectories.get(id) ?? (await this.directoryFor(false));
+    this.journalDirectories.delete(id);
+    if (directory) await rm(this.approvalJournalPath(directory, id), { force: true });
+  }
+
+  private approvalJournalPath(directory: string, id: string): string {
+    return join(directory, APPROVAL_JOURNAL, `${basename(this.filePath(directory, id), '.json')}.jsonl`);
   }
 
   /**

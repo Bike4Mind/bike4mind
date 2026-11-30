@@ -28,7 +28,7 @@ import {
 import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
 import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
-import { isUpdateOnlyTask, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
+import { isUpdateOnlyTask, MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState } from '@shared/loop';
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
 import { realpath, stat } from 'node:fs/promises';
@@ -8465,7 +8465,7 @@ export class ChatService {
                 state: {
                   status: 'blocked',
                   reason: MISSING_TASK_RESULT_REASON,
-                  evidence: ['Read the attempt transcript and request missing acceptance evidence.'],
+                  evidence: [MISSING_TASK_RESULT_EVIDENCE],
                 },
               }
             : task
@@ -9126,6 +9126,7 @@ export class ChatService {
         });
       },
       {
+        tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
@@ -9343,7 +9344,7 @@ export class ChatService {
       },
       // A question card, so a new message closes it via cancelQuestions; never remembered, so no
       // earlier click stands in for this one.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const answered = (outcome: ChatToolApproval['outcome'], decidedBy: ChatApprovalDecidedBy) =>
       approvalRecord(outcome, decidedBy, shownCard(answer, requestedAt));
@@ -9432,7 +9433,7 @@ export class ChatService {
       },
       // Never remembered, so no earlier click stands in for this one, and a question card so a
       // new message closes it rather than leaving a live button on an abandoned turn.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const withOutcome = (
       outcome: McpServerRequestOutcome,
@@ -9575,7 +9576,7 @@ export class ChatService {
           call: { ...call, input, status: 'awaiting-approval', approvalId },
         });
       },
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
 
     let outcome: ChatQuestionOutcome;
