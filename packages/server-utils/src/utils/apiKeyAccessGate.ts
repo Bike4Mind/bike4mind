@@ -138,8 +138,8 @@ async function hasPaidApiKeyAccess(
 /**
  * Admins, developers and trusted admin-provisioned keys bypass the switch. Paid mode admits paid
  * standing (`packages/server-utils/src/entitlements/paidStanding.ts`), a key billed to an org on a paid plan, or a
- * federated exchange key whose OAuth client has not opted out of unpaid accounts. Read
- * failures propagate so clients get a retryable 5xx.
+ * federated exchange key whose OAuth client has not opted out of unpaid accounts. That opt-out also
+ * applies in open mode. Read failures propagate so clients get a retryable 5xx.
  */
 export async function isApiKeyAccessAllowed(
   user: ApiKeyAccessUser,
@@ -149,8 +149,15 @@ export async function isApiKeyAccessAllowed(
   if (user.isAdmin || hasDeveloperUserTag(user.tags) || billing?.createdByUserId) return true;
 
   const mode = await readMode();
-  if (mode === 'all') return true;
   if (mode === 'disabled') return false;
+
+  if (mode === 'all') {
+    // Client first, so an admitting client skips the subscription read. The paid path below
+    // orders the checks the other way on purpose.
+    const clientId = billing?.oauthExchangeClientId;
+    if (!clientId || (await exchangeClientAdmitsUnpaid(clientId))) return true;
+    return hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req));
+  }
 
   if (hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req))) return true;
 
