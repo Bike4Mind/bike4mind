@@ -12,6 +12,7 @@ import {
   RESEARCH_ITEM_RULES_MAX,
   RESEARCH_MAX_RESULTS_LIMIT,
   RESEARCH_MIN_RELEVANCE_DEFAULT,
+  RESEARCH_RELEVANCE_MODEL_DEFAULT,
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
 } from '@bike4mind/common';
@@ -30,10 +31,11 @@ vi.mock('@client/app/components/Session/ModelSelection', () => ({
     onSelectionComplete?: () => void;
     isModelSelectable?: (model: { id: string }) => boolean;
     stickyHeader?: ReactNode;
+    hideManageModels?: boolean;
   }) => (
-    <div data-testid="model-selection-stub">
+    <div data-testid="model-selection-stub" data-hide-manage-models={String(props.hideManageModels)}>
       {props.stickyHeader}
-      {['gpt-4.1-mini', 'o3-deep-research', 'claude-x']
+      {['gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
         .filter(id => props.isModelSelectable?.({ id }) ?? true)
         .map(id => (
           <button
@@ -2451,6 +2453,7 @@ describe('DataLakeResearchPanel usability copy', () => {
 describe('DataLakeResearchPanel relevance model picker', () => {
   const offered = [
     { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+    { id: 'gpt-4.1-mini-2025-04-14', label: 'GPT-4.1 mini (pinned)' },
     { id: 'claude-x', label: 'Claude X' },
   ];
   const openNew = (props: Partial<React.ComponentProps<typeof DataLakeResearchPanel>> = {}) => {
@@ -2477,6 +2480,22 @@ describe('DataLakeResearchPanel relevance model picker', () => {
     expect(trigger().textContent).toBe('Claude X');
     fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
     expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-x' }));
+  });
+
+  it('hides the admin Manage models button in the embedded picker', () => {
+    openNew();
+    fireEvent.click(trigger());
+    expect(screen.getByTestId('model-selection-stub').getAttribute('data-hide-manage-models')).toBe('true');
+  });
+
+  it('keeps following the default when the default model is picked while unset', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId(`stub-pick-${RESEARCH_RELEVANCE_MODEL_DEFAULT}`));
+
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: null }));
   });
 
   it('clears the model with Use default', () => {

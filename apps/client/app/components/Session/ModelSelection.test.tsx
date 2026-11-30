@@ -143,6 +143,7 @@ type SelectionProps = {
   showAllModels?: boolean;
   modelFilter?: 'all' | 'text' | 'image' | 'video';
   isModelSelectable?: (model: ModelInfo) => boolean;
+  hideManageModels?: boolean;
 };
 
 const selectionTree = (props: SelectionProps) => (
@@ -156,6 +157,7 @@ const selectionTree = (props: SelectionProps) => (
       modelFilter={props.modelFilter ?? 'all'}
       onSettingsClick={props.onSettingsClick}
       isModelSelectable={props.isModelSelectable}
+      hideManageModels={props.hideManageModels}
     />
   </CssVarsProvider>
 );
@@ -259,6 +261,16 @@ describe('ModelSelection admin quick link', () => {
     expect(useAdminModal.getState().activeTab).toBe(AdminTab.Models);
     expect(onSelectionComplete).toHaveBeenCalledOnce();
     expect(admin.navigate).toHaveBeenCalledWith({ to: '/admin', search: { tab: 'models' } });
+  });
+
+  it('is absent for an admin when hideManageModels is set, present otherwise', () => {
+    admin.isAdmin = true;
+    const { unmount } = renderSelection({ hideManageModels: true });
+    expect(screen.queryByLabelText('Manage models')).not.toBeInTheDocument();
+    unmount();
+
+    renderSelection({});
+    expect(screen.getByLabelText('Manage models')).toBeInTheDocument();
   });
 });
 

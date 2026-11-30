@@ -1611,7 +1611,10 @@ export function DataLakeResearchPanel({
                       <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
                         <ModelSelection
                           model={(draft.model || RESEARCH_RELEVANCE_MODEL_DEFAULT) as ModelName}
-                          setModel={id => setField('model')(id)}
+                          setModel={id =>
+                            setField('model')(!draft.model && id === RESEARCH_RELEVANCE_MODEL_DEFAULT ? '' : id)
+                          }
+                          hideManageModels
                           onSelectionComplete={() => setModelPickerOpen(false)}
                           imageModel={false}
                           modelFilter="text"

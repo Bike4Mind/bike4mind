@@ -172,6 +172,8 @@ interface ModelSelectionProps {
   stickyHeader?: React.ReactNode;
   /** Hides (rather than locks) every model it rejects, in the main list, pinned sections and locked group. */
   isModelSelectable?: (model: ModelInfo) => boolean;
+  /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
+  hideManageModels?: boolean;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -630,6 +632,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   onSettingsClick,
   stickyHeader,
   isModelSelectable,
+  hideManageModels,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -1428,7 +1431,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
             </IconButton>
           </Tooltip>
 
-          {isAdmin && (
+          {isAdmin && !hideManageModels && (
             <Tooltip title="Manage models in Admin > Models">
               <IconButton
                 data-testid="model-selection-manage-models-btn"
