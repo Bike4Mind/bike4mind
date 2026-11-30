@@ -226,7 +226,8 @@ export class AttachmentUploader {
       // The bridge hands results on unchecked; this is the one reader of these, so it checks them.
       return hostMethods[method].result.parse(response.result) as HostResult<M>;
     };
-    let uploadId: string | null = null;
+    // The upload the host holds open for this file, which a failure must abort; null once nothing is.
+    let openUploadId: string | null = null;
     try {
       if (signal.aborted) throw new Cancelled();
       const opened = await batch.request('attachment/uploadBegin', {
@@ -238,9 +239,10 @@ export class AttachmentUploader {
       if (!opened.ok) throw new HostCallFailed(opened.error);
       // Taken before the result is checked, so an answer this client cannot read still frees the
       // host's upload slot instead of holding it until the host's idle timeout.
-      uploadId = uploadIdOf(opened.result);
+      openUploadId = uploadIdOf(opened.result);
       const begun = hostMethods['attachment/uploadBegin'].result.parse(opened.result);
-      uploadId = begun.uploadId;
+      const { uploadId } = begun;
+      openUploadId = uploadId;
       const chunkBytes = Math.min(begun.chunkBytes, ATTACHMENT_UPLOAD_CHUNK_BYTES);
       const hash = createHash('sha256');
       let offset = 0;
@@ -254,13 +256,14 @@ export class AttachmentUploader {
         progress(offset, payload.byteSize);
       }
       if (signal.aborted) throw new Cancelled();
+      // The commit closes the upload on the host whatever it answers, a refusal included.
+      openUploadId = null;
       const committed = await call('attachment/uploadCommit', { uploadId, sha256: hash.digest('hex') });
-      uploadId = null;
       return 'attachment' in committed
         ? { kind: 'attached', attachment: committed.attachment }
         : { kind: 'rejected', reason: committed.rejected.reason };
     } catch (error) {
-      if (uploadId !== null) abort(batch, uploadId);
+      if (openUploadId !== null) abort(batch, openUploadId);
       if (error instanceof Cancelled) return { kind: 'cancelled' };
       if (error instanceof HostCallFailed) return outcomeOf(error.error);
       if (error instanceof ZodError) return { kind: 'failed', reason: UNREADABLE_ANSWER };

@@ -19,7 +19,9 @@ const CHUNK = 4;
  * test can cancel or cut the connection mid-upload; its HostError, when it returns one, is the
  * answer.
  */
-function fakeHost(options: { onChunk?: (index: number) => HostError | void; refuse?: HostError } = {}) {
+function fakeHost(
+  options: { onChunk?: (index: number) => HostError | void; refuse?: HostError; refuseCommit?: HostError } = {}
+) {
   const uploads = new Map<string, Upload>();
   const committed: Upload[] = [];
   const aborted: string[] = [];
@@ -63,6 +65,8 @@ function fakeHost(options: { onChunk?: (index: number) => HostError | void; refu
         const upload = uploads.get(params.uploadId as string);
         if (!upload) return fail({ code: HOST_ERROR_CODES.attachmentRefused, message: 'gone' });
         uploads.delete(params.uploadId as string);
+        // Like the real host, a refused commit has already closed the upload.
+        if (options.refuseCommit) return fail(options.refuseCommit);
         const bytes = Buffer.concat(upload.chunks);
         expect(bytes.length).toBe(upload.byteSize);
         expect(createHash('sha256').update(bytes).digest('hex')).toBe(params.sha256);
@@ -80,7 +84,9 @@ function fakeHost(options: { onChunk?: (index: number) => HostError | void; refu
       }
       case 'attachment/uploadAbort':
         aborted.push(params.uploadId as string);
-        uploads.delete(params.uploadId as string);
+        if (!uploads.delete(params.uploadId as string)) {
+          return fail({ code: HOST_ERROR_CODES.attachmentRefused, message: 'No open upload' });
+        }
         return ok({});
       default:
         return fail({ code: HOST_ERROR_CODES.methodNotFound, message: method });
@@ -186,6 +192,22 @@ describe('AttachmentUploader', () => {
       expect.objectContaining({ reason: 'The host sent an answer this version of Desktop cannot read.' }),
     ]);
     await vi.waitFor(() => expect(host.aborted).toEqual(['u9']));
+  });
+
+  it("sends no abort after a refused commit, and shows the host's reason on the file", async () => {
+    const reason = 'The file changed while it was being sent.';
+    const host = fakeHost({
+      refuseCommit: { code: HOST_ERROR_CODES.attachmentRefused, message: reason, data: { reason: 'hashMismatch' } },
+    });
+    const input = text('notes.txt', 'hello world');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const result = await new AttachmentUploader(null).upload(batchOf(host, [input]));
+
+    expect(result.failed).toEqual([{ name: 'notes.txt', reason, input }]);
+    expect(host.calls).not.toContain('attachment/uploadAbort');
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   // The window connection maps a lost link to capabilityUnavailable (ConnectionManager.request).
