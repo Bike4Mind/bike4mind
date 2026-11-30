@@ -10,7 +10,7 @@ import {
   refitMaxTokensForModel,
 } from '../aiSettingsUtils';
 import { ChatModels, CREDITS_PER_USD_COST, type ModelInfo } from '@bike4mind/common';
-import { OpenAIBackend } from '@bike4mind/llm-adapters';
+import { DeepSeekBackend, OpenAIBackend } from '@bike4mind/llm-adapters';
 
 describe('computeDefaultMaxTokens', () => {
   it('falls back to the catalog max_tokens when contextWindow is missing/0', () => {
@@ -265,5 +265,39 @@ describe('getModelPriceTier', () => {
     expect(getModelPriceTier(sol).tier).toBe('High');
     expect(getModelPriceTier(terra).tier).toBe('High');
     expect(getModelPriceTier(luna).tier).toBe('Medium');
+  });
+});
+
+describe('DeepSeek cost indicator across the off-peak schedule', () => {
+  const PEAK = new Date('2026-11-30T07:30:00Z'); // Monday, inside 06:00-10:00
+  const OFF_PEAK = new Date('2026-11-30T12:00:00Z');
+  const deepseek = async (id: ChatModels) => {
+    const model = (await new DeepSeekBackend('test-key').getModelInfo()).find(m => m.id === id);
+    if (!model) throw new Error(`${id} missing from the DeepSeek catalog`);
+    return model;
+  };
+
+  it('rates Flash on the price in effect: Medium at peak, Low off-peak', async () => {
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getModelPriceTier(flash, PEAK)).toEqual({ tier: 'Medium', variant: 'yellow' });
+    expect(getModelPriceTier(flash, OFF_PEAK)).toEqual({ tier: 'Low', variant: 'green' });
+  });
+
+  it('keeps V4 Pro Medium on both sides of the schedule', async () => {
+    const pro = await deepseek(ChatModels.DEEPSEEK_V4_PRO);
+    expect(getModelPriceTier(pro, PEAK).tier).toBe('Medium');
+    expect(getModelPriceTier(pro, OFF_PEAK).tier).toBe('Medium');
+  });
+
+  it('quotes the credits in effect and when the price changes', async () => {
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Medium', flash, PEAK)).toBe(
+      'Medium cost model: 600 credits per 1M input tokens, 2,400 per 1M output. ' +
+        'Peak rate; 50% off outside Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
+    );
+    expect(getPriceTierTooltip('Low', flash, OFF_PEAK)).toBe(
+      'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ' +
+        'Off-peak rate, 50% off; peak hours are Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
+    );
   });
 });

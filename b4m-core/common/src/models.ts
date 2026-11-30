@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BEDROCK_ANTHROPIC_PREFIX } from './claudeModelId';
+import { offPeakMultiplierAt, type OffPeakPricing } from './offPeakPricing';
 // Type-only: ModelCatalogTypes imports ModelBackend from this module, so a value
 // import here would close a runtime cycle. These two are erased at compile time.
 import type { AdapterFamily, ModelDispatchProfile } from './types/entities/ModelCatalogTypes';
@@ -753,6 +754,11 @@ export type ModelInfo = {
   effortIncompatibleWithTools?: boolean;
   pricing: Record<number, PricingInfo>;
   /**
+   * Time-of-day discount on `pricing`, which then holds the peak rates. Applied by
+   * resolveAppliedRates; it rides on the model, so a ModelPrice row repricing `pricing` keeps it.
+   */
+  offPeak?: OffPeakPricing;
+  /**
    * Where `pricing` came from. 'catalog' when applyModelPriceCatalog overlaid a ModelPrice row;
    * absent means the adapter literal priced the model. Read at settlement to stamp the UsageEvent.
    */
@@ -908,6 +914,8 @@ export type TurnUsage = {
   cacheCreationInputTokens?: number;
   /** The part of cacheCreationInputTokens written with the 1-hour TTL, billed at CACHE_WRITE_1H_MULTIPLIER. */
   cacheWrite1hInputTokens?: number;
+  /** Epoch ms the request was sent, which prices it under ModelInfo.offPeak. Absent prices it when the cost is computed. */
+  startedAt?: number;
 };
 
 /** Total 1-hour cache writes across `turns`. */
@@ -942,14 +950,15 @@ export const PUBLISHED_CACHE_READ_BACKENDS: ReadonlySet<string> = new Set([Model
 export type AppliedRates = IUsageEventRates;
 
 /**
- * The rates costAtTier applies for a request whose whole prompt is `tierBasisTokens`, with the
- * cache-read and cache-write defaults resolved, or null when the model has no priced tier. The one
- * place tier selection and cache-rate defaults live, so a stamped rate can never disagree with the
- * cost it explains.
+ * The rates costAtTier applies for a request whose whole prompt is `tierBasisTokens`, sent at `at`,
+ * with the cache-read and cache-write defaults and any off-peak discount resolved, or null when the
+ * model has no priced tier. The one place tier selection, cache-rate defaults and the time-of-day
+ * schedule live, so a stamped rate can never disagree with the cost it explains.
  */
 export const resolveAppliedRates = (
-  model: Pick<ModelInfo, 'pricing' | 'backend'>,
-  tierBasisTokens: number
+  model: Pick<ModelInfo, 'pricing' | 'backend' | 'offPeak'>,
+  tierBasisTokens: number,
+  at: Date = new Date()
 ): Required<Omit<AppliedRates, 'cacheWrite1h'>> | null => {
   const tier = pricingTierForTokens(model, tierBasisTokens);
   // Guard against a malformed or non-tiered pricing map (e.g. a flat
@@ -958,16 +967,17 @@ export const resolveAppliedRates = (
   const tierPricing = tier === null ? undefined : model.pricing[tier];
   if (tier === null || !tierPricing) return null;
 
+  const scale = offPeakMultiplierAt(model.offPeak, at);
   return {
     tierKey: tier,
-    input: tierPricing.input,
-    output: tierPricing.output,
+    input: tierPricing.input * scale,
+    output: tierPricing.output * scale,
     cacheRead:
-      tierPricing.cache_read ??
-      (PUBLISHED_CACHE_READ_BACKENDS.has(model.backend)
-        ? tierPricing.input
-        : tierPricing.input * CACHE_READ_MULTIPLIER),
-    cacheWrite: tierPricing.cache_write ?? tierPricing.input * CACHE_WRITE_MULTIPLIER,
+      (tierPricing.cache_read ??
+        (PUBLISHED_CACHE_READ_BACKENDS.has(model.backend)
+          ? tierPricing.input
+          : tierPricing.input * CACHE_READ_MULTIPLIER)) * scale,
+    cacheWrite: (tierPricing.cache_write ?? tierPricing.input * CACHE_WRITE_MULTIPLIER) * scale,
   };
 };
 
@@ -983,9 +993,10 @@ const costAtTier = (
   outputTokens: number,
   cacheReadTokens: number,
   cacheCreationTokens: number,
-  cacheWrite1hTokens = 0
+  cacheWrite1hTokens = 0,
+  at: Date = new Date()
 ): number => {
-  const rates = resolveAppliedRates(model, tierBasisTokens);
+  const rates = resolveAppliedRates(model, tierBasisTokens, at);
   if (!rates) return 0;
 
   const oneHourWrites = Math.min(Math.max(cacheWrite1hTokens, 0), cacheCreationTokens);
@@ -1037,11 +1048,13 @@ export const getTextModelCost = (
 /**
  * USD cost of a completion priced request by request: each turn takes the tier for its own whole
  * prompt (input + cache read + cache write), and that tier's rates apply to every token class in it.
- * Callers fall back to getTextModelCost on aggregates when they have no turns.
+ * A turn carrying `startedAt` is priced at that instant. Callers fall back to getTextModelCost on
+ * aggregates when they have no turns.
  */
 export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): number => {
   let cost = 0;
   let unpricedUsage = 0;
+  const now = new Date();
   for (const turn of turns) {
     const cacheRead = turn.cacheReadInputTokens ?? 0;
     const cacheCreation = turn.cacheCreationInputTokens ?? 0;
@@ -1052,7 +1065,8 @@ export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): num
       turn.outputTokens,
       cacheRead,
       cacheCreation,
-      turn.cacheWrite1hInputTokens ?? 0
+      turn.cacheWrite1hInputTokens ?? 0,
+      turn.startedAt === undefined ? now : new Date(turn.startedAt)
     );
     if (turnCost === 0) unpricedUsage += turn.inputTokens + turn.outputTokens + cacheRead + cacheCreation;
     cost += turnCost;

@@ -10,6 +10,7 @@ import {
   stripToolArtifactMarkup,
   type CacheUsageStats,
   type ModelInfo,
+  type OffPeakPricing,
 } from '@bike4mind/common';
 import { stripToolDependentMessages } from './toolPairingUtils';
 import {
@@ -56,6 +57,19 @@ import { normalizeOpenAIFinishReason } from './stopReason';
 type ToolRoundResult = { tool: IChoiceEndToolUse['tool']; result: string };
 
 /**
+ * Off-peak rates are half the peak rates, and peak is 01:00-04:00 and 06:00-10:00 UTC on weekdays.
+ * Chinese public holidays are off-peak all day, which this does not model, so they bill at peak.
+ * @see https://api-docs.deepseek.com/quick_start/pricing
+ */
+export const DEEPSEEK_OFF_PEAK: OffPeakPricing = {
+  multiplier: 0.5,
+  peakWindows: [
+    { days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' },
+    { days: [1, 2, 3, 4, 5], start: '06:00', end: '10:00' },
+  ],
+};
+
+/**
  * DeepSeek's models, served from their own OpenAI-compatible endpoint.
  *
  * Structurally this is kimiBackend's twin - same OpenAI SDK against a different
@@ -92,10 +106,7 @@ export class DeepSeekBackend implements ICompletionBackend {
    * top of these rows. DeepSeek's own GET /models returns id/object/owned_by and
    * nothing else, so everything below has to live here.
    *
-   * Prices are the PEAK rates. Off-peak (outside 01:00-04:00 and 06:00-10:00 UTC,
-   * Mon-Fri) is exactly half, and ModelInfo.pricing is keyed by context tier with
-   * no time dimension to express that in - so the rate that never under-bills is
-   * the one recorded.
+   * Prices are the peak rates; DEEPSEEK_OFF_PEAK discounts them outside peak hours.
    */
   async getModelInfo(): Promise<ModelInfo[]> {
     return [
@@ -111,6 +122,7 @@ export class DeepSeekBackend implements ICompletionBackend {
           // $0.30 / 1M in on a cache miss, $0.006 / 1M on a hit, $1.20 / 1M out.
           1000000: { input: 0.3 / 1000000, output: 1.2 / 1000000, cache_read: 0.006 / 1000000 },
         },
+        offPeak: DEEPSEEK_OFF_PEAK,
         can_think: true,
         supportsVision: true,
         supportsTools: true,
@@ -131,6 +143,7 @@ export class DeepSeekBackend implements ICompletionBackend {
           // $1.32 / 1M in on a cache miss, $0.044 / 1M on a hit, $3.96 / 1M out.
           1000000: { input: 1.32 / 1000000, output: 3.96 / 1000000, cache_read: 0.044 / 1000000 },
         },
+        offPeak: DEEPSEEK_OFF_PEAK,
         can_think: true,
         // Text only: the multimodal work landed on the Flash line, and the vision
         // aliases route there rather than here.
@@ -259,6 +272,11 @@ export class DeepSeekBackend implements ICompletionBackend {
     // the adapter exists to read the cache counters back out.
     const cacheStrategy = options.cacheStrategy;
 
+    // Turns carry their send time, which is what prices them under DEEPSEEK_OFF_PEAK.
+    const requestStartedAt = Date.now();
+    const appendTurn = (prior: CompletionInfo['turnUsage'], prompt: number, cached: number, output: number) =>
+      appendCacheInclusiveTurn(prior, prompt, cached, output, requestStartedAt);
+
     const create = () =>
       this._api.chat.completions.create(parameters, {
         signal: options.abortSignal,
@@ -271,15 +289,18 @@ export class DeepSeekBackend implements ICompletionBackend {
     if (!(response instanceof Stream)) {
       if (retrySignal?.aborted) {
         const usage = response.usage;
-        const turnUsage = usage
-          ? appendCacheInclusiveTurn(
-              undefined,
-              usage.prompt_tokens,
-              cachedTokensFromUsage(usage as unknown as Record<string, unknown>),
-              usage.completion_tokens
-            )
-          : undefined;
-        await reportUsageOnAbort(retrySignal, callback, turnUsage ? { ...turnUsage[0], turnUsage } : undefined);
+        let usageOnAbort: CompletionInfo | undefined;
+        if (usage) {
+          const turnUsage = appendTurn(
+            undefined,
+            usage.prompt_tokens,
+            cachedTokensFromUsage(usage as unknown as Record<string, unknown>),
+            usage.completion_tokens
+          );
+          const { startedAt, ...totals } = turnUsage[0];
+          usageOnAbort = { ...totals, turnUsage };
+        }
+        await reportUsageOnAbort(retrySignal, callback, usageOnAbort);
       }
       const streamedText: string[] = [];
       // The empty guard keys on prose produced, not on streamedText: the monologue
@@ -452,7 +473,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                     accumCacheReadTokens + turnCacheReadTokens
                   ),
                   outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-                  turnUsage: appendCacheInclusiveTurn(
+                  turnUsage: appendTurn(
                     accumTurnUsage,
                     response.usage?.prompt_tokens || 0,
                     turnCacheReadTokens,
@@ -476,7 +497,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                   accumInputTokens: accumInputTokens + (response.usage?.prompt_tokens || 0),
                   accumOutputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
                   accumCacheReadTokens: accumCacheReadTokens + turnCacheReadTokens,
-                  accumTurnUsage: appendCacheInclusiveTurn(
+                  accumTurnUsage: appendTurn(
                     accumTurnUsage,
                     response.usage?.prompt_tokens || 0,
                     turnCacheReadTokens,
@@ -499,7 +520,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                 accumCacheReadTokens + turnCacheReadTokens
               ),
               outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-              turnUsage: appendCacheInclusiveTurn(
+              turnUsage: appendTurn(
                 accumTurnUsage,
                 response.usage?.prompt_tokens || 0,
                 turnCacheReadTokens,
@@ -548,7 +569,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback(streamedText, {
         ...splitCacheInclusiveInput(accumInputTokens + (response.usage?.prompt_tokens || 0), totalCacheReadTokens),
         outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-        turnUsage: appendCacheInclusiveTurn(
+        turnUsage: appendTurn(
           accumTurnUsage,
           response.usage?.prompt_tokens || 0,
           turnCacheReadTokens,
@@ -637,7 +658,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback(streamedText, {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         ...(normalizedFinishReason ? { stopReason: normalizedFinishReason } : {}),
       });
@@ -651,7 +672,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback([reasoningEscaper.flush() + '</think>'], {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
       });
       isInThinkingBlock = false;
@@ -706,7 +727,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback([''], {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         ...(cacheStats ? { cacheStats } : {}),
         ...(bestEffortFormat ? { responseFormatMode: 'best-effort' as const } : {}),
@@ -843,7 +864,7 @@ export class DeepSeekBackend implements ICompletionBackend {
             toolsUsed,
             ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
             outputTokens: accumOutputTokens + outputTokens,
-            turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+            turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
             ...(cacheStats ? { cacheStats } : {}),
             stopReason: 'tool_use',
           });
@@ -862,12 +883,7 @@ export class DeepSeekBackend implements ICompletionBackend {
               accumInputTokens: accumInputTokens + inputTokens,
               accumOutputTokens: accumOutputTokens + outputTokens,
               accumCacheReadTokens: accumCacheReadTokens + cachedTokensFromStream,
-              accumTurnUsage: appendCacheInclusiveTurn(
-                accumTurnUsage,
-                inputTokens,
-                cachedTokensFromStream,
-                outputTokens
-              ),
+              accumTurnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
               artifactGuard,
             },
           },
@@ -881,7 +897,7 @@ export class DeepSeekBackend implements ICompletionBackend {
         await callback([null], {
           ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
           outputTokens: accumOutputTokens + outputTokens,
-          turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+          turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
           toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
           ...(cacheStats ? { cacheStats } : {}),
         });

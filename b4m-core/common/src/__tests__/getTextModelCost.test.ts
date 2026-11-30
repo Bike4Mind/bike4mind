@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getTextModelCost, getTurnsCost, pricingTierForTokens, ModelBackend, type ModelInfo } from '../models';
+import {
+  getTextModelCost,
+  getTurnsCost,
+  pricingTierForTokens,
+  resolveAppliedRates,
+  ModelBackend,
+  type ModelInfo,
+} from '../models';
 
 const baseModel: ModelInfo = {
   id: 'test-model' as ModelInfo['id'],
@@ -255,5 +262,64 @@ describe('cache-read default rate', () => {
 
   it.each([ModelBackend.Anthropic, ModelBackend.OpenAI])('keeps the 0.1x default for %s', backend => {
     expect(getTextModelCost(flat(backend), 1_000, 0, 9_000)).toBeCloseTo(1_000 * perM(2) + 9_000 * perM(2) * 0.1, 12);
+  });
+});
+
+describe('off-peak pricing', () => {
+  const PEAK = new Date('2026-11-30T02:00:00Z'); // Monday, inside the 01:00-04:00 window
+  const OFF_PEAK = new Date('2026-11-30T12:00:00Z');
+  const scheduled: ModelInfo = {
+    ...baseModel,
+    backend: ModelBackend.DeepSeek,
+    pricing: { 1_000_000: { input: perM(0.3), output: perM(1.2), cache_read: perM(0.006) } },
+    offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+  };
+  const turn = { inputTokens: 1_000, outputTokens: 500, cacheReadInputTokens: 2_000, cacheCreationInputTokens: 100 };
+  const peakCost = 1_000 * perM(0.3) + 500 * perM(1.2) + 2_000 * perM(0.006) + 100 * perM(0.3) * 1.25;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('halves every rate, cache reads and writes included, outside the peak windows', () => {
+    expect(resolveAppliedRates(scheduled, 0, PEAK)).toEqual({
+      tierKey: 1_000_000,
+      input: perM(0.3),
+      output: perM(1.2),
+      cacheRead: perM(0.006),
+      cacheWrite: perM(0.3) * 1.25,
+    });
+    const offPeak = resolveAppliedRates(scheduled, 0, OFF_PEAK);
+    expect(offPeak?.input).toBeCloseTo(perM(0.15), 15);
+    expect(offPeak?.output).toBeCloseTo(perM(0.6), 15);
+    expect(offPeak?.cacheRead).toBeCloseTo(perM(0.003), 15);
+    expect(offPeak?.cacheWrite).toBeCloseTo(perM(0.15) * 1.25, 15);
+  });
+
+  it('prices getTextModelCost at the time it runs', () => {
+    vi.useFakeTimers({ now: PEAK });
+    expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100)).toBeCloseTo(peakCost, 15);
+    vi.setSystemTime(OFF_PEAK);
+    expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100)).toBeCloseTo(peakCost / 2, 15);
+  });
+
+  it('prices each turn at the instant it was sent, not when the turns are settled', () => {
+    vi.useFakeTimers({ now: OFF_PEAK });
+
+    expect(getTurnsCost(scheduled, [{ ...turn, startedAt: PEAK.getTime() }])).toBeCloseTo(peakCost, 15);
+    expect(
+      getTurnsCost(scheduled, [
+        { ...turn, startedAt: PEAK.getTime() },
+        { ...turn, startedAt: OFF_PEAK.getTime() },
+      ])
+    ).toBeCloseTo(peakCost * 1.5, 15);
+    // No send time: priced when settled, which is off-peak here.
+    expect(getTurnsCost(scheduled, [turn])).toBeCloseTo(peakCost / 2, 15);
+  });
+
+  it('leaves a model without a schedule at its listed rates around the clock', () => {
+    const unscheduled: ModelInfo = { ...scheduled, offPeak: undefined };
+    expect(resolveAppliedRates(unscheduled, 0, OFF_PEAK)).toEqual(resolveAppliedRates(unscheduled, 0, PEAK));
+    expect(resolveAppliedRates(unscheduled, 0, OFF_PEAK)?.input).toBe(perM(0.3));
   });
 });

@@ -3,7 +3,9 @@ import {
   FIXED_TEMPERATURE_MODELS,
   ModelInfo,
   isOpenAIModelName,
+  offPeakMultiplierAt,
   pricingTierForTokens,
+  type OffPeakPricing,
 } from '@bike4mind/common';
 import dayjs from 'dayjs';
 
@@ -33,8 +35,8 @@ export const isNewModel = (model: ModelInfo): boolean => {
   return Boolean(model.releaseDate && dayjs(model.releaseDate).isAfter(getThreeMonthsAgo()));
 };
 
-// Determine pricing tier for a model
-export const getModelPriceTier = (model: ModelInfo): { tier: string; variant: ChipVariant } => {
+// Determine pricing tier for a model at the rates in effect at `at`, off-peak discount included
+export const getModelPriceTier = (model: ModelInfo, at: Date = new Date()): { tier: string; variant: ChipVariant } => {
   if (!model.pricing || Object.keys(model.pricing).length === 0) {
     return { tier: 'Low', variant: 'green' }; // Default to lowest tier if no pricing info
   }
@@ -46,7 +48,8 @@ export const getModelPriceTier = (model: ModelInfo): { tier: string; variant: Ch
   }
 
   // Calculate average cost (input + output)
-  const avgCost = (model.pricing[firstKey].input + model.pricing[firstKey].output) / 2;
+  const avgCost =
+    ((model.pricing[firstKey].input + model.pricing[firstKey].output) / 2) * offPeakMultiplierAt(model.offPeak, at);
 
   // For text models, use different thresholds than image models
   if (model.type === 'text') {
@@ -173,27 +176,66 @@ export const getModelSpeedTooltip = (speed: 'fast' | 'medium' | 'slow'): string 
 const creditFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 /**
- * Credits per 1M input and output tokens at the model's base pricing tier, or null when the
- * model is not a text model or has no price (a `freeToRun` model reports zeros). Priced at
- * CREDITS_PER_USD_COST, the rate settlement charges in expectation (usdToCreditsStochastic), not
- * usdToCredits, whose round-up is for holds. Must stay in sync with getTextModelCreditsPer1M
- * (b4m-core/common/src/pricing.ts), which prices the Profile > Usage table and GET /api/v1/models:
- * same tier, same null/zero rules, same 4-decimal pre-round.
+ * Credits per 1M input and output tokens at the model's base pricing tier, in effect at `at`, or
+ * null when the model is not a text model or has no price (a `freeToRun` model reports zeros).
+ * Priced at CREDITS_PER_USD_COST, the rate settlement charges in expectation
+ * (usdToCreditsStochastic), not usdToCredits, whose round-up is for holds. Must stay in sync with
+ * getTextModelCreditsPer1M (b4m-core/common/src/pricing.ts), which prices the Profile > Usage table
+ * and GET /api/v1/models: same tier, same null/zero rules, same 4-decimal pre-round. That table
+ * lists the peak rates, so off-peak this reads lower by the model's offPeak multiplier.
  * Prompt-cache discounts can make real turns cheaper.
  */
-export const getModelCreditRates = (model: ModelInfo): { input: string; output: string } | null => {
+export const getModelCreditRates = (
+  model: ModelInfo,
+  at: Date = new Date()
+): { input: string; output: string } | null => {
   if (model.type !== 'text' || !model.pricing) return null;
   const tier = pricingTierForTokens(model, 0);
   const rates = tier === null ? undefined : model.pricing[tier];
   if (!rates || !Number.isFinite(rates.input) || !Number.isFinite(rates.output)) return null;
   if (!model.freeToRun && rates.input === 0 && rates.output === 0) return null;
+  const scale = offPeakMultiplierAt(model.offPeak, at);
   const per1M = (usdPerToken: number) =>
-    creditFormat.format(Math.round(usdPerToken * 1_000_000 * CREDITS_PER_USD_COST * 10_000) / 10_000);
+    creditFormat.format(Math.round(usdPerToken * scale * 1_000_000 * CREDITS_PER_USD_COST * 10_000) / 10_000);
   return { input: per1M(rates.input), output: per1M(rates.output) };
 };
 
-// Model price tier tooltip text, with the credit figure when the model has a price
-export const getPriceTierTooltip = (priceTier: string, model?: ModelInfo): string => {
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const formatWeekdays = (days: readonly number[]): string => {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const run = sorted.length > 2 && sorted.every((day, i) => i === 0 || day === sorted[i - 1] + 1);
+  return run
+    ? `${WEEKDAY_NAMES[sorted[0]]}-${WEEKDAY_NAMES[sorted[sorted.length - 1]]}`
+    : sorted.map(day => WEEKDAY_NAMES[day]).join(', ');
+};
+
+/** "Mon-Fri 01:00-04:00 and 06:00-10:00 UTC": the peak windows, grouped by the weekdays they run on. */
+const formatPeakHours = (schedule: OffPeakPricing): string => {
+  const groups = new Map<string, string[]>();
+  for (const window of schedule.peakWindows) {
+    const days = window.days?.length ? formatWeekdays(window.days) : '';
+    groups.set(days, [...(groups.get(days) ?? []), `${window.start}-${window.end}`]);
+  }
+  const parts = [...groups].map(([days, times]) => [days, times.join(' and ')].filter(Boolean).join(' '));
+  return `${parts.join('; ')} UTC`;
+};
+
+/** Which side of a model's time-of-day schedule `at` falls on, for the cost tooltip; null without a usable schedule. */
+const describeOffPeak = (model: ModelInfo, at: Date = new Date()): string | null => {
+  const schedule = model.offPeak;
+  if (!schedule || !(schedule.multiplier > 0 && schedule.multiplier < 1) || schedule.peakWindows.length === 0) {
+    return null;
+  }
+  const discount = `${Math.round((1 - schedule.multiplier) * 100)}% off`;
+  const peakHours = formatPeakHours(schedule);
+  return offPeakMultiplierAt(schedule, at) < 1
+    ? `Off-peak rate, ${discount}; peak hours are ${peakHours}`
+    : `Peak rate; ${discount} outside ${peakHours}`;
+};
+
+// Model price tier tooltip text, with the credit figure in effect at `at` when the model has a price
+export const getPriceTierTooltip = (priceTier: string, model?: ModelInfo, at: Date = new Date()): string => {
   const tierText = (() => {
     switch (priceTier) {
       case 'Low':
@@ -206,9 +248,11 @@ export const getPriceTierTooltip = (priceTier: string, model?: ModelInfo): strin
         return 'Cost information unavailable';
     }
   })();
-  const rates = model ? getModelCreditRates(model) : null;
+  const rates = model ? getModelCreditRates(model, at) : null;
   if (!rates) return tierText;
-  return `${tierText}: ${rates.input} credits per 1M input tokens, ${rates.output} per 1M output`;
+  const priced = `${tierText}: ${rates.input} credits per 1M input tokens, ${rates.output} per 1M output`;
+  const schedule = model ? describeOffPeak(model, at) : null;
+  return schedule ? `${priced}. ${schedule}` : priced;
 };
 
 // Space thousands separators: the Max output tokens read-out and the notices about that setting

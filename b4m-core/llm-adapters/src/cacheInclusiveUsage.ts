@@ -37,16 +37,22 @@ export function splitCacheInclusiveInput(
  * `prior` plus one provider request's usage, split like splitCacheInclusiveInput. Takes the
  * request's OWN prompt/cached/output counts, never the running totals: each entry is priced on its
  * own long-context tier (getTurnsCost), so an accumulated value here would re-tier the whole chain.
+ * `startedAt` (epoch ms the request was sent) is for a model priced by time of day (ModelInfo.offPeak).
  */
 export function appendCacheInclusiveTurn(
   prior: readonly TurnUsage[] | undefined,
   turnPromptTokens: number,
   turnCacheReadTokens: number,
-  turnOutputTokens: number
+  turnOutputTokens: number,
+  startedAt?: number
 ): TurnUsage[] {
   return [
     ...(prior ?? []),
-    { ...splitCacheInclusiveInput(turnPromptTokens, turnCacheReadTokens), outputTokens: turnOutputTokens },
+    {
+      ...splitCacheInclusiveInput(turnPromptTokens, turnCacheReadTokens),
+      outputTokens: turnOutputTokens,
+      ...(startedAt === undefined ? {} : { startedAt }),
+    },
   ];
 }
 

@@ -130,6 +130,26 @@ describe('buildUsagePriceStamp rates', () => {
   it('writes no turnUsage when priced on the aggregate basis', () => {
     expect(buildUsagePriceStamp(gemini, { tierBasisTokens: 5000 })).not.toHaveProperty('turnUsage');
   });
+
+  it('stamps the off-peak rates the cost charged, taken at the largest turn send time', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const peak = Date.parse('2026-11-30T02:00:00Z');
+    const offPeak = Date.parse('2026-11-30T12:00:00Z');
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: peak },
+      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak },
+    ];
+
+    const stamp = buildUsagePriceStamp(scheduled, { turns });
+    expect(stamp.rates).toMatchObject({ input: 5 / 1_000_000, output: 15 / 1_000_000 });
+    expect(buildUsagePriceStamp(scheduled, { turns: [turns[0]] }).rates).toMatchObject({
+      input: 10 / 1_000_000,
+      output: 30 / 1_000_000,
+    });
+  });
 });
 
 describe('buildUsagePriceStamp turnUsage', () => {
