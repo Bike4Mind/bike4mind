@@ -1,0 +1,113 @@
+import React from 'react';
+import { Box, FormControl, FormHelperText, Option, Select, Stack, Switch, Typography } from '@mui/joy';
+import { normalizeDomainEntry } from '@bike4mind/common';
+import type { ResearchUnlistedSources } from '@bike4mind/common';
+
+import { ChipListInput } from '../../common/ChipListInput';
+import { SITE_LIST_KEYS, SITE_LIST_LABELS } from './siteListLabels';
+import type { SiteListKey } from './siteListLabels';
+
+interface SiteListsEditorProps {
+  lists: Record<SiteListKey, string[]>;
+  onListChange: (key: SiteListKey, values: string[]) => void;
+  unlistedSources: ResearchUnlistedSources;
+  onUnlistedSourcesChange: (value: ResearchUnlistedSources) => void;
+  unlistedError?: string;
+  autoAdmitTrusted: boolean;
+  onAutoAdmitTrustedChange: (value: boolean) => void;
+  autoAdmitDetails?: React.ReactNode;
+  readOnly?: boolean;
+}
+
+const TRUSTED_HELP =
+  'Subdomains included. List only sites whose content you control or vouch for, never hosts where anyone can publish.';
+
+const LIST_HELP: Record<SiteListKey, string> = {
+  trusted: TRUSTED_HELP,
+  review: 'Subdomains included. Results from these sites wait for your decision.',
+  blocked: 'Subdomains included. Wins over every other setting.',
+};
+
+const normalizeSite = (raw: string): string | null => normalizeDomainEntry(raw) || null;
+
+export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
+  lists,
+  onListChange,
+  unlistedSources,
+  onUnlistedSourcesChange,
+  unlistedError,
+  autoAdmitTrusted,
+  onAutoAdmitTrustedChange,
+  autoAdmitDetails,
+  readOnly = false,
+}) => {
+  const hasTrusted = lists.trusted.length > 0;
+  return (
+    <Stack spacing={1.5} data-testid="datalake-research-sites-group">
+      <Typography level="title-sm">Which sites to use</Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+        {SITE_LIST_KEYS.map(key => {
+          const { title, subtitle, color, Icon } = SITE_LIST_LABELS[key];
+          return (
+            <Stack key={key} spacing={1} sx={{ minWidth: 0 }} data-testid={`research-sites-${key}-column`}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <Icon fontSize="small" sx={{ color: `${color}.plainColor` }} />
+                <Box>
+                  <Typography level="title-sm">{title}</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    {subtitle}
+                  </Typography>
+                </Box>
+              </Stack>
+              <ChipListInput
+                testId={`research-sites-${key}`}
+                placeholder="example.com"
+                values={lists[key]}
+                onChange={values => onListChange(key, values)}
+                normalize={normalizeSite}
+                color={color}
+                readOnly={readOnly}
+                helper={LIST_HELP[key]}
+              />
+              {key === 'trusted' && (
+                <FormControl size="sm">
+                  <Switch
+                    checked={autoAdmitTrusted && hasTrusted}
+                    disabled={readOnly || !hasTrusted}
+                    onChange={e => onAutoAdmitTrustedChange(e.target.checked)}
+                    endDecorator="Add trusted results automatically"
+                    slotProps={{ input: { 'data-testid': 'datalake-research-auto-admit-toggle' } }}
+                  />
+                  {!hasTrusted && (
+                    <FormHelperText data-testid="datalake-research-auto-admit-disabled-reason">
+                      Add a site to Always use to turn this on.
+                    </FormHelperText>
+                  )}
+                  {autoAdmitDetails}
+                </FormControl>
+              )}
+            </Stack>
+          );
+        })}
+      </Box>
+      <FormControl size="sm" error={!!unlistedError}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
+          <Typography level="body-sm">Sites not on any list:</Typography>
+          <Select
+            size="sm"
+            value={unlistedSources}
+            disabled={readOnly}
+            onChange={(_e, value) => onUnlistedSourcesChange(value ?? 'review')}
+            slotProps={{ button: { 'data-testid': 'research-sites-unlisted-select' } }}
+          >
+            <Option value="review">Ask me first</Option>
+            <Option value="drop">Skip</Option>
+          </Select>
+        </Stack>
+        {unlistedError && (
+          <FormHelperText data-testid="datalake-research-unlisted-error">{unlistedError}</FormHelperText>
+        )}
+      </FormControl>
+    </Stack>
+  );
+};

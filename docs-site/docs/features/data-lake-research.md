@@ -58,13 +58,15 @@ Choose **Advanced settings** to change the details.
 
 ### Which sites to use
 
-The **Which sites to use** group decides what happens to a result based on its site. Enter one site per line. A site entry includes its subdomains.
+The **Which sites to use** group sits directly under **What to look for**. It holds three lists. Type or paste a site and press Enter; a pasted link becomes its site. A site entry includes its subdomains.
 
-- **Trusted sites**: list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
-- **Add trusted results automatically**: a switch under the trusted list. It stays off until you list a trusted site. When on, a first-time result from a trusted site joins the lake without your approval. While it is on, a trusted entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
-- **Sites to review**: results from these sites go to the review queue. The list only narrows results when **Other sites** is set to ignore.
-- **Never these sites**: results from these sites are dropped. This list wins over every other setting.
-- **Other sites**: what happens to a result from a site on none of the lists. Choose **Send to review** or **Ignore**. If you choose **Ignore**, list at least one site to review, or the form refuses to save with "List at least one site to review, or send other sites to review."
+- **Always use** (green check, "Always grab"): list only sites whose content you control or vouch for. Never list a host where anyone can publish, such as a blogging platform, a code-hosting site or a shared file host.
+- **Add trusted results automatically**: a switch under **Always use**. It stays off until the list has a site. When on, a first-time result from an **Always use** site joins the lake without your approval. While it is on, an entry that is a bare public suffix, such as `com` or `github.io`, is rejected. The error says the entry covers every site under it and asks for a specific site. Anything you declined before, and every other site, still waits for review. **Added automatically per run** caps how many a run adds, and the proposal limit applies as well.
+- **Ask me first** (amber eye, "Show me, let me decide"): results from these sites go to the review queue.
+- **Never use** (red block, "Never listen to these"): results from these sites are dropped. This list wins over every other setting.
+- **Sites not on any list**: one sentence under the lists sets what happens to a result from any other site. Choose **Ask me first** or **Skip**. If you choose **Skip**, put at least one site on **Always use** or **Ask me first**, or the form refuses to save.
+
+The saved configuration card shows each list as a row of coloured chips.
 
 Turning automatic adding off, or removing a trusted site, stops a run already in progress from adding more. Turning it on, adding sites or changing the limit applies from the next run. Each automatic addition is marked in the lake's History and on the source itself.
 
@@ -84,7 +86,7 @@ Review rules are a convenience for ordinary content. They are not a control agai
 
 With **Source** set to **Feed**, each run considers only items it has not seen before. A feed that publishes more items than **Feed items per run** allows falls behind, and the run card shows how many items are waiting.
 
-Changing the topic, the model, the relevance threshold, **Only results from the last**, any site list, **Other sites** or the item rules re-checks the newest items under the new settings. Items still waiting in the queue stay there. Changing the feed address starts fresh from the newest items.
+Changing the topic, the model, the relevance threshold, **Only results from the last**, any site list, **Sites not on any list** or the item rules re-checks the newest items under the new settings. Items still waiting in the queue stay there. Changing the feed address starts fresh from the newest items.
 
 ## Schedules, pause and held
 
@@ -120,8 +122,8 @@ The summary line counts where the results went. It lists only the counts that ar
 | **added automatically** | Part of proposed. Trusted results the run added without a reviewer. | **Added automatically per run** |
 | **trusted, not added automatically** | Part of proposed. Trusted results the rule tried but did not add. | Nothing to change. They wait for review. |
 | **sent to review by a rule** | Part of proposed. A review rule took them out of automatic adding. | **Item rules** |
-| **on your Never these sites list** | From a site on the never list, or with no usable web address. | **Never these sites** |
-| **from sites not on your lists (Other sites: Ignore)** | From a site on none of your lists, which are ignored. | **Other sites** |
+| **on your Never use list** | From a site on the Never use list, or with no usable web address. | **Never use** |
+| **from sites not on any list (set to Skip)** | From a site on none of your lists, while **Sites not on any list** is set to **Skip**. | **Sites not on any list** |
 | **search link never revealed its site** | A search link that hid its site. Skipped. It usually clears on the next run. | Nothing. Run again. |
 | **blocked by an item rule** | A rule with the Block action removed it. | **Item rules** |
 | **below the relevance floor** | The judge scored it below the minimum. | Lower **Minimum relevance** to keep more. |
