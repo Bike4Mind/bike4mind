@@ -176,38 +176,6 @@ export class KimiBackend implements ICompletionBackend {
         description:
           "Moonshot's multimodal workhorse for agent loops, coding, and visual context. Thinking can be turned off on this one, unlike the K2.7 code models.",
       },
-      {
-        id: ChatModels.KIMI_K2_5,
-        type: 'text' as const,
-        name: 'Kimi K2.5',
-        backend: ModelBackend.Kimi,
-        contextWindow: 262144,
-        max_tokens: 131072,
-        can_stream: true,
-        pricing: {
-          // $0.60 / 1M in, $3 / 1M out, $0.10 / 1M cache read.
-          262144: { input: 0.6 / 1000000, output: 3 / 1000000, cache_read: 0.1 / 1000000 },
-        },
-        can_think: true,
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        releaseDate: '2026-01-01',
-        trainingCutoff: '2025-01-01',
-        // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves this
-        // id. A past deprecationDate hides it from the picker, but hiding alone
-        // strands a session whose pinned lastUsedModel still names it - the
-        // lookup misses and the run dies with "Invalid LLM backend specified"
-        // before the fallback loop can rescue it. `replacedBy` is what redirects
-        // that pin, through the catalog overlay in resolveDeprecatedModelId; its
-        // DEPRECATED_MODEL_MAP entry covers the same hop before this row is
-        // seeded. The two Bedrock-served Kimi ids are on AWS's lifecycle and are
-        // unaffected.
-        deprecationDate: '2026-08-31',
-        replacedBy: ChatModels.KIMI_K2_6,
-        description:
-          'The previous-generation Kimi, still the cheapest of the family. Superseded by K2.6 on quality at a modest price increase.',
-      },
     ];
   }
 

@@ -929,29 +929,6 @@ export class OpenAIBackend implements ICompletionBackend {
           'Early GPT-5 series model with solid reasoning and vision support. Reliable for general-purpose tasks at competitive pricing.',
         isSlowModel: true,
       },
-      {
-        id: ChatModels.GPT5_1_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5.1 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        max_tokens: 128_000,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 1,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-11-13',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5.1 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
-      },
 
       // GPT-5 Family
       {
@@ -1023,30 +1000,6 @@ export class OpenAIBackend implements ICompletionBackend {
         releaseDate: '2025-08-07',
         description:
           'Ultra-efficient GPT-5 variant designed for lightweight tasks and edge deployment. Exceptional value for routine operations.',
-      },
-      {
-        id: ChatModels.GPT5_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        // chat-latest snapshot caps completion at 16384 tokens (matches gpt-5.2-chat-latest)
-        max_tokens: 16_384,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 3,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-08-07',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
       },
       {
         id: ChatModels.GPT4o,

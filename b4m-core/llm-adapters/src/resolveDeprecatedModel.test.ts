@@ -184,15 +184,8 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
  * and no cheaper successor keeps its intent. Anything not listed must not cost more.
  */
 const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
-  'gpt-5-chat-latest -> gpt-5.5',
-  'gpt-5.1-chat-latest -> gpt-5.5',
   'gemini-2.5-pro -> gemini-3.5-flash',
   'gemini-2.5-flash-lite -> gemini-3.1-flash-lite',
-  'kimi-k2.5 -> kimi-k2.6',
-  // Grok 3 Mini, the cheaper target, is deprecated in the catalog; Grok 4.5 is the only current one.
-  'grok-3-mini-fast -> grok-4.5',
-  // Cheaper below 100K prompt tokens; above that Haiku 5.5's long-context tier costs more.
-  'anthropic.claude-3-haiku-20240307-v1:0 -> global.anthropic.claude-haiku-5-5',
 ]);
 
 describe('DEPRECATED_MODEL_MAP invariants', () => {
@@ -356,10 +349,10 @@ describe('Bedrock Claude retirements', () => {
     ['us.anthropic.claude-opus-4-20250514-v1:0', 'global.anthropic.claude-opus-4-8'],
     ['us.anthropic.claude-sonnet-4-20250514-v1:0', 'global.anthropic.claude-sonnet-4-6'],
     ['anthropic.claude-3-haiku-20240307-v1:0', 'global.anthropic.claude-haiku-5-5'],
-  ])('hides %s by date and resolves a pin to %s, a live successor', async (retired, successor) => {
+  ])('drops %s from the table and resolves a pin to %s, a live successor', async (retired, successor) => {
     const models = await bedrockModels();
 
-    expect(isModelDeprecated(models.find(m => m.id === retired) as ModelInfo, now)).toBe(true);
+    expect(models.some(m => m.id === retired)).toBe(false);
     expect(resolveDeprecatedModelId(retired)).toBe(successor);
     const resolved = models.find(m => m.id === successor) as ModelInfo;
     expect(isModelDeprecated(resolved, now)).toBe(false);
