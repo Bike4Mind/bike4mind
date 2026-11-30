@@ -1629,6 +1629,33 @@ describe('ChatCompletionProcess', () => {
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
 
+      it.each([
+        ['at the off-peak instants its reported turn ran', { startedAt: Date.parse('2026-12-05T12:00:00Z') }, 0.5],
+        ['at the list rate when its reported turn is untimed', {}, 1],
+      ])('prices an aborted turn %s', async (_label, timing, multiplier) => {
+        const { body, usageEventsRecord } = await arrange(false);
+        const [requested] = (await mockedGetAvailableModels()) as unknown as ModelInfo[];
+        const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+        mockedGetAvailableModels.mockResolvedValue([{ ...requested, offPeak }] as never);
+        mockedGetLlmByModel.mockReturnValue({
+          complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+            const turnUsage = [{ inputTokens: 100, outputTokens: 50, ...timing }];
+            await cb(['Hi!'], { inputTokens: 100, outputTokens: 50, turnUsage });
+            const abort = new Error('The operation was aborted');
+            abort.name = 'AbortError';
+            throw abort;
+          }),
+          getModelInfo: vi.fn(),
+          currentModel: '',
+        } as never);
+
+        await service.process({ body, logger: mockLogger });
+
+        expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+        expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.0025 * multiplier, 9);
+        expect(usageEventsRecord.mock.calls[0][0].rates).toMatchObject({ offPeakMultiplier: multiplier });
+      });
+
       it('holds credits at the same amount an unrestricted caller of the requested model is held', async () => {
         const restricted = await arrange(true);
         await service.process({ body: restricted.body, logger: mockLogger });

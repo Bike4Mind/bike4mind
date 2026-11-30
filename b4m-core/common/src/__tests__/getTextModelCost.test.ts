@@ -298,11 +298,12 @@ describe('off-peak pricing', () => {
     expect(offPeak?.cacheWrite).toBeCloseTo(perM(0.15) * 1.25, 15);
   });
 
-  it('prices getTextModelCost at the time it runs', () => {
-    vi.useFakeTimers({ now: PEAK });
+  it('prices getTextModelCost at its instants, and at the list rate without any', () => {
+    vi.useFakeTimers({ now: OFF_PEAK });
     expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100)).toBeCloseTo(peakCost, 15);
-    vi.setSystemTime(OFF_PEAK);
-    expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100)).toBeCloseTo(peakCost / 2, 15);
+    expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100, 1_000, 0, OFF_PEAK)).toBeCloseTo(peakCost / 2, 15);
+    expect(getTextModelCost(scheduled, 1_000, 500, 2_000, 100, 1_000, 0, [OFF_PEAK, PEAK])).toBeCloseTo(peakCost, 15);
+    expect(resolveAppliedRates(scheduled, 0)?.offPeakMultiplier).toBe(1);
   });
 
   it('prices each turn at the instant it was sent, not when the turns are settled', () => {
@@ -315,8 +316,8 @@ describe('off-peak pricing', () => {
         { ...turn, startedAt: OFF_PEAK.getTime() },
       ])
     ).toBeCloseTo(peakCost * 1.5, 15);
-    // No send time: priced when settled, which is off-peak here.
-    expect(getTurnsCost(scheduled, [turn])).toBeCloseTo(peakCost / 2, 15);
+    // No send time: the list rate, though the clock reads off-peak.
+    expect(getTurnsCost(scheduled, [turn])).toBeCloseTo(peakCost, 15);
   });
 
   it('prices a turn sent off-peak but answered in a peak window at peak', () => {
@@ -332,9 +333,9 @@ describe('off-peak pricing', () => {
     ).toBeCloseTo(peakCost / 2, 15);
   });
 
-  it('prices a turn with an unusable timestamp at settlement time, not at the epoch', () => {
+  it('prices a turn with an unusable timestamp at the list rate, not at the epoch', () => {
     // The epoch is a Thursday 00:00 UTC, off-peak, so a null coerced to 0 would bill half price here.
-    vi.useFakeTimers({ now: PEAK });
+    vi.useFakeTimers({ now: OFF_PEAK });
     const unusable = [null, Number.NaN] as unknown as number[];
 
     for (const startedAt of unusable) {

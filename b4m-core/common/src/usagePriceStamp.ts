@@ -27,6 +27,8 @@ export type UsagePriceStampBasis = {
   localEstimate?: boolean;
   /** 1-hour cache writes of an aggregate basis; with turns, their own counts are summed instead. */
   cacheWrite1hTokens?: number;
+  /** The getTextModelCost `at` of an aggregate basis; read when there are no turns. */
+  at?: Date | readonly Date[];
 };
 
 // Same whole-prompt basis getTurnsCost tiers each request on.
@@ -80,8 +82,11 @@ function stampFor(model: ModelInfo, basis: UsagePriceStampBasis): UsagePriceStam
     undefined
   );
   const tierBasisTokens = largest ? promptTokens(largest) : (basis.tierBasisTokens ?? 0);
-  const now = new Date();
-  const resolved = resolveAppliedRates(model, tierBasisTokens, largest ? turnPricingInstants(largest, now) : now);
+  const resolved = resolveAppliedRates(
+    model,
+    tierBasisTokens,
+    largest ? turnPricingInstants(largest) : (basis.at ?? [])
+  );
   const rates = resolved && basis.localEstimate ? { ...resolved, cacheWrite: 0 } : resolved;
 
   const stamp: UsagePriceStamp = {

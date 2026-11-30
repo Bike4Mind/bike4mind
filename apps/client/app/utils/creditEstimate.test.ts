@@ -182,6 +182,16 @@ describe('preflight affordability', () => {
     );
   });
 
+  it('holds the list rate of a model priced by time of day, like the server', () => {
+    const scheduled = {
+      ...SONNET_55,
+      offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+    };
+    expect(preflightAnswerCredits(scheduled, INPUT_TOKENS, MAX_TOKENS)).toBe(
+      preflightAnswerCredits(SONNET_55, INPUT_TOKENS, MAX_TOKENS)
+    );
+  });
+
   it('matches the larger server hold for a model that reasons within its output budget', () => {
     const reasoning = { ...SONNET_55, thinkingStyle: 'adaptive' } as ModelInfo;
     expect(preflightAnswerCredits(reasoning, INPUT_TOKENS, MAX_TOKENS)).toBe(

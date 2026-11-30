@@ -159,6 +159,29 @@ describe('buildUsagePriceStamp rates', () => {
   it('stamps no multiplier for a model without an off-peak schedule', () => {
     expect(buildUsagePriceStamp(openai, { tierBasisTokens: 1000 }).rates).not.toHaveProperty('offPeakMultiplier');
   });
+
+  it('stamps an aggregate basis at its instants, and at the list rate without any', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const offPeak = new Date('2026-11-30T12:00:00Z');
+
+    expect(buildUsagePriceStamp(scheduled, { tierBasisTokens: 1000, at: offPeak }).rates).toMatchObject({
+      input: 5 / 1_000_000,
+      offPeakMultiplier: 0.5,
+    });
+    expect(buildUsagePriceStamp(scheduled, { tierBasisTokens: 1000 }).rates).toMatchObject({
+      input: 10 / 1_000_000,
+      offPeakMultiplier: 1,
+    });
+    // An untimed largest turn bills the list rate, as getTurnsCost does.
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: offPeak.getTime() },
+      { inputTokens: 5000, outputTokens: 10 },
+    ];
+    expect(buildUsagePriceStamp(scheduled, { turns, at: offPeak }).rates).toMatchObject({ offPeakMultiplier: 1 });
+  });
 });
 
 describe('buildUsagePriceStamp turnUsage', () => {
