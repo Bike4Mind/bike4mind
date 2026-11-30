@@ -2,6 +2,7 @@ import {
   SkillBundle,
   SkillListing,
   SkillListingImport,
+  SkillListingProposal,
   SkillListingReport,
   SkillListingVersion,
   skillRepository,
@@ -187,7 +188,7 @@ export type SubmitVersionInput = {
  * With `proposalId`, a pending version from a different proposal counts even when the caller
  * submitted it. `overwrite` clears both.
  */
-async function guardAgainstOverwrite(
+export async function guardAgainstOverwrite(
   listing: ISkillListing,
   callerId: string,
   baseVersionId: string | undefined,
@@ -410,6 +411,7 @@ export async function deleteOwnWithdrawnListing(userId: string, listingId: strin
   await Promise.all([
     SkillListingVersion.deleteMany({ listingId: id }),
     SkillListingImport.deleteMany({ listingId: id }),
+    SkillListingProposal.deleteMany({ listingId: id }),
     SkillListingReport.deleteMany({ listingId: id }),
     SkillBundle.updateMany({ listingIds: id }, { $pull: { listingIds: id } }),
   ]);

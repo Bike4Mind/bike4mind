@@ -44,8 +44,10 @@ import {
   isOverwriteConflict,
   useImportListing,
   useListingDetail,
+  useDecideProposal,
   useMarketMe,
   useModerateListing,
+  useProposeUpdate,
   usePullLiveVersion,
   useRateListing,
   useReportListing,
@@ -81,6 +83,10 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
   const importListing = useImportListing();
   const submitVersion = useSubmitNewVersion();
   const pullLive = usePullLiveVersion();
+  const propose = useProposeUpdate();
+  const decideProposal = useDecideProposal();
+  const [proposeOpen, setProposeOpen] = useState(false);
+  const [proposeNote, setProposeNote] = useState('');
   const [rename, setRename] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
@@ -104,6 +110,35 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         return;
       }
       setOverwritePrompt(null);
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const submitProposal = async () => {
+    if (!myImport?.skill) return;
+    setError(null);
+    try {
+      await propose.mutateAsync({
+        listingId: listing.id,
+        skillId: myImport.skill.id,
+        ...(proposeNote.trim() ? { note: proposeNote.trim() } : {}),
+      });
+      setProposeOpen(false);
+      setProposeNote('');
+      toast.success('Proposal sent to the maintainers');
+    } catch (e) {
+      setProposeOpen(false);
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const withdrawProposal = async () => {
+    if (!viewer.myOpenProposal) return;
+    setError(null);
+    try {
+      await decideProposal.mutateAsync({ proposalId: viewer.myOpenProposal.id, action: 'withdraw' });
+      toast.success('Proposal withdrawn');
+    } catch (e) {
       setError(getErrorMessage(e));
     }
   };
@@ -233,6 +268,65 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         >
           Submit as new version
         </Button>
+      ) : null}
+
+      {viewer.myOpenProposal ? (
+        <Alert color="primary" variant="soft" data-testid="market-propose-status">
+          <Box sx={{ flex: 1 }}>
+            <Typography level="title-sm">Your proposal is waiting for a maintainer</Typography>
+            <Typography level="body-xs">Proposing again replaces it.</Typography>
+          </Box>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            loading={decideProposal.isPending}
+            onClick={() => void withdrawProposal()}
+            data-testid="market-propose-withdraw-btn"
+          >
+            Withdraw
+          </Button>
+        </Alert>
+      ) : null}
+
+      {viewer.canPropose && myImport?.skill ? (
+        <Button variant="outlined" onClick={() => setProposeOpen(true)} data-testid="market-propose-btn">
+          {viewer.myOpenProposal ? 'Replace my proposal' : 'Propose this update'}
+        </Button>
+      ) : null}
+
+      {proposeOpen ? (
+        <Modal open onClose={() => setProposeOpen(false)}>
+          <ModalDialog sx={{ width: 460, maxWidth: '95vw' }} data-testid="market-propose-dialog">
+            <ModalClose />
+            <DialogTitle>Propose your changes</DialogTitle>
+            <DialogContent>
+              <Typography level="body-sm" sx={{ mb: 1.5 }}>
+                A maintainer sees your edited /{myImport?.skill?.name} next to the live version and can accept it as a
+                new version. Later edits to your copy are not included.
+              </Typography>
+              <Textarea
+                minRows={3}
+                placeholder="What did you change and why? (optional)"
+                value={proposeNote}
+                onChange={e => setProposeNote(e.target.value.slice(0, 2000))}
+                slotProps={{ textarea: { 'data-testid': 'market-propose-note' } }}
+              />
+              <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 2 }}>
+                <Button variant="plain" color="neutral" onClick={() => setProposeOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  loading={propose.isPending}
+                  onClick={() => void submitProposal()}
+                  data-testid="market-propose-submit-btn"
+                >
+                  Send proposal
+                </Button>
+              </Stack>
+            </DialogContent>
+          </ModalDialog>
+        </Modal>
       ) : null}
 
       {viewer.canImport ? (

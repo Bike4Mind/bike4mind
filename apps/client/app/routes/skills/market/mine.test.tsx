@@ -198,3 +198,15 @@ describe('MyListingsPage overwrite confirm', () => {
     expect(h.submitMutate).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('MyListingsPage open proposals', () => {
+  it('shows a count chip only when a listing has open proposals', () => {
+    h.listings = [
+      listing('busy', { status: 'approved', openProposals: 2 }),
+      listing('quiet', { status: 'approved', openProposals: 0 }),
+    ];
+    renderPage();
+    expect(screen.getByTestId('market-mine-busy')).toHaveTextContent('2 open proposals');
+    expect(screen.getByTestId('market-mine-quiet')).not.toHaveTextContent('open proposal');
+  });
+});

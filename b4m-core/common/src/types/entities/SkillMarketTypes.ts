@@ -157,6 +157,30 @@ export interface ISkillListingVersion {
   updatedAt: Date;
 }
 
+export type SkillListingProposalStatus = 'open' | 'accepted' | 'declined' | 'withdrawn' | 'closed';
+
+/** An audience member's edited copy of a listing, frozen at propose time, offered to its maintainers as a new version. */
+export interface ISkillListingProposal {
+  id: string;
+  listingId: string;
+  proposerUserId: string;
+  /** The proposer's imported copy the snapshot was taken from. */
+  skillId: string;
+  /** The approved version the copy was imported from. */
+  baseVersionId: string;
+  snapshot: ISkillSnapshot;
+  contentHash: string;
+  note?: string;
+  status: SkillListingProposalStatus;
+  decidedByUserId?: string;
+  decidedAt?: Date;
+  decisionNote?: string;
+  /** The version created when the proposal was accepted. */
+  resultVersionId?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** An org's or Space's curated set of its listings, served as one Claude Code plugin in its feed. Exactly one owner. */
 export interface ISkillBundle {
   id: string;

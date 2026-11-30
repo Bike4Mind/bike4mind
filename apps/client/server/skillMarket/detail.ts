@@ -1,4 +1,4 @@
-import { SkillListingImport, SkillListingVersion, skillRepository } from '@bike4mind/database';
+import { SkillListingImport, SkillListingProposal, SkillListingVersion, skillRepository } from '@bike4mind/database';
 import { NotFoundError, type ISkillListing, type ISkillListingVersion } from '@bike4mind/common';
 import {
   canDelistListing,
@@ -51,7 +51,15 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
     liveSubmitterId && liveSubmitterId !== listing.authorUserId
       ? await userDisplayNames([liveSubmitterId])
       : new Map<string, string>();
-
+  const locallyModified = Boolean(
+    myCopy && copyUsable && myCopy.importedFrom && skillContentHash(myCopy) !== myCopy.importedFrom.contentHash
+  );
+  const canMaintain = canMaintainListing(actor.id, listing, adminAudience);
+  const hosted = listing.visibility === 'organization' || listing.visibility === 'space';
+  const myProposal =
+    hosted && !isAuthor
+      ? await SkillListingProposal.findOne({ listingId, proposerUserId: actor.id, status: 'open' })
+      : null;
   const authorBase = listing.authorBaseVersionId ?? listing.currentApprovedVersionId;
 
   // Content hashes the viewer's copy or source skill is compared against.
@@ -90,9 +98,7 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
           stars: myImport.stars,
           review: myImport.review,
           skill: myCopy && copyUsable ? { id: String(myCopy.id), name: myCopy.name } : null,
-          locallyModified: Boolean(
-            myCopy && copyUsable && myCopy.importedFrom && skillContentHash(myCopy) !== myCopy.importedFrom.contentHash
-          ),
+          locallyModified,
           matchesListing,
         }
       : null,
@@ -103,7 +109,16 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
       canRestore: listing.status === 'delisted' && canRestoreListing(listing, actor, adminAudience),
       canImport: visible && !isAuthor,
       canRate: visible && !isAuthor && Boolean(myImport),
-      canSubmitVersion: !isAuthor && copyUsable && canMaintainListing(actor.id, listing, adminAudience),
+      canSubmitVersion: !isAuthor && copyUsable && canMaintain,
+      canPropose: visible && hosted && !isAuthor && !canMaintain && copyUsable && locallyModified,
+      myOpenProposal: myProposal
+        ? {
+            id: String(myProposal.id),
+            note: myProposal.note,
+            status: myProposal.status,
+            createdAt: myProposal.createdAt,
+          }
+        : null,
       // The live version is not the one the author's source skill was last based on.
       liveBehindAuthor: Boolean(
         isAuthor &&

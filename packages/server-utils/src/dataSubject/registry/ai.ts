@@ -401,6 +401,13 @@ export const aiHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
+  SkillListingProposal: {
+    kind: 'holder',
+    references: [
+      { path: 'proposerUserId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'decidedByUserId', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   SkillListingReport: {
     kind: 'holder',
     references: [
