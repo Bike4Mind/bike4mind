@@ -368,14 +368,15 @@ const validateDraft = (draft: ConfigDraft): DraftErrors => {
       integer: false,
       message: `Enter an amount above $0 and up to $${microUsdToUsdInput(RESEARCH_COST_CEILING_MICRO_USD_LIMIT)}.`,
     }),
-    maxAutoAdmits: draft.autoAdmitTrusted
-      ? rangeError(draft.maxAutoAdmits, {
-          min: 1,
-          max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
-          integer: true,
-          message: `Enter a whole number from 1 to ${RESEARCH_MAX_AUTO_ADMITS_LIMIT}.`,
-        })
-      : undefined,
+    maxAutoAdmits:
+      draft.autoAdmitTrusted && draft.trustedDomains.length > 0
+        ? rangeError(draft.maxAutoAdmits, {
+            min: 1,
+            max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
+            integer: true,
+            message: `Enter a whole number from 1 to ${RESEARCH_MAX_AUTO_ADMITS_LIMIT}.`,
+          })
+        : undefined,
     reviewBacklogLimit: rangeError(draft.reviewBacklogLimit, {
       min: 1,
       max: RESEARCH_REVIEW_BACKLOG_LIMIT_MAX,
@@ -523,17 +524,11 @@ const matchingPreset = (
   );
 };
 
-/** Whether a lever no preset sets differs from a new config's, so opening it folded would hide a saved choice. */
+/** Whether a lever rendered inside Advanced that no preset sets differs from a new config's, so folding it would hide a saved choice. */
 const hasNonPresetLeverSet = (draft: ConfigDraft): boolean => {
   const pick = ({
     recencyDays,
     minRelevance,
-    trustedDomains,
-    autoAdmitTrusted,
-    maxAutoAdmits,
-    reviewDomains,
-    unlistedSources,
-    blockedDomains,
     itemRules,
     proposedTags,
     reviewBacklogLimit,
@@ -542,12 +537,6 @@ const hasNonPresetLeverSet = (draft: ConfigDraft): boolean => {
     JSON.stringify([
       recencyDays,
       minRelevance,
-      trustedDomains,
-      autoAdmitTrusted,
-      autoAdmitTrusted ? maxAutoAdmits : null,
-      reviewDomains,
-      unlistedSources,
-      blockedDomains,
       itemRules,
       proposedTags,
       // Only rendered with a schedule, so it cannot be the reason to unfold an unscheduled config.
@@ -644,6 +633,9 @@ const FOCUS_LEVER_TEST_ID = {
   maxProposals: 'datalake-research-max-proposals-input',
 } as const;
 type FocusLever = keyof typeof FOCUS_LEVER_TEST_ID;
+
+// These render under Which sites to use, outside Advanced, so focusing them needs no unfold.
+const SITE_LIST_FOCUS_LEVERS: ReadonlySet<FocusLever> = new Set(['blockedDomains', 'unlistedSources']);
 
 const DROP_HINT_VERB = { raise: 'Raise', lower: 'Lower', edit_list: 'Check' } as const;
 
@@ -1904,9 +1896,13 @@ export function DataLakeResearchPanel({
                       size="sm"
                       variant="plain"
                       disabled={savingConfigId === run.configId || deletingConfigId === run.configId}
-                      onClick={() =>
-                        openEdit(configById.get(run.configId)!, { forceAdvanced: true, focusLever: runFocusLever(run) })
-                      }
+                      onClick={() => {
+                        const lever = runFocusLever(run);
+                        openEdit(configById.get(run.configId)!, {
+                          forceAdvanced: !lever || !SITE_LIST_FOCUS_LEVERS.has(lever),
+                          focusLever: lever,
+                        });
+                      }}
                       data-testid={`datalake-research-run-adjust-${run.id}`}
                     >
                       Adjust settings

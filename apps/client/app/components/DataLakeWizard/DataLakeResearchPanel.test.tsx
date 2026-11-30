@@ -583,6 +583,16 @@ describe('DataLakeResearchPanel', () => {
         expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ autoAdmitTrusted: false }));
       });
 
+      it('does not block save on a cap error once the trusted list is emptied', () => {
+        openForm();
+        addSite('trusted', 'example.com');
+        fireEvent.click(toggle());
+        fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '0' } });
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeDisabled();
+        removeSite('trusted', 'example.com');
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+      });
+
       it('does not open Advanced when the cap is edited', () => {
         renderPanel();
         fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
@@ -1641,6 +1651,32 @@ describe('DataLakeResearchPanel', () => {
       expect(advanced()).toBeVisible();
     });
 
+    it('leaves Advanced folded for a preset-matching configuration that only sets site lists', () => {
+      renderPanel({
+        modelOptions: offered,
+        configs: [
+          config({
+            model: ChatModels.GPT4_1_MINI,
+            maxResults: 10,
+            maxProposals: 5,
+            costCeilingMicroUsd: 50_000,
+            recencyDays: undefined,
+            trustedDomains: ['example.com'],
+            reviewDomains: ['news.org'],
+            unlistedSources: 'drop',
+            allowedDomains: [],
+            blockedDomains: ['spam.net'],
+            proposedTags: [],
+            minRelevance: RESEARCH_MIN_RELEVANCE_DEFAULT,
+          }),
+        ],
+      });
+      fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+
+      expect(pressed('quick')).toBe('true');
+      expect(advanced()).not.toBeVisible();
+    });
+
     it('does not report unsaved edits after returning to the preset a saved config already uses', () => {
       renderPanel({
         modelOptions: offered,
@@ -1943,6 +1979,18 @@ describe('DataLakeResearchPanel run fix hints', () => {
     fireEvent.click(screen.getByTestId('datalake-research-run-adjust-run-9'));
     expect(screen.getByTestId('datalake-research-advanced')).toBeVisible();
     expect((screen.getByTestId('datalake-research-name-input') as HTMLInputElement).value).toBe('B');
+  });
+
+  it('keeps Advanced folded when Adjust settings lands on a site list', () => {
+    renderPanel({
+      configs: [quickConfig({ id: 'config-b', name: 'B' })],
+      runs: [
+        run({ id: 'run-9', configId: 'config-b', totals: totalsWith({ filteredBySource: 1, unlistedDropped: 6 }) }),
+      ],
+    });
+    fireEvent.click(screen.getByTestId('datalake-research-run-adjust-run-9'));
+    expect(screen.getByTestId('datalake-research-advanced')).not.toBeVisible();
+    expect(document.activeElement).toBe(screen.getByTestId('research-sites-unlisted-select'));
   });
 
   it.each([
