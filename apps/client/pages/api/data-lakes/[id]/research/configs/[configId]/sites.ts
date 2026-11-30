@@ -13,7 +13,7 @@ import { respond } from '@server/utils/respond';
  * Ask me first and Never use lists (or off all three). Writes only those lists, so a card can act
  * on one site without resubmitting the rest of the configuration.
  */
-const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
+const handler = baseApi({ auth: 'jwtOnly', requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .post(async (req: Request, res) => {
     const { id, configId } = req.query as { id: string; configId: string };

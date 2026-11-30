@@ -5,11 +5,13 @@ const h = vi.hoisted(() => ({
   assertLakeResearchManage: vi.fn(),
   moveResearchSite: vi.fn(),
   requiredScopes: undefined as unknown,
+  auth: undefined as unknown,
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
-  baseApi: (opts: { requiredScopes?: unknown }) => {
+  baseApi: (opts: { requiredScopes?: unknown; auth?: unknown }) => {
     h.requiredScopes = opts?.requiredScopes;
+    h.auth = opts?.auth;
     const routes: Record<string, (req: unknown, res: unknown) => unknown> = {};
     const chain = Object.assign((req: { method?: string }, res: unknown) => routes[req.method ?? 'GET']?.(req, res), {
       use: () => chain,
@@ -65,6 +67,10 @@ beforeEach(() => {
 describe('POST /api/data-lakes/:id/research/configs/:configId/sites', () => {
   it('is gated on the write scopes', () => {
     expect(h.requiredScopes).toBe(DATA_LAKE_WRITE_SCOPES);
+  });
+
+  it('is browser-only, so no api-key chain is installed', () => {
+    expect(h.auth).toBe('jwtOnly');
   });
 
   it('moves the site after the manage gate and touches the lake', async () => {

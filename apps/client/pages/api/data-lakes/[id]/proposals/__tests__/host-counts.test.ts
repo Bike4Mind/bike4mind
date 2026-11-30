@@ -6,10 +6,12 @@ const h = vi.hoisted(() => ({
   assertLakeAccess: vi.fn(),
   resolveCanManageLake: vi.fn(),
   countDecisionsByHost: vi.fn(),
+  baseApiOptions: [] as unknown[],
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
-  baseApi: () => {
+  baseApi: (options: unknown) => {
+    h.baseApiOptions.push(options);
     const routes: Record<string, (req: unknown, res: unknown) => unknown> = {};
     const chain = Object.assign((req: { method?: string }, res: unknown) => routes[req.method ?? 'GET']?.(req, res), {
       use: () => chain,
@@ -46,6 +48,10 @@ beforeEach(() => {
 });
 
 describe('GET /api/data-lakes/:id/proposals/host-counts', () => {
+  it('is browser-only, so no api-key chain is installed', () => {
+    expect(h.baseApiOptions).toContainEqual(expect.objectContaining({ auth: 'jwtOnly' }));
+  });
+
   it('returns the per-host counts to a manager', async () => {
     h.countDecisionsByHost.mockResolvedValue({ 'medium.com': { approved: 0, declined: 3 } });
     const { res, json } = makeRes();

@@ -235,6 +235,24 @@ describe('DataLakeProposalsPanel', () => {
       expect(screen.queryByTestId('datalake-proposal-never-btn')).toBeNull();
     });
 
+    it('offers neither move when a blocked parent covers the host', () => {
+      withLists({
+        proposals: [proposal({ sourceUrl: 'https://blog.example.com/p' })],
+        configs: [config({ blockedDomains: ['example.com'] })],
+      });
+      expect(screen.queryByTestId('datalake-proposal-never-btn')).toBeNull();
+      expect(screen.queryByTestId('datalake-proposal-always-btn')).toBeNull();
+    });
+
+    it('keeps Always use for a host that is itself blocked', () => {
+      withLists({
+        proposals: [proposal({ sourceUrl: 'https://blog.example.com/p' })],
+        configs: [config({ blockedDomains: ['blog.example.com'] })],
+      });
+      expect(screen.queryByTestId('datalake-proposal-never-btn')).toBeNull();
+      expect(screen.getByTestId('datalake-proposal-always-btn')).toBeInTheDocument();
+    });
+
     it('hides the controls when the proposal did not come from a research run', () => {
       withLists({
         proposals: [proposal({ provenance: { producer: 'slack', retrievedAt: new Date('2026-08-01') } })],
@@ -368,8 +386,51 @@ describe('DataLakeProposalsPanel', () => {
       );
       expect(onMoveSite).not.toHaveBeenCalled();
       fireEvent.click(screen.getByTestId('datalake-proposal-offer-accept-btn'));
-      expect(onMoveSite).toHaveBeenCalledWith({ configId: 'cfg-1', domain: 'example.com', list: 'blocked' });
+      expect(onMoveSite).toHaveBeenCalledWith(
+        { configId: 'cfg-1', domain: 'example.com', list: 'blocked' },
+        { onSuccess: expect.any(Function) }
+      );
+    });
+
+    it('keeps the offer until the move reports success', () => {
+      const { onMoveSite } = setup({ 'example.com': { approved: 0, declined: 1 } });
+      fireEvent.click(screen.getAllByTestId('datalake-proposal-decline-btn')[0]);
+      fireEvent.click(screen.getByTestId('datalake-proposal-offer-accept-btn'));
+
+      expect(screen.getByTestId('datalake-proposal-offer')).toBeInTheDocument();
+      act(() => onMoveSite.mock.calls[0][1].onSuccess());
       expect(screen.queryByTestId('datalake-proposal-offer')).toBeNull();
+    });
+
+    it('keeps a skip the server has not seen in the count across a refetch caused by an approval', () => {
+      const props = {
+        isLoading: false,
+        error: null,
+        onApprove: vi.fn(),
+        onDecline: vi.fn(),
+        configs: [{ id: 'cfg-1', name: 'Main', ...lists }],
+        onMoveSite: vi.fn(),
+      };
+      const draw = (hostCounts: Record<string, { approved: number; declined: number }>, ids: string[]) => (
+        <Wrapper>
+          <DataLakeProposalsPanel
+            {...props}
+            hostCounts={hostCounts}
+            proposals={ids.map(id =>
+              proposal({ id, sourceUrl: id === 'other' ? 'https://elsewhere.org/a' : 'https://example.com/a' })
+            )}
+          />
+        </Wrapper>
+      );
+      const { rerender } = render(draw({}, ['s1', 'other', 's2']));
+      fireEvent.click(screen.getAllByTestId('datalake-proposal-decline-btn')[0]);
+      fireEvent.click(screen.getAllByTestId('datalake-proposal-approve-btn')[0]);
+
+      // The approval left the queue and the refetched counts do not include the still-held skip.
+      rerender(draw({ 'elsewhere.org': { approved: 1, declined: 0 } }, ['s1', 's2']));
+      fireEvent.click(screen.getAllByTestId('datalake-proposal-decline-btn')[0]);
+
+      expect(screen.getByTestId('datalake-proposal-offer')).toHaveTextContent('skipped 2 items from example.com');
     });
 
     it('counts two skips in one sitting without double counting', () => {
@@ -427,7 +488,10 @@ describe('DataLakeProposalsPanel', () => {
         'You have added 2 items from example.com. Always use it?'
       );
       fireEvent.click(screen.getByTestId('datalake-proposal-offer-accept-btn'));
-      expect(onMoveSite).toHaveBeenCalledWith({ configId: 'cfg-1', domain: 'example.com', list: 'trusted' });
+      expect(onMoveSite).toHaveBeenCalledWith(
+        { configId: 'cfg-1', domain: 'example.com', list: 'trusted' },
+        { onSuccess: expect.any(Function) }
+      );
     });
 
     it('gives no approval offer at the first approval', () => {

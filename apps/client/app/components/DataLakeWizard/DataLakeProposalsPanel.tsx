@@ -19,7 +19,13 @@ import type {
   IDataLakeProposalDocument,
   IDataLakeResearchConfigResponse,
 } from '@bike4mind/common';
-import { RESEARCH_RUN_PRODUCER, excerptLead, feedLabel, normalizeDomainEntry } from '@bike4mind/common';
+import {
+  RESEARCH_RUN_PRODUCER,
+  excerptLead,
+  feedLabel,
+  hostMatchesDomain,
+  normalizeDomainEntry,
+} from '@bike4mind/common';
 import type { ResearchSiteList } from '@client/app/hooks/data/dataLakes';
 import { SITE_LIST_LABELS, type SiteListKey } from './research/siteListLabels';
 import { siteListOfHost } from './research/siteListOfHost';
@@ -69,7 +75,10 @@ export interface DataLakeProposalsPanelProps {
   configs?: ProposalConfig[];
   runs?: ReadonlyArray<{ id: string; configId: string }>;
   hostCounts?: DataLakeProposalHostCounts;
-  onMoveSite?: (move: { configId: string; domain: string; list: ResearchSiteList }) => void;
+  onMoveSite?: (
+    move: { configId: string; domain: string; list: ResearchSiteList },
+    options?: { onSuccess?: () => void }
+  ) => void;
 }
 
 type ProposalConfig = Pick<
@@ -213,6 +222,12 @@ function ProposalActions({
   const config = configs.find(candidate => candidate.id === configId);
   const list = config ? siteListOfHost(host, listsOf(config)) : undefined;
   const showMoves = canMove && !!host && configs.length > 0;
+  // The server clears the host's own entries before refusing, so only a blocked parent domain hides it.
+  const blockedByParent =
+    !!config &&
+    listsOf(config).blockedDomains.some(
+      domain => normalizeDomainEntry(domain) !== host && hostMatchesDomain(host, domain)
+    );
   const requestMove = (target: 'trusted' | 'blocked') => {
     if (configId) onMove(configId, target);
     else setChoosing(target);
@@ -244,7 +259,7 @@ function ProposalActions({
         >
           Skip
         </Button>
-        {showMoves && list !== 'trusted' && (
+        {showMoves && list !== 'trusted' && !blockedByParent && (
           <Button
             size="sm"
             variant="plain"
@@ -389,11 +404,16 @@ export function DataLakeProposalsPanel({
   onMoveSite,
 }: DataLakeProposalsPanelProps) {
   const [offers, setOffers] = useState<SiteOffer[]>([]);
-  // Decisions this panel has made that the per-host counts may not include yet. Cleared whenever
-  // fresh counts land, so a count is never the server's number plus a decision it already holds.
-  const countDelta = useRef<Record<string, number>>({});
+  // Decisions this panel made that the per-host counts may not include yet, by proposal id. Fresh
+  // counts already hold a decision once its row has left the queue; a held skip or an in-flight
+  // approve is still in the queue, so it stays.
+  const unacknowledged = useRef(new Map<string, string>());
   useEffect(() => {
-    countDelta.current = {};
+    if (!proposals) return;
+    for (const id of [...unacknowledged.current.keys()]) {
+      if (!proposals.some(candidate => candidate.id === id)) unacknowledged.current.delete(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only fresh counts should re-run this; the queue is read at that moment
   }, [hostCounts]);
   const awaitingApproval = useRef(
     new Map<string, { host: string; count: number; proposal: IDataLakeProposalDocument }>()
@@ -417,11 +437,11 @@ export function DataLakeProposalsPanel({
     !!onMoveSite && !declinedView && proposal.provenance.producer === RESEARCH_RUN_PRODUCER;
 
   // Counts include the decision being made now: it is not in the fetched counts yet.
-  const nextCount = (host: string, key: 'approved' | 'declined'): number => {
+  const nextCount = (proposalId: string, host: string, key: 'approved' | 'declined'): number => {
     const slot = `${host}:${key}`;
-    const count = (hostCounts?.[host]?.[key] ?? 0) + (countDelta.current[slot] ?? 0) + 1;
-    countDelta.current[slot] = (countDelta.current[slot] ?? 0) + 1;
-    return count;
+    const held = [...unacknowledged.current.values()].filter(candidate => candidate === slot).length;
+    unacknowledged.current.set(proposalId, slot);
+    return (hostCounts?.[host]?.[key] ?? 0) + held + 1;
   };
   const addOffer = (kind: OfferKind, proposal: IDataLakeProposalDocument, host: string, count: number) => {
     const configId = canMoveFor(proposal) ? resolveConfigId(proposal) : null;
@@ -436,10 +456,11 @@ export function DataLakeProposalsPanel({
     ]);
   };
   const onSkipped = (proposal: IDataLakeProposalDocument, host: string) => {
-    if (host) addOffer('never', proposal, host, nextCount(host, 'declined'));
+    if (host) addOffer('never', proposal, host, nextCount(proposal.id, host, 'declined'));
   };
   const onApproveClicked = (proposal: IDataLakeProposalDocument, host: string) => {
-    if (host) awaitingApproval.current.set(proposal.id, { host, count: nextCount(host, 'approved'), proposal });
+    if (host)
+      awaitingApproval.current.set(proposal.id, { host, count: nextCount(proposal.id, host, 'approved'), proposal });
   };
   // The offer waits for the row to leave the queue: a refused approval keeps its row, and gets no offer.
   useEffect(() => {
@@ -447,8 +468,7 @@ export function DataLakeProposalsPanel({
     for (const [id, pending] of awaitingApproval.current) {
       if (failure?.proposalId === id) {
         awaitingApproval.current.delete(id);
-        const slot = `${pending.host}:approved`;
-        countDelta.current[slot] = Math.max(0, (countDelta.current[slot] ?? 0) - 1);
+        unacknowledged.current.delete(id);
       } else if (!proposals.some(candidate => candidate.id === id)) {
         awaitingApproval.current.delete(id);
         addOffer('always', pending.proposal, pending.host, pending.count);
@@ -548,10 +568,12 @@ export function DataLakeProposalsPanel({
             <Button
               size="sm"
               color={never ? 'danger' : 'success'}
-              onClick={() => {
-                onMoveSite?.({ configId: offer.configId, domain: offer.host, list: never ? 'blocked' : 'trusted' });
-                closeOffer(offer);
-              }}
+              onClick={() =>
+                onMoveSite?.(
+                  { configId: offer.configId, domain: offer.host, list: never ? 'blocked' : 'trusted' },
+                  { onSuccess: () => closeOffer(offer) }
+                )
+              }
               data-testid="datalake-proposal-offer-accept-btn"
             >
               {never ? 'Never use' : 'Always use'}

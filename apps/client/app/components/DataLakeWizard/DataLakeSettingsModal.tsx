@@ -1007,7 +1007,7 @@ export function DataLakeSettingsModal({
                       configs={researchConfigs.data}
                       runs={researchRuns.data}
                       hostCounts={proposalHostCounts.data}
-                      onMoveSite={move => moveResearchSite.mutate(move)}
+                      onMoveSite={(move, options) => moveResearchSite.mutate(move, options)}
                     />
                   </TabPanel>
                 )}
