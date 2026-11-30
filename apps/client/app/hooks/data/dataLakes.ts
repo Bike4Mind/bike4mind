@@ -280,8 +280,9 @@ export function useLakeConfigHistory(dataLakeId: string | null, enabled = true, 
 /**
  * Reverse one History row. A refusal is returned to the caller (the row shows it inline) rather than
  * toasted, since it names the field or reason the user can act on. Every success refreshes History
- * plus whatever the reversed change touched: the research configs, proposals and file lists all live
- * under the lake keys.
+ * plus whatever the reversed change touched: the lake list, file lists, research configs and the
+ * proposal queue (the same set useReviewDataLakeProposal refreshes, since undoing a decision moves
+ * the pending count).
  */
 export function useUndoLakeConfigChange(dataLakeId: string | null) {
   const queryClient = useQueryClient();
@@ -297,6 +298,8 @@ export function useUndoLakeConfigChange(dataLakeId: string | null) {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(dataLakeId) });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.filesRoot });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.proposalsOf(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
     },
   });
 }
@@ -755,7 +758,7 @@ export type LakeVisibilityChoice = 'private' | 'organization' | 'public';
 
 const VISIBILITY_TOAST: Record<LakeVisibilityChoice, string> = {
   organization: 'Data lake shared to your organization',
-  public: 'Data lake published — readable by everyone',
+  public: 'Lake is now public - readable by everyone',
   private: 'Data lake set to private',
 };
 
@@ -896,13 +899,13 @@ export function useRestoreDeletedDataLake() {
 }
 
 /**
- * Publishes a draft lake - the explicit, owner/admin-only replacement for the old implicit
+ * Takes a draft lake live - the explicit, owner/admin-only replacement for the old implicit
  * draft -> active flip. A draft lake is excluded from grounding until this runs.
  */
 export function usePromoteDataLake() {
-  // Longer and more descriptive than the other lifecycle toasts: publishing changes what every reader's
+  // Longer and more descriptive than the other lifecycle toasts: going live changes what every reader's
   // answers draw on, and the default toast was gone before most people saw it.
-  return useLifecycleMutation('promote', 'Data lake published', 'Failed to publish data lake', {
+  return useLifecycleMutation('promote', 'Lake is live', 'Failed to take data lake live', {
     description: 'It now grounds answers for everyone who can read it.',
     duration: 8000,
   });

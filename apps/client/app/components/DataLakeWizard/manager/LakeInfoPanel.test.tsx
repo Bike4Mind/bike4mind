@@ -826,7 +826,7 @@ describe('LakeInfoPanel - Start chat on a draft lake', () => {
     startChat.mockRejectedValue(new Error('boom'));
     await clickStart(draft);
     await userEvent.click(screen.getByTestId('datalake-startchat-draft-publish-btn'));
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Published, but could not start a chat'));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Live, but could not start a chat'));
     expect(promoteMutateAsync).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('datalake-startchat-draft-modal')).not.toBeInTheDocument();
   });

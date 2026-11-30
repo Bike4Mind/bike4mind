@@ -14,7 +14,7 @@ import DataLakeEmptyState from '@client/app/components/datalake/DataLakeEmptySta
 
 /**
  * Discover surface: browse public data lakes shared by anyone across the app. Read-only -
- * a public lake's knowledge is already retrievable once published, so there is no subscribe
+ * a public lake's knowledge is already retrievable, so there is no subscribe
  * step; opening a card just previews the lake's files via the shared read-only DataLakeViewer.
  * Search matches name/description; "Load more" pages by fixed-size offset (accumulated by the
  * hook), so it never grows the request past the route's max-limit cap.
@@ -42,9 +42,7 @@ export default function DataLakeDiscoverPanel() {
           Discover public data lakes
         </Typography>
         <Typography level="body-xs" color="neutral" sx={{ mt: 0.5 }}>
-          Lakes that other people have published, from across the app. Read-only: a public lake is already available to
-          the assistant, so there is nothing to subscribe to - open one to preview its files. Your own lakes stay in the
-          sidebar.
+          Public lakes are readable by everyone and can ground your answers.
         </Typography>
       </Box>
 
@@ -94,7 +92,7 @@ export default function DataLakeDiscoverPanel() {
         >
           {debouncedSearch ? (
             <>
-              Nothing published matches &quot;{debouncedSearch}&quot;.
+              Nothing public matches &quot;{debouncedSearch}&quot;.
               <br /> Try a shorter or different term.
             </>
           ) : (
