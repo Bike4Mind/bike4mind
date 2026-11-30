@@ -673,7 +673,8 @@ describe('runLakeResearch', () => {
       expect.objectContaining({ maxProposals: 2 }),
       'run-1',
       expect.anything(),
-      null
+      null,
+      'config-1'
     );
   });
 
@@ -1672,7 +1673,13 @@ describe('runLakeResearch', () => {
 
       await runLakeResearch('run-1', logger);
 
-      expect(h.executeResearchRun).toHaveBeenCalledWith(expect.anything(), 'run-1', expect.anything(), cursor);
+      expect(h.executeResearchRun).toHaveBeenCalledWith(
+        expect.anything(),
+        'run-1',
+        expect.anything(),
+        cursor,
+        'config-1'
+      );
     });
 
     describe('an unreadable feed settles failed with a reason and is not rethrown', () => {

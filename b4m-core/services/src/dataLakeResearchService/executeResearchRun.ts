@@ -228,7 +228,8 @@ export async function executeResearchRun(
   storedLevers: LegacyResearchRunLevers,
   runId: string,
   ports: ResearchRunPorts,
-  storedFeedCursor?: ResearchFeedCursor | null
+  storedFeedCursor?: ResearchFeedCursor | null,
+  configId?: string
 ): Promise<ResearchRunResult> {
   // A run snapshot can predate the tiers, so it is upgraded here rather than trusted to be current.
   const levers = upgradeLegacyResearchLevers(storedLevers);
@@ -496,6 +497,7 @@ export async function executeResearchRun(
       provenance: {
         producer: RESEARCH_RUN_PRODUCER,
         runId,
+        ...(configId ? { configId } : {}),
         query: levers.query,
         ...(isFeed && levers.feedUrl ? { feedUrl: levers.feedUrl } : {}),
         // When the producer RETRIEVED it, which is the fetch that just happened - not when the row

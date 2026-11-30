@@ -4,6 +4,7 @@ import type {
   DataLakeConfig,
   DataLakeDocumentPurgeReceipt,
   DataLakeMembershipArm,
+  DataLakeProposalHostCounts,
   DataLakeProposalStatus,
   IDataLakeProposalDocument,
   IDataLakeResearchConfigResponse,
@@ -2442,6 +2443,25 @@ export function useDataLakeProposals(
 }
 
 /**
+ * Approve and decline counts per source host for one lake's research proposals. Sits under the
+ * `proposalsOf` key prefix, so the review and undo mutations refresh it with the queue.
+ */
+export function useLakeProposalHostCounts(dataLakeId: string | null, opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: dataLakeKeys.proposalHostCounts(dataLakeId),
+    queryFn: async () => {
+      const { data } = await api.get<{ data: DataLakeProposalHostCounts }>(
+        `/api/data-lakes/${dataLakeId}/proposals/host-counts`
+      );
+      return data.data;
+    },
+    enabled: !!dataLakeId && (opts?.enabled ?? true),
+    retry: false,
+    staleTime: 1000 * 15,
+  });
+}
+
+/**
  * The server's own refusal text for a failed review decision, or a fallback.
  *
  * Shared by the toast and the card's inline alert so the two can never disagree about what went
@@ -2980,6 +3000,30 @@ export function useUpdateDataLakeResearchConfig(dataLakeId: string) {
     },
     onError: (error: unknown) => {
       toast.error(serverRefusalMessage(error) || 'Could not update that research configuration.');
+    },
+  });
+}
+
+export type ResearchSiteList = 'trusted' | 'review' | 'blocked' | 'none';
+
+/** Moves one site between a configuration's source lists without resubmitting its other levers. */
+export function useMoveResearchSite(dataLakeId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ configId, domain, list }: { configId: string; domain: string; list: ResearchSiteList }) => {
+      const { data } = await api.post<{ data: IDataLakeResearchConfigResponse }>(
+        `/api/data-lakes/${dataLakeId}/research/configs/${configId}/sites`,
+        { domain, list }
+      );
+      return data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.proposalsOf(dataLakeId) });
+    },
+    onError: (error: unknown) => {
+      toast.error(serverRefusalMessage(error) || 'Could not move that site.');
     },
   });
 }

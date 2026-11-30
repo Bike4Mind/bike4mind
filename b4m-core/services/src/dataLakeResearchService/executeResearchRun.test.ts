@@ -117,6 +117,16 @@ describe('executeResearchRun', () => {
     expect(calls.proposals[0].title).toBe('Result 1');
   });
 
+  it('records the configuration on the proposal provenance when it is given, and omits it otherwise', async () => {
+    const withConfig = makePorts();
+    await executeResearchRun(levers(), 'run-1', withConfig.ports, null, 'config-9');
+    expect(withConfig.calls.proposals[0].provenance).toMatchObject({ runId: 'run-1', configId: 'config-9' });
+
+    const without = makePorts();
+    await executeResearchRun(levers(), 'run-1', without.ports);
+    expect(without.calls.proposals[0].provenance).not.toHaveProperty('configId');
+  });
+
   it('keeps the search hit title when the fetched title is only the url last path segment', async () => {
     const { ports, calls } = makePorts({
       candidates: [
