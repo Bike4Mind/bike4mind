@@ -289,33 +289,67 @@ describe('DeepSeek cost indicator across the off-peak schedule', () => {
     expect(getModelPriceTier(pro, OFF_PEAK).tier).toBe('Medium');
   });
 
+  const clock = (timeZone: string, hour12 = true) => ({ timeZone, hour12 });
+  const LOW = 'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ';
+  const UTC_HOURS = 'Mon-Fri 01:00-04:00 and 06:00-10:00 UTC';
+
   it('quotes the credits in effect and when the price changes', async () => {
     const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
-    expect(getPriceTierTooltip('Medium', flash, PEAK, 'UTC')).toBe(
+    expect(getPriceTierTooltip('Medium', flash, PEAK, clock('UTC'))).toBe(
       'Medium cost model: 600 credits per 1M input tokens, 2,400 per 1M output. ' +
-        'Peak rate; 50% off outside Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
+        `Peak rate; 50% off outside ${UTC_HOURS}`
     );
-    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, 'Etc/UTC')).toBe(
-      'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ' +
-        'Off-peak rate, 50% off; peak hours are Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
+    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, clock('Etc/UTC'))).toBe(
+      `${LOW}Off-peak rate, 50% off; peak hours are ${UTC_HOURS}`
     );
   });
 
   it('names the peak hours on the viewer clock, moving a window that starts before local midnight to the day before', async () => {
     const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
-    expect(getPriceTierTooltip('Medium', flash, PEAK, 'America/Los_Angeles')).toBe(
+    expect(getPriceTierTooltip('Medium', flash, PEAK, clock('America/Los_Angeles'))).toBe(
       'Medium cost model: 600 credits per 1M input tokens, 2,400 per 1M output. ' +
-        'Peak rate; 50% off outside Sun-Thu 5:00-8:00 PM and 10:00 PM-2:00 AM PST ' +
-        '(Mon-Fri 01:00-04:00 and 06:00-10:00 UTC)'
+        `Peak rate; 50% off outside Sun-Thu 5:00-8:00 PM and 10:00 PM-2:00 AM PST (${UTC_HOURS})`
     );
   });
 
   it('names the peak hours on a half-hour offset clock', async () => {
     const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
-    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, 'Asia/Kolkata')).toBe(
-      'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ' +
-        'Off-peak rate, 50% off; peak hours are Mon-Fri 6:30-9:30 AM and 11:30 AM-3:30 PM GMT+5:30 ' +
-        '(Mon-Fri 01:00-04:00 and 06:00-10:00 UTC)'
+    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, clock('Asia/Kolkata'))).toBe(
+      `${LOW}Off-peak rate, 50% off; peak hours are Mon-Fri 6:30-9:30 AM and 11:30 AM-3:30 PM GMT+5:30 (${UTC_HOURS})`
+    );
+  });
+
+  it('reads the peak hours at the offset in force when they next open, across a DST change', async () => {
+    // Saturday before US daylight saving starts: the next openings are in EDT, not this week's EST.
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Low', flash, new Date('2026-03-07T12:00:00Z'), clock('America/New_York'))).toBe(
+      `${LOW}Off-peak rate, 50% off; peak hours are Sun-Thu 9:00 PM-12:00 AM EDT; Mon-Fri 2:00-6:00 AM EDT (${UTC_HOURS})`
+    );
+  });
+
+  it('names the zone of each window when a DST change falls inside the week', async () => {
+    // Israel moves to daylight time early on Friday 27 March 2026.
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Low', flash, new Date('2026-03-23T00:00:00Z'), clock('Asia/Jerusalem'))).toBe(
+      `${LOW}Off-peak rate, 50% off; peak hours are Mon-Thu 3:00-6:00 AM and 8:00 AM-12:00 PM GMT+2; ` +
+        `Fri 4:00-7:00 AM and 9:00 AM-1:00 PM GMT+3 (${UTC_HOURS})`
+    );
+  });
+
+  it.each(['Etc/GMT+0', 'Europe/London', 'Not/A_Zone'])(
+    'shows only the UTC hours on a clock that reads them the same, or one Intl does not know (%s)',
+    async timeZone => {
+      const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+      expect(getPriceTierTooltip('Low', flash, OFF_PEAK, clock(timeZone))).toBe(
+        `${LOW}Off-peak rate, 50% off; peak hours are ${UTC_HOURS}`
+      );
+    }
+  );
+
+  it('follows a 24-hour viewer clock', async () => {
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Medium', flash, PEAK, clock('America/Los_Angeles', false))).toContain(
+      'outside Sun-Thu 17:00-20:00 and 22:00-02:00 PST ('
     );
   });
 });
