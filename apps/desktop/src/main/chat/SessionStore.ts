@@ -36,6 +36,7 @@ import { normalizeGeneration, type GenerationSettings } from '@shared/generation
 import { storedReasoningEffortSetting } from './reasoningEffort';
 import { isPromptCacheTtl, type PromptCacheTtl } from '@bike4mind/common';
 import type { ApprovalJournalStore } from './tools/approvalJournal';
+import type { TurnMarkerStore } from './turnMarkers';
 import type { ChatAllowanceStore, StoredChatAllowances } from './tools/chatAllowances';
 import { hasInterruptedWork } from './interruptedWork';
 import type { SessionWritesStore, StoredSessionWrites } from './tools/sessionScripts';
@@ -156,13 +157,20 @@ const SESSION_WRITES = '.session-writes';
 const CHAT_ALLOWANCES = '.chat-allowances';
 /** Per-session approval journals (see tools/approvalJournal), `<id>.jsonl`, likewise skipped by `list`. */
 const APPROVAL_JOURNAL = '.approval-journal';
+/** One marker per session with a reply in flight (see turnMarkers), `<id>.json`, likewise skipped by `list`. */
+const TURN_MARKERS = '.turns';
 const LIST_READ_CONCURRENCY = 16;
 
 interface IndexedSummary {
   size: number;
   mtimeMs: number;
   summary: ChatSessionSummary;
-  /** hasInterruptedWork for this content. Absent on entries indexed before it was recorded. */
+  /**
+   * hasInterruptedWork for this content, so the sweep reads only the transcripts it flags rather
+   * than every one at each start. Turn markers cannot answer this: a queued worker task has no
+   * turn, and a session with no marker is left to the last-message fallback. Absent on entries
+   * indexed before it was recorded.
+   */
   inFlight?: boolean;
 }
 
@@ -182,6 +190,13 @@ export interface RecoveryScope {
   /** The journal's text, or null when there is none. */
   readApprovalJournal(id: string): Promise<string | null>;
   deleteApprovalJournal(id: string): Promise<void>;
+  /**
+   * Each session with a turn marker, mapped to the marker's text, or to null when only a marker
+   * write that never finished is there (the turn had not stored anything yet).
+   */
+  turnMarkers(): Promise<Map<string, string | null>>;
+  /** Removes the marker and any unfinished write of one. */
+  deleteTurnMarker(id: string): Promise<void>;
   /** Null when the file is missing; throws when it does not parse. */
   read(id: string): Promise<ChatSession | null>;
   write(session: ChatSession): Promise<void>;
@@ -453,7 +468,7 @@ export interface PromptCacheTtlMemory {
  * directly in `baseDirectory`, which is what a test that does not care builds and what every
  * install before this looked like on disk.
  */
-export class SessionStore implements SessionWritesStore, ChatAllowanceStore, ApprovalJournalStore {
+export class SessionStore implements SessionWritesStore, ChatAllowanceStore, ApprovalJournalStore, TurnMarkerStore {
   private readonly studioFamilies = new StudioFamilyStore();
 
   /** One preparation - the mkdir, and the legacy migration - per scope directory, not per call. */
@@ -599,6 +614,8 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         }
       },
       deleteApprovalJournal: id => rm(this.approvalJournalPath(directory, id), { force: true }),
+      turnMarkers: () => this.readTurnMarkers(directory),
+      deleteTurnMarker: id => this.removeTurnMarker(directory, id),
       read: id => this.read(directory, id),
       write: session => this.write(directory, session),
     };
@@ -1813,6 +1830,65 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const directory = this.journalDirectories.get(id) ?? (await this.directoryFor(false));
     this.journalDirectories.delete(id);
     if (directory) await rm(this.approvalJournalPath(directory, id), { force: true });
+  }
+
+  /** The folder each session's turn marker was written in, so its removal finds it after a scope change. */
+  private readonly turnMarkerDirectories = new Map<string, string>();
+
+  /**
+   * Written whole and renamed into place, so a marker is never half there. Not fsynced: a crashed
+   * process still leaves the file, and the sweep's last-message fallback covers a machine crash.
+   */
+  async writeTurnMarker(id: string, text: string): Promise<void> {
+    const directory = this.turnMarkerDirectories.get(id) ?? (await this.directoryFor(false));
+    if (!directory) return;
+    this.turnMarkerDirectories.set(id, directory);
+    const path = this.turnMarkerPath(directory, id);
+    await mkdir(join(directory, TURN_MARKERS), { recursive: true });
+    await writeFile(`${path}.tmp`, text, 'utf8');
+    await rename(`${path}.tmp`, path);
+  }
+
+  async deleteTurnMarker(id: string): Promise<void> {
+    const directory = this.turnMarkerDirectories.get(id) ?? (await this.directoryFor(false));
+    this.turnMarkerDirectories.delete(id);
+    if (directory) await rm(this.turnMarkerPath(directory, id), { force: true });
+  }
+
+  private async readTurnMarkers(directory: string): Promise<Map<string, string | null>> {
+    const markers = new Map<string, string | null>();
+    let names: string[];
+    try {
+      names = await readdir(join(directory, TURN_MARKERS));
+    } catch (err) {
+      // No folder is the normal clean case: no turn was in flight when the last host stopped.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return markers;
+      throw err;
+    }
+    for (const name of names) {
+      const unfinished = name.endsWith('.json.tmp');
+      const id = name.slice(0, -(unfinished ? '.json.tmp' : '.json').length);
+      if ((!unfinished && !name.endsWith('.json')) || !isValidSessionId(id)) continue;
+      if (unfinished) {
+        if (!markers.has(id)) markers.set(id, null);
+        continue;
+      }
+      try {
+        markers.set(id, await readFile(join(directory, TURN_MARKERS, name), 'utf8'));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') markers.set(id, '');
+      }
+    }
+    return markers;
+  }
+
+  private async removeTurnMarker(directory: string, id: string): Promise<void> {
+    const path = this.turnMarkerPath(directory, id);
+    await Promise.all([rm(path, { force: true }), rm(`${path}.tmp`, { force: true })]);
+  }
+
+  private turnMarkerPath(directory: string, id: string): string {
+    return join(directory, TURN_MARKERS, basename(this.filePath(directory, id)));
   }
 
   private approvalJournalPath(directory: string, id: string): string {

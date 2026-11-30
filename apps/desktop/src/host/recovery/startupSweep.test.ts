@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -346,5 +346,119 @@ describe('startupSweep', () => {
     // The one get() above, and no sweep read at all.
     expect(transcriptsRead).toEqual([join(scopeDirectory, `${answered.id}.json`)]);
     expect(await Promise.all(clean.map(({ id }) => snapshot(id)))).toEqual(before);
+  });
+
+  describe('with a turn marker', () => {
+    const notice = (id: string): ChatMessage => ({
+      id,
+      role: 'user',
+      system: true,
+      relay: { fromSessionId: 'child', fromTitle: 'Child', hops: 1 },
+      content: 'The session you started has finished.',
+      createdAt: '2026-11-30T11:00:06.000Z',
+    });
+    const marker = (replyId: string) => JSON.stringify({ replyId, startedAt: '2026-11-30T11:00:07.000Z' });
+    const markerFiles = () => readdir(join(scopeDirectory, '.turns')).catch(() => [] as string[]);
+
+    it('marks a turn an app notice started as interrupted, which the transcript alone cannot show', async () => {
+      const { id } = await session([prompt('p1'), reply('r1'), notice('n1')]);
+      await crashed.writeTurnMarker(id, marker('r2'));
+
+      const swept = await restart().get(id);
+
+      expect(swept?.messages.at(-1)).toEqual({
+        id: 'r2',
+        role: 'assistant',
+        content: '',
+        stopReason: HOST_STOPPED_STOP,
+        createdAt: SWEPT_AT.toISOString(),
+      });
+      expect(pendingDecisionsOf({ session: { id, workerTask: undefined }, messages: swept?.messages })).toEqual([
+        expect.objectContaining({ kind: 'stopped', stopReason: HOST_STOPPED_STOP }),
+      ]);
+      expect(await markerFiles()).toEqual([]);
+    });
+
+    it('names the interrupted reply after the marker, for a stop before the turn stored anything', async () => {
+      const { id } = await session([prompt('p1')]);
+      await crashed.writeTurnMarker(id, marker('r1'));
+
+      const swept = await restart().get(id);
+
+      expect(swept?.messages.map(message => [message.id, message.stopReason])).toEqual([
+        ['p1', undefined],
+        ['r1', HOST_STOPPED_STOP],
+      ]);
+      expect(reports).toEqual([{ settled: 1, notices: 0, blockedTasks: [] }]);
+    });
+
+    it('only removes the marker of a turn whose reply was stored before the host stopped', async () => {
+      const { id } = await session([prompt('p1'), reply('r1')]);
+      await crashed.writeTurnMarker(id, marker('r1'));
+      const before = await snapshot(id);
+
+      await restart().list();
+
+      expect(await snapshot(id)).toEqual(before);
+      expect(reports).toEqual([{ settled: 0, notices: 0, blockedTasks: [] }]);
+      expect(await markerFiles()).toEqual([]);
+    });
+
+    it('takes a marker it cannot read as a reply in flight it cannot name, and starts normally', async () => {
+      const torn = await session([prompt('p1'), reply('r1'), notice('n1')]);
+      const unfinished = await session([prompt('p2')]);
+      const answered = await session([prompt('p3'), reply('r3')]);
+      await mkdir(join(scopeDirectory, '.turns'), { recursive: true });
+      await writeFile(join(scopeDirectory, '.turns', `${torn.id}.json`), '{"replyId":');
+      await writeFile(join(scopeDirectory, '.turns', `${unfinished.id}.json.tmp`), '{"rep');
+      await writeFile(join(scopeDirectory, '.turns', `${answered.id}.json`), 'not json');
+      const answeredBefore = await snapshot(answered.id);
+
+      const store = restart();
+
+      expect((await store.get(torn.id))?.messages.at(-1)).toMatchObject({
+        id: 'host-stopped-n1',
+        stopReason: HOST_STOPPED_STOP,
+      });
+      expect((await store.get(unfinished.id))?.messages.at(-1)).toMatchObject({
+        id: 'host-stopped-p2',
+        stopReason: HOST_STOPPED_STOP,
+      });
+      // Already ends on a reply, so there is no turn left looking busy.
+      expect(await snapshot(answered.id)).toEqual(answeredBefore);
+      expect(await markerFiles()).toEqual([]);
+    });
+
+    it('blocks a worker task its marker shows was mid-turn', async () => {
+      const { id } = await session([prompt('p1')], { task: workerTask('running') });
+      await crashed.writeTurnMarker(id, marker('r1'));
+
+      const swept = await restart().get(id);
+
+      expect(swept?.workerTask?.state).toMatchObject({ status: 'blocked', reason: MISSING_TASK_RESULT_REASON });
+      expect(reports).toEqual([{ settled: 1, notices: 0, blockedTasks: [id] }]);
+    });
+
+    it('removes the marker of a conversation that no longer exists', async () => {
+      await crashed.writeTurnMarker('deleted-session', marker('r1'));
+
+      await restart().list();
+
+      expect(await markerFiles()).toEqual([]);
+    });
+
+    it('changes nothing when it runs again after stopping before it removed the marker', async () => {
+      const { id } = await session([prompt('p1'), reply('r1'), notice('n1')]);
+      await crashed.writeTurnMarker(id, marker('r2'));
+      await restart('launch-two').list();
+      const after = await snapshot(id);
+
+      await crashed.writeTurnMarker(id, marker('r2'));
+      await restart('launch-three').list();
+
+      expect(await snapshot(id)).toEqual(after);
+      expect(reports.at(-1)).toEqual({ settled: 0, notices: 0, blockedTasks: [] });
+      expect(await markerFiles()).toEqual([]);
+    });
   });
 });

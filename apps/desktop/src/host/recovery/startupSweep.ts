@@ -1,20 +1,24 @@
 import { createHash } from 'node:crypto';
 import { isResumableStop, type ChatMessage, type ChatSession } from '@shared/chat';
-import { settleInterruptedWork } from '../../main/chat/interruptedWork';
+import { settleInterruptedWork, settleMarkedTurn } from '../../main/chat/interruptedWork';
 import type { RecoveryScope } from '../../main/chat/SessionStore';
 import { type ApprovalJournalReading, readApprovalJournal } from '../../main/chat/tools/approvalJournal';
+import { readTurnMarker } from '../../main/chat/turnMarkers';
 
 /*
  * What a host that stopped mid-work left behind, settled before anything in this run reads the
  * session folder (SessionStore runs this once per scope directory; HostRuntime wires it):
  *
- * - a turn in flight gets a reply marked "Interrupted: the host stopped", which offers Continue;
+ * - a turn in flight (from its turn marker, see turnMarkers; for a session with no marker, from
+ *   what its transcript ends with) gets a reply marked "Interrupted: the host stopped", which
+ *   offers Continue;
  * - a tool call left running or waiting fails, saying the host stopped before it finished;
  * - a worker task left running or queued is blocked as one whose turn ended without a result;
  * - each approval card left open in the journal becomes a notice naming its tool, and a journal
  *   line that cannot be read becomes one notice saying so.
  *
- * Only sessions the summary index says have work in flight, or that have a journal, are opened.
+ * Only sessions with a turn marker or a journal, or that the summary index says have work in
+ * flight, are opened.
  * A clean session is never read or written. Every notice has an id derived from what it reports,
  * so a sweep that stops partway and runs again adds nothing twice.
  */
@@ -39,16 +43,17 @@ export type StartupSweepOptions = {
 
 export async function startupSweep(scope: RecoveryScope, options: StartupSweepOptions): Promise<StartupSweepReport> {
   const { logger, now = () => new Date() } = options;
-  const [inFlight, journaled] = await Promise.all([
+  const [inFlight, journaled, markers] = await Promise.all([
     scope.sessionsWithInterruptedWork(),
     scope.sessionsWithApprovalJournal(),
+    scope.turnMarkers(),
   ]);
   const journaledIds = new Set(journaled);
   const report: StartupSweepReport = { settled: 0, notices: 0, blockedTasks: [] };
   const at = now().toISOString();
-  for (const id of new Set([...inFlight, ...journaled])) {
+  for (const id of new Set([...markers.keys(), ...inFlight, ...journaled])) {
     try {
-      const outcome = await sweepSession(scope, id, journaledIds.has(id), at);
+      const outcome = await sweepSession(scope, id, journaledIds.has(id), markers.get(id), at);
       if (outcome.written) report.settled += 1;
       report.notices += outcome.notices;
       if (outcome.blockedTask) report.blockedTasks.push(id);
@@ -69,6 +74,8 @@ async function sweepSession(
   scope: RecoveryScope,
   id: string,
   hasJournal: boolean,
+  /** The turn marker's text; null for a marker write that never finished, undefined for none. */
+  marker: string | null | undefined,
   at: string
 ): Promise<{ written: boolean; notices: number; blockedTask: boolean }> {
   const journal = hasJournal ? await scope.readApprovalJournal(id) : null;
@@ -76,6 +83,7 @@ async function sweepSession(
   if (!session) {
     // The conversation is gone, so there is nowhere to say anything.
     if (journal !== null) await scope.deleteApprovalJournal(id);
+    if (marker !== undefined) await scope.deleteTurnMarker(id);
     return { written: false, notices: 0, blockedTask: false };
   }
 
@@ -85,11 +93,21 @@ async function sweepSession(
       : journalNotices(readApprovalJournal(journal), journal, at).filter(notice => !has(session, notice.id));
   const noticed: ChatSession =
     notices.length > 0 ? { ...session, messages: withNotices(session.messages, notices) } : session;
-  const settled = settleInterruptedWork(noticed, at) ?? (notices.length > 0 ? noticed : null);
+  const turn =
+    marker === undefined
+      ? settleInterruptedWork(noticed, at)
+      : settleMarkedTurn(
+          noticed,
+          marker === null ? null : readTurnMarker(marker),
+          unreadableMarkerReplyId(session),
+          at
+        );
+  const settled = turn ?? (notices.length > 0 ? noticed : null);
   if (settled) await scope.write(settled);
-  // Only once what it reported is stored: a stop before this leaves it for the next sweep, which
-  // finds its notices already there.
+  // Only once what they reported is stored: a stop before this leaves them for the next sweep,
+  // which finds its notices and reply already there.
   if (journal !== null) await scope.deleteApprovalJournal(id);
+  if (marker !== undefined) await scope.deleteTurnMarker(id);
   const blockedTask = settled !== null && settled.workerTask?.state !== session.workerTask?.state;
   return { written: settled !== null, notices: notices.length, blockedTask };
 }
@@ -104,6 +122,14 @@ function withNotices(messages: ChatMessage[], notices: ChatMessage[]): ChatMessa
     return [...messages.slice(0, -1), ...notices, last];
   }
   return [...messages, ...notices];
+}
+
+/**
+ * The id for a reply whose marker could not be read: after the message the conversation ended on,
+ * as the fallback names one after the prompt, so each interrupted turn gets its own.
+ */
+function unreadableMarkerReplyId(session: ChatSession): string {
+  return `host-stopped-${session.messages.at(-1)?.id ?? session.id}`;
 }
 
 function has(session: ChatSession, messageId: string): boolean {
