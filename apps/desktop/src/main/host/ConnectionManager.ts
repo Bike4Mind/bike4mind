@@ -225,7 +225,6 @@ export class ConnectionManager {
     host.onUserAction('remove');
   }
 
-  /** The sessions a window is subscribed to on a host, as of the host's last answer. */
   /**
    * The user focused the window `clientId`. Each host that may send this app client requests
    * hears it (client/focus) and sends its next one here.
@@ -240,6 +239,7 @@ export class ConnectionManager {
     }
   }
 
+  /** The sessions a window is subscribed to on a host, as of the host's last answer. */
   subscriptions(clientId: number, hostId: string): ReadonlySet<string> {
     return this.hosts.get(hostId)?.windows.get(clientId)?.subscriptions() ?? new Set();
   }
@@ -343,7 +343,8 @@ export class ConnectionManager {
       client.onClosed(() => this.release(client.id));
     }
     const log = this.options.log ?? (() => undefined);
-    const offersClientRequests = this.clientRequests.capabilitiesFor(hostId) !== null;
+    // Focus only matters to a host this app serves requests for, so an app offering nothing sends none.
+    const offersClientRequests = (this.clientRequests.capabilitiesFor(hostId) ?? []).length > 0;
     const created = new WindowConnection({
       hostId,
       open: () => host.link.openClient(client.id),

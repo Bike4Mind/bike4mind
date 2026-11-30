@@ -26,7 +26,7 @@ function errorCode(response: HostResponse): number | undefined {
   return 'error' in response ? response.error.code : undefined;
 }
 
-function setUp(options: { localProtocol?: HostProtocolVersion } = {}) {
+function setUp(options: { localProtocol?: HostProtocolVersion; offerNothing?: boolean } = {}) {
   const local = new FakeHost();
   const remote = new FakeHost();
   for (const host of [local, remote]) host.capabilities = ['clientRequests'];
@@ -34,7 +34,7 @@ function setUp(options: { localProtocol?: HostProtocolVersion } = {}) {
   // A test-only capability: the app registers none of its own yet.
   const clientRequests = new ClientRequestHandlers();
   const capture = vi.fn(async () => PNG);
-  clientRequests.register('screenCapture', { 'client/screen.capture': capture });
+  if (!options.offerNothing) clientRequests.register('screenCapture', { 'client/screen.capture': capture });
   const manager = new ConnectionManager({
     client: { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' },
     account: { current: () => ACCOUNT, onChanged: () => () => undefined },
@@ -111,6 +111,15 @@ describe('ConnectionManager: client capabilities', () => {
     expect(focusReports(local)).toHaveLength(2);
     expect(local.connections[2]?.requests.map(request => request.method)).toContain('client/focus');
     expect(focusReports(remote)).toEqual([]);
+  });
+
+  it('sends no focus report while the app offers no capability', async () => {
+    const { local, manager, openWindow } = setUp({ offerNothing: true });
+    manager.windowFocused(1);
+    await openWindow(1, LOCAL_HOST_ID);
+    manager.windowFocused(1);
+    await settle();
+    expect(focusReports(local)).toEqual([]);
   });
 
   it('connects to a 1.5 host and sends it no 1.6 method', async () => {

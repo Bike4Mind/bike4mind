@@ -7,6 +7,7 @@ import {
   hostRequest,
   isClientCapability,
   isHostIssuedId,
+  PendingRequestTable,
   payloadBytes,
   type ClientCapability,
   type ClientRequestMethod,
@@ -54,20 +55,13 @@ const CAPABILITY_LABELS: Record<ClientCapability, string> = {
   modelCapture: '3D model capture',
 };
 
-type Pending = {
-  method: ClientRequestMethod;
-  timer: ReturnType<typeof setTimeout>;
-  resolve(result: unknown): void;
-  reject(error: ClientRequestError): void;
-};
-
 type Peer = {
   readonly send: (request: HostRequest) => void;
   capabilities: ReadonlySet<ClientCapability>;
   /** Values of the router's clock; `focusedAt` is 0 until the client reports a focus. */
   readonly connectedAt: number;
   focusedAt: number;
-  readonly pending: Map<string, Pending>;
+  readonly pending: PendingRequestTable<ClientRequestMethod>;
 };
 
 /** One connection's side of the router, held by the connection that owns it. */
@@ -109,7 +103,14 @@ export class ClientRequestRouter {
   }
 
   attach(send: (request: HostRequest) => void): ClientPeer {
-    const peer: Peer = { send, capabilities: new Set(), connectedAt: ++this.clock, focusedAt: 0, pending: new Map() };
+    const peer: Peer = {
+      send,
+      capabilities: new Set(),
+      connectedAt: ++this.clock,
+      focusedAt: 0,
+      // Ids come from the router's one counter, so they are unique across clients too.
+      pending: new PendingRequestTable(() => `${HOST_ISSUED_ID_PREFIX}${this.nextId++}`),
+    };
     this.peers.add(peer);
     return {
       declare: capabilities => {
@@ -139,7 +140,10 @@ export class ClientRequestRouter {
     return { offered, missing, notice };
   }
 
-  /** Rejects with ClientRequestError; see ClientRequestFailureKind. */
+  /**
+   * Rejects with ClientRequestError (see ClientRequestFailureKind), or with a ZodError when the
+   * params break the protocol, which is the caller's bug.
+   */
   async request<M extends ClientRequestMethod>(
     method: M,
     params: ClientRequestParams<M>
@@ -157,22 +161,14 @@ export class ClientRequestRouter {
         `No connected app offers ${CAPABILITY_LABELS[definition.capability]}`
       );
     }
-    const id = `${HOST_ISSUED_ID_PREFIX}${this.nextId++}`;
-    return new Promise<ClientRequestResult<M>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        peer.pending.delete(id);
-        reject(
-          new ClientRequestError('timedOut', `${describe(method)} was not answered within ${this.timeoutMs / 1000} s`)
-        );
-      }, this.timeoutMs);
-      peer.pending.set(id, {
-        method,
-        timer,
-        resolve: result => resolve(result as ClientRequestResult<M>),
-        reject,
-      });
-      peer.send(hostRequest(id, method, checked));
+    const { id, result } = peer.pending.open(method, {
+      timeoutMs: this.timeoutMs,
+      onTimeout: () =>
+        new ClientRequestError('timedOut', `${describe(method)} was not answered within ${this.timeoutMs / 1000} s`),
     });
+    peer.send(hostRequest(id, method, checked));
+    // receive() resolves only with a result parsed by this method's own result schema.
+    return result as Promise<ClientRequestResult<M>>;
   }
 
   private pick(capability: ClientCapability): Peer | undefined {
@@ -186,22 +182,21 @@ export class ClientRequestRouter {
 
   private receive(peer: Peer, response: HostResponse): boolean {
     if (!isHostIssuedId(response.id)) return false;
-    const entry = peer.pending.get(response.id);
+    const entry = peer.pending.take(response.id);
     if (!entry) return false;
-    peer.pending.delete(response.id);
-    clearTimeout(entry.timer);
+    const { method } = entry;
     if ('error' in response) {
       const kind = response.error.code === HOST_ERROR_CODES.payloadTooLarge ? 'tooLarge' : 'refused';
       entry.reject(new ClientRequestError(kind, response.error.message, response.error.code));
       return true;
     }
     if (payloadBytes(response.result) > this.maxPayloadBytes) {
-      entry.reject(new ClientRequestError('tooLarge', `The answer to ${describe(entry.method)} is too large`));
+      entry.reject(new ClientRequestError('tooLarge', `The answer to ${describe(method)} is too large`));
       return true;
     }
-    const result = clientRequestMethods[entry.method].result.safeParse(response.result);
+    const result = clientRequestMethods[method].result.safeParse(response.result);
     if (!result.success) {
-      entry.reject(new ClientRequestError('invalidResult', `The answer to ${describe(entry.method)} is malformed`));
+      entry.reject(new ClientRequestError('invalidResult', `The answer to ${describe(method)} is malformed`));
       return true;
     }
     entry.resolve(result.data);
@@ -210,14 +205,9 @@ export class ClientRequestRouter {
 
   private detach(peer: Peer): void {
     if (!this.peers.delete(peer)) return;
-    const waiting = [...peer.pending.values()];
-    peer.pending.clear();
-    for (const entry of waiting) {
-      clearTimeout(entry.timer);
-      entry.reject(
-        new ClientRequestError('disconnected', `The app closed before it answered ${describe(entry.method)}`)
-      );
-    }
+    peer.pending.rejectAll(
+      method => new ClientRequestError('disconnected', `The app closed before it answered ${describe(method)}`)
+    );
   }
 }
 

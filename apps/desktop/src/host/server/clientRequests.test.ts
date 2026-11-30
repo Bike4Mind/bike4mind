@@ -90,9 +90,10 @@ describe('HostServer client requests: routing', () => {
     expect(answered).toEqual(['second', 'first', 'first', 'second']);
   });
 
-  it('sends nothing to a client that agreed to 1.4 or 1.5, even one that lists capabilities', async () => {
+  it('sends nothing to a client that agreed to 1.3, 1.4 or 1.5, even one that lists capabilities', async () => {
     const { router, client } = setUp();
     const answered: string[] = [];
+    await client({ minor: 3, capabilities: ['screenCapture'], handler: answeringAs('1.3', answered) });
     await client({ minor: 4, capabilities: ['screenCapture'], handler: answeringAs('1.4', answered) });
     await client({ minor: 5, capabilities: ['screenCapture'], handler: answeringAs('1.5', answered) });
     await client({ minor: 5, handler: answeringAs('1.5 unlisted', answered) });

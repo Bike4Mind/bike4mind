@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   HostConnectError,
   HostRequestError,
+  PendingRequestTable,
   answerHostRequest,
   createHostFrameDecoder,
   encodeHostFrame,
@@ -104,8 +105,6 @@ export function failureForExit(
   return { kind, detail, stderrTail };
 }
 
-type Pending = { method: string; resolve(result: unknown): void; reject(error: unknown): void };
-
 /**
  * A host transport over a child process's stdio, one ndjson frame per line. Resolves once the
  * child has started; rejects with HostConnectError when it cannot be started (the program is
@@ -134,13 +133,13 @@ export function createProcessTransport(
       return;
     }
 
-    const pending = new Map<number, Pending>();
+    let nextId = 1;
+    const pending = new PendingRequestTable(() => nextId++);
     const listeners = new Set<(notification: HostNotification) => void>();
     const closeListeners = new Set<(reason: HostCloseReason) => void>();
     const decoder = createHostFrameDecoder();
     let stderr = '';
     let requestHandler: HostRequestHandler | null = null;
-    let nextId = 1;
     let started = false;
     let ended = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -149,9 +148,7 @@ export function createProcessTransport(
       if (ended) return;
       ended = true;
       requestHandler = null;
-      const waiting = [...pending.values()];
-      pending.clear();
-      for (const entry of waiting) entry.reject(error);
+      pending.rejectAll(() => error);
       listeners.clear();
       const notify = [...closeListeners];
       closeListeners.clear();
@@ -180,13 +177,11 @@ export function createProcessTransport(
           void answer(message);
           continue;
         }
-        const id = isHostResponse(message) && typeof message.id === 'number' ? message.id : null;
-        const entry = id === null ? undefined : pending.get(id);
-        if (id === null || !entry || !isHostResponse(message)) {
+        const entry = isHostResponse(message) ? pending.take(message.id) : undefined;
+        if (!entry || !isHostResponse(message)) {
           reportProtocolError(`${spec.label}: a message no request waits for`);
           continue;
         }
-        pending.delete(id);
         if ('error' in message) entry.reject(new HostRequestError(message.error));
         else entry.resolve(message.result);
       }
@@ -242,11 +237,9 @@ export function createProcessTransport(
             })
           );
         }
-        const id = nextId++;
-        return new Promise((resolveRequest, rejectRequest) => {
-          pending.set(id, { method, resolve: resolveRequest, reject: rejectRequest });
-          child.stdin.write(encodeHostFrame(hostRequest(id, method, params)));
-        });
+        const { id, result } = pending.open(method);
+        child.stdin.write(encodeHostFrame(hostRequest(id, method, params)));
+        return result;
       },
       onNotification(listener) {
         if (ended) return () => undefined;
