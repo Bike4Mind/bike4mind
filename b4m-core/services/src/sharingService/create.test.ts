@@ -287,6 +287,47 @@ describe('sharingService - createInvite (session arm authority)', () => {
     expect((invite as any).inviterId).toBe('group-member');
   });
 
+  describe('named recipient with no account', () => {
+    const invitePeople = (recipients: string[]) =>
+      createInvite(
+        asUser(OWNER),
+        { id: SESSION_ID, type: InviteType.Session, permissions: [Permission.read], recipients } as any,
+        { db }
+      );
+
+    beforeEach(() => findShareAccessById.mockResolvedValue(notebook));
+
+    it('keeps a typed address, normalized, as a pending recipient', async () => {
+      const invite = await invitePeople([' New.Person@Example.com ']);
+
+      expect((invite as any).recipients.pending).toEqual(['new.person@example.com']);
+      expect((invite as any).typedRecipients).toEqual(['new.person@example.com']);
+      expect((invite as any).isLinkOnly).toBe(false);
+      expect((invite as any).remaining).toBe(1);
+    });
+
+    it('stores the account email when the typed address belongs to an account', async () => {
+      db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ email: 'Friend@Example.com', username: 'friend' }]);
+
+      const invite = await invitePeople(['friend@example.com', 'new@example.com']);
+
+      expect((invite as any).recipients.pending).toEqual(['Friend@Example.com', 'new@example.com']);
+    });
+
+    it('does not let a self-set username that looks like the address claim the invite', async () => {
+      db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ email: 'impostor@x.com', username: 'victim@x.com' }]);
+
+      const invite = await invitePeople(['victim@x.com']);
+
+      expect((invite as any).recipients.pending).toEqual(['victim@x.com']);
+    });
+
+    it.each(['unknown-user', 'not-an-email@'])('still refuses %s', async recipient => {
+      await expect(invitePeople([recipient])).rejects.toThrow(`Could not find a user for: ${recipient}`);
+      expect(db.invites.create).not.toHaveBeenCalled();
+    });
+  });
+
   it('refuses a caller the share-access lookup does not match, e.g. a read-only sharee', async () => {
     // findShareAccessById matches owner, users[].share and groups[].share only, so a read-only
     // sharee comes back null; the mock stands in for that query result.

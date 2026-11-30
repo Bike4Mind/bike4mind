@@ -244,7 +244,14 @@ export const createInvite = async (
       const matches = resolvable.filter(u =>
         recipient.includes('@') ? u.email.toLowerCase() === lower : u.username.toLowerCase() === lower
       );
-      if (matches.length === 0) throw new BadRequestError(`Could not find a user for: ${recipient}`);
+      if (matches.length === 0) {
+        // A Session invite may name someone with no account yet by exact address, as a Project or
+        // Organization invite may (see that arm below): they register with it and find the invite
+        // waiting. Stored lowercased, and accept.ts matches pending case-insensitively.
+        const address = recipient.trim().toLowerCase();
+        if (type === InviteType.Session && z.email().safeParse(address).success) return address;
+        throw new BadRequestError(`Could not find a user for: ${recipient}`);
+      }
       if (matches.length > 1) throw new BadRequestError(`More than one user matches: ${recipient}`);
       return matches[0].email;
     });
