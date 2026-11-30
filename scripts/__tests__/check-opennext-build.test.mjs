@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,11 @@ describe('parseOpenNextVersion', () => {
     expect(parseOpenNextVersion(source)).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
+  it('reads the pin as a property or as a constant', () => {
+    expect(parseOpenNextVersion("{ openNextVersion: '4.1.8' }")).toBe('4.1.8');
+    expect(parseOpenNextVersion("const openNextVersion = '4.1.8';\nnew X({ openNextVersion })")).toBe('4.1.8');
+  });
+
   it('throws when the pin is missing or not a literal', () => {
     expect(() => parseOpenNextVersion('new sst.aws.Nextjs("x", {})')).toThrow(/found 0/);
     expect(() => parseOpenNextVersion('openNextVersion: OPEN_NEXT,')).toThrow(/found 0/);
@@ -39,9 +45,42 @@ describe('parseOpenNextVersion', () => {
 
 describe('openNextBuildCommand', () => {
   it('uses the @opennextjs/aws package name after 3.1.3, as sst does', () => {
-    expect(openNextBuildCommand('4.1.8')).toBe('npx --yes @opennextjs/aws@4.1.8 build');
-    expect(openNextBuildCommand('3.1.4')).toBe('npx --yes @opennextjs/aws@3.1.4 build');
-    expect(openNextBuildCommand('3.1.3')).toBe('npx --yes open-next@3.1.3 build');
+    expect(openNextBuildCommand('4.1.8')).toBe('npx --prefix "$(mktemp -d)" --yes @opennextjs/aws@4.1.8 build');
+    expect(openNextBuildCommand('3.1.4')).toBe('npx --prefix "$(mktemp -d)" --yes @opennextjs/aws@3.1.4 build');
+    expect(openNextBuildCommand('3.1.3')).toBe('npx --prefix "$(mktemp -d)" --yes open-next@3.1.3 build');
+  });
+
+  it('is the command infra/web.ts gives the Nextjs component, from the one pin', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'infra/web.ts'), 'utf8');
+    expect(source).toMatch(/^\s*openNextVersion,$/m);
+    expect(source).toMatch(/^\s*buildCommand: openNextBuildCommand\(openNextVersion\),$/m);
+    expect(source.match(/\bbuildCommand\b/g)).toHaveLength(1);
+  });
+
+  it('points npx at a new empty directory and leaves the working directory alone', () => {
+    const marker = fs.mkdtempSync(path.join(os.tmpdir(), 'opennext-command-'));
+    dirs.push(marker);
+    // Same shell line with npx swapped for a recorder, so the test needs no network.
+    const recorder = path.join(marker, 'npx');
+    fs.writeFileSync(
+      recorder,
+      '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$RECORD"\nls -A "$2" | wc -l | tr -d " " >> "$RECORD"\n',
+      { mode: 0o755 }
+    );
+    const record = path.join(marker, 'record');
+    const result = spawnSync(openNextBuildCommand('4.1.8'), {
+      cwd: repoRoot,
+      shell: true,
+      env: { ...process.env, PATH: `${marker}${path.delimiter}${process.env.PATH}`, RECORD: record },
+    });
+    expect(result.status).toBe(0);
+    const [cwd, flag, prefix, ...rest] = fs.readFileSync(record, 'utf8').trim().split('\n');
+    dirs.push(prefix);
+    expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(repoRoot));
+    expect(flag).toBe('--prefix');
+    expect(path.isAbsolute(prefix)).toBe(true);
+    expect(fs.statSync(prefix).isDirectory()).toBe(true);
+    expect(rest).toEqual(['--yes', '@opennextjs/aws@4.1.8', 'build', '0']);
   });
 
   it('rejects anything that is not an exact version', () => {

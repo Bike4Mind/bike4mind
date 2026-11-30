@@ -3,8 +3,10 @@ import mongoose from 'mongoose';
 import {
   adminSettingsRepository,
   inboxRepository,
+  userRepository,
   spaceRepository,
   SkillListing,
+  SkillListingProposal,
   SkillListingVersion,
 } from '@bike4mind/database';
 import type { RequestHandler } from 'express';
@@ -12,11 +14,11 @@ import { rateLimit } from '../middlewares/rateLimit';
 import { organizationRepository } from '@bike4mind/database/infra';
 import {
   BadRequestError,
+  canAdministerOrganization,
   InboxType,
   compareSkillFilePaths,
   SKILL_LISTING_MAX_TAGS as MAX_TAGS,
   SKILL_LISTING_TAG_PATTERN as TAG_PATTERN,
-  type ISkill,
   type ISkillListing,
   type ISkillListingVersion,
   type ISkillSnapshot,
@@ -193,6 +195,22 @@ export function canReviewListing(listing: ISkillListing, actor: MarketActor, adm
   return !(listing.visibility === 'public' && listing.authorUserId === actor.id);
 }
 
+/**
+ * Who may submit a new version of a listing: its author, or (Organization and Space listings only)
+ * an administrator of that audience, on the same sets as `canReviewListing`. Public and unlisted
+ * listings stay author-only. Super-admin status grants nothing here.
+ */
+export function canMaintainListing(actorId: string, listing: ISkillListing, adminAudience: MarketAudience): boolean {
+  if (listing.authorUserId === actorId) return true;
+  if (listing.visibility === 'organization') return adminAudience.orgIds.includes(listing.organizationId ?? '');
+  if (listing.visibility === 'space') return adminAudience.spaceIds.includes(listing.spaceId ?? '');
+  return false;
+}
+
+/** Who submitted a version; versions from before submitter tracking read as the author's. */
+export const versionSubmitterId = (v: Pick<ISkillListingVersion, 'submittedByUserId'>, authorUserId: string): string =>
+  v.submittedByUserId ?? authorUserId;
+
 /** Delisting is a takedown, so a super-admin may always do it (even on their own listing). */
 export function canDelistListing(listing: ISkillListing, actor: MarketActor, adminAudience: MarketAudience): boolean {
   return Boolean(actor.isAdmin) || canReviewListing(listing, actor, adminAudience);
@@ -208,7 +226,7 @@ export function canRestoreListing(listing: ISkillListing, actor: MarketActor, ad
 export const isListingAuthor = (listing: ISkillListing, actor: MarketActor): boolean =>
   listing.authorUserId === actor.id;
 
-export const toSnapshot = (skill: ISkill): ISkillSnapshot => ({
+export const toSnapshot = (skill: ISkillSnapshot): ISkillSnapshot => ({
   name: skill.name,
   description: skill.description,
   body: skill.body,
@@ -269,11 +287,14 @@ export function serializeListing(listing: ISkillListing | ISkillListingDocument,
   };
 }
 
-/** True when the listing's author is the one who approved the version, so no second person looked at it. */
+/** True when the version's submitter (the author, for older versions) is the one who approved it, so no second person looked at it. */
 export const isSelfApproved = (
-  v: Pick<ISkillListingVersion, 'reviewStatus' | 'reviewerUserId'>,
+  v: Pick<ISkillListingVersion, 'reviewStatus' | 'reviewerUserId' | 'submittedByUserId'>,
   authorUserId: string
-) => v.reviewStatus === 'approved' && !!v.reviewerUserId && String(v.reviewerUserId) === String(authorUserId);
+) =>
+  v.reviewStatus === 'approved' &&
+  !!v.reviewerUserId &&
+  String(v.reviewerUserId) === String(versionSubmitterId(v, authorUserId));
 
 /** Fields of a version a non-author viewer may see: the approved snapshot and its honest summary. */
 export const publicVersionView = (v: ISkillListingVersion, authorUserId: string) => ({
@@ -299,6 +320,29 @@ export async function notifyUser(receiverId: string, title: string, message: str
   }
 }
 
+/** The administrators of an Organization or Space listing's audience (the same people `canMaintainListing` admits). */
+export async function audienceAdminUserIds(listing: ISkillListing): Promise<string[]> {
+  if (listing.visibility === 'organization' && listing.organizationId) {
+    const org = await organizationRepository.findById(listing.organizationId);
+    return org
+      ? [org.userId, ...(org.adminUserIds ?? [])].filter(id => Boolean(id) && canAdministerOrganization({ id }, org))
+      : [];
+  }
+  if (listing.visibility === 'space' && listing.spaceId) {
+    const space = await spaceRepository.findLiveById(listing.spaceId);
+    return space ? [space.ownerUserId, ...space.members.filter(m => m.role === 'admin').map(m => m.userId)] : [];
+  }
+  return [];
+}
+
+/** Display names (name, else username) for the given user ids; ids with no user are absent from the map. */
+export async function userDisplayNames(ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const users = await userRepository.findByIds(unique);
+  return new Map(users.map(u => [String(u.id), u.name || u.username || 'A Bike4Mind user']));
+}
+
 export async function findListing(id: string): Promise<ISkillListing | null> {
   if (!mongoose.isObjectIdOrHexString(id)) return null;
   const doc = await SkillListing.findOne({ _id: id, deletedAt: null });
@@ -322,7 +366,17 @@ export async function withdrawListing(listingId: string): Promise<boolean> {
     { listingId: String(listingId), reviewStatus: 'pending', _id: { $ne: before.currentApprovedVersionId } },
     { $set: { reviewStatus: 'superseded' } }
   );
+  await closeOpenProposals(String(listingId));
   return true;
+}
+
+/** Closes every open proposal on a listing that left the market (withdrawn or delisted). */
+export async function closeOpenProposals(listingId: string): Promise<void> {
+  await SkillListingProposal.updateMany(
+    { listingId, status: 'open' },
+    { $set: { status: 'closed', decidedAt: new Date() } },
+    { runValidators: true }
+  );
 }
 
 /** Account deletion: withdraw every listing the user still has on the market. Returns how many. */

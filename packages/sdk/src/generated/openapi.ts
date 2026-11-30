@@ -2869,7 +2869,7 @@ export interface paths {
     put?: never;
     /**
      * Submit a new version of a Skill Market listing
-     * @description Submits the source skill's current content as the listing's next version. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
+     * @description Submits the source skill's current content as the listing's next version. With `from_skill_id`, an administrator of the listing's organization or Space submits their own imported copy instead. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
      */
     post: operations['submitSkillMarketListingVersion'];
     delete?: never;
@@ -16217,6 +16217,17 @@ export interface components {
         created_at: string;
       };
     };
+    submitSkillMarketListingVersionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'stale_base' | 'pending_by_other';
+    };
     /**
      * @default {}
      * @example {}
@@ -16224,6 +16235,10 @@ export interface components {
     submitSkillMarketListingVersionRequest: {
       /** @description Replaces the listing tags once the version is accepted. */
       tags?: string[];
+      /** @description Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space. */
+      from_skill_id?: string;
+      /** @description Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
     };
     importSkillMarketListingResponse200: {
       skill: {
@@ -49461,7 +49476,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can submit, and only while still in the organization. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49520,7 +49535,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The listing is withdrawn or delisted. */
+      /** @description The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and is not the one this submission was based on. `pending_by_other`: another person's version is waiting for review. Retry either with `overwrite: true` once the caller has confirmed. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49540,7 +49555,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse409'];
         };
       };
       /** @description Request failed validation. */
