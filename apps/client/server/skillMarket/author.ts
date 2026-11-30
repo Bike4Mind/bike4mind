@@ -198,11 +198,13 @@ async function guardAgainstOverwrite(
     listing.pendingVersionId ? SkillListingVersion.findById(listing.pendingVersionId) : null,
   ]);
   const submitterOf = (v: { submittedByUserId?: string }) => versionSubmitterId(v, listing.authorUserId);
-  const staleLive = live && String(live.id) !== baseVersionId ? live : null;
+  // A maintainer's copy base does not advance after their own submit, so their own plain live version is not stale.
+  const ownPlainLive = live && proposalId === undefined && !live.proposalId && submitterOf(live) === callerId;
+  const staleLive = live && !ownPlainLive && String(live.id) !== baseVersionId ? live : null;
   const pendingByOther =
     pending &&
     pending.reviewStatus === 'pending' &&
-    (submitterOf(pending) !== callerId || (proposalId !== undefined && pending.proposalId !== proposalId))
+    (submitterOf(pending) !== callerId || (pending.proposalId ?? undefined) !== proposalId)
       ? pending
       : null;
   if (!overwrite && (staleLive || pendingByOther)) {

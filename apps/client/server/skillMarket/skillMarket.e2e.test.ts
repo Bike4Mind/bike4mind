@@ -2148,6 +2148,29 @@ describe('co-maintainers (real mongod)', () => {
     expect((await SkillListing.findById(listing.id))!.currentVersion).toBe(3);
   });
 
+  it('lets a maintainer submit again from the same copy after their own version went live', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Format text v3.' } as never);
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    expect((await SkillListing.findById(listing.id))!.currentVersion).toBe(3);
+  });
+
+  it('answers pending_by_other to a plain submit over a pending proposal-derived version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(held.reviewStatus).toBe('pending');
+    await SkillListingVersion.collection.updateOne({ _id: held._id }, { $set: { proposalId: 'proposal-1' } });
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Fetch the page again.' } as never);
+    const refused = await submit(MAINTAINER, listing.id, { fromSkillId: copyId }).catch(e => e);
+    expect(refused).toMatchObject({ statusCode: 409, additionalInfo: { code: 'pending_by_other' } });
+  });
+
   it('answers pending_by_other, and tells the displaced submitter when it is overwritten', async () => {
     const { listing, source } = await spaceListing();
     const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
