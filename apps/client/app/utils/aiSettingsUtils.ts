@@ -1,10 +1,10 @@
 import {
-  CREDITS_PER_USD_COST,
   FIXED_TEMPERATURE_MODELS,
   ModelInfo,
+  getTextModelCreditsPer1M,
   isOpenAIModelName,
   offPeakMultiplierAt,
-  pricingTierForTokens,
+  parsePricingWindow,
   type OffPeakPricing,
 } from '@bike4mind/common';
 import dayjs from 'dayjs';
@@ -178,64 +178,121 @@ const creditFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }
 /**
  * Credits per 1M input and output tokens at the model's base pricing tier, in effect at `at`, or
  * null when the model is not a text model or has no price (a `freeToRun` model reports zeros).
- * Priced at CREDITS_PER_USD_COST, the rate settlement charges in expectation
- * (usdToCreditsStochastic), not usdToCredits, whose round-up is for holds. Must stay in sync with
- * getTextModelCreditsPer1M (b4m-core/common/src/pricing.ts), which prices the Profile > Usage table
- * and GET /api/v1/models: same tier, same null/zero rules, same 4-decimal pre-round. That table
- * lists the peak rates, so off-peak this reads lower by the model's offPeak multiplier.
- * Prompt-cache discounts can make real turns cheaper.
+ * Formats getTextModelCreditsPer1M (b4m-core/common/src/pricing.ts), so the tooltip and the
+ * Profile > Usage table read the same. Prompt-cache discounts can make real turns cheaper.
  */
 export const getModelCreditRates = (
   model: ModelInfo,
   at: Date = new Date()
 ): { input: string; output: string } | null => {
-  if (model.type !== 'text' || !model.pricing) return null;
-  const tier = pricingTierForTokens(model, 0);
-  const rates = tier === null ? undefined : model.pricing[tier];
-  if (!rates || !Number.isFinite(rates.input) || !Number.isFinite(rates.output)) return null;
-  if (!model.freeToRun && rates.input === 0 && rates.output === 0) return null;
-  const scale = offPeakMultiplierAt(model.offPeak, at);
-  const per1M = (usdPerToken: number) =>
-    creditFormat.format(Math.round(usdPerToken * scale * 1_000_000 * CREDITS_PER_USD_COST * 10_000) / 10_000);
-  return { input: per1M(rates.input), output: per1M(rates.output) };
+  const rates = getTextModelCreditsPer1M(model, at);
+  return rates ? { input: creditFormat.format(rates.input), output: creditFormat.format(rates.output) } : null;
 };
 
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+const UTC_ZONE = /^(Etc\/)?(UTC|UCT|GMT|Universal|Zulu)$/;
 
+// Three or more consecutive weekdays, wrapping past Saturday, read as a range: "Sun-Thu", "Sat-Mon".
 const formatWeekdays = (days: readonly number[]): string => {
-  const sorted = [...new Set(days)].sort((a, b) => a - b);
-  const run = sorted.length > 2 && sorted.every((day, i) => i === 0 || day === sorted[i - 1] + 1);
+  const set = new Set(days);
+  const sorted = [...set].sort((a, b) => a - b);
+  const first = sorted.find(day => !set.has((day + 6) % 7)) ?? 0;
+  const run = set.size > 2 && sorted.every((_, i) => set.has((first + i) % 7));
   return run
-    ? `${WEEKDAY_NAMES[sorted[0]]}-${WEEKDAY_NAMES[sorted[sorted.length - 1]]}`
+    ? `${WEEKDAY_NAMES[first]}-${WEEKDAY_NAMES[(first + set.size - 1) % 7]}`
     : sorted.map(day => WEEKDAY_NAMES[day]).join(', ');
 };
 
-/** "Mon-Fri 01:00-04:00 and 06:00-10:00 UTC": the peak windows, grouped by the weekdays they run on. */
-const formatPeakHours = (schedule: OffPeakPricing): string => {
+type PeakSpan = { days: string; range: string };
+
+// "Mon-Fri 01:00-04:00 and 06:00-10:00": spans grouped by their weekdays.
+const joinSpans = (spans: readonly PeakSpan[]): string => {
   const groups = new Map<string, string[]>();
+  for (const { days, range } of spans) groups.set(days, [...(groups.get(days) ?? []), range]);
+  return [...groups].map(([days, ranges]) => [days, ranges.join(' and ')].filter(Boolean).join(' ')).join('; ');
+};
+
+const formatUtcPeakHours = (schedule: OffPeakPricing): string =>
+  `${joinSpans(
+    schedule.peakWindows.map(window => ({
+      days: window.days?.length ? formatWeekdays(window.days) : '',
+      range: `${window.start}-${window.end}`,
+    }))
+  )} UTC`;
+
+/**
+ * The peak windows on the clock of `timeZone`, as they fall in the UTC week containing `at`: each window
+ * is labelled with the local weekday it starts on. Null when a window is malformed.
+ */
+const formatLocalPeakHours = (schedule: OffPeakPricing, at: Date, timeZone: string): string | null => {
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    weekday: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZoneName: 'short',
+  });
+  const local = (ms: number) => {
+    const parts = Object.fromEntries(format.formatToParts(new Date(ms)).map(part => [part.type, part.value]));
+    return {
+      day: WEEKDAY_NAMES.indexOf(parts.weekday ?? ''),
+      time: `${parts.hour}:${parts.minute}`,
+      period: parts.dayPeriod ?? '',
+      zone: parts.timeZoneName ?? timeZone,
+    };
+  };
+  const weekStart = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() - at.getUTCDay());
+  const spans: PeakSpan[] = [];
+  let zone = '';
   for (const window of schedule.peakWindows) {
-    const days = window.days?.length ? formatWeekdays(window.days) : '';
-    groups.set(days, [...(groups.get(days) ?? []), `${window.start}-${window.end}`]);
+    const parsed = parsePricingWindow(window);
+    if (!parsed) return null;
+    const minutes = parsed.end > parsed.start ? parsed.end - parsed.start : parsed.end - parsed.start + 1440;
+    const daysByRange = new Map<string, number[]>();
+    for (const day of parsed.days) {
+      const startMs = weekStart + day * DAY_MS + parsed.start * MINUTE_MS;
+      const from = local(startMs);
+      const to = local(startMs + minutes * MINUTE_MS);
+      zone ||= from.zone;
+      const range =
+        from.period === to.period
+          ? `${from.time}-${to.time} ${to.period}`
+          : `${from.time} ${from.period}-${to.time} ${to.period}`;
+      daysByRange.set(range, [...(daysByRange.get(range) ?? []), from.day]);
+    }
+    for (const [range, days] of daysByRange) spans.push({ days: window.days ? formatWeekdays(days) : '', range });
   }
-  const parts = [...groups].map(([days, times]) => [days, times.join(' and ')].filter(Boolean).join(' '));
-  return `${parts.join('; ')} UTC`;
+  return `${joinSpans(spans)} ${zone}`;
 };
 
 /** Which side of a model's time-of-day schedule `at` falls on, for the cost tooltip; null without a usable schedule. */
-const describeOffPeak = (model: ModelInfo, at: Date = new Date()): string | null => {
+const describeOffPeak = (model: ModelInfo, at: Date, timeZone: string): string | null => {
   const schedule = model.offPeak;
   if (!schedule || !(schedule.multiplier > 0 && schedule.multiplier < 1) || schedule.peakWindows.length === 0) {
     return null;
   }
   const discount = `${Math.round((1 - schedule.multiplier) * 100)}% off`;
-  const peakHours = formatPeakHours(schedule);
+  const utc = formatUtcPeakHours(schedule);
+  const local = UTC_ZONE.test(timeZone) ? null : formatLocalPeakHours(schedule, at, timeZone);
+  const peakHours = local ? `${local} (${utc})` : utc;
   return offPeakMultiplierAt(schedule, at) < 1
     ? `Off-peak rate, ${discount}; peak hours are ${peakHours}`
     : `Peak rate; ${discount} outside ${peakHours}`;
 };
 
-// Model price tier tooltip text, with the credit figure in effect at `at` when the model has a price
-export const getPriceTierTooltip = (priceTier: string, model?: ModelInfo, at: Date = new Date()): string => {
+/**
+ * Model price tier tooltip text, with the credit figure in effect at `at` when the model has a price.
+ * A model priced by time of day also names its peak hours on the viewer's clock (`timeZone`) and in UTC.
+ */
+export const getPriceTierTooltip = (
+  priceTier: string,
+  model?: ModelInfo,
+  at: Date = new Date(),
+  timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string => {
   const tierText = (() => {
     switch (priceTier) {
       case 'Low':
@@ -251,7 +308,7 @@ export const getPriceTierTooltip = (priceTier: string, model?: ModelInfo, at: Da
   const rates = model ? getModelCreditRates(model, at) : null;
   if (!rates) return tierText;
   const priced = `${tierText}: ${rates.input} credits per 1M input tokens, ${rates.output} per 1M output`;
-  const schedule = model ? describeOffPeak(model, at) : null;
+  const schedule = model ? describeOffPeak(model, at, timeZone) : null;
   return schedule ? `${priced}. ${schedule}` : priced;
 };
 

@@ -291,13 +291,31 @@ describe('DeepSeek cost indicator across the off-peak schedule', () => {
 
   it('quotes the credits in effect and when the price changes', async () => {
     const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
-    expect(getPriceTierTooltip('Medium', flash, PEAK)).toBe(
+    expect(getPriceTierTooltip('Medium', flash, PEAK, 'UTC')).toBe(
       'Medium cost model: 600 credits per 1M input tokens, 2,400 per 1M output. ' +
         'Peak rate; 50% off outside Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
     );
-    expect(getPriceTierTooltip('Low', flash, OFF_PEAK)).toBe(
+    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, 'Etc/UTC')).toBe(
       'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ' +
         'Off-peak rate, 50% off; peak hours are Mon-Fri 01:00-04:00 and 06:00-10:00 UTC'
+    );
+  });
+
+  it('names the peak hours on the viewer clock, moving a window that starts before local midnight to the day before', async () => {
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Medium', flash, PEAK, 'America/Los_Angeles')).toBe(
+      'Medium cost model: 600 credits per 1M input tokens, 2,400 per 1M output. ' +
+        'Peak rate; 50% off outside Sun-Thu 5:00-8:00 PM and 10:00 PM-2:00 AM PST ' +
+        '(Mon-Fri 01:00-04:00 and 06:00-10:00 UTC)'
+    );
+  });
+
+  it('names the peak hours on a half-hour offset clock', async () => {
+    const flash = await deepseek(ChatModels.DEEPSEEK_FLASH);
+    expect(getPriceTierTooltip('Low', flash, OFF_PEAK, 'Asia/Kolkata')).toBe(
+      'Lower cost model: 300 credits per 1M input tokens, 1,200 per 1M output. ' +
+        'Off-peak rate, 50% off; peak hours are Mon-Fri 6:30-9:30 AM and 11:30 AM-3:30 PM GMT+5:30 ' +
+        '(Mon-Fri 01:00-04:00 and 06:00-10:00 UTC)'
     );
   });
 });
