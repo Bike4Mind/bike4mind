@@ -36,6 +36,7 @@ on:
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - scripts/check-opennext-build.mjs
+      - scripts/opennext-build-command.mjs
       - scripts/__tests__/check-opennext-build.test.mjs
       # Its tests run in the client unit suite, so only the script itself is listed.
       - apps/client/scripts/check-server-bundle-size.mjs
