@@ -149,6 +149,27 @@ describe('SharePage', () => {
     expect(screen.queryByTestId('share-error-modal')).toBeNull();
   });
 
+  it('names the inviter and what the invite is for', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({ name: 'Plan', type: 'Session', username: 'someone-else' } as never);
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('someone-else invited you to a notebook');
+    expect(screen.getByTestId('share-accept-btn').textContent).toBe('Join notebook');
+    expect(screen.getByTestId('share-decline-btn')).toBeTruthy();
+  });
+
+  it('offers Copy link, not accept or decline, on your own invite', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({ name: 'Plan', type: 'Session', username: 'me' } as never);
+    renderPage();
+
+    expect(await screen.findByTestId('share-copy-link-btn')).toBeTruthy();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
+    expect(screen.queryByTestId('share-decline-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('share-own-home-btn'));
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/' });
+  });
+
   it('shows the expired modal, never Accept, for a loaded invite whose expiresAt has passed', async () => {
     vi.mocked(fetchInvite).mockResolvedValue({
       ...loadedInvite,
