@@ -79,6 +79,7 @@ describe('offPeakMultiplierAt', () => {
     ['an hour past 23', { multiplier: 0.5, peakWindows: [{ start: '24:00', end: '04:00' }] }],
     ['an unpadded hour', { multiplier: 0.5, peakWindows: [{ start: '1:00', end: '04:00' }] }],
     ['a weekday out of range', { multiplier: 0.5, peakWindows: [{ days: [7], start: '01:00', end: '04:00' }] }],
+    ['an empty weekday list', { multiplier: 0.5, peakWindows: [{ days: [], start: '01:00', end: '04:00' }] }],
     ['no peak windows', { multiplier: 0.5, peakWindows: [] }],
     ['a zero multiplier', { ...weekdayPeaks, multiplier: 0 }],
     ['a multiplier of 1', { ...weekdayPeaks, multiplier: 1 }],
@@ -87,5 +88,21 @@ describe('offPeakMultiplierAt', () => {
   ])('bills peak around the clock on a malformed schedule (%s)', (_label, schedule) => {
     // Saturday noon is off-peak under every well-formed schedule above.
     expect(offPeakMultiplierAt(schedule as OffPeakPricing, utc('2026-12-05T12:00:00'))).toBe(1);
+  });
+
+  it('bills peak at an invalid date', () => {
+    expect(offPeakMultiplierAt(weekdayPeaks, new Date(Number.NaN))).toBe(1);
+  });
+
+  it('bills a request at peak when either end of it falls in a peak window', () => {
+    const offPeakStart = utc('2026-11-30T00:59:00');
+    const peakFinish = utc('2026-11-30T01:00:00');
+    const offPeakFinish = utc('2026-11-30T04:00:00');
+
+    expect(offPeakMultiplierAt(weekdayPeaks, [offPeakStart, peakFinish])).toBe(1);
+    expect(offPeakMultiplierAt(weekdayPeaks, [utc('2026-11-30T03:59:00'), offPeakFinish])).toBe(1);
+    expect(offPeakMultiplierAt(weekdayPeaks, [offPeakFinish, utc('2026-11-30T05:59:00')])).toBe(0.5);
+    expect(offPeakMultiplierAt(weekdayPeaks, [])).toBe(1);
+    expect(offPeakMultiplierAt(weekdayPeaks, [offPeakStart, new Date(Number.NaN)])).toBe(1);
   });
 });

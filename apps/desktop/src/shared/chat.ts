@@ -11,7 +11,13 @@ import type { RootPolicy, ModelSelection, WorkerTask } from './orchestration';
  */
 
 import type { GithubRef } from './githubRefs';
-import type { GenerationJobState, PlanProgress, PromptCacheTtl, ValidationViolation } from '@bike4mind/common';
+import type {
+  GenerationJobState,
+  OffPeakPricing,
+  PlanProgress,
+  PromptCacheTtl,
+  ValidationViolation,
+} from '@bike4mind/common';
 import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-settings';
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
@@ -1224,6 +1230,8 @@ export interface ChatModelOption {
   disabled?: boolean;
   /** USD per token by context tier, as the server's catalog publishes it. Absent when unpriced. */
   pricing?: Record<number, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+  /** The server's time-of-day discount on `pricing` (ModelInfo.offPeak), which then holds the peak rates. */
+  offPeak?: OffPeakPricing;
   /** The generation settings this model takes, built in main; see shared/generation.ts. */
   controls?: ModelControls;
   /** An Ollama model's weights blob sha256, from /api/show; ties a copy under another name to its curated build. */

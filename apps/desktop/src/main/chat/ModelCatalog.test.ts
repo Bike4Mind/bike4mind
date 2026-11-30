@@ -59,6 +59,17 @@ describe('selectUsableModels', () => {
     );
   });
 
+  it('carries a well-formed off-peak schedule with the pricing it qualifies', () => {
+    const pricing = { 1000000: { input: 3e-7, output: 1.2e-6 } };
+    const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+
+    expect(selectUsableModels([wireModel({ pricing, offPeak })])[0]).toMatchObject({ pricing, offPeak });
+    expect(
+      selectUsableModels([wireModel({ pricing, offPeak: { multiplier: '0.5', peakWindows: [] } })])[0]
+    ).not.toHaveProperty('offPeak');
+    expect(selectUsableModels([wireModel({ offPeak })])[0]).not.toHaveProperty('offPeak');
+  });
+
   it('marks a model the server lists as disabled, and only on an explicit true', () => {
     expect(selectUsableModels([wireModel({ disabled: true })])[0]).toMatchObject({ disabled: true });
     expect(selectUsableModels([wireModel({ disabled: 'yes' })])[0]).not.toHaveProperty('disabled');

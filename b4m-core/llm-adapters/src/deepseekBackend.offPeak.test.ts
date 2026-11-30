@@ -1,5 +1,6 @@
 import { ChatModels, getTurnsCost, type IMessage, type ModelInfo } from '@bike4mind/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Stream } from 'openai/streaming';
 import { DeepSeekBackend } from './deepseekBackend';
 import type { CompletionInfo } from './backend';
 
@@ -48,7 +49,7 @@ describe('DeepSeek off-peak pricing', () => {
     expectPerMillion(model, SATURDAY_PEAK_HOURS, offPeak);
   });
 
-  it('stamps each turn with the time its request was sent', async () => {
+  it('stamps each turn with the time its request was sent and the time its usage arrived', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: MONDAY_PEAK });
     const backend = new DeepSeekBackend('test-key');
     const create = vi.fn().mockImplementation(async () => {
@@ -71,6 +72,76 @@ describe('DeepSeek off-peak pricing', () => {
       }
     );
 
-    expect(info?.turnUsage).toEqual([{ inputTokens: 10, outputTokens: 5, startedAt: MONDAY_PEAK }]);
+    expect(info?.turnUsage).toEqual([
+      { inputTokens: 10, outputTokens: 5, startedAt: MONDAY_PEAK, finishedAt: MONDAY_PEAK + 3 * 60 * 60 * 1000 },
+    ]);
+  });
+
+  it.each([false, true])('gives each recursive tool round its own send and usage times (stream=%s)', async stream => {
+    vi.useFakeTimers({ toFake: ['Date'], now: MONDAY_PEAK });
+    const backend = new DeepSeekBackend('test-key');
+    const toolCall = { id: 't1', type: 'function', function: { name: 'lookup', arguments: '{}' } };
+    const rounds = [
+      {
+        choices: [
+          {
+            index: 0,
+            ...(stream
+              ? { delta: { tool_calls: [{ index: 0, ...toolCall }] } }
+              : { message: { content: '', tool_calls: [toolCall] } }),
+            finish_reason: 'tool_calls',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      },
+      {
+        choices: [
+          {
+            index: 0,
+            ...(stream ? { delta: { content: 'done' } } : { message: { content: 'done' } }),
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 12, completion_tokens: 6 },
+      },
+    ];
+    let call = 0;
+    // Each response's usage lands 10s after its request is sent.
+    const create = vi.fn().mockImplementation(async () => {
+      const round = rounds[call++];
+      if (!stream) {
+        vi.setSystemTime(Date.now() + 10_000);
+        return round;
+      }
+      const chunks = async function* () {
+        vi.setSystemTime(Date.now() + 10_000);
+        yield round;
+      };
+      return new Stream(chunks as never, new AbortController());
+    });
+    (backend as unknown as { _api: unknown })._api = { chat: { completions: { create } } };
+    const tool = {
+      toolSchema: { name: 'lookup', description: 'lookup', parameters: { type: 'object' as const, properties: {} } },
+      toolFn: async () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        return 'found';
+      },
+    };
+
+    const reported: CompletionInfo[] = [];
+    await backend.complete(
+      ChatModels.DEEPSEEK_FLASH,
+      [{ role: 'user', content: 'look it up' } as IMessage],
+      { stream, tools: [tool] },
+      async (_text, completionInfo) => {
+        if (completionInfo?.turnUsage) reported.push(completionInfo);
+      }
+    );
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(reported.at(-1)?.turnUsage).toEqual([
+      { inputTokens: 10, outputTokens: 5, startedAt: MONDAY_PEAK, finishedAt: MONDAY_PEAK + 10_000 },
+      { inputTokens: 12, outputTokens: 6, startedAt: MONDAY_PEAK + 70_000, finishedAt: MONDAY_PEAK + 80_000 },
+    ]);
   });
 });

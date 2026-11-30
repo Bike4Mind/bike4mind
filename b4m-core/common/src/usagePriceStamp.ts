@@ -3,6 +3,7 @@ import {
   pricingTierForTokens,
   resolveAppliedRates,
   sumOneHourCacheWrites,
+  turnPricingInstants,
   type ModelInfo,
   type TurnUsage,
 } from './models';
@@ -32,6 +33,8 @@ export type UsagePriceStampBasis = {
 const promptTokens = (turn: TurnUsage): number =>
   turn.inputTokens + (turn.cacheReadInputTokens ?? 0) + (turn.cacheCreationInputTokens ?? 0);
 
+const isInstant = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms);
+
 const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
   inputTokens: turn.inputTokens,
   outputTokens: turn.outputTokens,
@@ -39,6 +42,8 @@ const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
   ...(turn.cacheCreationInputTokens ? { cacheWriteTokens: turn.cacheCreationInputTokens } : {}),
   ...(turn.cacheWrite1hInputTokens ? { cacheWrite1hTokens: turn.cacheWrite1hInputTokens } : {}),
   tierKey,
+  ...(isInstant(turn.startedAt) ? { startedAt: turn.startedAt } : {}),
+  ...(isInstant(turn.finishedAt) ? { finishedAt: turn.finishedAt } : {}),
 });
 
 /**
@@ -46,16 +51,16 @@ const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
  * priced the call, so a refund or audit can recompute the charge. Pass the same turns or tier basis
  * the cost was computed from.
  *
- * `rates` is the tier of the largest turn, priced at the instant that turn was sent. More than one
- * turn adds `turnUsage`, one entry per turn; past USAGE_EVENT_TURN_USAGE_CAP the entries after the
- * first CAP - 1 collapse into one summed tail (its tierKey is the highest tier in it) and
- * `turnUsageTruncated` is set. A model with no priced tier gets the source only, since there is no
- * tier to name.
+ * `rates` is the tier of the largest turn, priced at that turn's own instants (turnPricingInstants).
+ * More than one turn adds `turnUsage`, one entry per turn with its timestamps; past
+ * USAGE_EVENT_TURN_USAGE_CAP the entries after the first CAP - 1 collapse into one summed tail (its
+ * tierKey is the highest tier in it, and it carries no timestamps) and `turnUsageTruncated` is set.
+ * A model with no priced tier gets the source only, since there is no tier to name.
  *
- * `rates` describes one tier, so a row it stamps is exactly recomputable only when every turn
- * priced at that tier and on the same side of an off-peak boundary. When turns span tiers, `turnUsage[].tierKey` names each turn's tier but the
- * other tiers' rates are not stored, and a truncated tail sums turns of several tiers under one
- * key: treat such a row as indicative, not auditable to the cent.
+ * `rates` describes one tier at one off-peak multiplier, so a row it stamps is exactly recomputable
+ * only when every turn priced at both. When turns differ, each entry's tierKey and timestamps say
+ * how it priced but its rates are not stored, and a truncated tail sums turns of several tiers
+ * under one key: treat such a row as indicative, not auditable to the cent.
  *
  * Never throws: the stamp is analytics on a settlement path, and a malformed model must not take
  * the charge or the UsageEvent down with it.
@@ -75,8 +80,8 @@ function stampFor(model: ModelInfo, basis: UsagePriceStampBasis): UsagePriceStam
     undefined
   );
   const tierBasisTokens = largest ? promptTokens(largest) : (basis.tierBasisTokens ?? 0);
-  const at = largest?.startedAt === undefined ? new Date() : new Date(largest.startedAt);
-  const resolved = resolveAppliedRates(model, tierBasisTokens, at);
+  const now = new Date();
+  const resolved = resolveAppliedRates(model, tierBasisTokens, largest ? turnPricingInstants(largest, now) : now);
   const rates = resolved && basis.localEstimate ? { ...resolved, cacheWrite: 0 } : resolved;
 
   const stamp: UsagePriceStamp = {

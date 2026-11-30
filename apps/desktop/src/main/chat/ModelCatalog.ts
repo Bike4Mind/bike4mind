@@ -2,6 +2,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
   CompletionReasoningEffortSchema,
   supportsOneHourPromptCache,
+  type OffPeakPricing,
   type ReasoningEffort,
   type VideoModel,
 } from '@bike4mind/common';
@@ -56,6 +57,7 @@ interface WireModel {
   thinkingAlwaysOn?: unknown;
   dispatchProfile?: unknown;
   pricing?: unknown;
+  offPeak?: unknown;
   disabled?: unknown;
 }
 
@@ -426,7 +428,7 @@ export function selectUsableModels(wire: unknown, reasoning?: HostedReasoningByI
         ...(model.backend === 'ollama' && model.can_think === true ? { thinkingToggle: true } : {}),
         ...(alwaysThinks ? { thinkingAlwaysOn: true } : {}),
         ...(model.disabled === true ? { disabled: true } : {}),
-        ...pricingOf(model.pricing),
+        ...pricingOf(model.pricing, model.offPeak),
         controls,
       };
     });
@@ -463,8 +465,11 @@ export function parseReasoningPage(
   return { rows, nextCursor: typeof nextCursor === 'string' && nextCursor ? nextCursor : null };
 }
 
-/** Only well-formed tiers, so a malformed row prices nothing rather than a wrong figure. */
-function pricingOf(wire: unknown): Pick<ChatModelOption, 'pricing'> {
+/**
+ * Only well-formed tiers, so a malformed row prices nothing rather than a wrong figure. The off-peak
+ * schedule rides along only with a price; a malformed one bills at peak (offPeakMultiplierAt).
+ */
+function pricingOf(wire: unknown, offPeak: unknown): Pick<ChatModelOption, 'pricing' | 'offPeak'> {
   if (!wire || typeof wire !== 'object') return {};
   const pricing: NonNullable<ChatModelOption['pricing']> = {};
   const rate = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
@@ -484,7 +489,24 @@ function pricingOf(wire: unknown): Pick<ChatModelOption, 'pricing'> {
       ...(cacheWrite !== undefined ? { cache_write: cacheWrite } : {}),
     };
   }
-  return Object.keys(pricing).length > 0 ? { pricing } : {};
+  if (Object.keys(pricing).length === 0) return {};
+  return isOffPeakPricing(offPeak) ? { pricing, offPeak } : { pricing };
+}
+
+function isOffPeakPricing(wire: unknown): wire is OffPeakPricing {
+  if (!wire || typeof wire !== 'object') return false;
+  const { multiplier, peakWindows } = wire as { multiplier?: unknown; peakWindows?: unknown };
+  return (
+    typeof multiplier === 'number' &&
+    Array.isArray(peakWindows) &&
+    peakWindows.every(
+      window =>
+        !!window &&
+        typeof window === 'object' &&
+        typeof (window as { start?: unknown }).start === 'string' &&
+        typeof (window as { end?: unknown }).end === 'string'
+    )
+  );
 }
 
 /**

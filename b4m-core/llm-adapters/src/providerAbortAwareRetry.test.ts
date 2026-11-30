@@ -161,7 +161,8 @@ describe('completion SDKs with injected fake fetch', () => {
 
       const measured = { inputTokens: 780, cacheReadInputTokens: 23, outputTokens: 11 };
       expect(fetch).toHaveBeenCalledOnce();
-      const turn = name === 'DeepSeek' ? { ...measured, startedAt: expect.any(Number) } : measured;
+      const turn =
+        name === 'DeepSeek' ? { ...measured, startedAt: expect.any(Number), finishedAt: expect.any(Number) } : measured;
       expect(callback).toHaveBeenCalledExactlyOnceWith([], { ...measured, turnUsage: [turn] });
     }
   );

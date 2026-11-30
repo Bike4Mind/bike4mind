@@ -288,8 +288,10 @@ describe('off-peak pricing', () => {
       output: perM(1.2),
       cacheRead: perM(0.006),
       cacheWrite: perM(0.3) * 1.25,
+      offPeakMultiplier: 1,
     });
     const offPeak = resolveAppliedRates(scheduled, 0, OFF_PEAK);
+    expect(offPeak?.offPeakMultiplier).toBe(0.5);
     expect(offPeak?.input).toBeCloseTo(perM(0.15), 15);
     expect(offPeak?.output).toBeCloseTo(perM(0.6), 15);
     expect(offPeak?.cacheRead).toBeCloseTo(perM(0.003), 15);
@@ -317,9 +319,33 @@ describe('off-peak pricing', () => {
     expect(getTurnsCost(scheduled, [turn])).toBeCloseTo(peakCost / 2, 15);
   });
 
+  it('prices a turn sent off-peak but answered in a peak window at peak', () => {
+    vi.useFakeTimers({ now: OFF_PEAK });
+    const sentBeforeWindow = new Date('2026-11-30T00:59:00Z').getTime();
+
+    expect(getTurnsCost(scheduled, [{ ...turn, startedAt: sentBeforeWindow, finishedAt: PEAK.getTime() }])).toBeCloseTo(
+      peakCost,
+      15
+    );
+    expect(
+      getTurnsCost(scheduled, [{ ...turn, startedAt: OFF_PEAK.getTime(), finishedAt: OFF_PEAK.getTime() + 60_000 }])
+    ).toBeCloseTo(peakCost / 2, 15);
+  });
+
+  it('prices a turn with an unusable timestamp at settlement time, not at the epoch', () => {
+    // The epoch is a Thursday 00:00 UTC, off-peak, so a null coerced to 0 would bill half price here.
+    vi.useFakeTimers({ now: PEAK });
+    const unusable = [null, Number.NaN] as unknown as number[];
+
+    for (const startedAt of unusable) {
+      expect(getTurnsCost(scheduled, [{ ...turn, startedAt }])).toBeCloseTo(peakCost, 15);
+    }
+  });
+
   it('leaves a model without a schedule at its listed rates around the clock', () => {
     const unscheduled: ModelInfo = { ...scheduled, offPeak: undefined };
     expect(resolveAppliedRates(unscheduled, 0, OFF_PEAK)).toEqual(resolveAppliedRates(unscheduled, 0, PEAK));
     expect(resolveAppliedRates(unscheduled, 0, OFF_PEAK)?.input).toBe(perM(0.3));
+    expect(resolveAppliedRates(unscheduled, 0, OFF_PEAK)).not.toHaveProperty('offPeakMultiplier');
   });
 });

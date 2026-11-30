@@ -272,16 +272,26 @@ export class DeepSeekBackend implements ICompletionBackend {
     // the adapter exists to read the cache counters back out.
     const cacheStrategy = options.cacheStrategy;
 
-    // Turns carry their send time, which is what prices them under DEEPSEEK_OFF_PEAK.
-    const requestStartedAt = Date.now();
+    // A turn carries the send time of the attempt that answered and the time its usage arrived; it bills at
+    // peak if either falls in a DEEPSEEK_OFF_PEAK peak window. Tools run before a round is appended, so
+    // the append time would be late.
+    let requestStartedAt = Date.now();
+    let usageArrivedAt: number | undefined;
     const appendTurn = (prior: CompletionInfo['turnUsage'], prompt: number, cached: number, output: number) =>
-      appendCacheInclusiveTurn(prior, prompt, cached, output, requestStartedAt);
+      appendCacheInclusiveTurn(prior, prompt, cached, output, {
+        startedAt: requestStartedAt,
+        finishedAt: usageArrivedAt ?? Date.now(),
+      });
 
-    const create = () =>
-      this._api.chat.completions.create(parameters, {
+    const create = async () => {
+      requestStartedAt = Date.now();
+      const created = await this._api.chat.completions.create(parameters, {
         signal: options.abortSignal,
         ...(retrySignal ? { maxRetries: 0 } : {}),
       });
+      usageArrivedAt = created instanceof Stream ? undefined : Date.now();
+      return created;
+    };
     const response = retrySignal ? await retryAbortAware(create, retrySignal) : await create();
     let inputTokens = 0;
     let outputTokens = 0;
@@ -297,7 +307,7 @@ export class DeepSeekBackend implements ICompletionBackend {
             cachedTokensFromUsage(usage as unknown as Record<string, unknown>),
             usage.completion_tokens
           );
-          const { startedAt, ...totals } = turnUsage[0];
+          const { startedAt, finishedAt, ...totals } = turnUsage[0];
           usageOnAbort = { ...totals, turnUsage };
         }
         await reportUsageOnAbort(retrySignal, callback, usageOnAbort);
@@ -599,6 +609,7 @@ export class DeepSeekBackend implements ICompletionBackend {
     for await (const chunk of response) {
       const streamedText: string[] = [];
       if (chunk.usage) {
+        usageArrivedAt = Date.now();
         inputTokens = Math.max(inputTokens, chunk.usage?.prompt_tokens || 0);
         outputTokens += chunk.usage?.completion_tokens || 0;
         const chunkCached = cachedTokensFromUsage(chunk.usage as unknown as Record<string, unknown>);

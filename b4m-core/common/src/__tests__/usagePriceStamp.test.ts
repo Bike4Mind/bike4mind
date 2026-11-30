@@ -131,7 +131,7 @@ describe('buildUsagePriceStamp rates', () => {
     expect(buildUsagePriceStamp(gemini, { tierBasisTokens: 5000 })).not.toHaveProperty('turnUsage');
   });
 
-  it('stamps the off-peak rates the cost charged, taken at the largest turn send time', () => {
+  it('stamps the largest turn at its own instants with the off-peak multiplier, and each turn its timestamps', () => {
     const scheduled: ModelInfo = {
       ...openai,
       offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
@@ -139,16 +139,25 @@ describe('buildUsagePriceStamp rates', () => {
     const peak = Date.parse('2026-11-30T02:00:00Z');
     const offPeak = Date.parse('2026-11-30T12:00:00Z');
     const turns: TurnUsage[] = [
-      { inputTokens: 100, outputTokens: 10, startedAt: peak },
-      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak },
+      { inputTokens: 100, outputTokens: 10, startedAt: peak, finishedAt: peak + 1000 },
+      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak, finishedAt: offPeak + 1000 },
     ];
 
     const stamp = buildUsagePriceStamp(scheduled, { turns });
-    expect(stamp.rates).toMatchObject({ input: 5 / 1_000_000, output: 15 / 1_000_000 });
+    expect(stamp.rates).toMatchObject({ input: 5 / 1_000_000, output: 15 / 1_000_000, offPeakMultiplier: 0.5 });
+    expect(stamp.turnUsage?.map(({ startedAt, finishedAt }) => [startedAt, finishedAt])).toEqual([
+      [peak, peak + 1000],
+      [offPeak, offPeak + 1000],
+    ]);
     expect(buildUsagePriceStamp(scheduled, { turns: [turns[0]] }).rates).toMatchObject({
       input: 10 / 1_000_000,
       output: 30 / 1_000_000,
+      offPeakMultiplier: 1,
     });
+  });
+
+  it('stamps no multiplier for a model without an off-peak schedule', () => {
+    expect(buildUsagePriceStamp(openai, { tierBasisTokens: 1000 }).rates).not.toHaveProperty('offPeakMultiplier');
   });
 });
 

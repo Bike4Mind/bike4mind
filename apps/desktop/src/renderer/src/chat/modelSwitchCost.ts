@@ -28,7 +28,10 @@ export function modelSwitchCredits(
   ttl: PromptCacheTtl = DEFAULT_PROMPT_CACHE_TTL
 ): number | null {
   if (contextTokens <= 0 || !model.pricing || !model.backend || !isModelBackend(model.backend)) return null;
-  const rates = resolveAppliedRates({ pricing: model.pricing, backend: model.backend }, contextTokens);
+  const rates = resolveAppliedRates(
+    { pricing: model.pricing, backend: model.backend, offPeak: model.offPeak },
+    contextTokens
+  );
   if (!rates) return null;
   const writeRate = ttl === '1h' ? oneHourCacheWriteRate(rates) : rates.cacheWrite;
   const perToken = model.backend === ModelBackend.Anthropic ? writeRate : rates.input;

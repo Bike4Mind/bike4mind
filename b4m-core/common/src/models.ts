@@ -914,8 +914,18 @@ export type TurnUsage = {
   cacheCreationInputTokens?: number;
   /** The part of cacheCreationInputTokens written with the 1-hour TTL, billed at CACHE_WRITE_1H_MULTIPLIER. */
   cacheWrite1hInputTokens?: number;
-  /** Epoch ms the request was sent, which prices it under ModelInfo.offPeak. Absent prices it when the cost is computed. */
+  /** Epoch ms the request was sent. With finishedAt it prices the turn under ModelInfo.offPeak (turnPricingInstants). */
   startedAt?: number;
+  /** Epoch ms the request's usage arrived. */
+  finishedAt?: number;
+};
+
+/** The instants a turn is priced at: its finite startedAt and finishedAt, else `fallback`. */
+export const turnPricingInstants = (turn: TurnUsage, fallback: Date): Date[] => {
+  const instants = [turn.startedAt, turn.finishedAt]
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms))
+    .map(ms => new Date(ms));
+  return instants.length > 0 ? instants : [fallback];
 };
 
 /** Total 1-hour cache writes across `turns`. */
@@ -950,16 +960,25 @@ export const PUBLISHED_CACHE_READ_BACKENDS: ReadonlySet<string> = new Set([Model
 export type AppliedRates = IUsageEventRates;
 
 /**
- * The rates costAtTier applies for a request whose whole prompt is `tierBasisTokens`, sent at `at`,
- * with the cache-read and cache-write defaults and any off-peak discount resolved, or null when the
- * model has no priced tier. The one place tier selection, cache-rate defaults and the time-of-day
- * schedule live, so a stamped rate can never disagree with the cost it explains.
+ * What resolveAppliedRates prices: a whole ModelInfo, or the price fields of one with `offPeak`
+ * spelled out, so a caller that copies the pricing has to decide whether the schedule comes along.
+ */
+export type RatedModel = ModelInfo | (Pick<ModelInfo, 'pricing' | 'backend'> & { offPeak: OffPeakPricing | undefined });
+
+/**
+ * The rates costAtTier applies for a request whose whole prompt is `tierBasisTokens` and that ran
+ * at the instants `at`, with the cache-read and cache-write defaults and any off-peak discount
+ * resolved, or null when the model has no priced tier. A scheduled model also gets the
+ * `offPeakMultiplier` already applied. The one place tier selection, cache-rate defaults and the
+ * time-of-day schedule live, so a stamped rate can never disagree with the cost it explains.
  */
 export const resolveAppliedRates = (
-  model: Pick<ModelInfo, 'pricing' | 'backend' | 'offPeak'>,
+  model: RatedModel,
   tierBasisTokens: number,
-  at: Date = new Date()
-): Required<Omit<AppliedRates, 'cacheWrite1h'>> | null => {
+  at: Date | readonly Date[] = new Date()
+):
+  | (Required<Omit<AppliedRates, 'cacheWrite1h' | 'offPeakMultiplier'>> & Pick<AppliedRates, 'offPeakMultiplier'>)
+  | null => {
   const tier = pricingTierForTokens(model, tierBasisTokens);
   // Guard against a malformed or non-tiered pricing map (e.g. a flat
   // {input:0,output:0} instead of a numeric-keyed tier). Missing tier pricing
@@ -978,6 +997,7 @@ export const resolveAppliedRates = (
           ? tierPricing.input
           : tierPricing.input * CACHE_READ_MULTIPLIER)) * scale,
     cacheWrite: (tierPricing.cache_write ?? tierPricing.input * CACHE_WRITE_MULTIPLIER) * scale,
+    ...(model.offPeak ? { offPeakMultiplier: scale } : {}),
   };
 };
 
@@ -994,7 +1014,7 @@ const costAtTier = (
   cacheReadTokens: number,
   cacheCreationTokens: number,
   cacheWrite1hTokens = 0,
-  at: Date = new Date()
+  at: Date | readonly Date[] = new Date()
 ): number => {
   const rates = resolveAppliedRates(model, tierBasisTokens, at);
   if (!rates) return 0;
@@ -1048,8 +1068,8 @@ export const getTextModelCost = (
 /**
  * USD cost of a completion priced request by request: each turn takes the tier for its own whole
  * prompt (input + cache read + cache write), and that tier's rates apply to every token class in it.
- * A turn carrying `startedAt` is priced at that instant. Callers fall back to getTextModelCost on
- * aggregates when they have no turns.
+ * A turn carrying `startedAt` or `finishedAt` is priced at those instants (turnPricingInstants), others
+ * at the time of the call. Callers fall back to getTextModelCost on aggregates when they have no turns.
  */
 export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): number => {
   let cost = 0;
@@ -1066,7 +1086,7 @@ export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): num
       cacheRead,
       cacheCreation,
       turn.cacheWrite1hInputTokens ?? 0,
-      turn.startedAt === undefined ? now : new Date(turn.startedAt)
+      turnPricingInstants(turn, now)
     );
     if (turnCost === 0) unpricedUsage += turn.inputTokens + turn.outputTokens + cacheRead + cacheCreation;
     cost += turnCost;
