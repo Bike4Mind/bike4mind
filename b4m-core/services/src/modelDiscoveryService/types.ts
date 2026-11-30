@@ -349,7 +349,8 @@ export type PriceFlagKind =
   | 'source-disagreement'
   | 'single-source-untrusted'
   | 'operator-owned-divergence'
-  | 'tiered-pricing-manual';
+  | 'tiered-pricing-manual'
+  | 'scheduled-pricing';
 
 /**
  * A price discovery declined to write, with everything an operator needs to

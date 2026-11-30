@@ -170,6 +170,7 @@ const FLAG_COPY: Record<string, string> = {
   'single-source-untrusted': 'Only one untrusted source quoted this price',
   'operator-owned-divergence': 'A source now differs from the price an admin set',
   'tiered-pricing-manual': 'This model has tiered pricing that must be entered by hand',
+  'scheduled-pricing': 'This model has peak and off-peak prices, which only a release can change',
 };
 // The flag stores no band; its detail line ends "(band 50%): ..." (pricePlan.ts in the discovery service), which is
 // the band the run applied, not today's setting.

@@ -135,6 +135,11 @@ export interface PricePlanInput {
    * on. Unset writes none.
    */
   adapterLadders?: ReadonlyMap<string, Readonly<Record<string, IModelPriceTier>>>;
+  /**
+   * Models whose adapter literal discounts its row off-peak (adapterScheduledModelIds). Their row
+   * must hold the peak rate, and a feed quotes one flat price that may be either, so none is written.
+   */
+  scheduledModelIds?: ReadonlySet<string>;
   /** modelDiscoveryPriceBandPct: the largest move, in percent, applied unattended. */
   bandPct: number;
   runStartedAt: Date;
@@ -249,6 +254,20 @@ export function planPriceWrites(input: PricePlanInput): PricePlan {
     // registration order, not by name.
     const { observation: trusted, valueSources, corroborating, dissenting } = consensus;
     const proposed = trusted.price;
+
+    if (input.scheduledModelIds?.has(modelId)) {
+      if (currentTier && !diverges(proposed, tierAsPrice(currentTier), PRICE_AGREEMENT_TOLERANCE)) {
+        skip(modelId, 'unchanged');
+      } else {
+        flag(
+          'scheduled-pricing',
+          proposed,
+          `${valueSources.join('+')} quote ${describe(proposed)}, but this model bills on an off-peak schedule ` +
+            'over the peak rate in its row, and a flat quote cannot say which rate it is; only a build reprices it'
+        );
+      }
+      continue;
+    }
 
     // Operator rows raise no long-context gap either: the operator chose the row's
     // shape, and a flat one may be deliberate.

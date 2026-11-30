@@ -201,6 +201,48 @@ describe('planPriceWrites guardrails', () => {
     expect(result.flags[0].detail).toContain('litellm');
   });
 
+  describe('a model on an off-peak schedule', () => {
+    // DeepSeek Flash: the row in force holds the peak rate, which the adapter halves off-peak.
+    const peakRow = inForce(
+      { '1000000': { input: 0.3e-6, output: 1.2e-6, cache_read: 0.006e-6 } },
+      'adapter-seed',
+      'deepseek-flash'
+    );
+    const quotedByBoth = (price: DiscoveredPrice): Partial<PricePlanInput> => ({
+      contributions: [modelsDev(price, 'deepseek-flash'), litellm(price, 'deepseek-flash')],
+      rowsInForce: [peakRow],
+      knownModelIds: new Set(['deepseek-flash']),
+      bandPct: 100,
+    });
+    const scheduled = { scheduledModelIds: new Set(['deepseek-flash']) };
+
+    it('is never repriced, even when both aggregators agree on the off-peak rate', () => {
+      const offPeak = { inputPerMTok: 0.15, outputPerMTok: 0.6 };
+      expect(plan(quotedByBoth(offPeak)).rows).toHaveLength(1);
+
+      const result = plan({ ...quotedByBoth(offPeak), ...scheduled });
+
+      expect(result.rows).toEqual([]);
+      expect(result.flags).toEqual([
+        expect.objectContaining({
+          modelId: 'deepseek-flash',
+          kind: 'scheduled-pricing',
+          proposed: offPeak,
+          current: { inputPerMTok: 0.3, outputPerMTok: 1.2 },
+          sources: ['models.dev', 'litellm'],
+        }),
+      ]);
+    });
+
+    it('raises nothing when the agreed quote is the peak rate the row already holds', () => {
+      const result = plan({ ...quotedByBoth({ inputPerMTok: 0.3, outputPerMTok: 1.2 }), ...scheduled });
+
+      expect(result.rows).toEqual([]);
+      expect(result.flags).toEqual([]);
+      expect(result.skipped).toEqual([{ modelId: 'deepseek-flash', reason: 'unchanged' }]);
+    });
+  });
+
   it.each([
     ['negative', -1],
     ['NaN', Number.NaN],
