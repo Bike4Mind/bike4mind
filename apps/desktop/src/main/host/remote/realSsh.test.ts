@@ -225,6 +225,8 @@ describe.skipIf(!alias)('1.4 client flows over a real ssh connection', () => {
         sessionId,
         inputs: [{ source: 'bytes', name: 'pasted-image.png', mediaType: 'image/png', data: new Uint8Array(PNG) }],
         request: bridge(transport),
+        // Every file these cases send is under the largest upload, so none is sent in part.
+        servesTruncatedUploads: false,
         onProgress: () => undefined,
       });
       expect(result.failed).toEqual([]);
@@ -253,6 +255,7 @@ describe.skipIf(!alias)('1.4 client flows over a real ssh connection', () => {
         sessionId,
         inputs: [{ source: 'bytes', name: 'big.pdf', mediaType: 'application/pdf', data: new Uint8Array(pdf) }],
         request: bridge(transport),
+        servesTruncatedUploads: false,
         onProgress: progress => sent.push(progress.files[0].sentBytes),
       });
       expect(result.failed).toEqual([]);

@@ -11,7 +11,7 @@ import {
   MAX_OPEN_ATTACHMENT_UPLOADS,
   type HostResponse,
 } from '@shared/hostProtocol';
-import { IMAGE_BYTE_CAP } from '../../main/chat/attachments';
+import { IMAGE_BYTE_CAP, TEXT_BYTE_CAP, formatBytes } from '../../main/chat/attachments';
 import { composeHeadlessHost, type HeadlessHost } from '../headless/composeHeadlessHost';
 import { MAX_UPLOAD_BYTES } from './AttachmentUploads';
 
@@ -93,6 +93,21 @@ async function upload(rpc: Client, sessionId: string, name: string, bytes: Buffe
   return rpc.call('attachment/uploadCommit', { uploadId, sha256: sha256(bytes) });
 }
 
+/** The head of a larger file, sent with attachment/uploadBeginTruncated (protocol 1.5). */
+async function uploadHead(rpc: Client, sessionId: string, name: string, head: Buffer, sourceBytes: number) {
+  const { uploadId } = await rpc.result<{ uploadId: string }>('attachment/uploadBeginTruncated', {
+    sessionId,
+    name,
+    byteSize: head.length,
+    sourceBytes,
+  });
+  for (let index = 0; index * ATTACHMENT_UPLOAD_CHUNK_BYTES < head.length; index++) {
+    const chunk = head.subarray(index * ATTACHMENT_UPLOAD_CHUNK_BYTES, (index + 1) * ATTACHMENT_UPLOAD_CHUNK_BYTES);
+    await rpc.result('attachment/uploadChunk', { uploadId, index, data: chunk.toString('base64') });
+  }
+  return rpc.call('attachment/uploadCommit', { uploadId, sha256: sha256(head) });
+}
+
 function refusal(response: HostResponse) {
   if (!('error' in response)) throw new Error(`expected a refusal, got ${JSON.stringify(response.result)}`);
   expect(response.error.code).toBe(HOST_ERROR_CODES.attachmentRefused);
@@ -141,6 +156,52 @@ describe('attachment uploads over the host protocol', () => {
       byteSize: MAX_UPLOAD_BYTES + 1,
     });
     expect(refusal(response)).toBe('tooLarge');
+  });
+
+  it('records the head of a larger text file at the size of the whole file', async () => {
+    const rpc = client(await compose(await dataDirectory()));
+    const sourceBytes = 50 * 1024 * 1024;
+    const head = Buffer.from('a line of the log\n'.repeat(8000)).subarray(0, TEXT_BYTE_CAP + 1);
+
+    const response = await uploadHead(rpc, 'draft-a', 'big.log', head, sourceBytes);
+
+    expect(response).toMatchObject({ result: { attachment: { kind: 'text', name: 'big.log', sourceBytes } } });
+    const { id } = (response as { result: { attachment: { id: string } } }).result.attachment;
+    const { content } = await rpc.result<{ content: string }>('attachment/read', {
+      sessionId: 'draft-a',
+      attachmentId: id,
+    });
+    expect(content).toContain(`of a ${formatBytes(sourceBytes)} file`);
+  });
+
+  it('refuses a truncated upload no larger than what is sent, and one that is not text', async () => {
+    const rpc = client(await compose(await dataDirectory()));
+    const notOver = await rpc.call('attachment/uploadBeginTruncated', {
+      sessionId: 'draft-a',
+      name: 'a.log',
+      byteSize: 10,
+      sourceBytes: 10,
+    });
+    expect('error' in notOver && notOver.error.code).toBe(HOST_ERROR_CODES.invalidParams);
+
+    const image = await uploadHead(rpc, 'draft-a', 'shot.png', PNG, MAX_UPLOAD_BYTES * 2);
+    expect(image).toMatchObject({
+      result: { rejected: { name: 'shot.png', reason: expect.stringContaining('Only a text file') } },
+    });
+  });
+
+  it('serves a 1.4 client: initialize agrees on 1.4 and an ordinary upload completes', async () => {
+    const rpc = client(await compose(await dataDirectory()));
+    const info = await rpc.result<{ protocol: { major: number; minor: number } }>('host/initialize', {
+      clientId: 'old',
+      clientName: 'Desktop 1.4',
+      clientVersion: '0.303.0',
+      protocol: { major: 1, minor: 4 },
+    });
+    expect(info.protocol).toEqual({ major: 1, minor: 4 });
+
+    const text = await upload(rpc, 'draft-a', 'notes.md', Buffer.from('# hello\n'));
+    expect(text).toMatchObject({ result: { attachment: { kind: 'text', name: 'notes.md' } } });
   });
 
   it('answers an image over the stored cap with intake reason, since this host does not shrink', async () => {

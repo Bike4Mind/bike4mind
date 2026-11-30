@@ -85,18 +85,29 @@ const emptyResult = z.strictObject({});
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
+const uploadBeginParams = z.strictObject({
+  sessionId: attachmentSessionId,
+  name: z.string().min(1).max(1024),
+  mediaType: z.string().min(1).max(255).optional(),
+  byteSize: z.number().int().nonnegative(),
+});
+
+const uploadBeginResult = z.strictObject({ uploadId: z.string(), chunkBytes: z.number().int().positive() });
+
 export const attachmentMethods = {
   // `sessionId` may be a composer draft's id. Refused with attachmentRefused `tooLarge` when
   // `byteSize` is over the largest input the host takes, and `tooManyUploads` past
   // MAX_OPEN_ATTACHMENT_UPLOADS. `name` is a label for classification and display, never a path.
   'attachment/uploadBegin': {
-    params: z.strictObject({
-      sessionId: attachmentSessionId,
-      name: z.string().min(1).max(1024),
-      mediaType: z.string().min(1).max(255).optional(),
-      byteSize: z.number().int().nonnegative(),
-    }),
-    result: z.strictObject({ uploadId: z.string(), chunkBytes: z.number().int().positive() }),
+    params: uploadBeginParams,
+    result: uploadBeginResult,
+  },
+  // Since 1.5. An upload of the head of a larger file, which only a text file can be: the host
+  // treats it as a file of `sourceBytes`, so what it records and tells the model describes the
+  // whole file. Refused with invalidParams unless `sourceBytes` is over `byteSize`.
+  'attachment/uploadBeginTruncated': {
+    params: uploadBeginParams.extend({ sourceBytes: z.number().int().positive() }),
+    result: uploadBeginResult,
   },
   // `data` is base64 of at most `chunkBytes` raw bytes; `index` counts from 0, strictly in order.
   'attachment/uploadChunk': {

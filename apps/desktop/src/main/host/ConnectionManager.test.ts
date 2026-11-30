@@ -12,6 +12,7 @@ import {
 import { ACCOUNT, FakeHost, sessionEvent } from './__fixtures__/fakeHost';
 import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint } from './ConnectionManager';
 import type { HostLinkTuning } from './HostLink';
+import { hostEntryServes } from '@shared/hostServes';
 
 const CLIENT = { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' };
 const TUNING: HostLinkTuning = {
@@ -196,6 +197,22 @@ describe('ConnectionManager: connection states', () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(host.connections).toHaveLength(0);
+  });
+
+  it('connects a 1.5 client to a 1.4 host, serving uploads but not truncated ones', async () => {
+    const { state, host, manager } = setUp();
+    host.protocol = { major: 1, minor: 4 };
+    host.capabilities = ['attachments'];
+    await settle();
+
+    expect(state()).toMatchObject({ status: 'connected', info: { protocol: { major: 1, minor: 4 } } });
+    expect(hostEntryServes('devbox', 'attachment/uploadBegin', manager.list())).toBe(true);
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(false);
+    host.protocol = { major: 1, minor: 5 };
+    manager.disconnect('devbox');
+    manager.connect('devbox');
+    await settle();
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(true);
   });
 
   it('asks for a host update when the host speaks an older protocol major', async () => {

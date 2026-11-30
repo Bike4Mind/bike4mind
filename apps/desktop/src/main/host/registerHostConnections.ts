@@ -4,6 +4,7 @@ import type { AuthState } from '@shared/auth';
 import type { AttachmentUploadResult, ChatAttachmentInput } from '@shared/chat';
 import type { HostBridgeResponse } from '@shared/hostBridge';
 import type { HostEntry } from '@shared/hostConnection';
+import { hostEntryServes } from '@shared/hostServes';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { accountOf } from '../../host/auth/hostAccount';
 import {
@@ -140,6 +141,7 @@ function registerAttachmentUploads(manager: ConnectionManager, deps: HostConnect
       sessionId,
       inputs: Array.isArray(inputs) ? inputs.filter(isAttachmentInput) : [],
       request: (method, params) => manager.request(endpoint, hostId, method, params),
+      servesTruncatedUploads: hostEntryServes(hostId, 'attachment/uploadBeginTruncated', manager.list()),
       onProgress: progress => {
         if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.chatAttachmentUploadProgress, progress);
       },

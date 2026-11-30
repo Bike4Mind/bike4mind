@@ -44,6 +44,11 @@ export type AttachmentBatch = {
   sessionId: string;
   inputs: readonly ChatAttachmentInput[];
   request: AttachmentHostRequest;
+  /**
+   * Whether the host serves attachment/uploadBeginTruncated (protocol 1.5). Without it a text
+   * file over the largest upload is refused here, since the host could not know its real size.
+   */
+  servesTruncatedUploads: boolean;
   onProgress(progress: AttachmentUploadProgress): void;
 };
 
@@ -52,6 +57,8 @@ type Payload = {
   name: string;
   mediaType?: string;
   byteSize: number;
+  /** Set when only the head of the file is sent: the size of the whole file. */
+  sourceBytes?: number;
   read(offset: number, length: number): Promise<Buffer>;
   close(): Promise<void>;
 };
@@ -198,6 +205,10 @@ export class AttachmentUploader {
     }
     if (!prepared.ok) return { kind: 'rejected', reason: prepared.reason };
     const { payload } = prepared;
+    if (payload.sourceBytes !== undefined && !batch.servesTruncatedUploads) {
+      await payload.close();
+      return { kind: 'rejected', reason: tooBig('file', payload.sourceBytes, MAX_UPLOAD_BYTES) };
+    }
     const slots = this.slotsFor(batch.owner, batch.hostId);
     try {
       await slots.acquire(signal);
@@ -230,12 +241,16 @@ export class AttachmentUploader {
     let openUploadId: string | null = null;
     try {
       if (signal.aborted) throw new Cancelled();
-      const opened = await batch.request('attachment/uploadBegin', {
+      const begin = {
         sessionId: batch.sessionId,
         name: payload.name,
         ...(payload.mediaType ? { mediaType: payload.mediaType } : {}),
         byteSize: payload.byteSize,
-      });
+      };
+      const opened =
+        payload.sourceBytes === undefined
+          ? await batch.request('attachment/uploadBegin', begin)
+          : await batch.request('attachment/uploadBeginTruncated', { ...begin, sourceBytes: payload.sourceBytes });
       if (!opened.ok) throw new HostCallFailed(opened.error);
       // Taken before the result is checked, so an answer this client cannot read still frees the
       // host's upload slot instead of holding it until the host's idle timeout.
@@ -305,12 +320,13 @@ export class AttachmentUploader {
       await handle.close();
       return { ok: false, reason: tooBig('PDF', info.size, PDF_INPUT_MAX) };
     }
-    const byteSize = info.size > MAX_UPLOAD_BYTES ? TEXT_BYTE_CAP + 1 : info.size;
+    const truncated = info.size > MAX_UPLOAD_BYTES;
     return {
       ok: true,
       payload: {
         name,
-        byteSize,
+        byteSize: truncated ? TEXT_BYTE_CAP + 1 : info.size,
+        ...(truncated ? { sourceBytes: info.size } : {}),
         read: async (offset, length) => {
           const buffer = Buffer.alloc(length);
           const { bytesRead } = await handle.read(buffer, 0, length, offset);
@@ -325,6 +341,7 @@ export class AttachmentUploader {
     const imageType = declaredType && isImageMediaType(declaredType) ? declaredType : imageMediaTypeForName(name);
     let mediaType = imageType ?? declaredType;
     let body = bytes;
+    let sourceBytes: number | undefined;
     if (imageType) {
       if (bytes.length > IMAGE_INPUT_MAX) return { ok: false, reason: tooBig('image', bytes.length, IMAGE_INPUT_MAX) };
       const shrunk = this.shrink?.(bytes, imageType, IMAGE_MAX_EDGE) ?? null;
@@ -336,6 +353,7 @@ export class AttachmentUploader {
       return { ok: false, reason: tooBig('PDF', bytes.length, PDF_INPUT_MAX) };
     } else if (bytes.length > MAX_UPLOAD_BYTES) {
       body = bytes.subarray(0, TEXT_BYTE_CAP + 1);
+      sourceBytes = bytes.length;
     }
     return {
       ok: true,
@@ -343,6 +361,7 @@ export class AttachmentUploader {
         name,
         ...(mediaType ? { mediaType } : {}),
         byteSize: body.length,
+        ...(sourceBytes === undefined ? {} : { sourceBytes }),
         read: async (offset, length) => body.subarray(offset, offset + length),
         close: async () => undefined,
       },

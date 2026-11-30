@@ -30,9 +30,20 @@ const PDF_TEXT_CACHE_MAX = 16;
  * A file already on disk in the store's staging directory (an upload), taken in under the name and
  * media type its sender gave. The name only labels and classifies the file; it is never a path.
  */
-export type StagedAttachment = { path: string; name: string; mediaType?: string | undefined };
+/**
+ * An upload staged for intake. `sourceBytes` is set when the staged file is only the head of a
+ * larger text file (attachment/uploadBeginTruncated): the size of the whole file.
+ */
+export type StagedAttachment = {
+  path: string;
+  name: string;
+  mediaType?: string | undefined;
+  sourceBytes?: number | undefined;
+};
 
 type IntakeInput = ChatAttachmentInput | ({ source: 'staged' } & StagedAttachment);
+
+const PARTIAL_NOT_TEXT = 'Only a text file can be sent in part, and this one is not text.';
 
 /** Under the base directory, and not a valid session id, so no session's files can land in it. */
 const STAGING_DIRECTORY = '.uploads';
@@ -145,7 +156,11 @@ export class AttachmentStore {
           input.source === 'path'
             ? await this.readPath(input.path, { name: input.path })
             : input.source === 'staged'
-              ? await this.readPath(input.path, { name: input.name, mediaType: input.mediaType })
+              ? await this.readPath(input.path, {
+                  name: input.name,
+                  mediaType: input.mediaType,
+                  sourceBytes: input.sourceBytes,
+                })
               : await this.readBytes(input);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -326,11 +341,12 @@ export class AttachmentStore {
    *
    * `label` classifies the file: its name (the path itself for a picked file) and, for an upload,
    * the media type its sender gave. That counts only when it names an image type and the bytes
-   * are one; the image type stored is then the one the bytes say.
+   * are one; the image type stored is then the one the bytes say. `sourceBytes` marks the file
+   * as the head of a larger one, which only text can be.
    */
   private async readPath(
     path: string,
-    label: { name: string; mediaType?: string | undefined }
+    label: { name: string; mediaType?: string | undefined; sourceBytes?: number | undefined }
   ): Promise<PrepareResult> {
     const { name } = label;
     const info = await stat(path);
@@ -342,7 +358,9 @@ export class AttachmentStore {
     const imageType =
       (declaredImage ? sniffImageMediaType(await readFileHead(path, IMAGE_SIGNATURE_BYTES)) : null) ??
       imageMediaTypeForName(name);
+    const truncated = label.sourceBytes !== undefined;
     if (imageType) {
+      if (truncated) return { ok: false, reason: PARTIAL_NOT_TEXT };
       if (info.size > IMAGE_INPUT_MAX) {
         return {
           ok: false,
@@ -358,6 +376,7 @@ export class AttachmentStore {
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
       const headBytes = head.subarray(0, bytesRead);
       if (looksLikePdf(name, label.mediaType, headBytes)) {
+        if (truncated) return { ok: false, reason: PARTIAL_NOT_TEXT };
         if (info.size > PDF_INPUT_MAX) {
           return {
             ok: false,
@@ -366,7 +385,7 @@ export class AttachmentStore {
         }
         return preparePdf(name, await readFile(path));
       }
-      return prepareText(name, headBytes, info.size);
+      return prepareText(name, headBytes, label.sourceBytes ?? info.size);
     } finally {
       await handle.close();
     }

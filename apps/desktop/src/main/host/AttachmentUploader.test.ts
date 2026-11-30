@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AttachmentUploadProgress, ChatAttachmentInput } from '@shared/chat';
 import type { HostBridgeResponse } from '@shared/hostBridge';
 import { HOST_ERROR_CODES, MAX_OPEN_ATTACHMENT_UPLOADS, type HostError } from '@shared/hostProtocol';
-import { IMAGE_INPUT_MAX } from '../chat/attachments';
+import { MAX_UPLOAD_BYTES } from '../../host/attachments/AttachmentUploads';
+import { IMAGE_INPUT_MAX, TEXT_BYTE_CAP } from '../chat/attachments';
 import { AttachmentUploader, type AttachmentBatch } from './AttachmentUploader';
 
-type Upload = { name: string; mediaType?: string; byteSize: number; chunks: Buffer[] };
+type Upload = { name: string; mediaType?: string; byteSize: number; sourceBytes?: number; chunks: Buffer[] };
 
 const CHUNK = 4;
 
@@ -34,13 +35,15 @@ function fakeHost(
     calls.push(method);
     const params = raw as Record<string, unknown>;
     switch (method) {
-      case 'attachment/uploadBegin': {
+      case 'attachment/uploadBegin':
+      case 'attachment/uploadBeginTruncated': {
         if (options.refuse) return fail(options.refuse);
         const uploadId = `u${++next}`;
         uploads.set(uploadId, {
           name: params.name as string,
           mediaType: params.mediaType as string | undefined,
           byteSize: params.byteSize as number,
+          ...(method === 'attachment/uploadBeginTruncated' ? { sourceBytes: params.sourceBytes as number } : {}),
           chunks: [],
         });
         return ok({ uploadId, chunkBytes: CHUNK });
@@ -78,7 +81,7 @@ function fakeHost(
             name: upload.name,
             mediaType: upload.mediaType ?? 'text/plain',
             byteSize: bytes.length,
-            sourceBytes: bytes.length,
+            sourceBytes: upload.sourceBytes ?? bytes.length,
           },
         });
       }
@@ -115,6 +118,7 @@ function batchOf(
     sessionId: 's1',
     inputs,
     request: host.request,
+    servesTruncatedUploads: true,
     onProgress: update => progress.push(update),
     progress,
     ...overrides,
@@ -231,6 +235,47 @@ describe('AttachmentUploader', () => {
     expect(host.calls).toContain('attachment/uploadAbort');
   });
 
+  it('sends only the head of pasted text over the largest upload, telling the host its real size', async () => {
+    const host = fakeHost();
+    const big = new Uint8Array(MAX_UPLOAD_BYTES + 10).fill(0x61);
+    const input: ChatAttachmentInput = { source: 'bytes', name: 'big.log', mediaType: 'text/plain', data: big };
+
+    const result = await new AttachmentUploader(null).upload(batchOf(host, [input]));
+
+    expect(host.calls[0]).toBe('attachment/uploadBeginTruncated');
+    expect(host.committed[0]).toMatchObject({ byteSize: TEXT_BYTE_CAP + 1, sourceBytes: big.length });
+    expect(result.attachments).toEqual([expect.objectContaining({ sourceBytes: big.length })]);
+  });
+
+  it('sends only the head of a picked text file over the largest upload, with its real size', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'uploader-'));
+    const path = join(directory, 'huge.log');
+    await writeFile(path, 'line\n');
+    await truncate(path, MAX_UPLOAD_BYTES + 5);
+    const host = fakeHost();
+
+    await new AttachmentUploader(null).upload(batchOf(host, [{ source: 'path', path }]));
+
+    expect(host.calls[0]).toBe('attachment/uploadBeginTruncated');
+    expect(host.committed[0]).toMatchObject({ byteSize: TEXT_BYTE_CAP + 1, sourceBytes: MAX_UPLOAD_BYTES + 5 });
+  });
+
+  it('refuses text over the largest upload up front on a host without truncated uploads (1.4)', async () => {
+    const host = fakeHost();
+    const big = new Uint8Array(MAX_UPLOAD_BYTES + 10).fill(0x61);
+    const input: ChatAttachmentInput = { source: 'bytes', name: 'big.log', mediaType: 'text/plain', data: big };
+
+    const result = await new AttachmentUploader(null).upload(
+      batchOf(host, [input, text('small.txt', 'hi')], { servesTruncatedUploads: false })
+    );
+
+    expect(result.rejected).toEqual([
+      { name: 'big.log', reason: expect.stringMatching(/^That file is .*; the limit is .*\.$/) },
+    ]);
+    expect(result.attachments).toEqual([expect.objectContaining({ name: 'small.txt' })]);
+    expect(host.calls).not.toContain('attachment/uploadBeginTruncated');
+  });
+
   it('shrinks an image before it is sent, and sends the shrunk bytes and type', async () => {
     const shrink = vi.fn(() => ({ bytes: Buffer.from('tiny'), mediaType: 'image/jpeg' }));
     const host = fakeHost();
@@ -245,6 +290,7 @@ describe('AttachmentUploader', () => {
 
     expect(shrink).toHaveBeenCalledWith(expect.any(Buffer), 'image/png', expect.any(Number));
     expect(host.committed[0]).toMatchObject({ mediaType: 'image/jpeg', byteSize: 4 });
+    expect(host.committed[0]).not.toHaveProperty('sourceBytes');
     expect(result.attachments).toEqual([expect.objectContaining({ mediaType: 'image/jpeg', byteSize: 4 })]);
   });
 
