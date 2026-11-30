@@ -80,6 +80,7 @@ describe('createReauthScheduler', () => {
     });
 
     it('is sent within a short spread when the connection has already lapsed', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
       scheduler.opened(held);
       vi.advanceTimersByTime(TTL_MS + 2_000);
 
@@ -229,13 +230,17 @@ describe('createReauthScheduler', () => {
       expect(request).not.toHaveBeenCalled();
     });
 
-    it('is not sent when it arrives after a newer one was confirmed', () => {
+    // Run at both ends of the lead window. The send is answered as it is made: left unanswered
+    // until the window closes, one made early in the window would be retried.
+    it.each([0, 1])('is not sent when it arrives after a newer one was confirmed (lead draw %s)', draw => {
+      vi.spyOn(Math, 'random').mockReturnValue(draw);
       scheduler = createReauthScheduler(send, PENDING);
       scheduler.opened(held);
       const next = token(NOW + 2 * TTL_MS);
       scheduler.tokenChanged(next);
-      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
-      scheduler.confirmed();
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS + 50);
+      expect(send.mock.calls).toEqual([[next]]);
 
       scheduler.tokenChanged(token(NOW + 2 * TTL_MS + 1000));
       vi.advanceTimersByTime(TTL_MS);
