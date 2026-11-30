@@ -135,7 +135,7 @@ The summary line counts where the results went. It lists only the counts that ar
 | **could not be fetched** | The page could not be fetched or read. | Nothing. |
 | **not judged (the judge was unavailable, so the run stopped)** | The run stopped before scoring these. | Nothing. Try the run again later. |
 
-Under the summary, the run can show a hint for its largest group of dropped results. It names the setting and the value the run used, for example "Check Other sites (Ignore) in Advanced settings." The hint appears only when a setting applies. **Adjust settings** opens the run's configuration with Advanced settings open and the setting in focus.
+Under the summary, the run can show a hint for its largest group of dropped results. It names the setting and the value the run used, for example "Check Sites not on any list (Skip) under Which sites to use." The hint appears only when a setting applies. **Adjust settings** opens the run's configuration with the setting in focus.
 
 A run that stopped early shows why:
 

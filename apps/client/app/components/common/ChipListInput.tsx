@@ -5,6 +5,8 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 
 interface ChipListInputProps {
   label?: string;
+  /** Accessible name for the input when no visible `label` is rendered. */
+  ariaLabel?: string;
   helper?: string;
   placeholder?: string;
   testId: string;
@@ -21,6 +23,7 @@ const PASTE_SEPARATOR = /[,\s]+/;
 /** Free-text chip input. Enter, comma, blur and multi-entry paste all add entries. */
 export const ChipListInput: React.FC<ChipListInputProps> = ({
   label,
+  ariaLabel,
   helper,
   placeholder = 'Type and press Enter',
   testId,
@@ -77,7 +80,7 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
             backgroundColor: 'background.panel',
             boxShadow: 'none',
           }}
-          slotProps={{ input: { 'data-testid': `${testId}-input` } }}
+          slotProps={{ input: { 'aria-label': ariaLabel, 'data-testid': `${testId}-input` } }}
         />
       )}
       {values.length > 0 && (

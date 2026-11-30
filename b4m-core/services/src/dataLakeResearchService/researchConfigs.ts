@@ -149,7 +149,7 @@ const resumedNextRunAt = (
  */
 const assertSourcesReachable = (levers: ResearchRunLevers): void => {
   if (levers.unlistedSources === 'drop' && levers.trustedDomains.length + levers.reviewDomains.length === 0) {
-    throw new BadRequestError('List at least one site to review, or send other sites to review', {
+    throw new BadRequestError('To skip sites not on any list, add at least one site to Always use or Ask me first.', {
       field: 'unlistedSources',
     });
   }

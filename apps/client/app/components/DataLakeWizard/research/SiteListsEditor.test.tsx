@@ -42,6 +42,11 @@ describe('SiteListsEditor', () => {
     }
   });
 
+  it('names each list input by its title', () => {
+    renderEditor();
+    expect(screen.getByLabelText('Never use')).toBe(screen.getByTestId('research-sites-blocked-input'));
+  });
+
   it('reports an added site against the right list, normalised', () => {
     const { onListChange } = renderEditor({ lists: { trusted: [], review: ['a.com'], blocked: [] } });
     const input = screen.getByTestId('research-sites-review-input');

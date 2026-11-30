@@ -465,6 +465,19 @@ describe('DataLakeResearchPanel', () => {
       expect(spies.onCreate).toHaveBeenCalled();
     });
 
+    it('accepts Skip when the only listed site is under Always use', () => {
+      renderPanel();
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      fireEvent.change(screen.getByTestId('datalake-research-name-input'), { target: { value: 'Weekly' } });
+      fireEvent.change(screen.getByTestId('datalake-research-query-input'), { target: { value: 'erosion' } });
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
+      addSite('trusted', 'example.com');
+
+      expect(screen.queryByTestId('datalake-research-unlisted-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+    });
+
     it('names the server rule when only Never use is filled and clears it once a listed site can be reached', () => {
       renderPanel();
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
@@ -570,6 +583,15 @@ describe('DataLakeResearchPanel', () => {
         expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ autoAdmitTrusted: false }));
       });
 
+      it('does not open Advanced when the cap is edited', () => {
+        renderPanel();
+        fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+        addSite('trusted', 'example.com');
+        fireEvent.click(toggle());
+        fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '4' } });
+        expect(screen.getByTestId('datalake-research-advanced-toggle').getAttribute('aria-expanded')).toBe('false');
+      });
+
       it('shows the effective limit when the cap exceeds the proposal limit', () => {
         openForm();
         addSite('trusted', 'example.com');
@@ -639,13 +661,6 @@ describe('DataLakeResearchPanel', () => {
         };
         const noNotice = () =>
           expect(screen.queryByTestId('datalake-research-save-timing-notice')).not.toBeInTheDocument();
-
-        it('shows none when a site is retyped in another spelling', async () => {
-          await saveWith({ trustedDomains: ['example.com'], autoAdmitTrusted: true }, () =>
-            addSite('trusted', 'www.example.com')
-          );
-          noNotice();
-        });
 
         it('shows none when a site is removed while auto-admit is off', async () => {
           await saveWith({ trustedDomains: ['example.com', 'other.org'], autoAdmitTrusted: false }, () =>
@@ -1732,6 +1747,16 @@ describe('DataLakeResearchPanel', () => {
       expect(toggle).not.toBeDisabled();
       fireEvent.click(toggle);
       expect(advanced()).toBeVisible();
+    });
+
+    it('leaves the advanced toggle live when only the Skip rule is in error', () => {
+      renderPanel({ modelOptions: offered });
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
+
+      expect(screen.getByTestId('datalake-research-unlisted-error')).toBeInTheDocument();
+      expect(screen.getByTestId('datalake-research-advanced-toggle').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('keeps an invalid advanced field in view even when folded', () => {

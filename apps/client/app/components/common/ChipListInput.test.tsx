@@ -50,6 +50,15 @@ describe('ChipListInput', () => {
     expect(input).toHaveValue('');
   });
 
+  it('puts ariaLabel on the input', () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ChipListInput testId="chips" values={[]} onChange={() => {}} ariaLabel="Never use" />
+      </CssVarsProvider>
+    );
+    expect(screen.getByTestId('chips-input')).toHaveAttribute('aria-label', 'Never use');
+  });
+
   it('removes a chip', () => {
     render(<Harness initial={['a.com', 'b.org']} />);
     fireEvent.click(within(screen.getByTestId('chips-chips')).getByTestId('chips-remove-a.com'));

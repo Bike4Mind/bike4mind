@@ -68,6 +68,7 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
                 color={color}
                 readOnly={readOnly}
                 helper={LIST_HELP[key]}
+                ariaLabel={title}
               />
               {key === 'trusted' && (
                 <FormControl size="sm">
@@ -98,7 +99,9 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
             value={unlistedSources}
             disabled={readOnly}
             onChange={(_e, value) => onUnlistedSourcesChange(value ?? 'review')}
-            slotProps={{ button: { 'data-testid': 'research-sites-unlisted-select' } }}
+            slotProps={{
+              button: { 'aria-label': 'Sites not on any list', 'data-testid': 'research-sites-unlisted-select' },
+            }}
           >
             <Option value="review">Ask me first</Option>
             <Option value="drop">Skip</Option>

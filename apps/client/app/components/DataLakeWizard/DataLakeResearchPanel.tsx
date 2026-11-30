@@ -1010,8 +1010,9 @@ export function DataLakeResearchPanel({
   }, [runs]);
   const setField = (field: keyof ConfigDraft) => (value: string) => {
     setDraft(prev => ({ ...prev, [field]: value }));
-    // Only advanced fields are validated; pinning the section open stops it folding the moment an error is fixed.
-    if (field !== 'name' && field !== 'query' && field !== 'source' && field !== 'feedUrl') setAdvancedOpen(true);
+    // Pinning Advanced open stops it folding the moment an error is fixed; fields outside it must not open it.
+    if (field !== 'name' && field !== 'query' && field !== 'source' && field !== 'feedUrl' && field !== 'maxAutoAdmits')
+      setAdvancedOpen(true);
   };
 
   const setItemRule = (index: number, patch: Partial<ItemRuleDraft>) => {
@@ -1109,8 +1110,7 @@ export function DataLakeResearchPanel({
   // selected, or the Select shows blank and a save silently keeps a model nobody can see.
   const orphanModelId = draft.model && !modelLabelById.has(draft.model) ? draft.model : null;
   const activePreset = matchingPreset(draft, modelLabelById, modelsLoading);
-  // Every validated field lives in the advanced section, so an error must never be folded out of sight.
-  const hasErrors = Object.keys(errors).some(key => key !== 'feedUrl');
+  // An error in the advanced section must never be folded out of sight.
   const hasAdvancedErrors = Object.keys(errors).some(
     key => key !== 'feedUrl' && key !== 'unlistedSources' && key !== 'maxAutoAdmits'
   );
@@ -1548,7 +1548,7 @@ export function DataLakeResearchPanel({
               color="neutral"
               aria-expanded={showAdvanced}
               aria-controls="datalake-research-advanced"
-              aria-disabled={hasErrors}
+              aria-disabled={hasAdvancedErrors}
               onClick={() => {
                 if (!hasAdvancedErrors) setAdvancedOpen(!showAdvanced);
               }}
