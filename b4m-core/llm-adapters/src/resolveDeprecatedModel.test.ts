@@ -232,7 +232,6 @@ const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
   'grok-3-mini -> grok-4.5',
   'grok-4-0709 -> grok-4.5',
   'gpt-5 -> gpt-6.2-sol',
-  'gpt-5-mini -> gpt-6.1-terra',
   'gpt-5-nano -> gpt-6-luna',
   'gemini-2.5-flash-image -> gemini-3.1-flash-image',
 ]);

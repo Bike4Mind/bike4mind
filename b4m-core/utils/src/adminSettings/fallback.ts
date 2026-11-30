@@ -364,8 +364,24 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
     'claude-sonnet-5',
     'gpt-6.2-sol',
   ],
-  'global.anthropic.claude-fable-5-1': ['claude-fable-5-1', 'claude-opus-4-8', 'claude-opus-5', 'gpt-6.2-sol'],
-  'global.anthropic.claude-fable-5': ['claude-fable-5', 'claude-opus-5', 'claude-opus-4-8', 'gpt-6.2-sol'],
+  // Fable is the exception: a refusal also enters these chains, and the direct twin runs the same
+  // classifier, so they mirror the direct Fable chains instead.
+  'global.anthropic.claude-fable-5-1': [
+    'claude-opus-4-8',
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-sonnet-5',
+    'gpt-6.2-sol',
+  ],
+  'global.anthropic.claude-fable-5': [
+    'claude-opus-5',
+    'claude-opus-4-8',
+    'claude-opus-4-7',
+    'claude-opus-4-6',
+    'claude-sonnet-5',
+    'claude-sonnet-4-6',
+    'gpt-6.2-sol',
+  ],
   'global.anthropic.claude-opus-5-5': [
     'claude-opus-5-5',
     'claude-opus-5',
@@ -377,7 +393,7 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
   'global.anthropic.claude-opus-4-7': ['claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-5', 'gpt-6.2-sol'],
   'global.anthropic.claude-opus-4-6-v1': ['claude-opus-4-6', 'claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
   'global.anthropic.claude-opus-4-5-20251101-v1:0': [
-    'claude-opus-4-5-20251101',
+    'claude-opus-4-8',
     'claude-sonnet-4-6',
     'claude-sonnet-5-5',
     'gpt-6.2-sol',
@@ -407,7 +423,7 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
   ],
   'claude-sonnet-5-5': ['claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
   'claude-sonnet-5': ['claude-sonnet-4-6', 'claude-sonnet-5-5', 'gpt-6.2-sol'],
-  'claude-sonnet-4-6': ['claude-sonnet-5', 'claude-sonnet-5-5', 'claude-opus-4-5-20251101', 'gpt-6.2-sol'],
+  'claude-sonnet-4-6': ['claude-sonnet-5', 'claude-sonnet-5-5', 'claude-opus-4-8', 'gpt-6.2-sol'],
   'claude-sonnet-4-5-20250929': [
     'claude-sonnet-5-5',
     'claude-sonnet-5',

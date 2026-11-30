@@ -121,7 +121,7 @@ describe('retiring and retired aliases', () => {
     expect(result.model).toBe(DEFAULT_AGENT_MODEL);
     expect(result.warning).toContain('"o4-mini"');
     expect(result.warning).toContain('is retired');
-    expect(result.warning).toContain('model: gpt-6.1-terra');
+    expect(result.warning).toContain('model: gpt-6-luna');
     expect(getAvailableModelAliases(onDate)).not.toContain('o4-mini');
   });
 
@@ -154,7 +154,7 @@ describe('retiring and retired aliases', () => {
     expect(result.resolved).toBe(false);
     expect(result.model).toBe(DEFAULT_AGENT_MODEL);
     expect(result.warning).toContain('is retired');
-    expect(result.warning).toContain('model: gpt-6.1-terra');
+    expect(result.warning).toContain('model: gpt-6-luna');
   });
 
   it('a retired alias names its replacement instead of pinning a dead id', () => {
@@ -221,7 +221,7 @@ describe('MODEL_ALIASES', () => {
       expect(MODEL_ALIASES['o1']).toBeUndefined();
       expect(MODEL_ALIASES['o3']).toBeUndefined();
       expect(SUNSETTING_MODEL_ALIASES['o3'].model).toBe('o3-2025-04-16');
-      expect(RETIRED_MODEL_ALIASES['o3-mini']).toBe('gpt-6.1-terra');
+      expect(RETIRED_MODEL_ALIASES['o3-mini']).toBe('gpt-6-luna');
     });
   });
 

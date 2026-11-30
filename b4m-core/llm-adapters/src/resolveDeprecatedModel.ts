@@ -121,10 +121,10 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Scheduled OpenAI and Google sunsets, each held until its date by REDIRECT_NOT_BEFORE.
   // OpenAI names gpt-6.1-sol, superseded at the same price by 6.2 Sol: $2/$10 against $1.25/$10 per 1M.
   'gpt-5': 'gpt-6.2-sol',
-  // OpenAI's named replacement, at $1/$5 against $0.25/$2 per 1M.
-  'gpt-5-mini': 'gpt-6.1-terra',
-  // OpenAI's named replacement for all three, its cheapest current model. Nano rises from $0.05/$0.40
-  // to $0.10/$0.50 per 1M; 4o and 4o mini get cheaper.
+  // Luna, OpenAI's cheapest current model, is its named replacement for nano, 4o and 4o mini. For mini
+  // OpenAI names 6.1 Terra ($1/$5 per 1M); Luna keeps mini's vision, tools and context for less.
+  // Nano rises from $0.05/$0.40 to $0.10/$0.50 per 1M; the other three get cheaper.
+  'gpt-5-mini': 'gpt-6-luna',
   'gpt-5-nano': 'gpt-6-luna',
   'gpt-4o': 'gpt-6-luna',
   'gpt-4o-mini': 'gpt-6-luna',
