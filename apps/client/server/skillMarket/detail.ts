@@ -88,12 +88,12 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
       canImport: visible && !isAuthor,
       canRate: visible && !isAuthor && Boolean(myImport),
       canSubmitVersion: !isAuthor && copyUsable && canMaintainListing(actor.id, listing, adminAudience),
-      // The live version came from a maintainer and the author's source skill has not caught up with it.
+      // The live version is not the one the author's source skill was last based on.
       liveBehindAuthor: Boolean(
         isAuthor &&
-        liveSubmitterId &&
-        liveSubmitterId !== listing.authorUserId &&
         liveVersion &&
+        listing.status === 'approved' &&
+        !listing.hiddenByReports &&
         String(liveVersion.id) !== authorBase
       ),
     },

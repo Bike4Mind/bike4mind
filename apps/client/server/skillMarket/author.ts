@@ -25,7 +25,6 @@ import {
   audienceIdsFor,
   adminAudienceIdsFor,
   canMaintainListing,
-  notifyUser,
   userDisplayNames,
   validateListingTags,
   versionSubmitterId,
@@ -158,11 +157,6 @@ export async function publishListing(
     throw error;
   }
 
-  await SkillListing.updateOne(
-    { _id: listing.id },
-    { $set: { authorBaseVersionId: version.id } },
-    { runValidators: true }
-  );
   const fresh = await SkillListing.findById(listing.id);
   return { listing: fresh!, version };
 }
@@ -189,22 +183,28 @@ export type SubmitVersionInput = {
 /**
  * Refuse a submit that would silently undo someone else's work: a live version the caller did not
  * base theirs on (`stale_base`), or another person's version waiting for review (`pending_by_other`).
- * `overwrite` clears both. Returns the pending version the submit will displace, for the notice.
+ * With `proposalId`, a pending version from a different proposal counts even when the caller
+ * submitted it. `overwrite` clears both.
  */
 async function guardAgainstOverwrite(
   listing: ISkillListing,
   callerId: string,
   baseVersionId: string | undefined,
-  overwrite: boolean | undefined
+  overwrite: boolean | undefined,
+  proposalId?: string
 ) {
   const [live, pending] = await Promise.all([
     listing.currentApprovedVersionId ? SkillListingVersion.findById(listing.currentApprovedVersionId) : null,
     listing.pendingVersionId ? SkillListingVersion.findById(listing.pendingVersionId) : null,
   ]);
   const submitterOf = (v: { submittedByUserId?: string }) => versionSubmitterId(v, listing.authorUserId);
-  const staleLive = live && submitterOf(live) !== callerId && String(live.id) !== baseVersionId ? live : null;
+  const staleLive = live && String(live.id) !== baseVersionId ? live : null;
   const pendingByOther =
-    pending && pending.reviewStatus === 'pending' && submitterOf(pending) !== callerId ? pending : null;
+    pending &&
+    pending.reviewStatus === 'pending' &&
+    (submitterOf(pending) !== callerId || (proposalId !== undefined && pending.proposalId !== proposalId))
+      ? pending
+      : null;
   if (!overwrite && (staleLive || pendingByOther)) {
     const names = await userDisplayNames([staleLive, pendingByOther].flatMap(v => (v ? [submitterOf(v)] : [])));
     const nameOf = (v: { submittedByUserId?: string }) => names.get(submitterOf(v)) ?? 'someone else';
@@ -222,7 +222,6 @@ async function guardAgainstOverwrite(
       { code: 'pending_by_other', pendingVersion: pendingByOther!.version, submittedBy: nameOf(pendingByOther!) }
     );
   }
-  return pendingByOther;
 }
 
 /**
@@ -270,7 +269,7 @@ export async function submitNewVersion(
   }
 
   const validTags = input.tags ? validateListingTags(input.tags) : undefined;
-  const displaced = await guardAgainstOverwrite(listing, user.id, baseVersionId, input.overwrite);
+  await guardAgainstOverwrite(listing, user.id, baseVersionId, input.overwrite);
 
   const version = await submitListingVersion(
     listing,
@@ -283,22 +282,7 @@ export async function submitNewVersion(
     }
   );
   // Only after the submit is accepted, so a refused resubmit leaves the listing untouched.
-  const listingPatch = {
-    ...(validTags ? { tags: validTags } : {}),
-    ...(isAuthor ? { authorBaseVersionId: version.id } : {}),
-  };
-  if (Object.keys(listingPatch).length > 0) await SkillListing.updateOne({ _id: listing.id }, { $set: listingPatch });
-
-  if (displaced) {
-    const after = await SkillListingVersion.findById(displaced.id);
-    if (after?.reviewStatus === 'superseded') {
-      await notifyUser(
-        versionSubmitterId(displaced, listing.authorUserId),
-        `Your v${displaced.version} of /${listing.name} was replaced`,
-        'Someone else submitted a newer version while yours was waiting for review. Open the listing to see the live version and resubmit your changes if you still want them.'
-      );
-    }
-  }
+  if (validTags) await SkillListing.updateOne({ _id: listing.id }, { $set: { tags: validTags } });
   const fresh = await SkillListing.findById(listing.id);
   return { listing: fresh!, version };
 }
@@ -334,7 +318,9 @@ export async function pullLiveIntoSource(userId: string, listingId: string) {
   const live = listing.currentApprovedVersionId
     ? await SkillListingVersion.findById(listing.currentApprovedVersionId)
     : null;
-  if (!live) throw new ConflictError('This listing has no live version yet');
+  if (!live || listing.status !== 'approved' || listing.hiddenByReports) {
+    throw new ConflictError('This listing has no live version to pull');
+  }
 
   const skill = await skillRepository.findById(listing.sourceSkillId);
   if (!skill || skill.userId !== userId || skill.deletedAt) {

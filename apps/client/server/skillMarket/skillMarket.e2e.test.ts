@@ -2165,7 +2165,69 @@ describe('co-maintainers (real mongod)', () => {
 
     expect((await submit(AUTHOR, listing.id, { overwrite: true }))._getStatusCode()).toBe(201);
     expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'superseded' });
-    expect(await inboxTitles(MAINTAINER)).toContain(`Your v2 of /${listing.name} was replaced`);
+    const notices = (await inboxTitles(MAINTAINER)).filter(t => t === `Your v2 of /${listing.name} was replaced`);
+    expect(notices).toHaveLength(1);
+  });
+
+  it("answers stale_base on a legacy listing once a maintainer's version is live", async () => {
+    const { listing, source } = await spaceListing();
+    // A pre-existing listing: the base is whatever the backfill sets, the live version.
+    await SkillListing.collection.updateOne({ _id: new mongoose.Types.ObjectId(listing.id) }, [
+      { $unset: 'authorBaseVersionId' },
+    ]);
+    await SkillListing.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(listing.id), authorBaseVersionId: null },
+      [{ $set: { authorBaseVersionId: '$currentApprovedVersionId' } }]
+    );
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3 by the author.' } as never);
+
+    await expect(submit(AUTHOR, listing.id)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'stale_base' },
+    });
+  });
+
+  it("does not move the author's base when their own version is rejected", async () => {
+    const { listing, source, spaceId } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }))._getStatusCode()).toBe(200);
+    const liveId = String((await SkillListing.findById(listing.id))!.currentApprovedVersionId);
+
+    await skillRepository.updateIfNonGlobal({
+      id: source.id,
+      body: 'Fetch the page.',
+      allowedTools: ['web_fetch'],
+    } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 3 }))!;
+    expect(held.reviewStatus).toBe('pending');
+    expect((await SkillListing.findById(listing.id))!.authorBaseVersionId).toBe(liveId);
+
+    await decideVersion(
+      held.id,
+      { id: MAINTAINER },
+      { orgIds: [], spaceIds: [spaceId] },
+      { action: 'reject', note: 'no' }
+    );
+    const after = (await SkillListing.findById(listing.id))!;
+    expect(after.authorBaseVersionId).toBe(liveId);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v4.', allowedTools: [] } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+  });
+
+  it('shows liveBehindAuthor only while the listing is live', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const viewFor = async () => (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).viewer.liveBehindAuthor).toBe(true);
+
+    await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });
+    expect((await viewFor()).viewer.liveBehindAuthor).toBe(false);
   });
 
   it("samples a maintainer's self-approval for audit, which neither they nor the author may perform", async () => {
@@ -2249,6 +2311,14 @@ describe('co-maintainers (real mongod)', () => {
 
       await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3.' } as never);
       expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    });
+
+    it('refuses a listing that is no longer live', async () => {
+      const { listing } = await spaceListing();
+      await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });
+      await expect(call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id })).rejects.toMatchObject({
+        statusCode: 409,
+      });
     });
 
     it('refuses anyone but the author, and a listing with nothing live', async () => {

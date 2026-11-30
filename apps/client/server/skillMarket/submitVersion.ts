@@ -96,6 +96,21 @@ const versionParties = (listing: ISkillListing, version: Pick<ISkillListingVersi
   ...new Set([versionSubmitterId(version, listing.authorUserId), listing.authorUserId]),
 ];
 
+/** Tells a version's submitter that a newer submission replaced it before a decision. */
+export const notifySuperseded = (
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'version'>
+) =>
+  notifyUser(
+    versionSubmitterId(version, listing.authorUserId),
+    `Your v${version.version} of /${listing.name} was replaced`,
+    'Someone else submitted a newer version while yours was waiting for review. Open the listing to see the live version and resubmit your changes if you still want them.'
+  );
+
+/** The author's base follows a version only when the author submitted it. */
+const authorBaseFor = (listing: ISkillListing, version: Pick<ISkillListingVersion, 'id' | 'submittedByUserId'>) =>
+  versionSubmitterId(version, listing.authorUserId) === listing.authorUserId ? String(version.id) : undefined;
+
 const notifyVersionParties = (
   listing: ISkillListing,
   version: Pick<ISkillListingVersion, 'submittedByUserId'>,
@@ -299,20 +314,36 @@ async function scanAndDecide(
   const pending = await setPendingListingVersion(listingId, versionId, version.version);
   if (pending === false) {
     await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
+    await notifySuperseded(listing, version);
     return reload(versionId);
   }
   if (pending.displacedVersionId) {
-    await SkillListingVersion.updateOne(
+    const displaced = await SkillListingVersion.findOneAndUpdate(
       { _id: pending.displacedVersionId, reviewStatus: 'pending' },
-      { $set: { reviewStatus: 'superseded' } }
+      { $set: { reviewStatus: 'superseded' } },
+      { new: true }
     );
+    if (
+      displaced &&
+      versionSubmitterId(displaced, listing.authorUserId) !== versionSubmitterId(version, listing.authorUserId)
+    ) {
+      await notifySuperseded(listing, displaced);
+    }
   }
 
   const fresh = await reload(versionId);
   if (auto) {
     // A newer version can take `pendingVersionId` between the two writes; then this one is superseded.
-    if (!(await approvePendingListingVersion(listingId, versionId, version.version, denormFor(fresh, true)))) {
+    const won = await approvePendingListingVersion(
+      listingId,
+      versionId,
+      version.version,
+      denormFor(fresh, true),
+      authorBaseFor(listing, fresh)
+    );
+    if (!won) {
       await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
+      await notifySuperseded(listing, version);
       return reload(versionId);
     }
     await notifyVersionParties(
@@ -417,7 +448,8 @@ export async function decideVersion(
       String(listing.id),
       versionId,
       version.version,
-      denormFor(version, false)
+      denormFor(version, false),
+      authorBaseFor(listing, version)
     );
     if (!won) {
       // Only a supersede, withdraw or delist moves the pointer off a version stamped approved, and
