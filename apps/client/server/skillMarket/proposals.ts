@@ -87,6 +87,12 @@ export async function proposeUpdate(
   if (contentHash === skill.importedFrom.contentHash) {
     throw new BadRequestError('Your copy has no changes since you imported it');
   }
+  const heldIds = [listing.currentApprovedVersionId, listing.pendingVersionId].filter(
+    (id): id is string => Boolean(id) && mongoose.isObjectIdOrHexString(id as string)
+  );
+  if (heldIds.length > 0 && (await SkillListingVersion.exists({ _id: { $in: heldIds }, contentHash }))) {
+    throw new BadRequestError('Your copy already matches the live version or the one waiting for review');
+  }
 
   const fields = {
     skillId: String(skill.id),
@@ -239,6 +245,12 @@ export async function decideProposal(
   );
   if (!claimed) throw await changedOrGone();
 
+  await notifyUser(
+    proposal.proposerUserId,
+    `Your proposed update to /${listing.name} was accepted`,
+    'It goes through the normal safety scan and review. You will hear again when it is decided.'
+  );
+
   let version;
   try {
     version = await submitListingVersion(
@@ -262,11 +274,6 @@ export async function decideProposal(
     { $set: { resultVersionId: version.id } },
     { new: true, runValidators: true }
   );
-  await notifyUser(
-    proposal.proposerUserId,
-    `Your proposed update to /${listing.name} was accepted`,
-    'It goes through the normal safety scan and review. You will hear again when it is live.'
-  );
   return toPlain(result ?? claimed);
 }
 
@@ -285,19 +292,25 @@ async function releaseClaim(proposalId: string, userId: string, logger: Logger) 
   }
 }
 
-/** Open proposals on every listing the caller can decide: the ones they wrote, plus those of orgs and Spaces they administer. */
+/** Hosted, live listings whose proposals the caller can decide: ones they wrote, plus those of orgs and Spaces they administer. */
+const decidableListingsFilter = (user: MarketActor, adminAudience: MarketAudience) => ({
+  deletedAt: null,
+  status: { $nin: ['withdrawn', 'delisted'] },
+  $or: [
+    { visibility: { $in: ['organization', 'space'] }, authorUserId: user.id },
+    { visibility: 'organization', organizationId: { $in: adminAudience.orgIds } },
+    { visibility: 'space', spaceId: { $in: adminAudience.spaceIds } },
+  ],
+});
+
+/** Whether the caller can decide proposals on at least one listing, even with none open. */
+export async function canDecideProposals(user: MarketActor, adminAudience: MarketAudience): Promise<boolean> {
+  return Boolean(await SkillListing.exists(decidableListingsFilter(user, adminAudience)));
+}
+
+/** Open proposals on every listing the caller can decide. */
 export async function listProposalQueue(user: MarketActor, adminAudience: MarketAudience) {
-  const listings = await SkillListing.find({
-    deletedAt: null,
-    status: { $nin: ['withdrawn', 'delisted'] },
-    $or: [
-      { visibility: { $in: ['organization', 'space'] }, authorUserId: user.id },
-      { visibility: 'organization', organizationId: { $in: adminAudience.orgIds } },
-      { visibility: 'space', spaceId: { $in: adminAudience.spaceIds } },
-    ],
-  })
-    .select('_id')
-    .lean();
+  const listings = await SkillListing.find(decidableListingsFilter(user, adminAudience)).select('_id').lean();
   const listingIds = listings.map(l => String(l._id));
   if (listingIds.length === 0) return [];
 
@@ -316,7 +329,7 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
     ]),
   ].filter(id => mongoose.isObjectIdOrHexString(id));
   const versions = await SkillListingVersion.find({ _id: { $in: versionIds } }).select(
-    'version snapshot.name snapshot.description snapshot.body snapshot.claudeCodeModel snapshot.argumentHint snapshot.disableModelInvocation snapshot.allowedTools snapshot.claudeCodeAllowedTools'
+    'version snapshot.name snapshot.description snapshot.body snapshot.claudeCodeModel snapshot.argumentHint snapshot.disableModelInvocation snapshot.allowedTools snapshot.claudeCodeAllowedTools snapshot.files'
   );
   const versionById = new Map(
     versions.map(v => [String(v._id), v.toJSON() as unknown as { version: number; snapshot: ISkillSnapshot }])
@@ -341,6 +354,7 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
               disableModelInvocation: live.snapshot.disableModelInvocation,
               allowedTools: live.snapshot.allowedTools ?? [],
               claudeCodeAllowedTools: live.snapshot.claudeCodeAllowedTools ?? [],
+              files: live.snapshot.files ?? [],
             }
           : null,
         baseVersion: versionById.get(proposal.baseVersionId)?.version ?? null,

@@ -3,6 +3,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { SKILL_SHARE_TOKEN_HEADER } from '@bike4mind/common';
 import type {
   ISkillBundle,
+  ISkillFile,
   ISkillHonestSummary,
   ISkillListing,
   ISkillListingProposal,
@@ -91,6 +92,8 @@ export type MarketMe = {
   spaces?: Array<{ id: string; name: string }>;
   isReviewer: boolean;
   isAdmin: boolean;
+  /** The caller maintains a hosted listing, so proposals can reach them even when they are not a reviewer. */
+  canDecideProposals?: boolean;
 };
 
 export type SubmitResult = { listing: MarketListing; version: ISkillListingVersion };
@@ -186,6 +189,7 @@ export type ProposalQueueItem = {
     disableModelInvocation?: boolean;
     allowedTools: string[];
     claudeCodeAllowedTools: string[];
+    files?: ISkillFile[];
   } | null;
   baseVersion: number | null;
   /** The live version is not the one the proposal's copy was imported from. */

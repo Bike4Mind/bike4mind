@@ -24,6 +24,7 @@ import RestoreIcon from '@mui/icons-material/Restore';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { toast } from 'sonner';
+import type { ISkillFile } from '@bike4mind/common';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { getErrorMessage } from '@client/app/utils/error';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
@@ -324,6 +325,56 @@ const FieldChanges: FC<{ live: ProposalQueueItem['live']; snapshot: ProposalQueu
   );
 };
 
+/** Supporting files the proposal adds, removes or edits against the live set; accepting replaces the live set wholesale. */
+const FileChanges: FC<{ live: ProposalQueueItem['live']; files?: ISkillFile[] }> = ({ live, files = [] }) => {
+  if (!live) return null;
+  const before = new Map((live.files ?? []).map(f => [f.path, f.content]));
+  const after = new Map(files.map(f => [f.path, f.content]));
+  const added = [...after.keys()].filter(path => !before.has(path));
+  const removed = [...before.keys()].filter(path => !after.has(path));
+  const changed = [...after.keys()].filter(path => before.has(path) && before.get(path) !== after.get(path));
+  if (!added.length && !removed.length && !changed.length) return null;
+  return (
+    <Stack spacing={0.5} data-testid="market-proposal-file-changes">
+      <Typography level="title-sm">File changes</Typography>
+      {added.map(path => (
+        <Typography
+          key={`a-${path}`}
+          level="body-sm"
+          sx={{ fontFamily: 'code' }}
+          data-testid="market-proposal-file-added"
+        >
+          + {path}
+        </Typography>
+      ))}
+      {removed.map(path => (
+        <Typography
+          key={`r-${path}`}
+          level="body-sm"
+          sx={{ fontFamily: 'code' }}
+          data-testid="market-proposal-file-removed"
+        >
+          - {path}
+        </Typography>
+      ))}
+      {changed.map(path => (
+        <Box key={`c-${path}`} component="details" data-testid="market-proposal-file-changed">
+          <Typography component="summary" level="body-sm" sx={{ cursor: 'pointer', fontFamily: 'code' }}>
+            ~ {path}
+          </Typography>
+          <Box sx={{ mt: 1 }}>
+            <BodyDiff
+              before={before.get(path) ?? ''}
+              after={after.get(path) ?? ''}
+              testId="market-proposal-file-diff"
+            />
+          </Box>
+        </Box>
+      ))}
+    </Stack>
+  );
+};
+
 /** One open proposal: the diff against the live version, then accept or decline. */
 const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
   const decide = useDecideProposal();
@@ -400,6 +451,7 @@ const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
         <BodyBlock body={proposal.snapshot.body} />
       )}
       <FieldChanges live={live} snapshot={proposal.snapshot} />
+      <FileChanges live={live} files={proposal.snapshot.files} />
       <SupportingFiles files={proposal.snapshot.files} />
       <Divider />
       <Textarea
@@ -589,11 +641,10 @@ const ReviewQueuePage: FC = () => {
   const { data: me, isLoading } = useMarketMe();
   const search = useSearch({ strict: false }) as { tab?: string };
   const [tab, setTab] = useState<string>(search.tab === 'proposals' ? 'proposals' : 'pending');
-  const proposalQueue = useProposalQueue();
 
   if (isLoading) return <Loading />;
-  // A listing's author can decide proposals without being a reviewer.
-  const proposalsOnly = !me?.isReviewer && Boolean(proposalQueue.data?.length);
+  // A listing's author can decide proposals without being a reviewer; ProposalsQueue handles its own loading and empty state.
+  const proposalsOnly = !me?.isReviewer && Boolean(me?.canDecideProposals);
   if (proposalsOnly) {
     return (
       <Box sx={{ height: '100%', overflowY: 'auto', ...scrollbarStyles }} data-testid="market-review-page">

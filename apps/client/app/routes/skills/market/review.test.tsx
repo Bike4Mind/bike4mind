@@ -5,7 +5,12 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
-  me: { isReviewer: false, isAdmin: false, organizations: [] as unknown[] },
+  me: {
+    isReviewer: false,
+    isAdmin: false,
+    organizations: [] as unknown[],
+    canDecideProposals: undefined as boolean | undefined,
+  },
   reports: [] as unknown[],
   proposals: [] as unknown[],
   decide: vi.fn(),
@@ -194,9 +199,48 @@ describe('ReviewQueuePage proposals tab', () => {
   });
 
   it('shows only proposals to a non-reviewer who has some to decide', () => {
-    h.me = { isReviewer: false, isAdmin: false, organizations: [] };
+    h.me = { isReviewer: false, isAdmin: false, organizations: [], canDecideProposals: true };
     renderPage();
     expect(screen.getByTestId('market-proposal-item-p1')).toBeInTheDocument();
     expect(screen.queryByTestId('market-review-tab-pending')).toBeNull();
+  });
+
+  it('shows the empty proposals state, not the reviewers-only gate, to a maintainer with none open', () => {
+    h.me = { isReviewer: false, isAdmin: false, organizations: [], canDecideProposals: true };
+    h.proposals = [];
+    renderPage();
+    expect(screen.getByText('No open proposals.')).toBeInTheDocument();
+    expect(screen.queryByText('Reviewers only')).toBeNull();
+  });
+
+  it('lists added, removed and changed files against the live set, diffing the changed one', () => {
+    const item = proposal('p1');
+    item.live = {
+      ...item.live,
+      files: [
+        { path: 'scripts/run.sh', content: 'echo old' },
+        { path: 'references/gone.md', content: 'bye' },
+        { path: 'references/same.md', content: 'same' },
+      ],
+    } as never;
+    item.proposal.snapshot.files = [
+      { path: 'scripts/run.sh', content: 'echo new' },
+      { path: 'references/new.md', content: 'hello' },
+      { path: 'references/same.md', content: 'same' },
+    ];
+    h.proposals = [item];
+    openTab();
+    expect(screen.getByTestId('market-proposal-file-added')).toHaveTextContent('+ references/new.md');
+    expect(screen.getByTestId('market-proposal-file-removed')).toHaveTextContent('- references/gone.md');
+    expect(screen.getByTestId('market-proposal-file-changed')).toHaveTextContent('~ scripts/run.sh');
+    expect(screen.getByTestId('market-proposal-file-diff')).toHaveTextContent('echo new');
+  });
+
+  it('shows no file changes when the file sets match', () => {
+    const item = proposal('p1');
+    item.live = { ...item.live, files: [{ path: 'scripts/run.sh', content: 'echo hi' }] } as never;
+    h.proposals = [item];
+    openTab();
+    expect(screen.queryByTestId('market-proposal-file-changes')).toBeNull();
   });
 });

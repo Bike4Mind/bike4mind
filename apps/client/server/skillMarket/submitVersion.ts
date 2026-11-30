@@ -193,20 +193,30 @@ const notifyVersionParties = (
   message: string
 ) => Promise.all(versionParties(listing, version).map(id => notifyUser(id, title, message)));
 
-/** The proposer hears when the version accepted from their proposal goes live, and is told to refresh their copy. */
-async function notifyProposerLive(
+/** Tells the proposer behind a proposal-derived version, unless they are already a party to it. */
+async function notifyProposer(
   listing: ISkillListing,
-  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'proposalId' | 'version' | 'snapshot'>
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'proposalId'>,
+  title: string,
+  message: string
 ) {
   if (!version.proposalId || !mongoose.isObjectIdOrHexString(version.proposalId)) return;
   const proposal = await SkillListingProposal.findById(version.proposalId).select('proposerUserId').lean();
   if (!proposal || versionParties(listing, version).includes(proposal.proposerUserId)) return;
-  await notifyUser(
-    proposal.proposerUserId,
+  await notifyUser(proposal.proposerUserId, title, message);
+}
+
+/** The proposer hears when the version accepted from their proposal goes live, and is told to refresh their copy. */
+const notifyProposerLive = (
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'proposalId' | 'version' | 'snapshot'>
+) =>
+  notifyProposer(
+    listing,
+    version,
     `Your update to /${version.snapshot.name} is live as v${version.version}`,
     'Your proposed changes are now the live version. Open the listing page to update your copy.'
   );
-}
 
 /**
  * `skill` only supplies content: a skill, or a proposal's frozen snapshot. A maintainer's imported
@@ -387,6 +397,12 @@ async function scanAndDecide(
         version,
         `/${version.snapshot.name} did not pass the safety scan`,
         'Your submission was not published. Open My listings to see what the scan found, fix the skill and resubmit.'
+      );
+      await notifyProposer(
+        listing,
+        version,
+        `Your accepted update to /${version.snapshot.name} did not pass the safety scan`,
+        'It was not published. The listing maintainers can see what the scan found.'
       );
     }
     return reload(versionId);
@@ -589,6 +605,12 @@ export async function decideVersion(
       version,
       `/${version.snapshot.name} v${version.version} was not approved`,
       `Reviewer note: ${decision.note}`
+    );
+    await notifyProposer(
+      listing,
+      version,
+      `Your accepted update to /${version.snapshot.name} was not approved`,
+      `It was not published. Reviewer note: ${decision.note}`
     );
   }
   return reload(versionId);
