@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import type { IChatHistoryItemDocument } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
@@ -21,8 +21,11 @@ export type GetCopyMarkdown = () => string | null | undefined | Promise<string |
  */
 export function useCopySessionMarkdown(getMarkdown?: GetCopyMarkdown) {
   const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { currentSessionId } = useSessions();
   const queryClient = useQueryClient();
+
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
 
   const copyMarkdown = useCallback(async () => {
     try {
@@ -44,7 +47,8 @@ export function useCopySessionMarkdown(getMarkdown?: GetCopyMarkdown) {
 
       await navigator.clipboard.writeText(markdown);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(resetTimer.current);
+      resetTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.error('Failed to copy markdown:', err);
     }
