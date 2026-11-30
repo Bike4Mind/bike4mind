@@ -696,6 +696,28 @@ describe('POST /api/admin/model-prices', () => {
     expect(mockAppend.mock.calls[0][0].pricing).toEqual(pricing);
   });
 
+  it('bands a corrected ladder against the lower-bound row by position when there is no seed', async () => {
+    mockRowsInForce.mockResolvedValue([
+      {
+        modelId: 'gpt-5.6-sol',
+        unit: 'per_token',
+        pricing: { '0': { input: 1.25e-6, output: 10e-6 }, '272000': { input: 2.5e-6, output: 15e-6 } },
+        note: 'legacy',
+      },
+    ]);
+    const err = await expectGuardrail({
+      modelId: 'gpt-5.6-sol',
+      unit: 'per_token',
+      pricing: {
+        '272000': { input: 1.25e-4, output: 10e-6 },
+        '1050000': { input: 2.5e-6, output: 15e-6 },
+      },
+      note: 'fat finger',
+    });
+    expect(err.message).toContain('gpt-5.6-sol input (tier 272000)');
+    expect(err.message).not.toContain('tier ladder');
+  });
+
   it('rejects a leading-zero tier key: one threshold must have exactly one spelling in the map', async () => {
     mockRowsInForce.mockResolvedValue([grokInForce]);
     const err = await post({

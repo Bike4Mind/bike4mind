@@ -395,6 +395,11 @@ const handler = adminApi({
     // A row keyed as lower bounds shares keys with the corrected ladder but not ranges, so it is no baseline.
     const inForceLegacy = hasZeroTierBesideHigher(Object.keys(newest?.pricing ?? {}));
     const inForceTiers = inForceLegacy ? new Map<number, TierRates>() : byNumericThreshold(newest?.pricing);
+    // Legacy key i holds the rate meant for range i, so a submitted tier is banded against the legacy tier at its position.
+    const legacyByPosition = inForceLegacy
+      ? [...byNumericThreshold(newest?.pricing).entries()].sort((x, y) => x[0] - y[0]).map(([, tier]) => tier)
+      : [];
+    const submittedOrder = [...byNumericThreshold(pricing).keys()].sort((x, y) => x - y);
     const seedTiers = byNumericThreshold(seedEntry?.pricing);
     const submittedTiers = byNumericThreshold(pricing);
     const findings: Finding[] = [];
@@ -422,7 +427,10 @@ const handler = adminApi({
       for (const field of Object.keys(tier).sort()) {
         const value = tier[field];
         if (typeof value !== 'number') continue;
-        const baseline = inForceTiers.get(threshold)?.[field] ?? seedTiers.get(threshold)?.[field];
+        const baseline =
+          legacyByPosition[submittedOrder.indexOf(threshold)]?.[field] ??
+          inForceTiers.get(threshold)?.[field] ??
+          seedTiers.get(threshold)?.[field];
         const reasons: string[] = [];
         const keys: string[] = [];
 
