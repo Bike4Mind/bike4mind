@@ -56,8 +56,11 @@ export class SpaceRepository extends BaseRepository<ISpaceDocument> implements I
     return this.model.countDocuments({ ownerUserId: userId, deletedAt: null });
   }
 
-  async listLiveByParentOrganization(organizationId: string) {
-    const docs = await this.model.find({ deletedAt: null, parentOrganizationId: organizationId });
+  async listLiveByParentOrganization(organizationId: string, options: { sortByName?: boolean; limit?: number } = {}) {
+    let query = this.model.find({ deletedAt: null, parentOrganizationId: organizationId });
+    if (options.sortByName) query = query.sort({ name: 1, _id: 1 }).collation({ locale: 'en', strength: 2 });
+    if (options.limit) query = query.limit(options.limit);
+    const docs = await query;
     return docs.map(doc => doc.toJSON());
   }
 
