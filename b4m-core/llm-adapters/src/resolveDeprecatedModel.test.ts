@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  ALL_IMAGE_MODELS,
   isModelDeprecated,
   pricingTierForTokens,
   SCHEDULED_IMAGE_MODEL_SUNSETS,
@@ -291,6 +292,13 @@ describe('DEPRECATED_MODEL_MAP invariants', () => {
     for (const [id, { from, successor }] of Object.entries(SCHEDULED_IMAGE_MODEL_SUNSETS)) {
       expect(DEPRECATED_MODEL_MAP[id], id).toBe(successor);
       expect(REDIRECT_NOT_BEFORE[id], id).toBe(from);
+    }
+  });
+
+  it('has a scheduled image sunset for every held image redirect', () => {
+    const imageIds = new Set<string>(ALL_IMAGE_MODELS);
+    for (const [id, date] of Object.entries(REDIRECT_NOT_BEFORE).filter(([id]) => imageIds.has(id))) {
+      expect(SCHEDULED_IMAGE_MODEL_SUNSETS[id], id).toEqual({ from: date, successor: DEPRECATED_MODEL_MAP[id] });
     }
   });
 

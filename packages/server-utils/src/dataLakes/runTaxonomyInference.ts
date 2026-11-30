@@ -182,6 +182,12 @@ export async function runTaxonomyInference(
   // malformed body (no `choices` array) is a response-format problem, not an API-call
   // failure, so it belongs in the same "degrade to empty" bucket as blank/unparseable content.
   const rawContent = completion.choices?.[0]?.message?.content;
+  if (!rawContent || completion.choices?.[0]?.finish_reason === 'length') {
+    Logger.warn('Taxonomy inference returned no usable content', {
+      model: ChatModels.GPT6_LUNA,
+      finishReason: completion.choices?.[0]?.finish_reason,
+    });
+  }
   if (!rawContent) return emptyTaxonomyResponse(options?.existingPrefix);
 
   try {

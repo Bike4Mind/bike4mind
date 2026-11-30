@@ -75,6 +75,12 @@ export async function generateAIInsights(
     });
 
     const content = response.choices[0]?.message?.content || null;
+    if (!content || response.choices[0]?.finish_reason === 'length') {
+      Logger.globalInstance.warn('AI insights returned no usable content', {
+        model: ChatModels.GPT6_LUNA,
+        finishReason: response.choices[0]?.finish_reason,
+      });
+    }
     if (content) {
       // Return the raw content without any formatting
       return content;
