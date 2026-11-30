@@ -20,7 +20,14 @@ export const MAX_UPLOAD_BYTES = Math.max(IMAGE_INPUT_MAX, PDF_INPUT_MAX);
 
 export type UploadStore = Pick<AttachmentStore, 'stagingDirectory' | 'addStaged' | 'isDiscardedDraft'>;
 
-export type UploadBegin = { sessionId: string; name: string; mediaType?: string | undefined; byteSize: number };
+/** `sourceBytes` is set for attachment/uploadBeginTruncated: the size of the file this is the head of. */
+export type UploadBegin = {
+  sessionId: string;
+  name: string;
+  mediaType?: string | undefined;
+  byteSize: number;
+  sourceBytes?: number | undefined;
+};
 
 export type UploadCommitResult = { attachment: ChatAttachment } | { rejected: { name: string; reason: string } };
 
@@ -32,6 +39,7 @@ type Upload = {
   readonly name: string;
   readonly mediaType: string | undefined;
   readonly byteSize: number;
+  readonly sourceBytes: number | undefined;
   readonly path: string;
   readonly handle: FileHandle;
   readonly hash: Hash;
@@ -83,9 +91,15 @@ export class AttachmentUploads {
   }
 
   async begin(owner: object, request: UploadBegin): Promise<{ uploadId: string; chunkBytes: number }> {
-    const { sessionId, name, mediaType, byteSize } = request;
+    const { sessionId, name, mediaType, byteSize, sourceBytes } = request;
     if (!isValidSessionId(sessionId)) {
       throw new HostMethodError(HOST_ERROR_CODES.invalidParams, `Invalid session id: ${sessionId}`);
+    }
+    if (sourceBytes !== undefined && sourceBytes <= byteSize) {
+      throw new HostMethodError(
+        HOST_ERROR_CODES.invalidParams,
+        `sourceBytes (${sourceBytes}) must be over byteSize (${byteSize}) for a truncated upload.`
+      );
     }
     if (this.store.isDiscardedDraft(sessionId)) refuseDiscarded();
     if (byteSize > MAX_UPLOAD_BYTES) {
@@ -125,6 +139,7 @@ export class AttachmentUploads {
         name,
         mediaType,
         byteSize,
+        sourceBytes,
         path,
         handle,
         hash: createHash('sha256'),
@@ -204,6 +219,7 @@ export class AttachmentUploads {
         path: upload.path,
         name: upload.name,
         mediaType: upload.mediaType,
+        sourceBytes: upload.sourceBytes,
       });
       const [attachment] = added.attachments;
       if (attachment) return { attachment };

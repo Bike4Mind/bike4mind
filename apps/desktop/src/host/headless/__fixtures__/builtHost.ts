@@ -14,6 +14,7 @@ import { ensurePrivateDirectory } from '../../auth/privateDirectory';
 
 const DESKTOP = resolve(__dirname, '../../../..');
 export const E2E_USER_ID = 'user-e2e';
+export const E2E_USER_EMAIL = 'rider@example.com';
 
 function fakeAccessToken(userId: string): string {
   const payload = Buffer.from(JSON.stringify({ id: userId }), 'utf8').toString('base64url');
@@ -66,7 +67,7 @@ export function startFakeApi(): FakeApi {
       return;
     }
     request.resume();
-    if (path === '/api/identify') return json(response, { user: { id: E2E_USER_ID, email: 'rider@example.com' } });
+    if (path === '/api/identify') return json(response, { user: { id: E2E_USER_ID, email: E2E_USER_EMAIL } });
     if (path === '/api/settings/fetch') return json(response, {});
     if (path === '/api/settings/serverConfig') return json(response, {});
     if (path === '/api/skills') return json(response, { data: [] });

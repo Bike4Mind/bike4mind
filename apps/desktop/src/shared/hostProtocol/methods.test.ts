@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { ChatAttachment } from '../chat';
 import { chatAttachmentSchema } from './attachments';
 import { hostErrorData, hostMethods, hostNotifications, type HostMethod, type HostNotificationName } from './methods';
@@ -142,6 +142,11 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 'draft-1', name: 'a.png', byteSize: -1 },
     result: { uploadId: 'u1', chunkBytes: 262144 },
   },
+  'attachment/uploadBeginTruncated': {
+    params: { sessionId: 'draft-1', name: 'big.log', byteSize: 10, sourceBytes: 100 },
+    badParams: { sessionId: 'draft-1', name: 'big.log', byteSize: 10 },
+    result: { uploadId: 'u1', chunkBytes: 262144 },
+  },
   'attachment/uploadChunk': {
     params: { uploadId: 'u1', index: 0, data: 'aGk=' },
     badParams: { uploadId: 'u1', index: 0, data: 'not base64!' },
@@ -276,6 +281,30 @@ describe('hostMethods', () => {
       false
     );
     expect(params.safeParse({ kind: 'other', requestId: 'r1' }).success).toBe(false);
+  });
+});
+
+describe('the host account across protocol minors', () => {
+  // The account as Desktop 1.4 parses it: host/initialize and host/auth/status predate 1.4, so
+  // their shapes are not strict and an object key a client does not know is dropped.
+  const accountAt14 = z.object({ userId: z.string(), environmentUrl: z.string() });
+  const named = {
+    userId: 'u1',
+    environmentUrl: 'https://b4m.example.com',
+    displayName: 'Rider',
+    email: 'r@example.com',
+  };
+
+  it('lets a 1.4 client read a 1.5 host account, dropping the name and email it does not know', () => {
+    expect(z.object({ account: accountAt14.nullable() }).parse({ account: named })).toEqual({
+      account: { userId: 'u1', environmentUrl: 'https://b4m.example.com' },
+    });
+  });
+
+  it('lets a 1.5 client read a 1.4 host account, which has no name or email', () => {
+    const plain = { userId: 'u1', environmentUrl: 'https://b4m.example.com' };
+    expect(hostMethods['host/auth/status'].result.parse({ account: plain })).toEqual({ account: plain });
+    expect(hostMethods['host/auth/status'].result.parse({ account: named })).toEqual({ account: named });
   });
 });
 

@@ -325,6 +325,7 @@ export class HostServer {
     };
     return {
       'attachment/uploadBegin': (request, connection) => uploads().begin(connection, request),
+      'attachment/uploadBeginTruncated': (request, connection) => uploads().begin(connection, request),
       'attachment/uploadChunk': ({ uploadId, index, data }, connection) =>
         uploads().chunk(connection, uploadId, index, data),
       'attachment/uploadCommit': ({ uploadId, sha256 }, connection) => uploads().commit(connection, uploadId, sha256),

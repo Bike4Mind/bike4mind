@@ -19,5 +19,7 @@ describe('hostMethodRequirements', () => {
     expect(hostServesMethod('attachment/uploadBegin', { capabilities, agreedMinor: 4 })).toBe(true);
     expect(hostServesMethod('attachment/uploadBegin', { capabilities, agreedMinor: 3 })).toBe(false);
     expect(hostServesMethod('turn/edit', { capabilities, agreedMinor: 4 })).toBe(false);
+    expect(hostServesMethod('attachment/uploadBeginTruncated', { capabilities, agreedMinor: 4 })).toBe(false);
+    expect(hostServesMethod('attachment/uploadBeginTruncated', { capabilities, agreedMinor: 5 })).toBe(true);
   });
 });

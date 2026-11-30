@@ -95,8 +95,6 @@ export interface FilePathLinkDeps {
   openPath(path: string): Promise<string>;
   reveal(path: string): void;
   copyText(text: string): Promise<void>;
-  /** Into the session's draft, through the same intake as the attachment picker. */
-  attach(sessionId: string, path: string): Promise<AddAttachmentsResult>;
   platform?: NodeJS.Platform;
 }
 
@@ -216,8 +214,11 @@ async function viewOf(found: { path: string; stats: Stats; line?: number }): Pro
 
 export type AttachFilePathDeps = Pick<
   FilePathLinkDeps,
-  'scopeFor' | 'protectedPaths' | 'home' | 'stat' | 'attach' | 'platform'
->;
+  'scopeFor' | 'protectedPaths' | 'home' | 'stat' | 'platform'
+> & {
+  /** Into the session's draft, through the same intake as the attachment picker. */
+  attach(sessionId: string, path: string): Promise<AddAttachmentsResult>;
+};
 
 /**
  * Attaches the file a reply named when it resolves inside a folder shared with the session (the
@@ -314,12 +315,6 @@ export function registerFilePathLinkIpc(ipc: Pick<IpcMain, 'handle'>, deps: File
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     }
-  );
-
-  ipc.handle(
-    IPC_CHANNELS.chatAttachFilePath,
-    (_event, sessionId: unknown, value: unknown): Promise<AddAttachmentsResult> =>
-      attachFilePath(sessionId, value, deps)
   );
 
   ipc.handle(

@@ -170,10 +170,91 @@ const routeFor = (
         p => [p.directory],
         r => ({ inspection: r })
       );
+    case 'turn/continue':
+      return route(
+        'continueReply',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'turn/edit':
+      return route(
+        'editMessage',
+        p => [{ sessionId: p.sessionId, messageId: p.messageId, text: p.text }],
+        r => r
+      );
+    case 'turn/regenerate':
+      return route(
+        'regenerateReply',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'attachment/read':
+      return route(
+        'readAttachment',
+        p => [p.sessionId, p.attachmentId],
+        r => ({ content: r ?? null })
+      );
+    case 'attachment/discard':
+      return route('discardAttachment', p => [p.sessionId, p.attachmentId]);
+    case 'attachment/copyDraft':
+      return route('copyDraftAttachments', p => [p.draftId, p.sessionId, p.attachmentIds]);
+    case 'attachment/discardDraft':
+      return route('discardDraftAttachments', p => [p.draftId]);
+    case 'attachment/fromMedia':
+      return route(
+        'attachImage',
+        p => [p.sessionId, p.ref],
+        r => r
+      );
+    case 'attachment/fromPath':
+      return route(
+        'attachFilePath',
+        p => [p.sessionId, p.path],
+        r => r
+      );
+    case 'background/stop':
+      return route(
+        'stopBackgroundProcess',
+        p => [p.sessionId, p.processId],
+        r => (r && typeof r === 'object' ? { process: r } : {})
+      );
     default:
       return undefined;
   }
 };
+
+/** The per-setting stub each `session/configure` patch key used to be sent through, in the order main applied them. */
+const CONFIGURE_STUBS = [
+  ['model', 'setSessionModel'],
+  ['approvalMode', 'setApprovalMode'],
+  ['reasoningEffort', 'setSessionReasoningEffort'],
+  ['promptCacheTtl', 'setSessionPromptCacheTtl'],
+  ['generation', 'setSessionGeneration'],
+] as const;
+
+async function configure(chat: ChatMethodStubs, params: Record<string, unknown>): Promise<HostBridgeResponse> {
+  const patch = asRecord(params.patch);
+  let summary: unknown = null;
+  try {
+    for (const [key, stubName] of CONFIGURE_STUBS) {
+      if (!(key in patch)) continue;
+      const stub = chat[stubName];
+      if (!stub) return notServed(`session/configure (${key})`);
+      summary = await Reflect.apply(stub, undefined, [params.sessionId, patch[key]]);
+      // A stub's null is the old "no such session"; the host answers that as sessionNotFound.
+      if (!summary) {
+        return {
+          ok: false,
+          error: { code: HOST_ERROR_CODES.sessionNotFound, message: `No session ${params.sessionId}` },
+        };
+      }
+    }
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught);
+    return { ok: false, error: { code: HOST_ERROR_CODES.internalError, message } };
+  }
+  return { ok: true, result: { summary } };
+}
 
 const asUnsubscribe = (value: unknown): (() => void) =>
   typeof value === 'function' ? () => void value() : () => undefined;
@@ -443,6 +524,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
         subscribed.delete(sessionId);
         return { ok: true, result: {} };
       }
+      if (hostId === LOCAL_HOST_ID && method === 'session/configure') return configure(chat, asRecord(params));
       const matched = hostId === LOCAL_HOST_ID ? routeFor(method, asRecord(params), cursorOf, noticesOf) : undefined;
       const stub = matched && chat[matched.stub];
       if (!matched || !stub) {

@@ -126,6 +126,8 @@ vi.mock('./chat', () => ({
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
   }),
+  shrinkImage: () => null,
+  pickAttachmentFiles: async () => [],
 }));
 
 import { app } from 'electron';

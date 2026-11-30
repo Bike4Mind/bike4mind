@@ -12,6 +12,7 @@ export const hostMethodRequirements = {
   'attachment/uploadBegin': { capability: 'attachments', sinceMinor: 4 },
   'attachment/uploadChunk': { capability: 'attachments', sinceMinor: 4 },
   'attachment/uploadCommit': { capability: 'attachments', sinceMinor: 4 },
+  'attachment/uploadBeginTruncated': { capability: 'attachments', sinceMinor: 5 },
   'attachment/uploadAbort': { capability: 'attachments', sinceMinor: 4 },
   'attachment/read': { capability: 'attachments', sinceMinor: 4 },
   'attachment/discard': { capability: 'attachments', sinceMinor: 4 },
