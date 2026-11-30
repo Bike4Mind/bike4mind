@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T07:27:28.486Z",
+  "generatedAt": "2026-11-30T08:58:57.373Z",
   "notice": "Fallback defaults last maintained on 2026-11-30. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
   "entries": [
     {
@@ -1924,8 +1924,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Claude 4.5 Opus via AWS Bedrock. Top-tier extended thinking model with excellent performance for complex reasoning, coding, and creative tasks.",
         "logoFile": "Anthropic_logo.png",
@@ -1961,8 +1960,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Anthropic's earlier flagship model via AWS Bedrock. Claude 4.6 Opus delivers frontier intelligence with extended thinking, coding, and agentic capabilities.",
         "logoFile": "Anthropic_logo.png",
@@ -1999,8 +1997,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Anthropic's previous flagship model via AWS Bedrock. Claude 4.7 Opus delivers frontier intelligence with extended thinking, coding, and agentic capabilities.",
         "logoFile": "Anthropic_logo.png",
@@ -2037,8 +2034,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Anthropic's previous flagship model via AWS Bedrock. Claude 4.8 Opus delivers enhanced frontier intelligence with improved extended thinking, coding, and agentic capabilities.",
         "logoFile": "Anthropic_logo.png",
@@ -2144,8 +2140,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Anthropic's Claude 4.6 Sonnet model via AWS Bedrock. Delivers enhanced performance across coding, analysis, and complex reasoning tasks with improved speed and efficiency.",
         "logoFile": "Anthropic_logo.png",
@@ -2181,8 +2176,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Anthropic's newest Claude 5 Sonnet model via AWS Bedrock. Near-Opus quality on coding and agentic work at Sonnet cost, with adaptive extended thinking and a 1M-token context window.",
         "logoFile": "Anthropic_logo.png",
@@ -3955,8 +3949,7 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "deprecated",
-          "deprecationDate": "2026-08-03"
+          "status": "active"
         },
         "description": "Claude 4.5 Haiku via AWS Bedrock. Latest iteration with the fastest performance and reliability.",
         "logoFile": "Anthropic_logo.png",

@@ -556,7 +556,7 @@ export class AnthropicBackend implements ICompletionBackend {
         can_stream: true,
         can_think: true,
         pricing: {
-          1_000_000: {
+          200000: {
             input: 3 / 1000000, // $3 per 1M input tokens
             output: 15 / 1000000, // $15 per 1M output tokens
           },

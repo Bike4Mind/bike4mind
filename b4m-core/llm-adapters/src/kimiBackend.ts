@@ -119,8 +119,8 @@ export class KimiBackend implements ICompletionBackend {
         max_tokens: 131072,
         can_stream: true,
         pricing: {
-          // $2 / 1M in, $10 / 1M out, $0.20 / 1M cache read.
-          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.2 / 1000000 },
+          // $2 / 1M in, $10 / 1M out, $0.20 / 1M cache read, $2 / 1M cache write.
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.2 / 1000000, cache_write: 2 / 1000000 },
         },
         can_think: true,
         supportsVision: true,

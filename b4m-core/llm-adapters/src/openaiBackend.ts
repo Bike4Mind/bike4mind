@@ -737,6 +737,7 @@ export class OpenAIBackend implements ICompletionBackend {
         can_stream: true,
         can_think: true,
         pricing: {
+          // @see https://developers.openai.com/api/docs/pricing (long-context rate above 272K input tokens)
           272_000: { input: 1.0 / 1_000_000, output: 5.0 / 1_000_000, cache_read: 0.05 / 1_000_000 },
           1_050_000: { input: 2.0 / 1_000_000, output: 7.5 / 1_000_000, cache_read: 0.1 / 1_000_000 },
         },

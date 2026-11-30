@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { isModelDeprecated, pricingTierForTokens, type ModelInfo } from '@bike4mind/common';
+import {
+  isModelDeprecated,
+  pricingTierForTokens,
+  SCHEDULED_IMAGE_MODEL_SUNSETS,
+  type ModelInfo,
+} from '@bike4mind/common';
 import {
   DEPRECATED_MODEL_MAP,
   REDIRECT_NOT_BEFORE,
@@ -280,6 +285,13 @@ describe('DEPRECATED_MODEL_MAP invariants', () => {
 
     expect(unheld, `future-dated mappings missing from REDIRECT_NOT_BEFORE: ${unheld.join(', ')}`).toEqual([]);
     expect(drifted, `REDIRECT_NOT_BEFORE entries out of sync with the tables: ${drifted.join(', ')}`).toEqual([]);
+  });
+
+  it('agrees with the scheduled image sunsets that image requests resolve through', () => {
+    for (const [id, { from, successor }] of Object.entries(SCHEDULED_IMAGE_MODEL_SUNSETS)) {
+      expect(DEPRECATED_MODEL_MAP[id], id).toBe(successor);
+      expect(REDIRECT_NOT_BEFORE[id], id).toBe(from);
+    }
   });
 
   it('keeps the legacy exemption list honest', async () => {
@@ -581,6 +593,19 @@ describe('catalogSuccessors', () => {
     expect([...successors]).toEqual([
       ['dep', 'next'],
       ['ret', 'next'],
+    ]);
+  });
+
+  it('holds a deprecated row with a future deprecationDate until that UTC day', () => {
+    const lifecycles = new Map([
+      ['soon', { status: 'deprecated', deprecationDate: '2027-01-14', replacedBy: 'next' }],
+      ['gone', { status: 'retired', deprecationDate: '2027-01-14', replacedBy: 'next' }],
+    ]);
+
+    expect([...catalogSuccessors(lifecycles, new Date('2027-01-13T23:59:59Z'))]).toEqual([['gone', 'next']]);
+    expect([...catalogSuccessors(lifecycles, new Date('2027-01-14T00:00:00Z'))]).toEqual([
+      ['soon', 'next'],
+      ['gone', 'next'],
     ]);
   });
 });

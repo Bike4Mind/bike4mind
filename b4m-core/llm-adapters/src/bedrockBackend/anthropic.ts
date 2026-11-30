@@ -452,7 +452,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Haiku 4.5',
         backend: ModelBackend.Bedrock,
@@ -475,7 +474,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_5_OPUS_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Opus 4.5',
         backend: ModelBackend.Bedrock,
@@ -499,7 +497,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_6_SONNET_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Bedrock,
@@ -508,7 +505,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         can_stream: true,
         can_think: true,
         pricing: {
-          1_000_000: {
+          200000: {
             input: 3 / 1000000, // $3 per 1M input tokens
             output: 15 / 1000000, // $15 per 1M output tokens
           },
@@ -525,7 +522,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_5_SONNET_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Sonnet 5',
         backend: ModelBackend.Bedrock,
@@ -580,7 +576,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_6_OPUS_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Opus 4.6',
         backend: ModelBackend.Bedrock,
@@ -604,7 +599,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_7_OPUS_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Opus 4.7',
         backend: ModelBackend.Bedrock,
@@ -629,7 +623,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.CLAUDE_4_8_OPUS_BEDROCK,
-        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Claude Opus 4.8',
         backend: ModelBackend.Bedrock,

@@ -54,14 +54,6 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   'us.anthropic.claude-opus-4-20250514-v1:0': 'global.anthropic.claude-opus-5-5',
   'us.anthropic.claude-opus-4-1-20250805-v1:0': 'global.anthropic.claude-opus-5-5',
   'us.anthropic.claude-sonnet-4-20250514-v1:0': 'global.anthropic.claude-sonnet-5-5',
-  // Deprecated in the live Bedrock catalog from 2026-08-03; each 5.5 successor costs the same or less.
-  'global.anthropic.claude-opus-4-5-20251101-v1:0': 'global.anthropic.claude-opus-5-5',
-  'global.anthropic.claude-opus-4-6-v1': 'global.anthropic.claude-opus-5-5',
-  'global.anthropic.claude-opus-4-7': 'global.anthropic.claude-opus-5-5',
-  'global.anthropic.claude-opus-4-8': 'global.anthropic.claude-opus-5-5',
-  'global.anthropic.claude-sonnet-4-6': 'global.anthropic.claude-sonnet-5-5',
-  'global.anthropic.claude-sonnet-5': 'global.anthropic.claude-sonnet-5-5',
-  'us.anthropic.claude-haiku-4-5-20251001-v1:0': 'global.anthropic.claude-haiku-5-5',
   // Legacy on Bedrock, so discovery hides it. Sonnet 5.5 is Anthropic's named replacement and
   // cheaper to serve ($3.30/$16.50 -> $2/$10 per 1M), with a 128K output cap against 4.5's 64K.
   'us.anthropic.claude-sonnet-4-5-20250929-v1:0': 'global.anthropic.claude-sonnet-5-5',
@@ -147,7 +139,8 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
  * Map keys whose table entry is still served (not disabled) and carries a future deprecationDate,
  * with that date. The static map holds each until the same UTC day getAvailableModels stops listing
  * it (isModelDeprecated), so a model still served is never redirected early. Must equal the entry's
- * deprecationDate, which resolveDeprecatedModel.test.ts enforces.
+ * deprecationDate, which resolveDeprecatedModel.test.ts enforces. Image ids resolve through
+ * SCHEDULED_IMAGE_MODEL_SUNSETS in common/src/schemas/openai.ts, which must agree with this.
  */
 export const REDIRECT_NOT_BEFORE: Readonly<Record<string, string>> = {
   'gpt-5': '2026-12-11',
@@ -239,16 +232,19 @@ const SUNSET_STATUSES: ReadonlySet<string> = new Set(['deprecated', 'retired']);
 /**
  * The overlay getAvailableModels installs: every catalog model that is both
  * sunset and names a successor. An active model carrying a replacedBy hint is a
- * plan for later, so it must not redirect traffic today.
+ * plan for later, so it must not redirect traffic today. Neither does a
+ * deprecated row whose deprecationDate is still ahead: it waits for that UTC day,
+ * like REDIRECT_NOT_BEFORE. A retired row redirects whatever its dates say.
  */
 export function catalogSuccessors(
-  lifecycles: ReadonlyMap<string, { status?: string; replacedBy?: string }>
+  lifecycles: ReadonlyMap<string, { status?: string; replacedBy?: string; deprecationDate?: string }>,
+  now: Date = new Date()
 ): Map<string, string> {
   const successors = new Map<string, string>();
   for (const [modelId, lifecycle] of lifecycles) {
-    if (lifecycle.replacedBy && SUNSET_STATUSES.has(lifecycle.status ?? '')) {
-      successors.set(modelId, lifecycle.replacedBy);
-    }
+    if (!lifecycle.replacedBy || !SUNSET_STATUSES.has(lifecycle.status ?? '')) continue;
+    if (lifecycle.status === 'deprecated' && lifecycle.deprecationDate && !isModelDeprecated(lifecycle, now)) continue;
+    successors.set(modelId, lifecycle.replacedBy);
   }
   return successors;
 }
