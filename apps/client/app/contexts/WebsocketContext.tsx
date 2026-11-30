@@ -6,6 +6,7 @@ import { HeartbeatAction, IMessageDataToClient, IMessageDataToServer, randomUuid
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { api, isPublicPath } from '@client/app/contexts/ApiContext';
+import { refreshSession } from '@client/app/utils/refreshCoordinator';
 import { probeIdentity } from '@client/app/utils/sessionBootstrap';
 import { WEBSOCKET_TICKET_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
 import { createReauthScheduler, type ReauthScheduler } from '@client/app/utils/wsReauthScheduler';
@@ -376,8 +377,13 @@ export const WebsocketProvider = ({ children, url }: Props) => {
     };
   }, [clearResubscribeTimers]);
 
-  reauthSchedulerRef.current ??= createReauthScheduler(token =>
-    sendJsonMessage({ action: 'reauth_connection', accessToken: token })
+  reauthSchedulerRef.current ??= createReauthScheduler(
+    token => sendJsonMessage({ action: 'reauth_connection', accessToken: token }),
+    async () => {
+      const { mfaPending, expired } = useAccessToken.getState();
+      // A renewal that fails here is left to the session's own handling at expiry.
+      if (!mfaPending && !expired) await refreshSession().catch(() => undefined);
+    }
   );
 
   // Pulse forceDisconnected to force a fresh reconnect attempt with a reset backoff budget -
@@ -499,14 +505,15 @@ export const WebsocketProvider = ({ children, url }: Props) => {
   //
   // An open socket also re-authenticates with a refreshed token: the server extends the
   // connection's lifetime to the new token's expiry and answers resubscribe_required. The
-  // scheduler decides when; it does not send one for every token.
+  // scheduler decides when; it does not send one for every token. It is told the mount's token
+  // too, which it needs to renew a token that never changes on its own.
   const prevAccessTokenRef = useRef(accessToken);
   useEffect(() => {
     const previous = prevAccessTokenRef.current;
     prevAccessTokenRef.current = accessToken;
+    reauthSchedulerRef.current?.tokenChanged(accessToken);
     if (previous === accessToken) return;
     pulseReconnect();
-    reauthSchedulerRef.current?.tokenChanged(accessToken);
   }, [accessToken, pulseReconnect]);
 
   // The scheduler follows the connection: a refresh that landed while the socket was still

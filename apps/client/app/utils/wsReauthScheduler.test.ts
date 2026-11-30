@@ -4,6 +4,7 @@ import {
   REAUTH_CONFIRM_TIMEOUT_MS,
   REAUTH_LEAD_MAX_MS,
   REAUTH_LEAD_MIN_MS,
+  REAUTH_MIN_GAIN_MS,
   REAUTH_OVERDUE_JITTER_MS,
   REAUTH_RETRY_BASE_MS,
   REAUTH_RETRY_MAX_MS,
@@ -50,8 +51,8 @@ describe('createReauthScheduler', () => {
 
     it('is sent once, as the newest token, inside the lead window before expiry', () => {
       scheduler.opened(held);
-      for (let i = 1; i <= 20; i++) scheduler.tokenChanged(token(NOW + TTL_MS + i * 1000));
-      const newest = token(NOW + TTL_MS + 20_000);
+      for (let i = 1; i <= 20; i++) scheduler.tokenChanged(token(NOW + 2 * TTL_MS + i * 1000));
+      const newest = token(NOW + 2 * TTL_MS + 20_000);
       send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
 
       vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
@@ -70,7 +71,7 @@ describe('createReauthScheduler', () => {
           one.closed();
         });
         one.opened(held);
-        one.tokenChanged(token(NOW + TTL_MS + 1000));
+        one.tokenChanged(token(NOW + 2 * TTL_MS));
         vi.advanceTimersByTime(TTL_MS);
       });
 
@@ -135,6 +136,357 @@ describe('createReauthScheduler', () => {
 
       vi.advanceTimersByTime(1);
       expect(send.mock.calls).toEqual([[second], [third]]);
+    });
+  });
+
+  describe('a token that barely outlives the one the connection holds', () => {
+    const PENDING = () => new Promise<unknown>(() => {});
+    const barely = token(NOW + TTL_MS + 3 * 60_000);
+
+    it('is sent in the lead window when the tab cannot be asked for a better one', () => {
+      scheduler.opened(held);
+      scheduler.tokenChanged(barely);
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
+
+      expect(send.mock.calls).toEqual([[barely]]);
+    });
+
+    it('is held back while the tab has been asked and has not answered', () => {
+      const request = vi.fn(PENDING);
+      scheduler = createReauthScheduler(send, request);
+      scheduler.opened(held);
+      scheduler.tokenChanged(barely);
+
+      vi.advanceTimersByTime(TTL_MS - 1);
+
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('is sent before the credential lapses when asking the tab failed', async () => {
+      scheduler = createReauthScheduler(send, () => Promise.reject(new Error('timeout')));
+      scheduler.opened(held);
+      scheduler.tokenChanged(barely);
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+
+      await vi.advanceTimersByTimeAsync(TTL_MS - REAUTH_LEAD_MIN_MS + REAUTH_OVERDUE_JITTER_MS);
+
+      expect(send.mock.calls).toEqual([[barely]]);
+    });
+
+    it('is sent as the credential lapses when the tab has still not answered', () => {
+      scheduler = createReauthScheduler(send, PENDING);
+      scheduler.opened(held);
+      scheduler.tokenChanged(barely);
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+
+      vi.advanceTimersByTime(TTL_MS + REAUTH_OVERDUE_JITTER_MS);
+
+      expect(send.mock.calls).toEqual([[barely]]);
+    });
+
+    it('is sent when the timer for asking only fires after the credential lapsed', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(1);
+      const request = vi.fn(PENDING);
+      scheduler = createReauthScheduler(send, request);
+      scheduler.opened(held);
+      scheduler.tokenChanged(barely);
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+
+      // The tab was asleep or throttled through the window.
+      vi.setSystemTime(NOW + TTL_MS + 1000);
+      vi.advanceTimersByTime(REAUTH_LEAD_MAX_MS + REAUTH_OVERDUE_JITTER_MS);
+
+      expect(request).not.toHaveBeenCalled();
+      expect(send.mock.calls[0]).toEqual([barely]);
+    });
+
+    it('is not sent once it has expired itself', () => {
+      scheduler = createReauthScheduler(send, PENDING);
+      scheduler.opened(held);
+      scheduler.tokenChanged(token(NOW + TTL_MS + 10_000));
+
+      vi.advanceTimersByTime(TTL_MS - 1);
+      vi.setSystemTime(NOW + TTL_MS + 60_000);
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('is sent in the lead window once it outlives it by the margin, without asking the tab', () => {
+      const request = vi.fn(PENDING);
+      scheduler = createReauthScheduler(send, request);
+      scheduler.opened(held);
+      const next = token(NOW + TTL_MS + REAUTH_MIN_GAIN_MS);
+      scheduler.tokenChanged(next);
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
+
+      expect(send.mock.calls).toEqual([[next]]);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('is not sent when it arrives after a newer one was confirmed', () => {
+      scheduler = createReauthScheduler(send, PENDING);
+      scheduler.opened(held);
+      const next = token(NOW + 2 * TTL_MS);
+      scheduler.tokenChanged(next);
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
+      scheduler.confirmed();
+
+      scheduler.tokenChanged(token(NOW + 2 * TTL_MS + 1000));
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(send.mock.calls).toEqual([[next]]);
+    });
+
+    it('is never sent when it is the older of the two', () => {
+      scheduler.opened(held);
+      scheduler.tokenChanged(token(NOW + TTL_MS - 60_000));
+
+      vi.advanceTimersByTime(2 * TTL_MS);
+
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('asking the tab for a new token', () => {
+    let request: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
+    const renewAfter = (delayMs: number, target: () => ReturnType<typeof createReauthScheduler>) => () => {
+      setTimeout(() => target().tokenChanged(token(Date.now() + TTL_MS)), delayMs);
+      return new Promise<unknown>(resolve => setTimeout(resolve, delayMs));
+    };
+
+    beforeEach(() => {
+      request = vi.fn<() => Promise<unknown>>(() => new Promise(() => {}));
+      scheduler = createReauthScheduler(send, request);
+      send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+    });
+
+    it('happens once, inside the lead window, when the connection runs on the token the tab holds', async () => {
+      request.mockResolvedValue(undefined);
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      await vi.advanceTimersByTimeAsync(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+      expect(request).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS + 1);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(2 * TTL_MS);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('happens when the tab only holds a token that expires with the held one', () => {
+      scheduler.opened(held);
+      scheduler.tokenChanged(token(NOW + TTL_MS + 10_000));
+
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
+
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('gets the connection its new token before the held one lapses', () => {
+      const sentAt: number[] = [];
+      send.mockImplementation(() => {
+        sentAt.push(Date.now());
+        setTimeout(() => scheduler.confirmed(), 50);
+      });
+      request.mockImplementation(renewAfter(300, () => scheduler));
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(sentAt).toHaveLength(1);
+      expect(sentAt[0]).toBeLessThan(NOW + TTL_MS - REAUTH_LEAD_MIN_MS + REAUTH_OVERDUE_JITTER_MS + 300);
+    });
+
+    it('happens once more for each token the connection is moved to', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      request.mockImplementation(renewAfter(300, () => scheduler));
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      await vi.advanceTimersByTimeAsync(3 * TTL_MS);
+
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenCalledTimes(3);
+    });
+
+    it('is not repeated when the connection re-opens on the same token', async () => {
+      request.mockRejectedValue(new Error('timeout'));
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+      await vi.advanceTimersByTimeAsync(TTL_MS - REAUTH_LEAD_MIN_MS);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      scheduler.closed();
+      scheduler.opened(held);
+      await vi.advanceTimersByTimeAsync(REAUTH_LEAD_MIN_MS - 1);
+
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('happens at a different moment for connections that hold the same token', () => {
+      const askedAt: number[] = [];
+      const draws = [0, 0.5, 1];
+      draws.forEach(draw => {
+        vi.setSystemTime(NOW);
+        vi.spyOn(Math, 'random').mockReturnValue(draw);
+        const one = createReauthScheduler(send, () => {
+          askedAt.push(Date.now());
+          return new Promise(() => {});
+        });
+        one.tokenChanged(held);
+        one.opened(held);
+        vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MIN_MS);
+        one.closed();
+      });
+
+      expect(new Set(askedAt).size).toBe(draws.length);
+      expect(Math.max(...askedAt) - Math.min(...askedAt)).toBe(REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS);
+    });
+
+    it('is done by one of many tabs, and each connection then sends at its own moment before it lapses', () => {
+      let seed = 7;
+      vi.spyOn(Math, 'random').mockImplementation(() => {
+        seed = (seed * 16807) % 2147483647;
+        return seed / 2147483647;
+      });
+      const TABS = 20;
+      const sentAt: number[] = [];
+      let asked = 0;
+      const tabs: ReturnType<typeof createReauthScheduler>[] = [];
+      for (let i = 0; i < TABS; i++) {
+        const tab = createReauthScheduler(
+          () => {
+            sentAt.push(Date.now());
+            setTimeout(() => tab.confirmed(), 50);
+          },
+          () => {
+            asked += 1;
+            // One exchange, and its token reaches every tab of the browser.
+            const renewed = token(Date.now() + TTL_MS);
+            setTimeout(() => tabs.forEach(each => each.tokenChanged(renewed)), 300);
+            return new Promise(resolve => setTimeout(resolve, 300));
+          }
+        );
+        tabs.push(tab);
+        tab.tokenChanged(held);
+        tab.opened(held);
+      }
+
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(asked).toBe(1);
+      expect(sentAt).toHaveLength(TABS);
+      expect(Math.max(...sentAt)).toBeLessThan(NOW + TTL_MS);
+      expect(Math.max(...sentAt) - Math.min(...sentAt)).toBeGreaterThan(60_000);
+      expect(new Set(sentAt.map(at => Math.floor(at / 1000))).size).toBeGreaterThan(TABS / 2);
+    });
+
+    it('leaves each connection with one send when two tabs ask inside the same round trip', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const sent: string[][] = [[], []];
+      const tabs: ReturnType<typeof createReauthScheduler>[] = [];
+      let exchanges = 0;
+      [0, 1].forEach(i => {
+        const tab = createReauthScheduler(
+          accessToken => {
+            sent[i].push(accessToken);
+            setTimeout(() => tab.confirmed(), 50);
+          },
+          () => {
+            exchanges += 1;
+            // Each exchange mints its own token, a second apart, and both reach both tabs.
+            const renewed = token(Date.now() + TTL_MS + exchanges * 1000);
+            const delay = 300 + exchanges;
+            setTimeout(() => tabs.forEach(each => each.tokenChanged(renewed)), delay);
+            return new Promise(resolve => setTimeout(resolve, delay));
+          }
+        );
+        tabs.push(tab);
+        tab.tokenChanged(held);
+        tab.opened(held);
+      });
+
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(exchanges).toBe(2);
+      expect(sent[0]).toHaveLength(1);
+      expect(sent[1]).toEqual(sent[0]);
+    });
+
+    it('is timed by the server clock when this clock runs behind', () => {
+      const serverNow = NOW + 10 * 60_000;
+      const issued = token(serverNow + TTL_MS, 'session-1', serverNow);
+      scheduler.tokenChanged(issued);
+      scheduler.opened(issued);
+
+      vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+      expect(request).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS + 1);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('is timed by the token expiry when the token was issued a while before the tab got it', () => {
+      const LEFT_MS = 20 * 60_000;
+      const aged = token(NOW + LEFT_MS, 'session-1', NOW + LEFT_MS - TTL_MS);
+      scheduler.tokenChanged(aged);
+      scheduler.opened(aged);
+
+      vi.advanceTimersByTime(LEFT_MS - REAUTH_LEAD_MAX_MS - 1);
+      expect(request).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS + 1);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not happen once the held token has already lapsed', () => {
+      vi.setSystemTime(NOW + TTL_MS + 1000);
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      vi.advanceTimersByTime(TTL_MS);
+
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('does not happen for a token whose expiry cannot be read', () => {
+      scheduler.tokenChanged('tok');
+      scheduler.opened('tok');
+
+      vi.advanceTimersByTime(2 * TTL_MS);
+
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('does not happen after the connection closed', () => {
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      scheduler.closed();
+      vi.advanceTimersByTime(2 * TTL_MS);
+
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('does not happen once the tab has signed out', () => {
+      scheduler.tokenChanged(held);
+      scheduler.opened(held);
+
+      scheduler.tokenChanged(null);
+      vi.advanceTimersByTime(2 * TTL_MS);
+
+      expect(request).not.toHaveBeenCalled();
     });
   });
 

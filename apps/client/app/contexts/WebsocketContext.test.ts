@@ -19,7 +19,8 @@ const h = vi.hoisted(() => ({
   sendJsonMessage: vi.fn(),
   apiGet: vi.fn(),
   apiPost: vi.fn(),
-  accessTokenState: { accessToken: 'tok' as string | null, mfaPending: false, impersonating: false },
+  refreshSession: vi.fn(),
+  accessTokenState: { accessToken: 'tok' as string | null, mfaPending: false, impersonating: false, expired: false },
 }));
 
 // Capture the url + options react-use-websocket is called with on every render (esp.
@@ -50,6 +51,10 @@ vi.mock('@tanstack/react-query', async importOriginal => ({
 // this file tests only WebsocketContext's own wiring, not probeIdentity's internals.
 vi.mock('@client/app/utils/sessionBootstrap', () => ({
   probeIdentity: h.probeIdentity,
+}));
+
+vi.mock('@client/app/utils/refreshCoordinator', () => ({
+  refreshSession: h.refreshSession,
 }));
 
 // isPublicPath treats only /login as public.
@@ -1200,6 +1205,14 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
     beforeEach(() => {
       vi.setSystemTime(NOW);
       h.accessTokenState.accessToken = token(NOW + TTL_MS);
+      h.accessTokenState.mfaPending = false;
+      h.refreshSession.mockReset();
+      h.refreshSession.mockResolvedValue({ accessToken: 'renewed' });
+    });
+
+    afterEach(() => {
+      h.accessTokenState.mfaPending = false;
+      h.accessTokenState.expired = false;
     });
 
     it('sends no reauth for tokens that arrive while the connection is far from expiry', async () => {
@@ -1212,7 +1225,7 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
 
     it('sends one reauth with the newest token shortly before the connection expires', async () => {
       const rendered = render(element());
-      for (let i = 1; i <= 8; i++) await refreshTo(rendered, token(NOW + TTL_MS + i * 1000));
+      for (let i = 1; i <= 8; i++) await refreshTo(rendered, token(NOW + 2 * TTL_MS + i * 1000));
       const newest = h.accessTokenState.accessToken;
 
       act(() => {
@@ -1261,6 +1274,56 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
         });
       }
       expect(reauthSends()).toEqual([[{ action: 'reauth_connection', accessToken: newer }]]);
+    });
+
+    it('renews the tab token once, shortly before the connection expires, when none is worth sending', async () => {
+      const rendered = render(element());
+      for (let i = 1; i <= 8; i++) await refreshTo(rendered, token(NOW + TTL_MS + i * 1000));
+
+      act(() => {
+        vi.advanceTimersByTime(TTL_MS - REAUTH_LEAD_MAX_MS - 1);
+      });
+      expect(h.refreshSession).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS + 1);
+      });
+      expect(h.refreshSession).toHaveBeenCalledTimes(1);
+      expect(reauthSends()).toHaveLength(0);
+    });
+
+    it('leaves a renewal that fails to the session, and sends nothing', async () => {
+      h.refreshSession.mockRejectedValue(new Error('timeout'));
+      render(element());
+
+      await act(async () => {
+        vi.advanceTimersByTime(2 * TTL_MS);
+      });
+
+      expect(h.refreshSession).toHaveBeenCalledTimes(1);
+      expect(reauthSends()).toHaveLength(0);
+    });
+
+    it('does not renew the token of a tab that is waiting on MFA', async () => {
+      h.accessTokenState.mfaPending = true;
+      render(element());
+
+      await act(async () => {
+        vi.advanceTimersByTime(2 * TTL_MS);
+      });
+
+      expect(h.refreshSession).not.toHaveBeenCalled();
+    });
+
+    it('does not renew the token of a tab whose session has expired', async () => {
+      h.accessTokenState.expired = true;
+      render(element());
+
+      await act(async () => {
+        vi.advanceTimersByTime(2 * TTL_MS);
+      });
+
+      expect(h.refreshSession).not.toHaveBeenCalled();
     });
 
     it('stops with the socket: nothing is retried once it has closed', async () => {
