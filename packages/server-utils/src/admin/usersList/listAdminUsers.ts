@@ -17,11 +17,12 @@ import {
   type IUserObject,
 } from '@bike4mind/database';
 import { ADMIN_USER_PROJECTION, type AdminUserListItem } from '../../app/utils/adminUserProjection';
-import type {
-  AdminUsersFilter,
-  AdminUsersListParams,
-  AdminUsersListResponse,
-  AdminUsersSummary,
+import {
+  assertCanFilterByPlan,
+  type AdminUsersFilter,
+  type AdminUsersListParams,
+  type AdminUsersListResponse,
+  type AdminUsersSummary,
 } from '../../app/utils/adminUsersFilter';
 import { withSafeOrganization } from '../../utils/toSafeOrganizationSubdocument';
 import { getDomainGroups, SIGNUP_SCAN_LIMIT } from '../../users/signupAnomaly';
@@ -182,12 +183,16 @@ async function spendLast30Days(userIds: string[], now: Date): Promise<Map<string
   return new Map(rows.map(row => [row._id, row.credits]));
 }
 
+/** `canReadPlans` from canReadUserPlans: without it the Plan column is null and the Plan filter answers 403. */
+export type AdminUsersViewer = { userId: string; isAdmin: boolean; canReadPlans: boolean };
+
 export async function listAdminUsers(
   params: AdminUsersListParams,
-  viewer: { userId: string; isAdmin: boolean },
+  viewer: AdminUsersViewer,
   options: { logError: (message: string, error: unknown) => void },
   now = new Date()
 ): Promise<AdminUsersListResponse> {
+  assertCanFilterByPlan(params, viewer.canReadPlans);
   const pipeline = [
     ...(await adminUsersPipeline(params, now)),
     { $sort: adminUsersSort(params.sortField, params.sortOrder) },
@@ -217,10 +222,12 @@ export async function listAdminUsers(
           return null;
         })
       : new Map<string, number>(),
-    adminUserPlans(ids, LIST_MAX_TIME_MS).catch(error => {
-      options.logError('Users list plan lookup failed', error);
-      return null;
-    }),
+    viewer.canReadPlans
+      ? adminUserPlans(ids, LIST_MAX_TIME_MS).catch(error => {
+          options.logError('Users list plan lookup failed', error);
+          return null;
+        })
+      : null,
   ]);
 
   return {
@@ -279,7 +286,12 @@ export type AdminUsersExportRow = Pick<
 };
 
 /** The CSV columns for every user the filter matches, newest first, up to USERS_EXPORT_MAX_ROWS. */
-export async function exportAdminUsers(filter: AdminUsersFilter, now = new Date()) {
+export async function exportAdminUsers(
+  filter: AdminUsersFilter,
+  viewer: Pick<AdminUsersViewer, 'canReadPlans'>,
+  now = new Date()
+) {
+  assertCanFilterByPlan(filter, viewer.canReadPlans);
   const expiresAt = Date.now() + EXPORT_BUDGET_MS;
   return withinBudget(readAdminUsersExport(filter, now, expiresAt), expiresAt, EXPORT_TIMEOUT_MESSAGE);
 }
@@ -327,7 +339,12 @@ async function readAdminUsersExport(filter: AdminUsersFilter, now: Date, expires
 }
 
 /** Email-domain groups for the filtered users, newest SIGNUP_SCAN_LIMIT accounts at most. */
-export async function adminUsersDomainGroups(filter: AdminUsersFilter, now = new Date()) {
+export async function adminUsersDomainGroups(
+  filter: AdminUsersFilter,
+  viewer: Pick<AdminUsersViewer, 'canReadPlans'>,
+  now = new Date()
+) {
+  assertCanFilterByPlan(filter, viewer.canReadPlans);
   const users = await User.aggregate([
     ...(await adminUsersPipeline(filter, now)),
     { $sort: { createdAt: -1, _id: -1 } },

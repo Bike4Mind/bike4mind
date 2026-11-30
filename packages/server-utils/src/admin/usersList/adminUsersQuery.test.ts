@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AdminUsersQuerySchema } from '../../app/utils/adminUsersFilter';
+import { ForbiddenError } from '@bike4mind/common';
+import { AdminUsersQuerySchema, assertCanFilterByPlan, canReadUserPlans } from '../../app/utils/adminUsersFilter';
 import { ACQUISITION_FOLDED_FIELD_LIMIT } from '../../lib/subscriptions/acquisitionLimits';
 import {
   adminUsersSort,
@@ -187,6 +188,17 @@ describe('buildAdminUsersMatch plan', () => {
     expect(AdminUsersQuerySchema.parse({ plan: 'PaidUser' }).plan).toBe('paid');
     expect(AdminUsersQuerySchema.parse({ plan: 'DemoUser' }).plan).toBe('free');
     expect(AdminUsersQuerySchema.safeParse({ plan: 'VIPUser' }).success).toBe(false);
+  });
+
+  it('reads plans only with the subscription read permission', () => {
+    const delegate = (...adminPermissions: string[]) => ({ isAdmin: false, adminPermissions });
+    expect(canReadUserPlans({ isAdmin: true })).toBe(true);
+    expect(canReadUserPlans(delegate('support:read'))).toBe(true);
+    expect(canReadUserPlans(delegate('credits:adjust'))).toBe(true);
+    expect(canReadUserPlans(delegate('users:moderate'))).toBe(false);
+    expect(() => assertCanFilterByPlan({ plan: 'free' }, false)).toThrow(ForbiddenError);
+    expect(() => assertCanFilterByPlan({}, false)).not.toThrow();
+    expect(() => assertCanFilterByPlan({ plan: 'paid' }, true)).not.toThrow();
   });
 });
 

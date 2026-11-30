@@ -1,3 +1,4 @@
+import { CREDITS_PAGE_READ, ForbiddenError, meetsAdminPermissionRequirement } from '@bike4mind/common';
 import { z } from 'zod';
 import { ACQUISITION_FOLDED_FIELD_LIMIT } from '../../lib/subscriptions/acquisitionLimits';
 import type { AdminUserListItem } from './adminUserProjection';
@@ -15,12 +16,24 @@ export const USER_STATUS_FILTERS = ['active', 'suspended', 'restricted'] as cons
 export const USER_PLAN_FILTERS = ['paid', 'comped', 'free'] as const;
 export type AdminUserPlan = (typeof USER_PLAN_FILTERS)[number];
 // The Plan filter matched the legacy `level` field before it read subscriptions; old links and saved
-// views still carry those values. The other levels have no subscription meaning and fail validation.
+// views still carry those values. The other levels have no plan meaning: a request carrying one fails
+// validation, and a saved view drops it (parseSavedView in apps/client adminSavedViews.ts).
 const LEGACY_PLAN_FILTERS = new Map<unknown, AdminUserPlan>([
   ['PaidUser', 'paid'],
   ['DemoUser', 'free'],
 ]);
 export const fromLegacyPlanFilter = (value: unknown): unknown => LEGACY_PLAN_FILTERS.get(value) ?? value;
+export const RETIRED_PLAN_FILTERS: ReadonlySet<unknown> = new Set(['VIPUser', 'ManagerUser', 'AdminUser']);
+
+/** Plans are read from subscriptions, so they need the same permission as the other subscription reads. */
+export const canReadUserPlans = (viewer: Parameters<typeof meetsAdminPermissionRequirement>[0]): boolean =>
+  meetsAdminPermissionRequirement(viewer, CREDITS_PAGE_READ);
+
+export function assertCanFilterByPlan(filter: { plan?: AdminUserPlan }, canReadPlans: boolean): void {
+  if (filter.plan && !canReadPlans) {
+    throw new ForbiddenError('Filtering by plan needs permission to read subscriptions.');
+  }
+}
 /** `email` means no external identity provider. */
 export const USER_SIGNUP_METHOD_FILTERS = ['email', 'google', 'github', 'facebook', 'apple', 'okta', 'saml'] as const;
 export const USER_SIGNED_UP_FILTERS = ['hour', 'day', 'week', 'month'] as const;

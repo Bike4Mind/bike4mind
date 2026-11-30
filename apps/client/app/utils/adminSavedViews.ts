@@ -3,6 +3,7 @@ import {
   ADMIN_USERS_PAGE_SIZES,
   ADMIN_USERS_SORT_FIELDS,
   AdminUsersFilterFieldsSchema,
+  RETIRED_PLAN_FILTERS,
   refineAdminUsersFilter,
 } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
 
@@ -49,6 +50,16 @@ export type AdminSavedViewPayload<S extends AdminSavedViewSurface = AdminSavedVi
   (typeof SAVED_VIEW_SCHEMAS)[S]
 >;
 
+/** A view saved when the Plan filter took user levels opens without a level that has no plan meaning. */
+function withoutRetiredPlan(stored: object): object {
+  const params: unknown = (stored as { params?: unknown }).params;
+  if (typeof params !== 'object' || params === null || !RETIRED_PLAN_FILTERS.has((params as { plan?: unknown }).plan)) {
+    return stored;
+  }
+  const { plan, ...rest } = params as Record<string, unknown>;
+  return { ...stored, params: rest };
+}
+
 export type ParsedSavedView<S extends AdminSavedViewSurface> =
   { ok: true; view: AdminSavedViewPayload<S> } | { ok: false; reason: 'unknown-version' | 'invalid'; version: unknown };
 
@@ -59,7 +70,7 @@ export type ParsedSavedView<S extends AdminSavedViewSurface> =
 export function parseSavedView<S extends AdminSavedViewSurface>(surface: S, stored: unknown): ParsedSavedView<S> {
   const version = typeof stored === 'object' && stored !== null ? (stored as { version?: unknown }).version : undefined;
   if (version !== 1) return { ok: false, reason: 'unknown-version', version };
-  const parsed = SAVED_VIEW_SCHEMAS[surface].safeParse(stored);
+  const parsed = SAVED_VIEW_SCHEMAS[surface].safeParse(withoutRetiredPlan(stored as object));
   return parsed.success
     ? { ok: true, view: parsed.data as AdminSavedViewPayload<S> }
     : { ok: false, reason: 'invalid', version };

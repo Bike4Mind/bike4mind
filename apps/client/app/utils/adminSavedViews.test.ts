@@ -33,6 +33,18 @@ describe('parseSavedView', () => {
     });
   });
 
+  it('reads a plan saved as a user level: Paid and Demo map to a plan, other levels are dropped', () => {
+    const planOf = (plan: string) => {
+      const parsed = parseSavedView('users', { version: 1, params: { ...PARAMS, plan } });
+      return parsed.ok ? parsed.view.params : parsed;
+    };
+    expect(planOf('PaidUser')).toEqual({ ...PARAMS, plan: 'paid' });
+    expect(planOf('DemoUser')).toEqual({ ...PARAMS, plan: 'free' });
+    expect(planOf('VIPUser')).toEqual(PARAMS);
+    expect(planOf('comped')).toEqual({ ...PARAMS, plan: 'comped' });
+    expect(planOf('gone')).toMatchObject({ ok: false, reason: 'invalid' });
+  });
+
   it('drops keys the version does not define', () => {
     const parsed = parseSavedView('users', { version: 1, params: { ...PARAMS, columns: ['email'] } });
     expect(parsed.ok && parsed.view.params).toEqual(PARAMS);

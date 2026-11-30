@@ -100,12 +100,18 @@ export async function adminUserPlans(userIds: string[], maxTimeMS: number): Prom
  * Every Paid and every Comped user, for the Plan filter. Reads only live plan rows, by the
  * { source, status, periodEndsAt } index, and their organizations by `_id`; a Free filter excludes both lists.
  */
-export async function planUserIds(now: Date, maxTimeMS: number): Promise<PlanUserIds> {
+export async function planUserIds(now: Date, maxTimeMS: number, max = PLAN_USERS_MAX): Promise<PlanUserIds> {
+  const tooMany = () =>
+    new UnprocessableEntityError(
+      `More than ${max.toLocaleString('en-US')} plan subscriptions or plan holders, too many for the Plan filter.`
+    );
   const views = viewConditions(now);
   const rows = await Subscription.find({ $or: [views.paying, views.comped] })
     .select('ownerType ownerId source status')
+    .limit(max + 1)
     .maxTimeMS(maxTimeMS)
     .lean<PlanRow[]>();
+  if (rows.length > max) throw tooMany();
   const orgIds = [
     ...new Set(rows.filter(row => row.ownerType === SubscriptionOwnerType.Organization).map(row => row.ownerId)),
   ].filter(id => OBJECT_ID.test(id));
@@ -117,11 +123,7 @@ export async function planUserIds(now: Date, maxTimeMS: number): Promise<PlanUse
           .lean<PlanOrg[]>()
       : [];
   const plans = plansFrom(rows, orgs);
-  if (plans.size > PLAN_USERS_MAX) {
-    throw new UnprocessableEntityError(
-      `More than ${PLAN_USERS_MAX.toLocaleString('en-US')} users hold a plan, too many for the Plan filter.`
-    );
-  }
+  if (plans.size > max) throw tooMany();
   const ids: PlanUserIds = { paid: [], comped: [] };
   for (const [id, plan] of plans) ids[plan].push(id);
   return ids;

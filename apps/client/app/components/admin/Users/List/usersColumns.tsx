@@ -32,7 +32,7 @@ export const PLAN_LABELS: Record<AdminUserPlan, string> = {
 };
 
 const PLAN_HELP =
-  'Paid: an active or past due Stripe subscription, on the account or on an organization it belongs to, as Revenue counts it. Comped: a live admin grant and no paid subscription. Free: neither.';
+  'Paid: an active or past due Stripe subscription on the account, or on an organization the user owns, belongs to or manages. Revenue counts subscriptions; this counts people, so every owner, member and manager of a paying organization is Paid. Comped: an active admin grant and no paid subscription. Free: neither.';
 
 export const SIGNUP_METHOD_LABELS: Record<string, string> = {
   email: 'Email',

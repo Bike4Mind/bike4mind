@@ -92,7 +92,10 @@ describe('Plan column', () => {
   });
 
   it('defines the plans in the header help', () => {
-    expect(planColumn()?.help).toContain('as Revenue counts it');
+    const help = planColumn()?.help;
+    expect(help).toContain('owns, belongs to or manages');
+    expect(help).toContain('Revenue counts subscriptions; this counts people');
+    expect(help).toContain('Comped: an active admin grant');
   });
 });
 

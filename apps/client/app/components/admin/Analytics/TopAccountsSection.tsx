@@ -62,7 +62,7 @@ export function TopAccountsSection({ kind, data, loading, error, onRetry, onShow
     },
     {
       id: 'plan',
-      label: 'Plan',
+      label: 'Level',
       sortValue: row => row.plan ?? '',
       render: row =>
         row.plan ? (
