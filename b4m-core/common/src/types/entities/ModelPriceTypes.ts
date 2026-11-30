@@ -92,6 +92,9 @@ export interface IModelPriceRepository extends IBaseRepository<IModelPriceDocume
   /** All rows in force at the given time (default now): newest effectiveFrom <= at, one per model+unit. */
   rowsInForce(at?: Date): Promise<IModelPrice[]>;
 
+  /** Newest row per model+unit among rows carrying exactly this note, regardless of effectiveFrom. */
+  newestRowsWithNote(note: string): Promise<IModelPrice[]>;
+
   /** Full history for one model, newest first (audit / invoice disputes). */
   historyForModel(modelId: string): Promise<IModelPrice[]>;
 }
