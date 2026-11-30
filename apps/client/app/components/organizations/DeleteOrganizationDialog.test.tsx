@@ -50,7 +50,7 @@ const activeStripePlan = {
   source: 'stripe',
   subscriptionId: 'sub_1',
   canceledAt: null,
-  periodEndsAt: '2026-12-01T00:00:00.000Z',
+  periodEndsAt: '2026-12-01T12:00:00.000Z',
 };
 
 const renderDialog = (overrides: { canOpenBilling?: boolean } = {}) => {
@@ -157,7 +157,7 @@ describe('DeleteOrganizationDialog', () => {
 
   it('explains every blocking plan, and offers Billing only for one it can cancel', () => {
     subs.value = {
-      data: [{ status: 'active', source: 'admin_grant', canceledAt: null, periodEndsAt: '2026-12-01T00:00:00.000Z' }],
+      data: [{ status: 'active', source: 'admin_grant', canceledAt: null, periodEndsAt: '2026-12-01T12:00:00.000Z' }],
       isPending: false,
       isError: false,
     };
