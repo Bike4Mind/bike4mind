@@ -6,6 +6,7 @@ import {
   type ChunkStallReason,
   DATALAKE_TAG_PREFIX,
   DataLakeMembershipScope,
+  DataLakeTeardownScope,
   type DataLakeMembershipFileCounts,
   type DataLakeLiveMember,
   type DataLakeSweptFile,
@@ -57,6 +58,7 @@ import {
   buildDataLakeMembershipQuery,
   buildDataLakePrefixOnlyMembershipFilter,
   buildLacksContentPrefixTagFilter,
+  buildDataLakeTeardownFilter,
   buildNoOtherLakeMetaTagFilter,
   LAKE_REPORTING_EXCLUDED_STATUS,
 } from '../../queries/dataLakeLifecycleScope';
@@ -1230,9 +1232,18 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /** Without this guard a CastError here is remapped by the API error handler into a confusing 404 on the notebook file list. */
-  async findAllByIds(ids: string[]) {
-    const result = await this.fabFileModel.find({ _id: { $in: usableObjectIds(ids, 'FabFileModel.findAllByIds') } });
+  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean }) {
+    const query = this.fabFileModel.find({ _id: { $in: usableObjectIds(ids, 'FabFileModel.findAllByIds') } });
+    if (options?.includeDeleted) query.setOptions({ includeDeleted: true });
+    const result = await query;
     return result.map(d => d.toJSON());
+  }
+
+  async findSharingGrantFilesBySession(sessionId: string, userId?: string) {
+    const sessionReference = /^[0-9a-f]{24}$/i.test(sessionId) ? new RegExp(`^${sessionId}$`, 'i') : sessionId;
+    const row = { sessionId: sessionReference, ...(userId ? { userId } : {}) };
+    const result = await this.fabFileModel.find({ users: { $elemMatch: row } }).setOptions({ includeDeleted: true });
+    return result.map(file => file.toJSON());
   }
 
   /**
@@ -3521,9 +3532,13 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return restored;
   }
 
-  async softDeleteByDataLakeTag(scope: DataLakeMembershipScope, at: Date = new Date()): Promise<DataLakeSweptFile[]> {
+  async softDeleteByDataLakeTag(
+    scope: DataLakeMembershipScope,
+    teardown: DataLakeTeardownScope,
+    at: Date = new Date()
+  ): Promise<DataLakeSweptFile[]> {
     const docs = await this.fabFileModel.find(
-      { ...buildDataLakeMembershipFilter(scope), deletedAt: null },
+      { ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: null },
       { _id: 1, userId: 1, organizationId: 1, fileSize: 1, storageChargedAt: 1, status: 1, createdAt: 1 }
     );
     if (docs.length === 0) return [];
@@ -3539,7 +3554,11 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // undeleteByDataLakeTag's own per-row modifiedCount gate for the identical reason.
     const flipped: DataLakeSweptFile[] = [];
     for (const doc of docs) {
-      const result = await this.fabFileModel.updateOne({ _id: doc._id, deletedAt: null }, { $set: { deletedAt: at } });
+      // Membership can change after enumeration; only the final write may decide to delete.
+      const result = await this.fabFileModel.updateOne(
+        { $and: [buildDataLakeTeardownFilter(scope, teardown), { _id: doc._id, deletedAt: null }] },
+        { $set: { deletedAt: at } }
+      );
       if (result.modifiedCount === 1) {
         flipped.push(toSweptFile(doc));
       }
@@ -3649,6 +3668,16 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]> {
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
+      .setOptions({ includeDeleted: true });
+    return docs.map(d => d._id.toString());
+  }
+
+  async findTeardownIdsByDataLakeTag(
+    scope: DataLakeMembershipScope,
+    teardown: DataLakeTeardownScope
+  ): Promise<string[]> {
+    const docs = await this.fabFileModel
+      .find({ ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: { $ne: null } }, { _id: 1 })
       .setOptions({ includeDeleted: true });
     return docs.map(d => d._id.toString());
   }
@@ -4259,6 +4288,10 @@ FabFileSchema.index({ isChunk: 1, 'users.permissions': 1, 'users.userId': 1 });
 
 // Optimize global access patterns
 FabFileSchema.index({ isChunk: 1, isGlobalRead: 1 });
+
+// Session revoke and delete find the rows a notebook minted by tag (sharingService/revoke.ts,
+// sessionService/delete.ts), including on files no longer attached to it.
+FabFileSchema.index({ 'users.sessionId': 1 }, { sparse: true });
 
 // Group permission indexes
 FabFileSchema.index({ deletedAt: 1, 'groups.groupId': 1, 'groups.permissions': 1 });

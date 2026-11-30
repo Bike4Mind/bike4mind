@@ -417,8 +417,6 @@ const SERVER_UTILS_BOUNDARY = {
 const localRuleSources = [
   './eslint-rules/no-raw-entity-response.mjs',
   './eslint-rules/no-raw-admin-joy.mjs',
-  './eslint-rules/admin-joy-legacy.mjs',
-  './eslint-rules/admin-joy-legacy-imports.mjs',
   './eslint-rules/no-content-in-log-message.mjs',
   './eslint-rules/no-workers-server-bridge.mjs',
   './eslint-rules/no-direct-decrypt-secret.mjs',
@@ -453,6 +451,8 @@ export default defineConfig([
     '**/.sst/**',
     '**/sst-env.d.ts',
     'apps/client/public/**',
+    // Vendored third-party bundle shipped inside the iOS app.
+    'apps/ios/Bike4Mind/Resources/Artifacts/**',
     // electron-vite's build output; 'dist'/'build' above do not cover it.
     'apps/desktop/out/**',
     'packages/sdk/src/generated/**',
@@ -501,6 +501,9 @@ export default defineConfig([
         __filename: 'readonly',
         process: 'readonly',
         console: 'readonly',
+        fetch: 'readonly',
+        setTimeout: 'readonly',
+        AbortSignal: 'readonly',
       },
     },
   },

@@ -363,9 +363,10 @@ export interface ChatToolDetail {
 }
 
 /**
- * 'always' repeats the approval for identical later calls in the SAME conversation, and is
- * forgotten when the app exits. It is matched on the exact request - an approved `git status`
- * does not carry over to `git status; rm -rf ~`.
+ * 'always' repeats the approval for identical later calls in the SAME conversation, kept with
+ * that conversation across restarts and dropped when it is deleted. It is matched on the exact
+ * request, or for a shell command on the prefix patterns or command shape it was derived into
+ * (see ApprovalGate) - an approved `git status` does not carry over to `git status; rm -rf ~`.
  *
  * 'redirect' is NOT a refusal, and the difference is the whole point of it: the user wants the
  * work done, just in the conversation they are already in rather than by the tool. A denial
@@ -773,6 +774,9 @@ export interface ChatChildWaiting {
   summary?: string;
 }
 
+/** Marks a prompt the renderer drew before main stored it; main assigns the real id. */
+export const OPTIMISTIC_ID_PREFIX = 'pending-';
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
@@ -1051,6 +1055,15 @@ export function canSpawnDeeper(session: { origin?: Pick<ChatSessionOrigin, 'dept
  */
 export function orchestratesAgents(session: Pick<ChatSessionMeta, 'orchestrate' | 'origin'>): boolean {
   return session.orchestrate === true && canSpawnDeeper(session);
+}
+
+/**
+ * Whether this session is an orchestrator, for surfaces that present it as one (Agent View, the
+ * sidebar). Unlike `orchestrate`, which expires with the launch, and the live roster, which empties
+ * as agents are archived, `orchestrator` lasts until the user turns Orchestrate off.
+ */
+export function isOrchestratorSession(session: Pick<ChatSessionMeta, 'orchestrate' | 'orchestrator'>): boolean {
+  return session.orchestrate === true || session.orchestrator === true;
 }
 
 /** Fails closed: a malformed `local:` id still counts as local so it never falls onto the hosted path. */
@@ -1520,6 +1533,11 @@ interface ChatSessionMeta {
    * a session it spawns, and like 'full' approval it lasts one run of the app (SessionStore).
    */
   orchestrate?: boolean;
+  /**
+   * The user made this session an orchestrator: set with `orchestrate` and cleared only when they
+   * turn it off, so it outlives both the launch and the agents. Read it through isOrchestratorSession.
+   */
+  orchestrator?: boolean;
   /** Set when the agent spawned this session rather than the user starting it. */
   origin?: ChatSessionOrigin;
   /** Set on a session imported from Claude; see ChatImportOrigin. */
@@ -1547,6 +1565,11 @@ export function normalizeSessionTitle(text: string): string {
 }
 
 export interface ChatSessionSummary extends ChatSessionMeta {
+  /**
+   * The host the renderer listed this session from. Stamped by the client when a row arrives
+   * (renderer/src/host/sessionDirectory.ts); a host never sends it. Absent means the local host.
+   */
+  hostId?: string;
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
@@ -1633,7 +1656,17 @@ export type ModelPhase =
   { kind: 'waiting' } | { kind: 'thinking' } | { kind: 'responding' } | { kind: 'writing-tool'; name: string };
 
 /** A newer context notice of the same kind replaces the older one for a conversation. */
-export type ContextNoticeKind = 'context-size' | 'no-tools' | 'run-budget';
+export const CONTEXT_NOTICE_KINDS = ['context-size', 'no-tools', 'run-budget'] as const;
+export type ContextNoticeKind = (typeof CONTEXT_NOTICE_KINDS)[number];
+
+/**
+ * The kinds that are state rather than a turn's passing message: the host withdraws them with
+ * context-notice-cleared and returns those in force from session/get (ContextNotices).
+ */
+export const HELD_CONTEXT_NOTICE_KINDS: readonly ContextNoticeKind[] = ['run-budget'];
+
+/** A held context notice still in force for a session. */
+export type ActiveContextNotice = { kind: ContextNoticeKind; message: string };
 
 /**
  * Where a client stands in one session's event stream. `epoch` names the host process lifetime
@@ -1782,6 +1815,13 @@ export interface ChatSessionStatusEvent {
    * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
    */
   background?: SessionBackgroundJobs;
+  /**
+   * Turns this session has finished since the host started, rising by one per turn whatever its
+   * outcome. Absent before the first. A client reacts to it rising rather than to `status`
+   * moving, which a queued run of turns can skip and a missed push can hide. A host restart starts
+   * it again from zero.
+   */
+  settledTurns?: number;
 }
 
 /** A session's running wake-on-exit background commands, as the Tavern shows them. */

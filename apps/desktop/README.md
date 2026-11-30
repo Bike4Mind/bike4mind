@@ -60,8 +60,8 @@ Desktop version and whether it was an installed build or a development run.
 | `pnpm dev`            | Dev server + Electron, with HMR                    |
 | `pnpm build`          | Bundles main, preload and renderer into `out/`     |
 | `pnpm start`          | Launches Electron against an existing `out/` build |
-| `pnpm typecheck`      | `tsc` over both tsconfig projects                  |
-| `pnpm typecheck:fast` | `tsgo`, falling back to `tsc`                      |
+| `pnpm typecheck`      | `tsgo` over both tsconfig projects                 |
+| `pnpm typecheck:tsc`  | `tsc` over both tsconfig projects                  |
 | `pnpm test`           | vitest                                             |
 | `pnpm package`        | Installers for the host platform, into `release/`  |
 
@@ -941,7 +941,7 @@ derived state - signed out, awaiting approval (with the user code to display), s
 one of the two blocked states below - and there is deliberately no IPC channel that returns a
 token.
 
-- **Client id.** This app registers as `b4m-desktop`. One `DeviceFlowClient` is constructed
+- **Client id.** This app registers as `b4m-desktop` (the headless host signs in as `b4m-host`). One `DeviceFlowClient` is constructed
   with it and serves both `/api/oauth/device/initiate` and `/api/oauth/device/token`, because
   the token endpoint rejects a device code whose stored `clientId` differs from the redeeming
   `client_id` (RFC 8628 s3.4).
@@ -1223,7 +1223,10 @@ ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.
 
-The approval card's "Allow in this chat" remembers consent for this conversation.
+The approval card's "Allow in this chat" remembers consent for this conversation; it is
+kept with the conversation across restarts and dropped when the conversation is deleted.
+For a shell command Desktop cannot follow, it also covers the same command with its variables
+spelled another way (`$X` or `${X}`), in the same folder; any other change asks again.
 "Always allow" saves the displayed allow rules in Settings -> Permissions, and also
 answers waiting cards those rules cover. For web fetches, both buttons cover every site;
 the saved rule is `WebFetch`.
