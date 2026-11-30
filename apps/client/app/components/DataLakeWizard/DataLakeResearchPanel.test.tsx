@@ -23,6 +23,33 @@ import {
   runStatusWord,
 } from './DataLakeResearchPanel';
 
+// The real picker pulls app-global hooks and contexts this suite does not provide.
+vi.mock('@client/app/components/Session/ModelSelection', () => ({
+  default: (props: {
+    setModel: (id: string) => void;
+    onSelectionComplete?: () => void;
+    isModelSelectable?: (model: { id: string }) => boolean;
+    stickyHeader?: ReactNode;
+  }) => (
+    <div data-testid="model-selection-stub">
+      {props.stickyHeader}
+      {['gpt-4.1-mini', 'o3-deep-research', 'claude-x']
+        .filter(id => props.isModelSelectable?.({ id }) ?? true)
+        .map(id => (
+          <button
+            key={id}
+            type="button"
+            data-testid={`stub-pick-${id}`}
+            onClick={() => {
+              props.setModel(id);
+              props.onSelectionComplete?.();
+            }}
+          />
+        ))}
+    </div>
+  ),
+}));
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -1093,14 +1120,14 @@ describe('DataLakeResearchPanel', () => {
           }),
         ],
       });
-      expect(screen.queryByText(/judged by gpt-4\.1-mini/)).toBeNull();
+      expect(screen.queryByText(/judged by GPT-4\.1 mini/)).toBeNull();
     });
 
     it('names the model that judged a run', () => {
       renderPanel({
         runs: [run({ judgeModel: 'gpt-4.1-mini', totals: { ...emptyResearchRunTotals(), proposed: 1 } })],
       });
-      expect(screen.getByText(/judged by gpt-4\.1-mini/)).toBeTruthy();
+      expect(screen.getByText(/judged by GPT-4\.1 mini/)).toBeTruthy();
     });
 
     it('names the judge on a run still in flight when judgments are happening', () => {
@@ -1115,13 +1142,13 @@ describe('DataLakeResearchPanel', () => {
           }),
         ],
       });
-      expect(screen.getByText(/judged by gpt-4\.1-mini/)).toBeTruthy();
+      expect(screen.getByText(/judged by GPT-4\.1 mini/)).toBeTruthy();
     });
 
     it('does not show a judge label when nothing was judged and nothing was proposed', () => {
       renderPanel({ runs: [run({ status: 'failed', judgeModel: 'gpt-4.1-mini', totals: emptyResearchRunTotals() })] });
-      expect(screen.queryByText(/judged by gpt-4\.1-mini/)).toBeNull();
-      expect(screen.queryByText(/judge gpt-4\.1-mini unavailable/)).toBeNull();
+      expect(screen.queryByText(/judged by GPT-4\.1 mini/)).toBeNull();
+      expect(screen.queryByText(/judge GPT-4\.1 mini unavailable/)).toBeNull();
     });
 
     it('names the judge on a run the judge breaker stopped', () => {
@@ -1136,7 +1163,7 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judge gpt-4\.1-mini unavailable/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judge GPT-4\.1 mini unavailable/)
       ).toBeTruthy();
       expect(screen.queryByText(/judged by/)).toBeNull();
     });
@@ -1151,7 +1178,7 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by gpt-4\.1-mini/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by GPT-4\.1 mini/)
       ).toBeTruthy();
     });
 
@@ -1165,9 +1192,9 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by gpt-4\.1-mini/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by GPT-4\.1 mini/)
       ).toBeTruthy();
-      expect(screen.queryByText(/judge gpt-4\.1-mini unavailable/)).toBeNull();
+      expect(screen.queryByText(/judge GPT-4\.1 mini unavailable/)).toBeNull();
     });
 
     it('shows what a run spent, at a resolution a fraction of a cent survives', () => {
@@ -1295,8 +1322,9 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({ configs: [config({ model: 'o3-deep-research' })] });
       expect(screen.getByTestId('datalake-research-config-model').textContent).toBe('Model: o3-deep-research');
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
-      expect(screen.getByTestId('datalake-research-model-select').textContent).toBe(
-        'o3-deep-research (not offered for research)'
+      expect(screen.getByTestId('datalake-research-model-select').textContent).toBe('o3-deep-research');
+      expect(screen.getByTestId('datalake-research-model-orphan').textContent).toBe(
+        '"o3-deep-research" is no longer offered for research. Pick another model or use the default.'
       );
     });
 
@@ -2417,5 +2445,82 @@ describe('DataLakeResearchPanel usability copy', () => {
         expect(screen.getByTestId(`datalake-research-${kind}-btn-b`)).toBeTruthy();
       }
     });
+  });
+});
+
+describe('DataLakeResearchPanel relevance model picker', () => {
+  const offered = [
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+    { id: 'claude-x', label: 'Claude X' },
+  ];
+  const openNew = (props: Partial<React.ComponentProps<typeof DataLakeResearchPanel>> = {}) => {
+    const spies = renderPanel({ modelOptions: offered, defaultModelLabel: 'Default (GPT-4.1 mini)', ...props });
+    fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+    fireEvent.change(screen.getByTestId('datalake-research-name-input'), { target: { value: 'Weekly' } });
+    fireEvent.change(screen.getByTestId('datalake-research-query-input'), { target: { value: 'erosion' } });
+    return spies;
+  };
+  const trigger = () => screen.getByTestId('datalake-research-model-select');
+
+  it('shows the default label and mounts no picker until opened', () => {
+    openNew();
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+  });
+
+  it('sets the picked model, closes the picker and saves it', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('stub-pick-claude-x'));
+
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+    expect(trigger().textContent).toBe('Claude X');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-x' }));
+  });
+
+  it('clears the model with Use default', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('stub-pick-claude-x'));
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('datalake-research-model-use-default'));
+
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: null }));
+  });
+
+  it('only lets the picker select models research offers', () => {
+    openNew();
+    fireEvent.click(trigger());
+    expect(screen.getByTestId('stub-pick-claude-x')).toBeInTheDocument();
+    expect(screen.queryByTestId('stub-pick-o3-deep-research')).toBeNull();
+  });
+
+  it('flags a saved model that is no longer offered and leaves the notice off otherwise', () => {
+    renderPanel({ modelOptions: offered, configs: [config({ model: 'o3-deep-research' })] });
+    fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+    expect(screen.getByTestId('datalake-research-model-orphan')).toBeInTheDocument();
+  });
+
+  it('shows no orphan notice for an offered model', () => {
+    renderPanel({ modelOptions: offered, configs: [config({ model: 'claude-x' })] });
+    fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+    expect(screen.queryByTestId('datalake-research-model-orphan')).toBeNull();
+  });
+
+  it('names a run judge by its label, or by its raw id when unknown', () => {
+    const totals = { ...emptyResearchRunTotals(), proposed: 1 };
+    renderPanel({
+      modelOptions: offered,
+      runs: [
+        run({ id: 'run-a', judgeModel: 'claude-x', totals }),
+        run({ id: 'run-b', judgeModel: 'mystery-model', totals }),
+      ],
+    });
+    expect(screen.getByText(/judged by Claude X/)).toBeTruthy();
+    expect(screen.getByText(/judged by mystery-model/)).toBeTruthy();
   });
 });

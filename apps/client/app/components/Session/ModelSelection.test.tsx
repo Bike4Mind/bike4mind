@@ -142,6 +142,7 @@ type SelectionProps = {
   imageModel?: boolean;
   showAllModels?: boolean;
   modelFilter?: 'all' | 'text' | 'image' | 'video';
+  isModelSelectable?: (model: ModelInfo) => boolean;
 };
 
 const selectionTree = (props: SelectionProps) => (
@@ -154,6 +155,7 @@ const selectionTree = (props: SelectionProps) => (
       showAllModels={props.showAllModels ?? true}
       modelFilter={props.modelFilter ?? 'all'}
       onSettingsClick={props.onSettingsClick}
+      isModelSelectable={props.isModelSelectable}
     />
   </CssVarsProvider>
 );
@@ -430,6 +432,28 @@ describe('provider classifiers cover every backend', () => {
 
   it.each(Object.values(ModelBackend))('%s gets the expected fallback tooltip label', backend => {
     expect(getModelProviderLabel(REPRESENTATIVE[backend].id, backend)).toBe(REPRESENTATIVE[backend].label ?? undefined);
+  });
+});
+
+describe('ModelSelection isModelSelectable', () => {
+  afterEach(() => {
+    adminSettings.recommendedModelIds = [];
+    locked.models = [];
+  });
+
+  it('hides a rejected model, including from a pinned section, and keeps the rest', () => {
+    adminSettings.recommendedModelIds = [textModel.id];
+    renderSelection({ isModelSelectable: m => m.id !== textModel.id });
+
+    expect(screen.queryByTestId(`model-card-${textModel.id}`)).toBeNull();
+    expect(screen.getByTestId(`model-card-${imageModel.id}`)).toBeInTheDocument();
+  });
+
+  it('hides a rejected locked model', () => {
+    locked.models = [{ id: 'paid-text-model', name: 'Paid', type: 'text', access: { locked: true } } as ModelInfo];
+    renderSelection({ isModelSelectable: m => m.id !== 'paid-text-model' });
+
+    expect(screen.queryByTestId('locked-model-row-paid-text-model')).toBeNull();
   });
 });
 

@@ -170,6 +170,8 @@ interface ModelSelectionProps {
   onSettingsClick?: (model: ModelInfo) => void;
   /** Rendered inside the sticky header, above the search/filter row, so it pins with it. */
   stickyHeader?: React.ReactNode;
+  /** Hides (rather than locks) every model it rejects, in the main list, pinned sections and locked group. */
+  isModelSelectable?: (model: ModelInfo) => boolean;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -627,6 +629,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   onModelFilterChange,
   onSettingsClick,
   stickyHeader,
+  isModelSelectable,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -730,7 +733,9 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     }
 
     // Filter out excluded models
-    const withoutExcluded = availableModels.filter(m => !EXCLUDED_MODEL_IDS.includes(m.id));
+    const withoutExcluded = availableModels.filter(
+      m => !EXCLUDED_MODEL_IDS.includes(m.id) && (!isModelSelectable || isModelSelectable(m))
+    );
 
     // Filter out deprecated models (e.g., models with deprecationDate in the past)
     const withoutDeprecated = withoutExcluded.filter(m => !isModelDeprecated(m));
@@ -800,6 +805,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     showAllModels,
     preferredModelIds,
     model,
+    isModelSelectable,
   ]);
 
   // Auto-expand the selected model's backend when it changes
@@ -874,11 +880,12 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
         (shownLockedType === null || candidate.type === shownLockedType) &&
         !isModelDeprecated(candidate) &&
         !EXCLUDED_MODEL_IDS.includes(candidate.id) &&
+        (!isModelSelectable || isModelSelectable(candidate)) &&
         modelMatchesSearch(candidate, searchLower)
     );
     // Same dedupe as the main list: drops disabled models (no plan unlocks them) and collapses twins.
     return sortModelsForPicker(dedupeModelsForPicker(shown, new Set(), model));
-  }, [shownLockedType, lockedModels, debouncedSearchQuery, model]);
+  }, [shownLockedType, lockedModels, debouncedSearchQuery, model, isModelSelectable]);
 
   const handleModelSelect = useCallback(
     (selectedModel: ModelInfo) => {

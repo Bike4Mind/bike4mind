@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -11,6 +11,9 @@ import {
   FormLabel,
   Input,
   Link,
+  Modal,
+  ModalClose,
+  ModalDialog,
   Option,
   Select,
   Stack,
@@ -21,6 +24,8 @@ import {
 import type {
   IDataLakeResearchConfigResponse,
   IDataLakeResearchRunDocument,
+  ModelInfo,
+  ModelName,
   ResearchPreset,
   ResearchItemRuleAction,
   ResearchDropBucket,
@@ -65,6 +70,7 @@ import {
   upgradeLegacyResearchLevers,
 } from '@bike4mind/common';
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
+import ModelSelection from '@client/app/components/Session/ModelSelection';
 import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels';
 
 import { SiteListsEditor } from './research/SiteListsEditor';
@@ -901,12 +907,13 @@ const JUDGED_BUCKETS: Record<
 };
 
 /** Names the judge model on a run's meta line, or null when the judge never ran. */
-const judgeLabel = (run: IDataLakeResearchRunDocument): string | null => {
+const judgeLabel = (run: IDataLakeResearchRunDocument, labels: ReadonlyMap<string, string>): string | null => {
   if (!run.judgeModel) return null;
+  const name = labels.get(run.judgeModel) ?? run.judgeModel;
   const { totals } = run;
   const judged = Object.keys(JUDGED_BUCKETS).some(key => (totals[key as keyof ResearchRunTotals] ?? 0) > 0);
-  if (judged) return `judged by ${run.judgeModel}`;
-  if (totals.judgeFailed > 0) return `judge ${run.judgeModel} unavailable`;
+  if (judged) return `judged by ${name}`;
+  if (totals.judgeFailed > 0) return `judge ${name} unavailable`;
   return null;
 };
 
@@ -945,6 +952,7 @@ export function DataLakeResearchPanel({
   const [draft, setDraft] = useState<ConfigDraft>(emptyDraft);
   const [draftBaseline, setDraftBaseline] = useState<ConfigDraft>(emptyDraft);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   // Bumped each time the form opens, so a save settling late can tell whether its own session is still
   // the one on screen. `editingId` cannot: every create is '', and re-editing a row reuses its id.
@@ -989,6 +997,7 @@ export function DataLakeResearchPanel({
   const runInFlight = !!activeRun;
   const configById = useMemo(() => new Map((configs ?? []).map(config => [config.id, config])), [configs]);
   const modelLabelById = useMemo(() => new Map(modelOptions.map(option => [option.id, option.label])), [modelOptions]);
+  const isResearchModel = useCallback((model: ModelInfo) => modelLabelById.has(model.id), [modelLabelById]);
   // The config's own `lastRunAt` is stamped when the run is queued; the newest run row, when this
   // page has it, carries the time the run began, which is what the history below shows.
   const lastRunAtByConfig = useMemo(() => {
@@ -1560,30 +1569,76 @@ export function DataLakeResearchPanel({
             >
               <FormControl size="sm">
                 <FormLabel>Relevance model</FormLabel>
-                <Select
-                  value={draft.model}
-                  onChange={(_e, value) => setField('model')(value ?? '')}
-                  slotProps={{ button: { 'data-testid': 'datalake-research-model-select' } }}
+                <Button
+                  variant="outlined"
+                  color="neutral"
+                  size="sm"
+                  onClick={() => setModelPickerOpen(true)}
+                  data-testid="datalake-research-model-select"
+                  sx={{ justifyContent: 'flex-start', fontWeight: 'normal' }}
                 >
-                  <Option value="">{defaultModelLabel}</Option>
-                  {orphanModelId && (
-                    <Option value={orphanModelId} disabled>
-                      {`${orphanModelId} (not offered for research)`}
-                    </Option>
-                  )}
-                  {modelOptions.map(option => (
-                    <Option key={option.id} value={option.id}>
-                      {option.label}
-                    </Option>
-                  ))}
-                </Select>
+                  {draft.model ? (modelLabelById.get(draft.model) ?? draft.model) : defaultModelLabel}
+                </Button>
+                {orphanModelId && (
+                  <FormHelperText data-testid="datalake-research-model-orphan">
+                    {`"${orphanModelId}" is no longer offered for research. Pick another model or use the default.`}
+                  </FormHelperText>
+                )}
                 <FormHelperText>
                   {draft.source === 'feed'
                     ? 'Judges each new feed item.'
                     : 'Judges each search result before it is fetched.'}{' '}
-                  Models are listed in recommended order, not by price. A cheaper model costs less per run and reads
-                  less carefully.
+                  A cheaper model costs less per run and reads less carefully.
                 </FormHelperText>
+                {modelPickerOpen && (
+                  <Modal
+                    open
+                    onClose={() => setModelPickerOpen(false)}
+                    sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ModalDialog
+                      data-testid="datalake-research-model-modal"
+                      sx={{
+                        width: 'min(820px, 92vw)',
+                        height: '85vh',
+                        maxWidth: '92vw',
+                        maxHeight: 'none',
+                        p: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <ModalClose data-testid="datalake-research-model-close" />
+                      <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
+                        <ModelSelection
+                          model={(draft.model || RESEARCH_RELEVANCE_MODEL_DEFAULT) as ModelName}
+                          setModel={id => setField('model')(id)}
+                          onSelectionComplete={() => setModelPickerOpen(false)}
+                          imageModel={false}
+                          modelFilter="text"
+                          isModelSelectable={isResearchModel}
+                          stickyHeader={
+                            <Stack direction="row" alignItems="center" spacing={1} sx={{ pr: 5, pb: 1 }}>
+                              <Typography level="title-md" sx={{ flex: 1 }}>
+                                Relevance model
+                              </Typography>
+                              <Button
+                                size="sm"
+                                variant="plain"
+                                onClick={() => {
+                                  setField('model')('');
+                                  setModelPickerOpen(false);
+                                }}
+                                data-testid="datalake-research-model-use-default"
+                              >
+                                Use default
+                              </Button>
+                            </Stack>
+                          }
+                        />
+                      </Box>
+                    </ModalDialog>
+                  </Modal>
+                )}
               </FormControl>
 
               {draft.cadence !== 'off' && (
@@ -1856,7 +1911,7 @@ export function DataLakeResearchPanel({
                     {runConfigLabel(run, configById)}
                   </Typography>
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-run-when">
-                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run)]
+                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run, modelLabelById)]
                       .filter(Boolean)
                       .join(' \u00b7 ')}
                   </Typography>
