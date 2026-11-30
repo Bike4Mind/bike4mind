@@ -658,12 +658,12 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        max_tokens: 16384,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
         can_stream: true,
         can_think: true,
         pricing: {
-          200000: {
+          1_000_000: {
             input: 3 / 1000000, // $3 per 1M input tokens
             output: 15 / 1000000, // $15 per 1M output tokens
           },
@@ -851,6 +851,35 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         rank: 0,
         supportsTools: true,
         description: "Anthropic's Claude Fable 5.1 model via AWS Bedrock for complex, long-running agentic tasks.",
+        isSlowModel: true,
+        disabled: true,
+        disabledReason: FABLE_DISABLED_REASON,
+      },
+      {
+        id: ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
+        type: 'text',
+        name: 'Claude Fable 5.2',
+        backend: ModelBackend.Bedrock,
+        supportsImageVariation: false,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        thinkingStyle: 'adaptive',
+        // Global endpoint; cache hits are 0.025x input on Fable 5.2, not the default 0.1x.
+        pricing: {
+          1_000_000: {
+            input: 8 / 1_000_000,
+            output: 40 / 1_000_000,
+            cache_read: 0.2 / 1_000_000,
+            cache_write: 10 / 1_000_000,
+          },
+        },
+        supportsVision: true,
+        logoFile: 'Anthropic_logo.png',
+        rank: 0,
+        supportsTools: true,
+        description: "Anthropic's Claude Fable 5.2 model via AWS Bedrock for complex, long-running agentic tasks.",
         isSlowModel: true,
         disabled: true,
         disabledReason: FABLE_DISABLED_REASON,

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-24T11:44:51.940Z",
+  "generatedAt": "2026-11-30T03:52:06.860Z",
   "entries": [
     {
       "modelId": "anthropic.claude-3-5-sonnet-20240620-v1:0",
@@ -68,6 +68,28 @@
         "1000000": {
           "input": 0.00001,
           "output": 0.00005
+        }
+      }
+    },
+    {
+      "modelId": "claude-fable-5-1",
+      "unit": "per_token",
+      "pricing": {
+        "1000000": {
+          "input": 0.00001,
+          "output": 0.00005,
+          "cache_read": 2.5e-7
+        }
+      }
+    },
+    {
+      "modelId": "claude-fable-5-2",
+      "unit": "per_token",
+      "pricing": {
+        "1000000": {
+          "input": 0.000008,
+          "output": 0.00004,
+          "cache_read": 2.0000000000000002e-7
         }
       }
     },
@@ -200,7 +222,7 @@
       "modelId": "claude-sonnet-4-6",
       "unit": "per_token",
       "pricing": {
-        "200000": {
+        "1000000": {
           "input": 0.000003,
           "output": 0.000015
         }
@@ -421,6 +443,61 @@
       }
     },
     {
+      "modelId": "gemini-3.5-flash-lite",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 3e-7,
+          "output": 0.0000025,
+          "cache_read": 3e-8
+        }
+      }
+    },
+    {
+      "modelId": "gemini-3.8-flash",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 7.5e-7,
+          "output": 0.00000375,
+          "cache_read": 7.5e-8
+        }
+      }
+    },
+    {
+      "modelId": "gemini-4-argon",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 0.000002,
+          "output": 0.00001,
+          "cache_read": 1.0000000000000001e-7
+        }
+      }
+    },
+    {
+      "modelId": "gemini-4-carbon",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 0.000002,
+          "output": 0.00001,
+          "cache_read": 1.0000000000000001e-7
+        }
+      }
+    },
+    {
+      "modelId": "gemini-4-hydrogen",
+      "unit": "per_token",
+      "pricing": {
+        "1048576": {
+          "input": 0.0000015,
+          "output": 0.0000075,
+          "cache_read": 7.5e-8
+        }
+      }
+    },
+    {
       "modelId": "gemini-4-neon",
       "unit": "per_token",
       "pricing": {
@@ -450,6 +527,18 @@
           "output": 0.00005,
           "cache_read": 2.5e-7,
           "cache_write": 0.0000125
+        }
+      }
+    },
+    {
+      "modelId": "global.anthropic.claude-fable-5-2",
+      "unit": "per_token",
+      "pricing": {
+        "1000000": {
+          "input": 0.000008,
+          "output": 0.00004,
+          "cache_read": 2.0000000000000002e-7,
+          "cache_write": 0.00001
         }
       }
     },
@@ -533,7 +622,7 @@
       "modelId": "global.anthropic.claude-sonnet-4-6",
       "unit": "per_token",
       "pricing": {
-        "200000": {
+        "1000000": {
           "input": 0.000003,
           "output": 0.000015
         }
@@ -913,6 +1002,22 @@
           "input": 0.000004,
           "output": 0.000012,
           "cache_read": 6e-7
+        }
+      }
+    },
+    {
+      "modelId": "grok-4.7",
+      "unit": "per_token",
+      "pricing": {
+        "200000": {
+          "input": 0.000002,
+          "output": 0.000006,
+          "cache_read": 5e-7
+        },
+        "500000": {
+          "input": 0.000004,
+          "output": 0.000012,
+          "cache_read": 0.000001
         }
       }
     },

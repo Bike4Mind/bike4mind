@@ -364,6 +364,7 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
     'claude-sonnet-5',
     'gpt-5',
   ],
+  'global.anthropic.claude-fable-5-2': ['claude-fable-5-2', 'claude-opus-4-8', 'claude-opus-5', 'gpt-5'],
   'global.anthropic.claude-fable-5-1': ['claude-fable-5', 'claude-opus-5', 'claude-opus-4-8', 'gpt-5'],
   'global.anthropic.claude-fable-5': ['claude-fable-5', 'claude-opus-5', 'claude-opus-4-8', 'gpt-5'],
   'global.anthropic.claude-opus-5-5': [

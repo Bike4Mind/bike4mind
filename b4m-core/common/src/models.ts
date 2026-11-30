@@ -243,6 +243,7 @@ export enum ChatModels {
   CLAUDE_4_8_OPUS_BEDROCK = 'global.anthropic.claude-opus-4-8',
   CLAUDE_FABLE_5_BEDROCK = 'global.anthropic.claude-fable-5',
   CLAUDE_FABLE_5_1_BEDROCK = 'global.anthropic.claude-fable-5-1',
+  CLAUDE_FABLE_5_2_BEDROCK = 'global.anthropic.claude-fable-5-2',
   CLAUDE_5_OPUS_BEDROCK = 'global.anthropic.claude-opus-5',
   CLAUDE_5_5_OPUS_BEDROCK = 'global.anthropic.claude-opus-5-5',
   CLAUDE_5_5_HAIKU_BEDROCK = 'global.anthropic.claude-haiku-5-5',
@@ -265,6 +266,8 @@ export enum ChatModels {
   CLAUDE_4_7_OPUS = 'claude-opus-4-7',
   CLAUDE_4_8_OPUS = 'claude-opus-4-8',
   CLAUDE_FABLE_5 = 'claude-fable-5',
+  CLAUDE_FABLE_5_1 = 'claude-fable-5-1',
+  CLAUDE_FABLE_5_2 = 'claude-fable-5-2',
   CLAUDE_5_OPUS = 'claude-opus-5',
   CLAUDE_5_5_OPUS = 'claude-opus-5-5',
   CLAUDE_5_5_HAIKU = 'claude-haiku-5-5',
@@ -275,9 +278,16 @@ export enum ChatModels {
   // GEMINI
   // Gemini 4
   GEMINI_4_NEON = 'gemini-4-neon',
+  GEMINI_4_HYDROGEN = 'gemini-4-hydrogen',
+  GEMINI_4_CARBON = 'gemini-4-carbon',
+  GEMINI_4_ARGON = 'gemini-4-argon',
+
+  // Gemini 3.8
+  GEMINI_3_8_FLASH = 'gemini-3.8-flash',
 
   // Gemini 3.5
   GEMINI_3_5_FLASH = 'gemini-3.5-flash',
+  GEMINI_3_5_FLASH_LITE = 'gemini-3.5-flash-lite',
 
   // Gemini 3.1
   GEMINI_3_1_PRO_PREVIEW = 'gemini-3.1-pro-preview',
@@ -308,6 +318,7 @@ export enum ChatModels {
   GROK_2_VISION = 'grok-2-vision-1212',
   GROK_4 = 'grok-4-0709',
   GROK_4_5 = 'grok-4.5',
+  GROK_4_7 = 'grok-4.7',
   GROK_BETA = 'grok-beta',
   GROK_VISION_BETA = 'grok-vision-beta',
 
@@ -430,8 +441,11 @@ export const ANTHROPIC_OUTPUT_CONFIG_EFFORT_MODELS: ReadonlySet<string> = new Se
   ChatModels.CLAUDE_5_5_SONNET,
   ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
   ChatModels.CLAUDE_FABLE_5,
+  ChatModels.CLAUDE_FABLE_5_1,
+  ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
+  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
   ChatModels.CLAUDE_5_OPUS,
   ChatModels.CLAUDE_5_OPUS_BEDROCK,
   ChatModels.CLAUDE_5_5_OPUS,
@@ -560,8 +574,11 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
   ChatModels.CLAUDE_5_5_SONNET,
   ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
   ChatModels.CLAUDE_FABLE_5,
+  ChatModels.CLAUDE_FABLE_5_1,
+  ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
+  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
   ChatModels.CLAUDE_5_OPUS,
   ChatModels.CLAUDE_5_OPUS_BEDROCK,
   ChatModels.CLAUDE_5_5_OPUS,
@@ -600,15 +617,15 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
  * guidance opts Fable 5.1+ into a refusal fallback by default, so for these the backend throws and
  * the completion loop continues on the model's Opus chain in FALLBACK_PREFERENCES
  * (`adminSettings/fallback.ts`), which each id here needs. A refusal from a model whose flag
- * resolves false is a decline and surfaces unchanged. First-party Fable 5.1 and 5.2 are
- * catalog-only, so they have no ChatModels constant.
+ * resolves false is a decline and surfaces unchanged.
  */
 export const REFUSAL_FALLBACK_MODELS: ReadonlySet<string> = new Set([
   ChatModels.CLAUDE_FABLE_5,
-  'claude-fable-5-1',
-  'claude-fable-5-2',
+  ChatModels.CLAUDE_FABLE_5_1,
+  ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
+  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
 ]);
 
 /**

@@ -2509,9 +2509,9 @@ describe('apiSurface inheritance', () => {
       effectiveFrom: SEED_AT,
     }) as unknown as IModelCatalogRow;
 
-  const fable52 = (patch: Record<string, unknown> = {}): DiscoveredModel => ({
-    modelId: 'claude-fable-5-2',
-    patch: claude('claude-fable-5-2', { reasoning: { supported: true, style: 'anthropic-adaptive' }, ...patch }),
+  const fable53 = (patch: Record<string, unknown> = {}): DiscoveredModel => ({
+    modelId: 'claude-fable-5-3',
+    patch: claude('claude-fable-5-3', { reasoning: { supported: true, style: 'anthropic-adaptive' }, ...patch }),
   });
 
   /** A model the seed ships: no dispatch fields (the resolver derives them) and no apiSurface flags. */
@@ -2523,7 +2523,7 @@ describe('apiSurface inheritance', () => {
   /** One run over the rows in force, the way planPass splits them into base and inForce. */
   const anthropicRun = (
     rows: IModelCatalogRow[],
-    records: DiscoveredModel[] = [fable52()],
+    records: DiscoveredModel[] = [fable53()],
     extra: Partial<CatalogWriteInput> = {}
   ) =>
     plan({
@@ -2532,7 +2532,7 @@ describe('apiSurface inheritance', () => {
       inForce: resolveCatalogRecords(rows),
       coveredBackends: new Set<string>([ModelBackend.Anthropic]),
       providerSourceNames: new Set(['anthropic']),
-      knownPricedModelIds: new Set(['claude-fable-5-2']),
+      knownPricedModelIds: new Set(['claude-fable-5-3']),
       resolveDispatch: claudeDispatch,
       ...extra,
     });
@@ -2555,7 +2555,7 @@ describe('apiSurface inheritance', () => {
     heldRow(claude('claude-fable-5')),
     heldRow(claude('claude-fable-5-1')),
     // Newer, but not active yet: an unpromoted introduction has not been served.
-    heldRow(claude('claude-fable-5-3', { toolSearch: false, forcedToolChoice: true }), 'discovered'),
+    heldRow(claude('claude-fable-5-4', { toolSearch: false, forcedToolChoice: true }), 'discovered'),
     // Active and newer, but another product line.
     heldRow(claude('claude-opus-6', { toolSearch: false, forcedToolChoice: true })),
     // Same line and version, but another adapter.
@@ -2587,7 +2587,7 @@ describe('apiSurface inheritance', () => {
     const legacy = anthropicRun(newer, [{ modelId: 'claude-opus-4-1', patch: claude('claude-opus-4-1') }]);
     expect(legacy.rows[0].ownedGroups).not.toContain('apiSurface');
 
-    const withNewerFable = anthropicRun([...siblings, heldRow(claude('claude-fable-5-3', { toolSearch: false }))]);
+    const withNewerFable = anthropicRun([...siblings, heldRow(claude('claude-fable-5-4', { toolSearch: false }))]);
     expect(withNewerFable.rows[0].contributors).toContainEqual({
       group: 'apiSurface',
       source: `${SIBLING_CONTRIBUTOR_PREFIX}claude-fable-5-1`,
@@ -2616,7 +2616,7 @@ describe('apiSurface inheritance', () => {
       isSelfHost: false,
       bedrockReachable: true,
     });
-    const served = models.find(model => model.id === 'claude-fable-5-2');
+    const served = models.find(model => model.id === 'claude-fable-5-3');
 
     expect(served).toBeDefined();
     expect(resolveApiSurface(served!)).toMatchObject({
@@ -2633,7 +2633,7 @@ describe('apiSurface inheritance', () => {
   });
 
   it('inherits nothing when a source states a flag for the model', () => {
-    const result = anthropicRun(siblings, [fable52({ toolSearch: true })]);
+    const result = anthropicRun(siblings, [fable53({ toolSearch: true })]);
 
     expect(result.rows[0].patch).toMatchObject({ toolSearch: true });
     expect(result.rows[0].patch).not.toHaveProperty('forcedToolChoice');
@@ -2656,14 +2656,14 @@ describe('apiSurface inheritance', () => {
   });
 
   it.each([true, false])('skips refusal-only siblings with usable older sibling=%s', hasOlderSibling => {
-    const refusalOnly = heldRow(claude('claude-fable-5-2'));
+    const refusalOnly = heldRow(claude('claude-fable-5-3'));
     const result = anthropicRun(
       [
         ...(hasOlderSibling ? [heldRow(claude('claude-fable-5-1'))] : []),
         refusalOnly,
         operatorRow({ id: refusalOnly.modelId, refusalFallback: true }, ['apiSurface']),
       ],
-      [{ modelId: 'claude-fable-5-3', patch: claude('claude-fable-5-3', adaptive) }]
+      [{ modelId: 'claude-fable-5-4', patch: claude('claude-fable-5-4', adaptive) }]
     );
 
     const [row] = result.rows;
@@ -2687,17 +2687,17 @@ describe('apiSurface inheritance', () => {
       ...first.rows.map(row => ({ ...row, schemaVersion: CATALOG_SCHEMA_VERSION }) as unknown as IModelCatalogRow),
     ];
     const second = plan({
-      contributions: [{ name: 'anthropic', kind: 'provider', records: [fable52()] }],
+      contributions: [{ name: 'anthropic', kind: 'provider', records: [fable53()] }],
       base: resolveCatalogRecords(held),
       coveredBackends: new Set<string>([ModelBackend.Anthropic]),
       providerSourceNames: new Set(['anthropic']),
-      knownPricedModelIds: new Set(['claude-fable-5-2']),
+      knownPricedModelIds: new Set(['claude-fable-5-3']),
       resolveDispatch: claudeDispatch,
-      priorDiscoveryGroups: new Map([['claude-fable-5-2', first.rows[0].ownedGroups]]),
-      priorContributors: new Map([['claude-fable-5-2', first.rows[0].contributors ?? []]]),
+      priorDiscoveryGroups: new Map([['claude-fable-5-3', first.rows[0].ownedGroups]]),
+      priorContributors: new Map([['claude-fable-5-3', first.rows[0].contributors ?? []]]),
     });
 
-    expect(second.rows.filter(row => row.modelId === 'claude-fable-5-2')).toEqual([]);
+    expect(second.rows.filter(row => row.modelId === 'claude-fable-5-3')).toEqual([]);
   });
 
   it.each([
@@ -2740,11 +2740,11 @@ describe('apiSurface inheritance', () => {
     });
   });
 
-  // The rows production holds: the seed, a discovery row for first-party Fable 5.1, Fable 5.2 promoted before
-  // apiSurface existed, and an operator row that presents Fable 5.2.
+  // The seed, a discovery row for first-party Fable 5.1, a newer Fable promoted before apiSurface existed,
+  // and an operator row that presents it.
   it('backfills a model promoted before the group existed', () => {
     const promoted: IModelCatalogRow = {
-      ...heldRow(claude('claude-fable-5-2', { ...adaptive, autoDisabled: false })),
+      ...heldRow(claude('claude-fable-5-3', { ...adaptive, autoDisabled: false })),
       ownedGroups: ['identity', 'limits', 'reasoning', 'dispatch', 'lifecycle', 'availability'],
       contributors: [{ group: 'identity', source: 'anthropic' }],
     } as IModelCatalogRow;
@@ -2753,40 +2753,40 @@ describe('apiSurface inheritance', () => {
       seededRow(claude('global.anthropic.claude-fable-5-1', { ...adaptive, backend: ModelBackend.Bedrock })),
       heldRow(claude('claude-fable-5-1', adaptive)),
       promoted,
-      operatorRow({ id: 'claude-fable-5-2', description: 'Claude Fable 5.2', rank: 1 }, ['presentation']),
+      operatorRow({ id: 'claude-fable-5-3', description: 'Claude Fable 5.3', rank: 1 }, ['presentation']),
     ];
-    const listed = ['claude-fable-5-1', 'claude-fable-5-2'];
+    const listed = ['claude-fable-5-1', 'claude-fable-5-3'];
 
     const result = anthropicRun(
       rows,
       listed.map(id => ({ modelId: id, patch: claude(id, adaptive) })),
       {
         staticModelIds: new Set(['claude-fable-5', 'global.anthropic.claude-fable-5-1']),
-        operatorOwnedModelIds: new Set(['claude-fable-5-2']),
-        presentationOwnedElsewhere: new Set(['claude-fable-5-2']),
+        operatorOwnedModelIds: new Set(['claude-fable-5-3']),
+        presentationOwnedElsewhere: new Set(['claude-fable-5-3']),
         knownPricedModelIds: new Set(listed),
         priorDiscoveryGroups: new Map([
           ['claude-fable-5-1', rows[2].ownedGroups as FieldGroup[]],
-          ['claude-fable-5-2', promoted.ownedGroups as FieldGroup[]],
+          ['claude-fable-5-3', promoted.ownedGroups as FieldGroup[]],
         ]),
-        priorContributors: new Map([['claude-fable-5-2', promoted.contributors ?? []]]),
+        priorContributors: new Map([['claude-fable-5-3', promoted.contributors ?? []]]),
       }
     );
 
-    const row = result.rows.find(candidate => candidate.modelId === 'claude-fable-5-2');
+    const row = result.rows.find(candidate => candidate.modelId === 'claude-fable-5-3');
     expect(row?.ownedGroups).toContain('apiSurface');
     expect(row?.contributors).toContainEqual({
       group: 'apiSurface',
       source: `${SIBLING_CONTRIBUTOR_PREFIX}claude-fable-5-1`,
     });
     const inForce = [...rows.filter(held => held !== promoted), ...persisted(row ? [row] : [])];
-    expect(servedSurface(inForce, 'claude-fable-5-2')).toEqual({
+    expect(servedSurface(inForce, 'claude-fable-5-3')).toEqual({
       forcedToolChoice: false,
       assistantPrefill: false,
       toolSearch: true,
       toolChanges: true,
       deferredToolAddition: true,
-      refusalFallback: true,
+      refusalFallback: false,
     });
   });
 
@@ -2838,7 +2838,7 @@ describe('apiSurface inheritance', () => {
   });
 
   it('records a source claim equal to the inherited value so a later build does not release it', () => {
-    const id = 'claude-fable-5-2';
+    const id = 'claude-fable-5-3';
     const held = heldRow(claude(id, { toolSearch: false }));
     const result = anthropicRun([held], [{ modelId: id, patch: claude(id, { toolSearch: false }) }], {
       priorDiscoveryGroups: new Map([[id, held.ownedGroups as FieldGroup[]]]),
@@ -2859,7 +2859,7 @@ describe('apiSurface inheritance', () => {
   });
 
   it('releases other inherited flags when a source starts stating its own partial surface', () => {
-    const id = 'claude-fable-5-2';
+    const id = 'claude-fable-5-3';
     const held = heldRow(claude(id, { toolSearch: false, toolChanges: true }));
     const result = anthropicRun([held], [{ modelId: id, patch: claude(id, { toolSearch: false }) }], {
       priorDiscoveryGroups: new Map([[id, held.ownedGroups as FieldGroup[]]]),

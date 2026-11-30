@@ -37,6 +37,7 @@ const EXPECTED: Record<string, [boolean, boolean, boolean]> = {
   [ChatModels.CLAUDE_4_8_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_FABLE_5_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_FABLE_5_1_BEDROCK]: [true, true, false],
+  [ChatModels.CLAUDE_FABLE_5_2_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_5_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK]: [true, true, false],
@@ -56,6 +57,8 @@ const EXPECTED: Record<string, [boolean, boolean, boolean]> = {
   [ChatModels.CLAUDE_4_7_OPUS]: [true, false, false],
   [ChatModels.CLAUDE_4_8_OPUS]: [true, true, false],
   [ChatModels.CLAUDE_FABLE_5]: [true, true, false],
+  [ChatModels.CLAUDE_FABLE_5_1]: [true, true, false],
+  [ChatModels.CLAUDE_FABLE_5_2]: [true, true, false],
   [ChatModels.CLAUDE_5_OPUS]: [true, true, false],
   [ChatModels.CLAUDE_5_5_OPUS]: [true, true, false],
   [ChatModels.CLAUDE_5_5_HAIKU]: [true, true, false],
@@ -82,6 +85,8 @@ describe('supportsToolSearch / supportsToolChanges', () => {
     ['claude-mythos-5-1', [true, true]],
     ['claude-mythos-5', [true, true]],
     ['claude-fable-5-1', [true, true]],
+    ['claude-fable-5-2', [true, true]],
+    ['claude-mythos-5-2', [true, true]],
     ['claude-sonnet-5-5', [true, true]],
     ['claude-opus-4-7-20260416', [true, false]],
     ['claude-opus-5-5[1m]', [true, true]],
@@ -276,7 +281,7 @@ describe('completionsSupportsToolChanges', () => {
 });
 
 describe('resolveApiSurface', () => {
-  // A model only the catalog knows, as toModelInfo renders a discovery row for it.
+  // A discovery catalog row, as toModelInfo renders it.
   const fable52: ApiSurfaceModel = {
     id: 'claude-fable-5-2',
     backend: ModelBackend.Anthropic,
@@ -304,7 +309,7 @@ describe('resolveApiSurface', () => {
     expect(supportsToolSearch({ ...model, backend: ModelBackend.OpenAI })).toBe(false);
   });
 
-  it('reads the flags a catalog row states for a catalog-only Fable 5.2, and its refusal fallback from the seed', () => {
+  it('reads the flags a catalog row states for Fable 5.2, and its refusal fallback from the seed', () => {
     const sibling = seedApiSurface({ id: 'claude-fable-5-1', backend: ModelBackend.Anthropic }) ?? {};
     const inherited = { ...fable52, ...inheritApiSurface(fable52, sibling) };
 
@@ -354,10 +359,11 @@ describe('resolveApiSurface', () => {
     expect([...REFUSAL_FALLBACK_MODELS].sort()).toEqual(
       [
         ChatModels.CLAUDE_FABLE_5,
-        'claude-fable-5-1',
-        'claude-fable-5-2',
+        ChatModels.CLAUDE_FABLE_5_1,
+        ChatModels.CLAUDE_FABLE_5_2,
         ChatModels.CLAUDE_FABLE_5_BEDROCK,
         ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
+        ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
       ].sort()
     );
     for (const id of REFUSAL_FALLBACK_MODELS) {
@@ -379,15 +385,16 @@ describe('resolveApiSurface', () => {
     );
   });
 
-  it('seeds only refusalFallback for a listed id the version tables do not name', () => {
-    expect(seedApiSurface({ id: 'claude-fable-5-2' })).toEqual({ refusalFallback: true });
-    expect(seedDescribes({ id: 'claude-fable-5-2' })).toBe(false);
-    expect(seedDescribes({ id: 'claude-fable-5-1' })).toBe(true);
+  it('seeds Fable 5.2 with the same surface as Fable 5.1', () => {
+    expect(seedDescribes({ id: 'claude-fable-5-2' })).toBe(true);
     expect(seedApiSurface({ id: 'claude-fable-5-1', backend: ModelBackend.Anthropic })).toMatchObject({
       forcedToolChoice: false,
       toolSearch: true,
       refusalFallback: true,
     });
+    expect(seedApiSurface({ id: 'claude-fable-5-2', backend: ModelBackend.Anthropic })).toEqual(
+      seedApiSurface({ id: 'claude-fable-5-1', backend: ModelBackend.Anthropic })
+    );
   });
 });
 
