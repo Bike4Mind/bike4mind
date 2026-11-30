@@ -40,7 +40,14 @@ export type HostConnectionStatus = HostConnectionState['status'];
 /** `local` is the machine Desktop runs on; it is never removed and never needs an account check. */
 export type HostKind = 'local' | 'remote';
 
-export type HostEntry = { hostId: string; label: string; kind: HostKind; state: HostConnectionState };
+export type HostEntry = {
+  hostId: string;
+  label: string;
+  kind: HostKind;
+  state: HostConnectionState;
+  /** Whether the user agreed to installs and updates of the host program on this host; remote hosts only. */
+  installConsent?: boolean;
+};
 
 /** An alias from the user's `~/.ssh/config`; `hostId` is the host it is a route to, once added. */
 export type SshAliasEntry = { alias: string; hostId: string | null };
@@ -63,7 +70,8 @@ export type HostConnectionsApi = {
   remove(hostId: string): Promise<void>;
   /** The concrete Host aliases of `~/.ssh/config` (no patterns), in file order. */
   sshAliases(): Promise<SshAliasEntry[]>;
-  describeSshAlias(alias: string): Promise<SshAliasDescription>;
+  /** What `ssh -G` resolves each alias of `sshAliases` to, resolved together and cached in main; an alias ssh cannot resolve is left out. */
+  describeSshAliases(): Promise<SshAliasDescription[]>;
   /**
    * Adds the machine an alias of `sshAliases` reaches and starts connecting; resolves with its
    * hostId. An alias that is already a route resolves with its host's id. A machine without the

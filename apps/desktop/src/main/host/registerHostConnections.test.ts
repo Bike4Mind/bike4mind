@@ -70,6 +70,7 @@ function setUp(control: HostControl = signedOutControl) {
       onAuthStateChanged: () => () => undefined,
       version: '1.2.3',
       signals: { isOnline: () => true, onWake: () => () => undefined, onOnline: () => () => undefined },
+      attachments: { shrink: () => null, pickFiles: async () => [] },
     }
   );
   const request = handlers.get(IPC_CHANNELS.hostRequest);

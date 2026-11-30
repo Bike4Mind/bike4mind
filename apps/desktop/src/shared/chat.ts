@@ -493,6 +493,32 @@ export interface AddAttachmentsResult {
 }
 
 /**
+ * A file that did not reach the host for a reason that may pass (the connection dropped, the
+ * host was busy), unlike a rejection, which is the host's verdict on the file itself. `input` is
+ * what to hand back to addAttachments to try again.
+ */
+export type FailedAttachmentUpload = { name: string; reason: string; input: ChatAttachmentInput };
+
+/** An addAttachments or pickAttachments batch once it settles; a cancelled file is in none of the lists. */
+export interface AttachmentUploadResult extends AddAttachmentsResult {
+  failed: FailedAttachmentUpload[];
+}
+
+/** One file of a batch on its way to the host; `sentBytes` counts what the host has acknowledged. */
+export type AttachmentUploadFile = {
+  name: string;
+  totalBytes: number;
+  sentBytes: number;
+  state: 'queued' | 'uploading' | 'done';
+};
+
+/**
+ * Where one addAttachments or pickAttachments batch stands, sent whole on each change. `files`
+ * keeps the batch's order, which is also the index cancelAttachmentUpload takes.
+ */
+export type AttachmentUploadProgress = { batchId: string; files: AttachmentUploadFile[] };
+
+/**
  * An image in the thread, as the image context menu names it to main.
  *
  * Never a filesystem path: main resolves 'media' and 'attachment' through the stores that wrote
@@ -1874,14 +1900,6 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
-}
-
-/** An edit of a sent prompt; see ChatService.editMessage. */
-export interface EditMessageRequest {
-  sessionId: string;
-  /** The persisted id of the user message being replaced. */
-  messageId: string;
-  text: string;
 }
 
 /**

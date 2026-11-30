@@ -9,9 +9,9 @@
 // `next build` reads no `Resource.*` value, so it needs no SST_RESOURCE_* env and
 // no AWS credentials, and runs here without a stage.
 //
-// The command is the default sst 4.17.1 picks when infra/web.ts sets no
-// `buildCommand` (normalizeBuildCommand in platform/src/components/aws/nextjs.ts),
-// and the version is read from infra/web.ts so the two cannot drift.
+// The command is the `buildCommand` infra/web.ts sets, built by the same function
+// (scripts/opennext-build-command.mjs) from the version pinned in infra/web.ts, so
+// the two cannot drift.
 //
 // Env a deploy sets that this build does not mirror: ENABLE_SOURCE_MAPS only turns on
 // browser source maps (static assets, not a Lambda bundle), and the *_BUCKET_NAME vars
@@ -25,42 +25,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packagedRouteFiles } from '../apps/client/scripts/pruneServerTrace.mjs';
+import { openNextBuildCommand } from './opennext-build-command.mjs';
+
+export { openNextBuildCommand };
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(repoRoot, 'apps/client');
 
 export const LAMBDA_UNZIPPED_LIMIT_BYTES = 250 * 1024 * 1024;
 
-const OPEN_NEXT_VERSION_PATTERN = /\bopenNextVersion:\s*(['"`])([^'"`\n]+)\1/g;
+const OPEN_NEXT_VERSION_PATTERN = /\bopenNextVersion\s*[:=]\s*(['"`])([^'"`\n]+)\1/g;
 
 export function parseOpenNextVersion(source) {
   const versions = [...source.matchAll(OPEN_NEXT_VERSION_PATTERN)].map(match => match[2]);
   if (versions.length !== 1) {
     throw new Error(
-      `Expected exactly one string-literal \`openNextVersion: '<x.y.z>'\` in infra/web.ts, found ${versions.length}. ` +
+      `Expected exactly one string-literal \`openNextVersion = '<x.y.z>'\` in infra/web.ts, found ${versions.length}. ` +
         'If the pin moved (e.g. into a constant), update OPEN_NEXT_VERSION_PATTERN in scripts/check-opennext-build.mjs.'
     );
   }
   return versions[0];
-}
-
-// Numeric segments only: openNextBuildCommand validates x.y.z before calling this.
-function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff) return diff;
-  }
-  return 0;
-}
-
-export function openNextBuildCommand(version) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`openNextVersion "${version}" is not an exact x.y.z version.`);
-  }
-  const packageName = compareVersions(version, '3.1.3') <= 0 ? 'open-next' : '@opennextjs/aws';
-  return `npx --yes ${packageName}@${version} build`;
 }
 
 // Mirrors what sst 4.17.1 zips (Function createZipAsset in

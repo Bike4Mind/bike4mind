@@ -2,6 +2,8 @@ import { z, type ZodType } from 'zod';
 import { CONTEXT_NOTICE_KINDS } from '../chat';
 import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
+import { attachmentMethods } from './attachments';
+import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
   backgroundProcessPayloadSchema,
@@ -27,7 +29,17 @@ import {
 const noParams = z.object({}).optional();
 const emptyResult = z.object({});
 
-const hostAccountSchema = z.object({ userId: z.string(), environmentUrl: z.string() });
+export const HOST_ACCOUNT_DISPLAY_NAME_MAX = 200;
+export const HOST_ACCOUNT_EMAIL_MAX = 320;
+
+// `displayName` and `email` are for showing who a host is signed in as, never for matching an
+// account (userId and environmentUrl do that); a host before them leaves them out.
+const hostAccountSchema = z.object({
+  userId: z.string(),
+  environmentUrl: z.string(),
+  displayName: z.string().max(HOST_ACCOUNT_DISPLAY_NAME_MAX).optional(),
+  email: z.string().max(HOST_ACCOUNT_EMAIL_MAX).optional(),
+});
 
 const hostInfoSchema = z.object({
   hostId: z.string(),
@@ -58,6 +70,12 @@ export const archiveConfirmationSchema = z.object({
 export const hostErrorData = {
   pathUnavailable: z.object({ path: z.string(), reason: z.string() }),
   processNotFound: z.object({ sessionId: z.string(), processId: z.string() }),
+  // `reason` is one of ATTACHMENT_REFUSAL_REASONS; `limit` is the byte limit a size refusal applied.
+  attachmentRefused: z.object({
+    reason: z.string(),
+    uploadId: z.string().optional(),
+    limit: z.number().int().nonnegative().optional(),
+  }),
 } as const satisfies Record<string, ZodType>;
 export type HostErrorData<K extends keyof typeof hostErrorData> = z.infer<(typeof hostErrorData)[K]>;
 
@@ -222,6 +240,9 @@ export const hostMethods = {
     params: noParams,
     result: z.object({ decisions: z.array(pendingTaskDecisionPayloadSchema) }),
   },
+  ...attachmentMethods,
+  ...sessionSettingsMethods,
+  ...turnRevisionMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */

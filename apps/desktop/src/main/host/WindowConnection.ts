@@ -214,8 +214,14 @@ export class WindowConnection {
       const parsed = sessionEventParams.safeParse(notification.params);
       const track = parsed.success ? this.sessions.get(parsed.data.sessionId) : undefined;
       if (parsed.success && track) {
-        if (track.seq !== null && parsed.data.seq <= track.seq) return;
-        track.seq = parsed.data.seq;
+        const { epoch, seq } = parsed.data;
+        // Another epoch is another numbering (an edit or regenerate rotated it, or the host
+        // restarted and counts from 1 again), so its seq says nothing against the old cursor.
+        // The renderer reads the session again on seeing it; dropping it here would hide that.
+        const newEpoch = epoch !== undefined && epoch !== track.epoch;
+        if (!newEpoch && track.seq !== null && seq <= track.seq) return;
+        track.seq = seq;
+        if (epoch !== undefined) track.epoch = epoch;
       }
     }
     this.options.deliver({ hostId: this.options.hostId, notification });

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { AddAttachmentsResult, ChatAttachment, ChatImageRef } from '@shared/chat';
+import type {
+  AddAttachmentsResult,
+  AttachmentUploadProgress,
+  AttachmentUploadResult,
+  ChatAttachment,
+  ChatAttachmentInput,
+  ChatImageRef,
+} from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAttachmentDraft, type AttachmentDraft } from './useAttachments';
 
@@ -23,6 +30,24 @@ const IMAGE: ChatImageRef = {
 };
 
 const attachImage = vi.fn<(sessionId: string, image: ChatImageRef) => Promise<AddAttachmentsResult>>();
+const addAttachments =
+  vi.fn<
+    (
+      hostId: string,
+      sessionId: string,
+      inputs: ChatAttachmentInput[],
+      batchId: string
+    ) => Promise<AttachmentUploadResult>
+  >();
+const cancelAttachmentUpload = vi.fn<(batchId: string, fileIndex?: number) => Promise<void>>();
+let pushProgress: (progress: AttachmentUploadProgress) => void = () => undefined;
+
+vi.mock('../host/hostChat', () => ({
+  hostChat: {
+    attachStoredImage: (sessionId: string, image: ChatImageRef) => attachImage(sessionId, image),
+    discardAttachment: async () => undefined,
+  },
+}));
 
 let root: Root;
 let host: HTMLElement;
@@ -39,13 +64,26 @@ function deferred<T>() {
 }
 
 function HookHost({ sessionId }: { sessionId: string | null }) {
-  draft = useAttachmentDraft(sessionId);
+  draft = useAttachmentDraft(sessionId, 'remote-1');
   return null;
 }
 
 beforeEach(() => {
   attachImage.mockReset();
-  vi.stubGlobal('b4m', { chat: { attachImage } });
+  addAttachments.mockReset();
+  cancelAttachmentUpload.mockReset().mockResolvedValue(undefined);
+  vi.stubGlobal('b4m', {
+    chat: {
+      addAttachments,
+      cancelAttachmentUpload,
+      onAttachmentUploadProgress: (listener: (progress: AttachmentUploadProgress) => void) => {
+        pushProgress = listener;
+        return () => {
+          pushProgress = () => undefined;
+        };
+      },
+    },
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -224,7 +262,7 @@ describe('attachment draft lifetime', () => {
     expect(draft.busy).toBe(false);
   });
 
-  it('keeps other current requests busy when one intake throws', async () => {
+  it('shows a failed intake as a rejection and keeps other current requests busy', async () => {
     const first = deferred<AddAttachmentsResult>();
     const second = deferred<AddAttachmentsResult>();
     attachImage.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -236,10 +274,10 @@ describe('attachment draft lifetime', () => {
       secondIntake = draft.attachImage(IMAGE);
     });
     await act(async () => {
-      const failure = expect(firstIntake).rejects.toThrow('read failed');
       first.reject(new Error('read failed'));
-      await failure;
+      await firstIntake;
     });
+    expect(draft.rejected).toEqual([{ name: 'Attachment', reason: 'read failed' }]);
     expect(draft.busy).toBe(true);
 
     await act(async () => {
@@ -248,5 +286,113 @@ describe('attachment draft lifetime', () => {
     });
     expect(draft.attachments).toEqual([ATTACHMENT]);
     expect(draft.busy).toBe(false);
+  });
+});
+
+const PASTED: ChatAttachmentInput = {
+  source: 'bytes',
+  name: 'shot.png',
+  mediaType: 'image/png',
+  data: new Uint8Array(3),
+};
+
+describe('attachment uploads', () => {
+  it('sends to the session host with a fresh batch id and shows progress until the batch settles', async () => {
+    const batch = deferred<AttachmentUploadResult>();
+    addAttachments.mockReturnValueOnce(batch.promise);
+    await mount('s1');
+    let intake: Promise<void>;
+    act(() => {
+      intake = draft.add([PASTED]);
+    });
+    const [hostId, sessionId, inputs, batchId] = addAttachments.mock.calls[0];
+    expect([hostId, sessionId, inputs]).toEqual(['remote-1', 's1', [PASTED]]);
+
+    act(() =>
+      pushProgress({ batchId, files: [{ name: 'shot.png', totalBytes: 300, sentBytes: 100, state: 'uploading' }] })
+    );
+    expect(draft.uploads).toEqual([
+      { key: `${batchId}:0`, name: 'shot.png', totalBytes: 300, sentBytes: 100, state: 'uploading' },
+    ]);
+
+    await act(async () => {
+      batch.resolve({ attachments: [ATTACHMENT], rejected: [], failed: [] });
+      await intake;
+    });
+    expect(draft.uploads).toEqual([]);
+    expect(draft.attachments).toEqual([ATTACHMENT]);
+  });
+
+  it('ignores progress for a batch it did not start', async () => {
+    await mount('s1');
+    act(() => pushProgress({ batchId: 'other', files: [{ name: 'x', totalBytes: 1, sentBytes: 0, state: 'queued' }] }));
+    expect(draft.uploads).toEqual([]);
+  });
+
+  // A host that drops mid-upload settles the batch with a failure; no chip may stay behind.
+  it('clears the chip and offers a retry when the host drops mid-upload', async () => {
+    const batch = deferred<AttachmentUploadResult>();
+    addAttachments.mockReturnValueOnce(batch.promise);
+    await mount('s1');
+    let intake: Promise<void>;
+    act(() => {
+      intake = draft.add([PASTED]);
+    });
+    const batchId = addAttachments.mock.calls[0][3];
+    act(() =>
+      pushProgress({ batchId, files: [{ name: 'shot.png', totalBytes: 300, sentBytes: 100, state: 'uploading' }] })
+    );
+
+    const reason = 'The connection to the host was lost before the file was sent.';
+    await act(async () => {
+      batch.resolve({ attachments: [], rejected: [], failed: [{ name: 'shot.png', reason, input: PASTED }] });
+      await intake;
+    });
+    expect(draft.uploads).toEqual([]);
+    expect(draft.busy).toBe(false);
+    expect(draft.failed).toEqual([{ key: expect.any(String), name: 'shot.png', reason }]);
+
+    addAttachments.mockResolvedValueOnce({ attachments: [ATTACHMENT], rejected: [], failed: [] });
+    await act(async () => draft.retry(draft.failed[0].key));
+    expect(addAttachments).toHaveBeenLastCalledWith('remote-1', 's1', [PASTED], expect.any(String));
+    expect(addAttachments.mock.calls[1][3]).not.toBe(batchId);
+    expect(draft.failed).toEqual([]);
+    expect(draft.attachments).toEqual([ATTACHMENT]);
+  });
+
+  it('cancels one file of a batch by its index', async () => {
+    const batch = deferred<AttachmentUploadResult>();
+    addAttachments.mockReturnValueOnce(batch.promise);
+    await mount('s1');
+    act(() => {
+      void draft.add([PASTED, PASTED]);
+    });
+    const batchId = addAttachments.mock.calls[0][3];
+    act(() =>
+      pushProgress({
+        batchId,
+        files: [
+          { name: 'shot.png', totalBytes: 3, sentBytes: 3, state: 'done' },
+          { name: 'shot.png', totalBytes: 3, sentBytes: 0, state: 'uploading' },
+        ],
+      })
+    );
+    expect(draft.uploads.map(upload => upload.key)).toEqual([`${batchId}:1`]);
+
+    act(() => draft.cancel(`${batchId}:1`));
+    expect(cancelAttachmentUpload).toHaveBeenCalledWith(batchId, 1);
+    expect(draft.uploads).toEqual([]);
+  });
+
+  it('cancels what is still uploading when the conversation is left', async () => {
+    addAttachments.mockReturnValueOnce(new Promise(() => undefined));
+    await mount('s1');
+    act(() => {
+      void draft.add([PASTED]);
+    });
+    const batchId = addAttachments.mock.calls[0][3];
+
+    await mount('s2');
+    expect(cancelAttachmentUpload).toHaveBeenCalledWith(batchId);
   });
 });

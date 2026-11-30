@@ -131,6 +131,7 @@ export class FakeHost {
   /** Failures the next connect() calls reject with, in order. */
   readonly connectFailures: HostConnectFailure[] = [];
   protocol: HostProtocolVersion = HOST_PROTOCOL_VERSION;
+  capabilities: string[] = [];
   account: HostAccount = ACCOUNT;
   /** The id this host reports in host/initialize and host/info. */
   hostId = 'devbox-id';
@@ -213,12 +214,18 @@ export class FakeHost {
         return hostInfo({
           hostId: this.hostId,
           protocol: { major: this.protocol.major, minor: negotiated.minor },
+          capabilities: this.capabilities,
           account: this.account,
         });
       }
       case 'host/info':
         if (this.silent) return new Promise(() => undefined);
-        return hostInfo({ hostId: this.hostId, protocol: this.protocol, account: this.account });
+        return hostInfo({
+          hostId: this.hostId,
+          protocol: this.protocol,
+          capabilities: this.capabilities,
+          account: this.account,
+        });
       case 'session/subscribe':
         return this.subscribe(connection, hostMethods['session/subscribe'].params.parse(params));
       case 'session/unsubscribe':

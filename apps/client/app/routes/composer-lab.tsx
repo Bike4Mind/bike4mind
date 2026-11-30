@@ -197,7 +197,7 @@ const ComposerLabPage: FC = () => {
             right={
               <>
                 <ContextUsageChip usage={usage()} modelName="Claude Sonnet 5" />
-                <PromptCacheExpiryHint credits={940} expiresAt={1}>
+                <PromptCacheExpiryHint credits={940}>
                   <TtlChip />
                 </PromptCacheExpiryHint>
                 <CreditBalanceChipView credits={2_405} lowCreditsThreshold={500} onClick={noop} answersLeft={40} />
@@ -208,7 +208,7 @@ const ComposerLabPage: FC = () => {
         <Sample label="large figure" tall>
           <Line
             right={
-              <PromptCacheExpiryHint credits={1_250_000} expiresAt={1}>
+              <PromptCacheExpiryHint credits={1_250_000}>
                 <TtlChip />
               </PromptCacheExpiryHint>
             }
@@ -217,7 +217,7 @@ const ComposerLabPage: FC = () => {
         <Sample label="null credits: hidden" tall>
           <Line
             right={
-              <PromptCacheExpiryHint credits={null} expiresAt={1}>
+              <PromptCacheExpiryHint credits={null}>
                 <TtlChip />
               </PromptCacheExpiryHint>
             }
@@ -286,7 +286,7 @@ const ComposerLabPage: FC = () => {
             right={
               <>
                 <ContextUsageChip usage={usage()} modelName="Claude Sonnet 5" />
-                <PromptCacheExpiryHint credits={940} expiresAt={1}>
+                <PromptCacheExpiryHint credits={940}>
                   <TtlChip />
                 </PromptCacheExpiryHint>
                 <CreditBalanceChipView credits={2_405} lowCreditsThreshold={500} onClick={noop} answersLeft={40} />

@@ -189,6 +189,8 @@ const formSeed = (lake: EditableLake) => ({
  * to its Visibility (private/organization/public), per Private-by-default on the server.
  */
 
+const GATED_PUBLIC_REASON =
+  "This lake has an access gate, so it can't be made public. Clear the gate to make it public.";
 const ownerOnlyMsg = "Only the lake's owner can change who it is shared with.";
 
 export function DataLakeSettingsModal({
@@ -304,16 +306,21 @@ export function DataLakeSettingsModal({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   // The radio snaps back on a refusal, so keep the reason on screen next to it, not just in a toast.
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
-  const changeVisibility = (id: string, next: LakeVisibilityChoice, onSettled?: () => void) => {
+  const changeVisibility = (id: string, next: LakeVisibilityChoice, onSuccess: () => void, onFailure?: () => void) => {
     setVisibilityError(null);
     setVisibility.mutate(
       { id, visibility: next },
       {
-        onSettled,
-        onError: e => setVisibilityError(serverRefusalMessage(e) || 'Visibility was not changed.'),
+        onSuccess,
+        onError: e => {
+          setVisibilityError(serverRefusalMessage(e) || 'Visibility was not changed.');
+          onFailure?.();
+        },
       }
     );
   };
+  // The radio edits this; Save applies it. Re-seeded with the form, so Cancel discards it.
+  const [draftVisibility, setDraftVisibility] = useState<LakeVisibilityChoice>('private');
   const [researchDirty, setResearchDirty] = useState(false);
   const [proposalsDirty, setProposalsDirty] = useState(false);
   // Snapshotted with the form, not rebuilt from the live `lake`: a background refetch that brings in
@@ -331,6 +338,7 @@ export function DataLakeSettingsModal({
   const [description, setDescription] = useState('');
   const [requiredUserTag, setRequiredUserTag] = useState('');
   const [requiredEntitlement, setRequiredEntitlement] = useState('');
+  const draftHasGate = !!(requiredUserTag.trim() || requiredEntitlement.trim());
   const [systemPrompt, setSystemPrompt] = useState('');
   const [injectPromptForReaders, setInjectPromptForReaders] = useState(false);
   const [preferredSystemPromptId, setPreferredSystemPromptId] = useState('');
@@ -366,6 +374,7 @@ export function DataLakeSettingsModal({
     if (lake) {
       const initial = formSeed(lake);
       setSeed(initial);
+      setDraftVisibility(visibility);
       setName(initial.name);
       setDescription(initial.description);
       setRequiredUserTag(initial.requiredUserTag);
@@ -393,7 +402,7 @@ export function DataLakeSettingsModal({
     setVisibilityError(null);
   }, [lake?.id]);
 
-  const settingsDirty =
+  const fieldsDirty =
     !!lake &&
     !!seed &&
     (name !== seed.name ||
@@ -407,6 +416,7 @@ export function DataLakeSettingsModal({
       origin !== seed.origin ||
       lakeMemoryEnabled !== seed.lakeMemoryEnabled ||
       requiredPassageTokenTarget !== seed.requiredPassageTokenTarget);
+  const settingsDirty = fieldsDirty || (!!lake && draftVisibility !== visibility);
   // Escape, the backdrop and the close button all come through here; Cancel and a successful save
   // close directly, since both are the user deciding what happens to the edits.
   const requestClose = () => {
@@ -414,6 +424,7 @@ export function DataLakeSettingsModal({
     else onClose();
   };
   const discardAndClose = () => {
+    setDraftVisibility(visibility);
     setConfirmDiscardOpen(false);
     onClose();
   };
@@ -452,57 +463,111 @@ export function DataLakeSettingsModal({
       return;
     }
     if (widensAsNonOwner) return;
-    const trimmedName = name.trim();
-    if (!trimmedName) return;
+    if (!name.trim()) return;
     if (targetInvalid) return;
-    updateLake.mutate(
-      {
-        id: lake.id,
-        name: trimmedName,
-        description: description.trim(),
-        // Sent even when blank - '' is the backend's "remove this gate" sentinel.
-        requiredUserTag: requiredUserTag.trim(),
-        requiredEntitlement: requiredEntitlement.trim(),
-        // Only when the field was actually shown. Defense in depth for a state that should be
-        // unreachable: the gear button is gated on canManage too, and updateDataLake rejects a
-        // non-manager's whole request with a 400 rather than applying part of it - so this branch
-        // guards a path no user can currently take. Blank from an EDITOR is a deliberate clear,
-        // and '' is what unsets it.
-        ...(lake.canManage ? { systemPrompt: systemPrompt.trim() } : {}),
-        // Editor-only, sent only when changed - same shape and reason as lakeMemoryEnabled below.
-        ...(lake.canManage && injectPromptForReaders !== lake.injectPromptForReaders ? { injectPromptForReaders } : {}),
-        // Send only when the editor actually changed the binding. Omitting an unchanged value is
-        // "leave as-is" server-side, which (a) never re-sends a now-delisted id that the write
-        // boundary would 400 on - that would block saving name/description/gate too - and (b) still
-        // lets an explicit None ('') through as a deliberate clear. Pairs with the fallback <Option>
-        // above, which keeps the Select from silently resetting the value to '' before we get here.
-        ...(lake.canManage && preferredSystemPromptId !== (lake.preferredSystemPromptId ?? '')
-          ? { preferredSystemPromptId }
-          : {}),
-        // Editor-only, same manage gate. Always a concrete mode (no clear sentinel - a lake always
-        // has a grounding mode), so it is sent as the chosen enum value.
-        ...(lake.canManage ? { groundingMode } : {}),
-        // Editor-only, same manage gate. Sent only when changed, same shape as lakeMemoryEnabled
-        // below: an unrelated field's save must not resubmit a stale seed and demote a live
-        // connector-fed lake back to curated out from under whoever promoted it.
-        ...(lake.canManage && origin !== lake.origin ? { origin } : {}),
-        // Editor-only. Sent only when changed, for the same reason as preferredSystemPromptId: never
-        // resubmit a value the editor didn't touch, since a PUT that changes nothing still moves
-        // `lastUpdatedByUserId`. The server STORES a `true` even while the platform flag is off
-        // (retain-but-inert); it is the consumers that make it inert, not the write.
-        ...(lake.canManage && lakeMemoryEnabled !== lake.lakeMemoryEnabled ? { lakeMemoryEnabled } : {}),
-        // Editor-only, same manage gate. Sent even when null - null is the server's explicit CLEAR
-        // sentinel (drop the requirement and go back to inheriting), which is a state an owner has
-        // to be able to return to: it is what turns convergence back off for this lake.
-        ...(lake.canManage ? { requiredPassageTokenTarget: parsedTarget } : {}),
-      },
-      {
-        onSuccess: () => {
-          toast.success(visibilityError ? 'Data lake updated. Visibility was not changed.' : 'Data lake updated');
-          onClose();
-        },
+    if (draftVisibility === 'public' && visibility !== 'public') {
+      if (draftHasGate) {
+        setVisibilityError(GATED_PUBLIC_REASON);
+        return;
       }
-    );
+      setConfirmPublicOpen(true);
+      return;
+    }
+    runSave();
+  };
+
+  // Leaving Public goes before the settings PATCH and going Public after it: the server refuses gating a
+  // public lake and publishing a gated one, so the other order would fail.
+  const runSave = () => {
+    if (!lake) return;
+    const trimmedName = name.trim();
+    const visibilityChanged = draftVisibility !== visibility;
+    const reseedFromForm = () =>
+      setSeed(prev =>
+        prev
+          ? {
+              ...prev,
+              name: trimmedName,
+              description: description.trim(),
+              requiredUserTag: requiredUserTag.trim(),
+              requiredEntitlement: requiredEntitlement.trim(),
+              systemPrompt: systemPrompt.trim(),
+              injectPromptForReaders,
+              preferredSystemPromptId,
+              groundingMode,
+              origin,
+              lakeMemoryEnabled,
+              requiredPassageTokenTarget: trimmedTarget,
+            }
+          : prev
+      );
+    const patchThen = (onPatched: () => void) => {
+      if (!fieldsDirty) {
+        onPatched();
+        return;
+      }
+      updateLake.mutate(
+        {
+          id: lake.id,
+          name: trimmedName,
+          description: description.trim(),
+          // Sent even when blank - '' is the backend's "remove this gate" sentinel.
+          requiredUserTag: requiredUserTag.trim(),
+          requiredEntitlement: requiredEntitlement.trim(),
+          // Only when the field was actually shown. Defense in depth for a state that should be
+          // unreachable: the gear button is gated on canManage too, and updateDataLake rejects a
+          // non-manager's whole request with a 400 rather than applying part of it - so this branch
+          // guards a path no user can currently take. Blank from an EDITOR is a deliberate clear,
+          // and '' is what unsets it.
+          ...(lake.canManage ? { systemPrompt: systemPrompt.trim() } : {}),
+          // Editor-only, sent only when changed - same shape and reason as lakeMemoryEnabled below.
+          ...(lake.canManage && injectPromptForReaders !== lake.injectPromptForReaders
+            ? { injectPromptForReaders }
+            : {}),
+          // Send only when the editor actually changed the binding. Omitting an unchanged value is
+          // "leave as-is" server-side, which (a) never re-sends a now-delisted id that the write
+          // boundary would 400 on - that would block saving name/description/gate too - and (b) still
+          // lets an explicit None ('') through as a deliberate clear. Pairs with the fallback <Option>
+          // above, which keeps the Select from silently resetting the value to '' before we get here.
+          ...(lake.canManage && preferredSystemPromptId !== (lake.preferredSystemPromptId ?? '')
+            ? { preferredSystemPromptId }
+            : {}),
+          // Editor-only, same manage gate. Always a concrete mode (no clear sentinel - a lake always
+          // has a grounding mode), so it is sent as the chosen enum value.
+          ...(lake.canManage ? { groundingMode } : {}),
+          // Editor-only, same manage gate. Sent only when changed, same shape as lakeMemoryEnabled
+          // below: an unrelated field's save must not resubmit a stale seed and demote a live
+          // connector-fed lake back to curated out from under whoever promoted it.
+          ...(lake.canManage && origin !== lake.origin ? { origin } : {}),
+          // Editor-only. Sent only when changed, for the same reason as preferredSystemPromptId: never
+          // resubmit a value the editor didn't touch, since a PUT that changes nothing still moves
+          // `lastUpdatedByUserId`. The server STORES a `true` even while the platform flag is off
+          // (retain-but-inert); it is the consumers that make it inert, not the write.
+          ...(lake.canManage && lakeMemoryEnabled !== lake.lakeMemoryEnabled ? { lakeMemoryEnabled } : {}),
+          // Editor-only, same manage gate. Sent even when null - null is the server's explicit CLEAR
+          // sentinel (drop the requirement and go back to inheriting), which is a state an owner has
+          // to be able to return to: it is what turns convergence back off for this lake.
+          ...(lake.canManage ? { requiredPassageTokenTarget: parsedTarget } : {}),
+        },
+        { onSuccess: onPatched }
+      );
+    };
+    const finish = () => {
+      if (fieldsDirty) toast.success('Data lake updated');
+      onClose();
+    };
+    if (!visibilityChanged) {
+      patchThen(finish);
+    } else if (visibility === 'public') {
+      changeVisibility(lake.id, draftVisibility, () => patchThen(finish));
+    } else {
+      patchThen(() =>
+        changeVisibility(lake.id, draftVisibility, finish, () => {
+          if (fieldsDirty) toast.success('Data lake updated. Visibility was not changed.');
+          reseedFromForm();
+        })
+      );
+    }
   };
 
   const handleConfirmTestScope = async (scope: { retrievalTags: string[]; preauthorizedLakeIds: string[] }) => {
@@ -546,6 +611,68 @@ export function DataLakeSettingsModal({
           onChange={e => setDescription(e.target.value)}
           data-testid="datalake-settings-description"
         />
+      </FormControl>
+      <FormControl>
+        <FormLabel>Visibility</FormLabel>
+        <RadioGroup
+          orientation="horizontal"
+          value={draftVisibility}
+          onChange={e => {
+            setVisibilityError(null);
+            setDraftVisibility(e.target.value as LakeVisibilityChoice);
+          }}
+          data-testid="datalake-settings-visibility"
+        >
+          {/* Non-owner rules must stay in sync with setLakeVisibility's owner-only checks (b4m-core/services). */}
+          <Radio
+            value="private"
+            label="Private"
+            disabled={
+              setVisibility.isPending || (!lake?.isOwn && visibility !== 'private' && !!lake?.organizationId && hasGate)
+            }
+          />
+          <Radio
+            value="organization"
+            label="Organization"
+            disabled={
+              setVisibility.isPending ||
+              (!canShareToOrg && visibility !== 'organization') ||
+              (!lake?.isOwn && visibility !== 'organization')
+            }
+            data-testid="datalake-settings-visibility-org"
+          />
+          <Radio
+            value="public"
+            label="Public"
+            disabled={
+              setVisibility.isPending ||
+              ((hasGate || draftHasGate) && visibility !== 'public') ||
+              (!lake?.isOwn && visibility !== 'public')
+            }
+            data-testid="datalake-settings-visibility-public"
+          />
+        </RadioGroup>
+        <FormHelperText>
+          {draftVisibility === 'public'
+            ? 'Public \u2014 readable by everyone across the app. Only you can manage or add files.'
+            : hasGate || draftHasGate
+              ? "This lake has an access gate, so it can't be made public. Clear the gate below and save, then reopen settings to make it public."
+              : draftVisibility === 'organization'
+                ? `Shared with everyone in ${lakeOrgName ?? 'your organization'}.`
+                : canShareToOrg
+                  ? `Private. \u201COrganization\u201D scopes it to \u201C${activeOrg?.name}\u201D; \u201CPublic\u201D exposes it to everyone.`
+                  : belongsToOrg
+                    ? 'Private. Switch to your team account (the profile card at the bottom left) to share with your organization, or make it public.'
+                    : 'Private. Make it public to share with everyone, or join an organization to share with a team.'}
+        </FormHelperText>
+        {visibilityError && (
+          <FormHelperText data-testid="datalake-settings-visibility-error" sx={{ color: 'danger.plainColor' }}>
+            {visibilityError}
+          </FormHelperText>
+        )}
+        {lake && !lake.isOwn && (
+          <FormHelperText data-testid="datalake-settings-visibility-owner-only">{ownerOnlyMsg}</FormHelperText>
+        )}
       </FormControl>
       {/* Editor-only: the wording steers every answer drawn from this lake, but a user
           who can merely read the lake must never see it - so this renders off the
@@ -719,76 +846,6 @@ export function DataLakeSettingsModal({
         </FormControl>
       )}
       <FormControl>
-        <FormLabel>Visibility</FormLabel>
-        <RadioGroup
-          orientation="horizontal"
-          value={visibility}
-          onChange={e => {
-            if (!lake) return;
-            const next = e.target.value as 'private' | 'organization' | 'public';
-            if (next === visibility) return;
-            // Publishing exposes every file app-wide, so gate it behind an explicit
-            // confirm instead of firing the mutation straight from the radio.
-            if (next === 'public') {
-              setConfirmPublicOpen(true);
-              return;
-            }
-            changeVisibility(lake.id, next);
-          }}
-          data-testid="datalake-settings-visibility"
-        >
-          {/* Non-owner rules must stay in sync with setLakeVisibility's owner-only checks (b4m-core/services). */}
-          <Radio
-            value="private"
-            label="Private"
-            disabled={
-              setVisibility.isPending || (!lake?.isOwn && visibility !== 'private' && !!lake?.organizationId && hasGate)
-            }
-          />
-          <Radio
-            value="organization"
-            label="Organization"
-            disabled={
-              setVisibility.isPending ||
-              (!canShareToOrg && visibility !== 'organization') ||
-              (!lake?.isOwn && visibility !== 'organization')
-            }
-            data-testid="datalake-settings-visibility-org"
-          />
-          <Radio
-            value="public"
-            label="Public"
-            disabled={
-              setVisibility.isPending ||
-              (hasGate && visibility !== 'public') ||
-              (!lake?.isOwn && visibility !== 'public')
-            }
-            data-testid="datalake-settings-visibility-public"
-          />
-        </RadioGroup>
-        <FormHelperText>
-          {visibility === 'public'
-            ? 'Public \u2014 readable by everyone across the app. Only you can manage or add files.'
-            : hasGate
-              ? "This lake has an access gate, so it can't be made public. Clear the gate below and save, then reopen settings to publish."
-              : visibility === 'organization'
-                ? `Shared with everyone in ${lakeOrgName ?? 'your organization'}.`
-                : canShareToOrg
-                  ? `Private. \u201COrganization\u201D scopes it to \u201C${activeOrg?.name}\u201D; \u201CPublic\u201D exposes it to everyone.`
-                  : belongsToOrg
-                    ? 'Private. Switch to your team account (the profile card at the bottom left) to share with your organization, or make it public.'
-                    : 'Private. Make it public to share with everyone, or join an organization to share with a team.'}
-        </FormHelperText>
-        {visibilityError && (
-          <FormHelperText data-testid="datalake-settings-visibility-error" sx={{ color: 'danger.plainColor' }}>
-            {visibilityError}
-          </FormHelperText>
-        )}
-        {lake && !lake.isOwn && (
-          <FormHelperText data-testid="datalake-settings-visibility-owner-only">{ownerOnlyMsg}</FormHelperText>
-        )}
-      </FormControl>
-      <FormControl>
         <FormLabel>Access tag</FormLabel>
         <Input
           value={requiredUserTag}
@@ -849,7 +906,15 @@ export function DataLakeSettingsModal({
                 onChange={(_e, value) => setTab(value as DataLakeSettingsTab)}
                 sx={{ mt: 1, background: 'transparent' }}
               >
-                <TabList sx={{ mb: 2, overflowX: 'auto', flexWrap: 'nowrap' }} data-testid="datalake-settings-tablist">
+                <TabList
+                  sx={{
+                    mb: 2,
+                    overflowX: 'auto',
+                    flexWrap: 'nowrap',
+                    '& .MuiTab-root': { flexShrink: 0, whiteSpace: 'nowrap' },
+                  }}
+                  data-testid="datalake-settings-tablist"
+                >
                   <Tab value="settings" data-testid="datalake-settings-tab-settings">
                     Settings
                   </Tab>
@@ -981,14 +1046,21 @@ export function DataLakeSettingsModal({
               <Button
                 variant="solid"
                 color="primary"
-                loading={updateLake.isPending}
+                loading={updateLake.isPending || setVisibility.isPending}
                 disabled={!name.trim() || targetInvalid || widensAsNonOwner}
                 onClick={handleSave}
                 data-testid="datalake-settings-save-btn"
               >
                 Save
               </Button>
-              <Button variant="plain" color="neutral" onClick={onClose}>
+              <Button
+                variant="plain"
+                color="neutral"
+                onClick={() => {
+                  setDraftVisibility(visibility);
+                  onClose();
+                }}
+              >
                 Cancel
               </Button>
               {lake?.canManage && (
@@ -1048,8 +1120,8 @@ export function DataLakeSettingsModal({
               data-testid="datalake-publish-confirm-btn"
               onClick={() => {
                 if (!lake) return;
-                // Closed on a refusal too, so the inline reason under Visibility is not hidden behind it.
-                changeVisibility(lake.id, 'public', () => setConfirmPublicOpen(false));
+                setConfirmPublicOpen(false);
+                runSave();
               }}
             >
               Make public
