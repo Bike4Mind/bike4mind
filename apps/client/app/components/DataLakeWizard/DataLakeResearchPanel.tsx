@@ -462,6 +462,25 @@ const draftToInput = (draft: ConfigDraft): ResearchConfigInput => ({
   reviewBacklogLimit: parseNumber(draft.reviewBacklogLimit, RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT),
 });
 
+const SITE_LIST_FIELDS = ['trustedDomains', 'reviewDomains', 'blockedDomains'] as const;
+type SiteListField = (typeof SITE_LIST_FIELDS)[number];
+
+const sameSiteList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+
+/** The site lists the form changed from what it opened with; the others may have moved since (card moves). */
+const editedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft): SiteListField[] =>
+  SITE_LIST_FIELDS.filter(field => !sameSiteList(draft[field], baseline[field]));
+
+/** The draft as the server would see it: lists the form did not touch come from the saved config. */
+const withSavedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft, saved: ConfigDraft | undefined): ConfigDraft => {
+  if (!saved) return draft;
+  const edited = new Set(editedSiteLists(draft, baseline));
+  const next = { ...draft };
+  for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) next[field] = saved[field];
+  return next;
+};
+
 /** The proposal limit also bounds auto-admits (they are proposals first), so the lower number wins. */
 const autoAdmitCapHint = (cap: string, proposalLimit: string): string => {
   const capValue = parseNumber(cap, RESEARCH_MAX_AUTO_ADMITS_DEFAULT);
@@ -1067,8 +1086,19 @@ export function DataLakeResearchPanel({
     if (submittedId === null) return;
     const session = formSession.current;
     const input = draftToInput(draft);
+    // An edit sends only the site lists it changed, so a move made elsewhere while the form was open survives.
+    const sent: ResearchConfigInput = { ...input };
+    if (submittedId) {
+      const edited = new Set(editedSiteLists(draft, draftBaseline));
+      for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) delete sent[field];
+      const saved = configById.get(submittedId);
+      if (saved) {
+        const effective = withSavedSiteLists(draft, draftBaseline, draftFromConfig(saved));
+        sent.autoAdmitTrusted = draft.autoAdmitTrusted && effective.trustedDomains.length > 0;
+      }
+    }
     try {
-      if (submittedId) await onUpdate(submittedId, input);
+      if (submittedId) await onUpdate(submittedId, sent);
       else await onCreate(input);
     } catch {
       // The mutation toasts its own refusal; staying open keeps the draft for a retry.
@@ -1099,12 +1129,14 @@ export function DataLakeResearchPanel({
 
   const formOpen = editingId !== null;
   const saveBusy = editingId ? savingConfigId === editingId : !!isCreating;
-  const errors = validateDraft(draft);
+  const editedConfig = editingId ? configById.get(editingId) : undefined;
+  const errors = validateDraft(
+    withSavedSiteLists(draft, draftBaseline, editedConfig ? draftFromConfig(editedConfig) : undefined)
+  );
   const duplicateRows = duplicateRuleRows(draft.itemRules);
   const missingRequired =
     !draft.name.trim() || !draft.query.trim() || (draft.source === 'feed' && !draft.feedUrl.trim());
   const canSave = !missingRequired && Object.keys(errors).length === 0;
-  const editedConfig = editingId ? configById.get(editingId) : undefined;
   // A run reads the SAVED config, so running mid-edit would run something other than what is on screen.
   const hasUnsavedEdits = !!editedConfig && JSON.stringify(draft) !== JSON.stringify(draftFromConfig(editedConfig));
   // A saved model this picker no longer lists (retired, disabled, filtered) must still render as
