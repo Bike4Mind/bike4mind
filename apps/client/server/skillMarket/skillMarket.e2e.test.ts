@@ -2567,10 +2567,7 @@ describe('proposals (real mongod)', () => {
       decidedByUserId: ADMIN_USER,
       resultVersionId: version.id,
     });
-    expect(await inboxTitles(PROPOSER)).toEqual([
-      `Your proposed update to /${listing.name} was accepted`,
-      `Your update to /${listing.name} is live as v2`,
-    ]);
+    expect(await inboxTitles(PROPOSER)).toEqual([`Your update to /${listing.name} is live as v2`]);
   });
 
   it('tells the proposer when a reviewer rejects their accepted version', async () => {
@@ -2607,6 +2604,7 @@ describe('proposals (real mongod)', () => {
       t => t === `Your accepted update to /${listing.name} did not pass the safety scan`
     );
     expect(failed).toHaveLength(1);
+    expect(await inboxTitles(PROPOSER)).toEqual(failed);
   });
 
   it('refuses a proposal whose content is already live', async () => {
@@ -2640,7 +2638,7 @@ describe('proposals (real mongod)', () => {
     await decide(ADMIN_USER, proposal.id, { action: 'accept' });
     const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
     expect(held).toMatchObject({ reviewStatus: 'pending', proposalId: proposal.id });
-    expect(await inboxTitles(PROPOSER)).not.toContain(`Your update to /${listing.name} is live as v2`);
+    expect(await inboxTitles(PROPOSER)).toEqual([`Your proposed update to /${listing.name} was accepted`]);
 
     await decideVersion(
       held.id,
@@ -2848,6 +2846,7 @@ describe('proposals (real mongod)', () => {
     expect(after.decidedByUserId).toBeUndefined();
     expect(after.resultVersionId).toBeUndefined();
     expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(2);
+    expect(await inboxTitles(PROPOSER)).not.toContain(`Your proposed update to /${listing.name} was accepted`);
   });
 
   it('closes open proposals when the listing is withdrawn or delisted', async () => {

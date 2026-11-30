@@ -245,12 +245,6 @@ export async function decideProposal(
   );
   if (!claimed) throw await changedOrGone();
 
-  await notifyUser(
-    proposal.proposerUserId,
-    `Your proposed update to /${listing.name} was accepted`,
-    'It goes through the normal safety scan and review. You will hear again when it is decided.'
-  );
-
   let version;
   try {
     version = await submitListingVersion(
@@ -267,6 +261,15 @@ export async function decideProposal(
   } catch (error) {
     await releaseClaim(proposalId, user.id, logger);
     throw error;
+  }
+
+  // Live, rejected, failed and superseded outcomes already told the proposer; only a waiting version has not.
+  if (version.reviewStatus === 'pending' || version.scanStatus === 'error') {
+    await notifyUser(
+      proposal.proposerUserId,
+      `Your proposed update to /${listing.name} was accepted`,
+      'It is waiting for review. You will hear again when it is decided.'
+    );
   }
 
   const result = await SkillListingProposal.findOneAndUpdate(
