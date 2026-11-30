@@ -416,6 +416,7 @@ export const aiHolders = {
     attribution: [
       { path: 'reviewerUserId', matchBy: 'userId', action: 'anonymize' },
       { path: 'auditedByUserId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'submittedByUserId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
   ToolDefinitionOverride: {

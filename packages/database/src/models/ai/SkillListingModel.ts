@@ -44,6 +44,7 @@ const SkillListingSchema = new Schema<ISkillListingDocument>(
     pendingVersionId: { type: String, default: null },
     pendingVersion: { type: Number, default: null },
     latestVersion: { type: Number, default: 0 },
+    authorBaseVersionId: { type: String },
     // No default: assignClaudePluginName's CAS keys on the field being absent.
     claudePluginName: { type: String },
 

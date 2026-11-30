@@ -16,12 +16,17 @@ vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 const hooks = vi.hoisted(() => ({
   detail: vi.fn(),
   mutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  submit: vi.fn(),
+  pull: vi.fn(),
   me: undefined as
     { organizations: Array<{ id: string; name: string }>; spaces?: Array<{ id: string; name: string }> } | undefined,
 }));
 
 vi.mock('@client/app/hooks/data/skillMarket', () => ({
   conflictInfo: () => null,
+  isOverwriteConflict: (e: { code?: string }) => e.code === 'stale_base' || e.code === 'pending_by_other',
+  useSubmitNewVersion: () => ({ isPending: false, mutateAsync: hooks.submit }),
+  usePullLiveVersion: () => ({ isPending: false, mutateAsync: hooks.pull }),
   useListingDetail: hooks.detail,
   useImportListing: hooks.mutation,
   useRateListing: hooks.mutation,
@@ -270,5 +275,68 @@ describe('ListingDetail report dialog Escape handling', () => {
     await openReportDialog(user);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByTestId('market-report-dialog')).not.toBeInTheDocument());
+  });
+});
+
+describe('ListingDetail co-maintainer actions', () => {
+  const maintainerData = (locallyModified = true) =>
+    makeData({
+      myImport: { version: 1, skill: { id: 'copy-1', name: 'review-pr' }, locallyModified },
+      viewer: { ...makeData().viewer, canImport: false, canSubmitVersion: true },
+    });
+
+  beforeEach(() => {
+    hooks.submit.mockReset();
+    hooks.pull.mockReset();
+  });
+
+  it('offers Submit as new version only for an edited copy', () => {
+    renderListing(maintainerData(false));
+    expect(screen.queryByTestId('market-submit-from-copy-btn')).not.toBeInTheDocument();
+  });
+
+  it('submits the edited copy', async () => {
+    hooks.submit.mockResolvedValue({ version: { version: 2 } });
+    renderListing(maintainerData());
+    fireEvent.click(screen.getByTestId('market-submit-from-copy-btn'));
+    await waitFor(() => expect(hooks.submit).toHaveBeenCalledWith({ listingId: 'l1', fromSkillId: 'copy-1' }));
+    expect(toast.success).toHaveBeenCalled();
+    expect(screen.queryByTestId('market-overwrite-dialog')).not.toBeInTheDocument();
+  });
+
+  it('asks before overwriting on a conflict, then resubmits with overwrite', async () => {
+    hooks.submit
+      .mockRejectedValueOnce(Object.assign(new Error('Dana published v2 since your base.'), { code: 'stale_base' }))
+      .mockResolvedValueOnce({ version: { version: 3 } });
+    renderListing(maintainerData());
+    fireEvent.click(screen.getByTestId('market-submit-from-copy-btn'));
+    expect(await screen.findByTestId('market-overwrite-message')).toHaveTextContent('Dana published v2');
+    expect(hooks.submit).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('market-overwrite-confirm'));
+    await waitFor(() => expect(hooks.submit).toHaveBeenCalledTimes(2));
+    expect(hooks.submit).toHaveBeenLastCalledWith({ listingId: 'l1', fromSkillId: 'copy-1', overwrite: true });
+  });
+
+  it('shows pull-live to an author whose live version is behind, and pulls', async () => {
+    hooks.pull.mockResolvedValue({ skill: { id: 's1', name: 'review-pr' }, version: 2 });
+    renderListing(
+      makeData({
+        viewer: { ...makeData().viewer, isAuthor: true, canImport: false, liveBehindAuthor: true },
+      })
+    );
+    fireEvent.click(screen.getByTestId('market-pull-live-btn'));
+    await waitFor(() => expect(hooks.pull).toHaveBeenCalledWith('l1'));
+  });
+
+  it('hides pull-live from an author who is current', () => {
+    renderListing(makeData({ viewer: { ...makeData().viewer, isAuthor: true, canImport: false } }));
+    expect(screen.queryByTestId('market-pull-live-btn')).not.toBeInTheDocument();
+  });
+
+  it('names the maintainer who published the live version', () => {
+    const version = { ...makeData().version!, version: 2, submittedByName: 'Dana' };
+    renderListing(makeData({ version }));
+    expect(screen.getByTestId('market-listing-submitter')).toHaveTextContent('v2 published by Dana');
   });
 });

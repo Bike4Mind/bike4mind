@@ -6,7 +6,9 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
   listings: [] as unknown[],
+  maintained: [] as unknown[],
   deleteMutate: vi.fn(),
+  submitMutate: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
@@ -16,8 +18,10 @@ vi.mock('@client/app/hooks/data/skills', () => ({ useGetSkills: () => ({ data: [
 vi.mock('@client/app/hooks/data/skillMarket', () => ({
   useMarketMe: () => ({ data: { spaces: [] } }),
   useMyListings: () => ({ data: h.listings, isLoading: false, isError: false }),
+  useMaintainedListings: () => ({ data: h.maintained }),
+  isOverwriteConflict: (e: { code?: string }) => e.code === 'stale_base' || e.code === 'pending_by_other',
   useRescanVersion: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useSubmitNewVersion: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSubmitNewVersion: () => ({ mutateAsync: h.submitMutate, isPending: false }),
   useWithdrawListing: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteListing: () => ({ mutateAsync: h.deleteMutate, isPending: false }),
 }));
@@ -76,5 +80,77 @@ describe('MyListingsPage permanent delete', () => {
     fireEvent.click(screen.getByTestId('market-mine-delete-gone'));
     await waitFor(() => expect(h.deleteMutate).toHaveBeenCalledWith('id-gone'));
     expect(confirm).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('MyListingsPage maintaining', () => {
+  beforeEach(() => {
+    h.listings = [];
+    h.maintained = [
+      listing('team-skill', {
+        status: 'approved',
+        visibility: 'space',
+        authorName: 'Robin',
+        versions: [
+          {
+            id: 'v2',
+            version: 2,
+            createdAt: '2026-01-02',
+            submittedByName: 'Dana',
+            reviewStatus: 'auto_approved',
+            scanStatus: 'passed',
+            scanFindings: [],
+          },
+        ],
+      }),
+    ];
+  });
+
+  it('lists listings the user administers without submit or withdraw, and names the submitter', () => {
+    renderPage();
+    const section = screen.getByTestId('market-mine-maintaining');
+    expect(section).toHaveTextContent('team-skill');
+    expect(screen.queryByTestId('market-mine-resubmit-team-skill')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
+    expect(screen.getByTestId('market-mine-version-submitter-2')).toHaveTextContent('by Dana');
+  });
+
+  it('omits the section when there is nothing to maintain', () => {
+    h.maintained = [];
+    renderPage();
+    expect(screen.queryByTestId('market-mine-maintaining')).toBeNull();
+  });
+});
+
+describe('MyListingsPage overwrite confirm', () => {
+  beforeEach(() => {
+    h.maintained = [];
+    h.submitMutate.mockReset();
+    h.listings = [listing('mine', { status: 'approved' })];
+  });
+
+  const version = { version: 3, reviewStatus: 'auto_approved' };
+
+  it('retries with overwrite after the user confirms a stale_base conflict', async () => {
+    h.submitMutate
+      .mockRejectedValueOnce(Object.assign(new Error('Dana published v2'), { code: 'stale_base' }))
+      .mockResolvedValueOnce({ version });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+    fireEvent.click(screen.getByTestId('market-mine-resubmit-mine'));
+    await waitFor(() => expect(h.submitMutate).toHaveBeenCalledTimes(2));
+    expect(confirm).toHaveBeenCalled();
+    expect(h.submitMutate).toHaveBeenNthCalledWith(1, { listingId: 'id-mine' });
+    expect(h.submitMutate).toHaveBeenNthCalledWith(2, { listingId: 'id-mine', overwrite: true });
+  });
+
+  it('does not retry when the user declines', async () => {
+    h.submitMutate.mockRejectedValueOnce(Object.assign(new Error('pending'), { code: 'pending_by_other' }));
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+    fireEvent.click(screen.getByTestId('market-mine-resubmit-mine'));
+    await waitFor(() => expect(h.submitMutate).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(h.submitMutate).toHaveBeenCalledTimes(1);
   });
 });

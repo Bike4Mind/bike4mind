@@ -2,6 +2,7 @@ import { SkillListingImport, SkillListingVersion, skillRepository } from '@bike4
 import { NotFoundError, type ISkillListing, type ISkillListingVersion } from '@bike4mind/common';
 import {
   canDelistListing,
+  canMaintainListing,
   canRestoreListing,
   canReviewListing,
   canSeeListing,
@@ -10,6 +11,9 @@ import {
   audienceIdsFor,
   publicVersionView,
   serializeListing,
+  skillContentHash,
+  userDisplayNames,
+  versionSubmitterId,
   type MarketActor,
 } from '@bike4mind/server-utils/skillMarket/market';
 import { similarListings } from './search';
@@ -38,11 +42,25 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
 
   // The importer's copy may have been deleted since; only offer "Update" when it still exists.
   const myCopy = myImport ? await skillRepository.findById(myImport.skillId) : null;
+  const copyUsable = Boolean(myCopy && myCopy.userId === actor.id && !myCopy.deletedAt);
+
+  const liveVersion = versionDoc ? (versionDoc.toJSON() as unknown as ISkillListingVersion) : null;
+  const liveSubmitterId = liveVersion ? versionSubmitterId(liveVersion, listing.authorUserId) : null;
+  const submitterNames =
+    liveSubmitterId && liveSubmitterId !== listing.authorUserId
+      ? await userDisplayNames([liveSubmitterId])
+      : new Map<string, string>();
+  const authorBase = listing.authorBaseVersionId ?? listing.currentApprovedVersionId;
 
   return {
     listing: serializeListing(listing, { privileged: isAuthor || canModerate }),
-    version: versionDoc
-      ? publicVersionView(versionDoc.toJSON() as unknown as ISkillListingVersion, String(listing.authorUserId))
+    version: liveVersion
+      ? {
+          ...publicVersionView(liveVersion, String(listing.authorUserId)),
+          ...(liveSubmitterId && submitterNames.has(liveSubmitterId)
+            ? { submittedByName: submitterNames.get(liveSubmitterId) }
+            : {}),
+        }
       : null,
     // Ratings are shown anonymously as "verified importer" reviews.
     ratings: ratingRows.map(r => ({
@@ -56,10 +74,10 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
           version: myImport.version,
           stars: myImport.stars,
           review: myImport.review,
-          skill:
-            myCopy && myCopy.userId === actor.id && !myCopy.deletedAt
-              ? { id: String(myCopy.id), name: myCopy.name }
-              : null,
+          skill: myCopy && copyUsable ? { id: String(myCopy.id), name: myCopy.name } : null,
+          locallyModified: Boolean(
+            myCopy && copyUsable && myCopy.importedFrom && skillContentHash(myCopy) !== myCopy.importedFrom.contentHash
+          ),
         }
       : null,
     viewer: {
@@ -69,6 +87,15 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
       canRestore: listing.status === 'delisted' && canRestoreListing(listing, actor, adminAudience),
       canImport: visible && !isAuthor,
       canRate: visible && !isAuthor && Boolean(myImport),
+      canSubmitVersion: !isAuthor && copyUsable && canMaintainListing(actor.id, listing, adminAudience),
+      // The live version came from a maintainer and the author's source skill has not caught up with it.
+      liveBehindAuthor: Boolean(
+        isAuthor &&
+        liveSubmitterId &&
+        liveSubmitterId !== listing.authorUserId &&
+        liveVersion &&
+        String(liveVersion.id) !== authorBase
+      ),
     },
     similar: visible
       ? await similarListings({ id: listingId, name: listing.name, tags: listing.tags }, actor.id, audience)
