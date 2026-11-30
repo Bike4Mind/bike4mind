@@ -99,7 +99,8 @@ jobs:
         uses: ./.github/actions/ghcr-base-image-mirror
         with:
           dockerfile: apps/workers/Dockerfile.renderworker
-          can-write: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          # Fork PRs and Dependabot runs get a token that cannot push packages, whatever `permissions` says.
+          can-write: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
 
       - name: Build (PR validation, no push)
         if: github.event_name == 'pull_request'

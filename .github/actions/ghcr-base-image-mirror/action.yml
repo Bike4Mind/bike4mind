@@ -46,9 +46,15 @@ runs:
           tag="${name_tag#"$name"}"
           tag="${tag#:}"
           mirror="${mirror_root}/${name}"
-          if ! docker buildx imagetools inspect "${mirror}@${digest}" >/dev/null 2>&1; then
+          if ! inspect_error=$(docker buildx imagetools inspect "${mirror}@${digest}" 2>&1 >/dev/null); then
+            inspect_error="${inspect_error//$'\n'/ }"
+            # A missing digest reads "not found"; a package that does not exist yet is refused (403)
+            # instead, so a writable run still attempts the copy, which surfaces a real permission error.
+            if [[ "$inspect_error" != *"not found"* ]]; then
+              echo "::warning::Could not read ${mirror}@${digest}: ${inspect_error}"
+            fi
             if [ "$CAN_WRITE" != "true" ]; then
-              echo "::notice::${mirror}@${digest} is not mirrored yet and this token cannot push; pulling ${ref} from ECR Public."
+              echo "::notice::${mirror}@${digest} is not available and this token cannot push; pulling ${ref} from ECR Public."
               continue
             fi
             # ECR Public's docker/library/* is a copy of the Docker Hub official images with the same
@@ -69,6 +75,12 @@ runs:
             done
             if [ "$copied" != "true" ]; then
               echo "::warning::Could not copy ${ref} into ${mirror}; pulling it from ECR Public."
+              continue
+            fi
+            # The override below pins the original digest, so a copy that landed under any other digest
+            # would fail both builds; fall back instead.
+            if ! verify_error=$(docker buildx imagetools inspect "${mirror}@${digest}" 2>&1 >/dev/null); then
+              echo "::warning::Copied ${ref} but ${mirror}@${digest} does not resolve (${verify_error//$'\n'/ }); pulling it from ECR Public."
               continue
             fi
           fi
