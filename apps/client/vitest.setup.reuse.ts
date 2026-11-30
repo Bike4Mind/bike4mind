@@ -173,6 +173,14 @@ if (typeof window !== 'undefined') {
     }
   };
   resetDocument();
+  // jsdom starts its frame timer only when its pending-frame count leaves zero, so a frame requested
+  // under an earlier file's fake setInterval stalls every later frame. Cancelling them all restarts it.
+  const DRAINED_FRAMES = Symbol.for('b4m.test.drainedFrames');
+  const latestFrame = requestAnimationFrame(() => {});
+  for (let handle = latestFrame; handle > ((scope[DRAINED_FRAMES] as number | undefined) ?? 0); handle--) {
+    cancelAnimationFrame(handle);
+  }
+  scope[DRAINED_FRAMES] = latestFrame;
   afterEach(() => {
     cleanup();
   });
