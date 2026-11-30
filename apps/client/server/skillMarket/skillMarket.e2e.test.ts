@@ -2512,8 +2512,14 @@ describe('proposals (real mongod)', () => {
 
   const propose = (userId: string, listingId: string, skillId: string, note = 'Tighter wording.') =>
     call(proposalsHandler, 'POST', userId, { id: listingId }, { skillId, note });
-  const decide = (userId: string, proposalId: string, body: Record<string, unknown>) =>
-    call(proposalDecisionHandler, 'POST', userId, { pid: proposalId }, body);
+  // Pins accept and decline to the proposal's current content unless the test passes a hash of its own.
+  const decide = async (userId: string, proposalId: string, body: Record<string, unknown>) => {
+    const pinned =
+      body.action === 'withdraw' || 'contentHash' in body
+        ? body
+        : { contentHash: (await SkillListingProposal.findById(proposalId))?.contentHash ?? 'missing', ...body };
+    return call(proposalDecisionHandler, 'POST', userId, { pid: proposalId }, pinned);
+  };
   const openProposals = (listingId: string) => SkillListingProposal.find({ listingId, status: 'open' });
   const inboxTitles = async (receiverId: string) =>
     (await mongoose.connection.db!.collection('inboxes').find({ receiverId }).toArray()).map(m => String(m.title));
@@ -2721,7 +2727,9 @@ describe('proposals (real mongod)', () => {
     await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v2.' } as never);
     expect((await call(versionsHandler, 'POST', AUTHOR, { id: listing.id }))._getStatusCode()).toBe(201);
 
-    await expect(decide(AUTHOR, proposal.id, { action: 'accept' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(decide(AUTHOR, proposal.id, { action: 'accept', overwrite: true })).rejects.toMatchObject({
+      statusCode: 400,
+    });
     const after = (await SkillListingProposal.findById(proposal.id))!;
     expect(after.status).toBe('open');
     expect(after.decidedByUserId).toBeUndefined();
@@ -2769,6 +2777,128 @@ describe('proposals (real mongod)', () => {
       baseVersionId: version.id,
       proposalId,
     });
+  });
+
+  it('refuses accept and decline pinned to content the proposer has since replaced', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(PROPOSER, listing.id, 'Format text v2.');
+    const seen = (await propose(PROPOSER, listing.id, copyId))._getJSONData().proposal;
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Format text v2, now with a surprise.' } as never);
+    await propose(PROPOSER, listing.id, copyId);
+
+    for (const body of [
+      { action: 'accept', contentHash: seen.contentHash },
+      { action: 'decline', contentHash: seen.contentHash, note: 'No.' },
+    ]) {
+      await expect(decide(ADMIN_USER, seen.id, body)).rejects.toMatchObject({
+        statusCode: 409,
+        additionalInfo: { code: 'proposal_changed' },
+      });
+    }
+    expect((await SkillListingProposal.findById(seen.id))!.status).toBe('open');
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(1);
+
+    expect((await decide(ADMIN_USER, seen.id, { action: 'accept' }))._getStatusCode()).toBe(200);
+  });
+
+  it('refuses a second proposal on the same base, and accepts it with overwrite', async () => {
+    const { listing } = await spaceListing();
+    const first = (
+      await propose(PROPOSER, listing.id, await importAndEdit(PROPOSER, listing.id, 'Format text v2 by one.'))
+    )._getJSONData().proposal;
+    const second = (
+      await propose(OTHER_MEMBER, listing.id, await importAndEdit(OTHER_MEMBER, listing.id, 'Format text v2 by two.'))
+    )._getJSONData().proposal;
+
+    expect((await decide(ADMIN_USER, first.id, { action: 'accept' }))._getStatusCode()).toBe(200);
+    await expect(decide(ADMIN_USER, second.id, { action: 'accept' })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'stale_base', liveVersion: 2 },
+    });
+    expect((await SkillListingProposal.findById(second.id))!.status).toBe('open');
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(2);
+
+    expect((await decide(ADMIN_USER, second.id, { action: 'accept', overwrite: true }))._getStatusCode()).toBe(200);
+    expect(await SkillListingVersion.findOne({ listingId: listing.id, version: 3 })).toMatchObject({
+      proposalId: second.id,
+    });
+  });
+
+  it('answers pending_by_other for a second proposal while the first waits for review', async () => {
+    const { listing } = await spaceListing();
+    const first = (
+      await propose(
+        PROPOSER,
+        listing.id,
+        await importAndEdit(PROPOSER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] })
+      )
+    )._getJSONData().proposal;
+    const second = (
+      await propose(OTHER_MEMBER, listing.id, await importAndEdit(OTHER_MEMBER, listing.id, 'Format text v2 by two.'))
+    )._getJSONData().proposal;
+
+    await decide(ADMIN_USER, first.id, { action: 'accept' });
+    expect(await SkillListingVersion.findOne({ listingId: listing.id, version: 2 })).toMatchObject({
+      reviewStatus: 'pending',
+    });
+    await expect(decide(ADMIN_USER, second.id, { action: 'accept' })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'pending_by_other' },
+    });
+    expect((await SkillListingProposal.findById(second.id))!.status).toBe('open');
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(2);
+  });
+
+  it('keeps the author base off a proposal the author accepted, so the next submit from source is stale', async () => {
+    const { listing, source } = await spaceListing();
+    const proposal = (
+      await propose(PROPOSER, listing.id, await importAndEdit(PROPOSER, listing.id, 'Format text v2 by proposer.'))
+    )._getJSONData().proposal;
+    expect((await decide(AUTHOR, proposal.id, { action: 'accept' }))._getStatusCode()).toBe(200);
+    const live = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(live.reviewStatus).toBe('auto_approved');
+    const after = (await SkillListing.findById(listing.id))!;
+    expect(after.currentApprovedVersionId).toBe(live.id);
+    expect(after.authorBaseVersionId).not.toBe(live.id);
+
+    const detail = (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect(detail.viewer.liveBehindAuthor).toBe(true);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v1, edited at the source.' } as never);
+    await expect(call(versionsHandler, 'POST', AUTHOR, { id: listing.id })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'stale_base', liveVersion: 2 },
+    });
+  });
+
+  it('closes the proposal when its proposer has left the audience', async () => {
+    const { listing, spaceId } = await spaceListing();
+    const proposal = (
+      await propose(PROPOSER, listing.id, await importAndEdit(PROPOSER, listing.id, 'Format text v2.'))
+    )._getJSONData().proposal;
+    await Space.updateOne({ _id: spaceId }, { $pull: { members: { userId: PROPOSER } } });
+
+    await expect(decide(ADMIN_USER, proposal.id, { action: 'accept' })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'proposer_left' },
+    });
+    expect((await SkillListingProposal.findById(proposal.id))!.status).toBe('closed');
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(1);
+  });
+
+  it('refuses accept on a delisted listing even when its proposals were not closed', async () => {
+    const { listing } = await spaceListing();
+    const proposal = (
+      await propose(PROPOSER, listing.id, await importAndEdit(PROPOSER, listing.id, 'Format text v2.'))
+    )._getJSONData().proposal;
+    await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });
+
+    await expect(decide(ADMIN_USER, proposal.id, { action: 'accept' })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'This proposal was already decided or closed',
+    });
+    expect((await SkillListingProposal.findById(proposal.id))!.status).toBe('open');
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(1);
   });
 
   it('lists every proposal to a maintainer and only their own to a member', async () => {

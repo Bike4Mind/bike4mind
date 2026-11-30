@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   reports: [] as unknown[],
   proposals: [] as unknown[],
   decide: vi.fn(),
+  refetch: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useSearch: () => ({}) }));
@@ -22,7 +23,8 @@ vi.mock('@client/app/hooks/data/skillMarket', () => ({
     isError: false,
   }),
   isOverwriteConflict: (e: { code?: string }) => e.code === 'stale_base' || e.code === 'pending_by_other',
-  useProposalQueue: () => ({ data: h.proposals, isLoading: false, isError: false }),
+  isProposalChanged: (e: { code?: string }) => e.code === 'proposal_changed',
+  useProposalQueue: () => ({ data: h.proposals, isLoading: false, isError: false, refetch: h.refetch }),
   useDecideProposal: () => ({ mutateAsync: h.decide, isPending: false }),
   useReviewVersion: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useModerateListing: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -93,10 +95,17 @@ describe('ReviewQueuePage proposals tab', () => {
       proposerName: 'Dana',
       note: 'clearer steps',
       createdAt: '2026-01-01',
-      snapshot: { name: 'review-pr', description: 'd', body: 'new body' },
+      contentHash: 'hash-1',
+      snapshot: {
+        name: 'review-pr',
+        description: 'd',
+        body: 'new body',
+        allowedTools: ['web_fetch'],
+        files: [{ path: 'scripts/run.sh', content: 'echo hi' }],
+      },
     },
     listing: { id: 'l1', name: 'review-pr', visibility: 'organization' },
-    live: { version: 2, body: 'old body' },
+    live: { version: 2, body: 'old body', description: 'd', allowedTools: [], claudeCodeAllowedTools: [] },
     baseVersion: 1,
     stale: true,
   });
@@ -105,6 +114,7 @@ describe('ReviewQueuePage proposals tab', () => {
     h.me = { isReviewer: true, isAdmin: false, organizations: [] };
     h.proposals = [proposal('p1')];
     h.decide.mockReset();
+    h.refetch.mockReset();
   });
 
   const openTab = () => {
@@ -122,7 +132,9 @@ describe('ReviewQueuePage proposals tab', () => {
     h.decide.mockResolvedValue({});
     openTab();
     fireEvent.click(screen.getByTestId('market-proposal-accept-btn'));
-    await waitFor(() => expect(h.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'accept' }));
+    await waitFor(() =>
+      expect(h.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'accept', contentHash: 'hash-1' })
+    );
   });
 
   it('asks before overwriting, then accepts with overwrite', async () => {
@@ -134,7 +146,12 @@ describe('ReviewQueuePage proposals tab', () => {
     expect(await screen.findByTestId('market-proposal-overwrite-prompt')).toHaveTextContent('Dana published v3.');
     fireEvent.click(screen.getByTestId('market-proposal-overwrite-confirm'));
     await waitFor(() =>
-      expect(h.decide).toHaveBeenLastCalledWith({ proposalId: 'p1', action: 'accept', overwrite: true })
+      expect(h.decide).toHaveBeenLastCalledWith({
+        proposalId: 'p1',
+        action: 'accept',
+        contentHash: 'hash-1',
+        overwrite: true,
+      })
     );
   });
 
@@ -145,8 +162,32 @@ describe('ReviewQueuePage proposals tab', () => {
     fireEvent.change(screen.getByTestId('market-proposal-note'), { target: { value: 'not now' } });
     fireEvent.click(screen.getByTestId('market-proposal-decline-btn'));
     await waitFor(() =>
-      expect(h.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'decline', note: 'not now' })
+      expect(h.decide).toHaveBeenCalledWith({
+        proposalId: 'p1',
+        action: 'decline',
+        contentHash: 'hash-1',
+        note: 'not now',
+      })
     );
+  });
+
+  it('shows the supporting files and only the fields that differ from the live version', () => {
+    openTab();
+    const card = screen.getByTestId('market-proposal-item-p1');
+    expect(screen.getByTestId('market-supporting-file')).toHaveTextContent('scripts/run.sh');
+    const changes = screen.getAllByTestId('market-proposal-field-change');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toHaveTextContent('Allowed tools');
+    expect(changes[0]).toHaveTextContent('none -> web_fetch');
+    expect(card).not.toHaveTextContent('Description');
+  });
+
+  it('reloads the queue when the proposal changed under the reviewer', async () => {
+    h.decide.mockRejectedValueOnce(Object.assign(new Error('Reload to review it.'), { code: 'proposal_changed' }));
+    openTab();
+    fireEvent.click(screen.getByTestId('market-proposal-accept-btn'));
+    await waitFor(() => expect(h.refetch).toHaveBeenCalled());
+    expect(screen.queryByTestId('market-proposal-overwrite-prompt')).toBeNull();
   });
 
   it('shows only proposals to a non-reviewer who has some to decide', () => {

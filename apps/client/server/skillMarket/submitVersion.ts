@@ -147,9 +147,17 @@ export async function notifyLostSubmit(
   return outcome;
 }
 
-/** The author's base follows a version only when the author submitted it. */
-const authorBaseFor = (listing: ISkillListing, version: Pick<ISkillListingVersion, 'id' | 'submittedByUserId'>) =>
-  versionSubmitterId(version, listing.authorUserId) === listing.authorUserId ? String(version.id) : undefined;
+/**
+ * The author's base follows a version only when the author submitted it from their source skill. A
+ * proposal-derived version holds content the source skill lacks, even when the author accepted it.
+ */
+const authorBaseFor = (
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'id' | 'submittedByUserId' | 'proposalId'>
+) =>
+  !version.proposalId && versionSubmitterId(version, listing.authorUserId) === listing.authorUserId
+    ? String(version.id)
+    : undefined;
 
 const notifyVersionParties = (
   listing: ISkillListing,

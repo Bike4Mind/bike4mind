@@ -30,6 +30,7 @@ import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import {
   useMarketMe,
   isOverwriteConflict,
+  isProposalChanged,
   useDecideProposal,
   useModerateListing,
   useProposalQueue,
@@ -274,9 +275,53 @@ const VersionQueue: FC<{ mode: 'pending' | 'audit' }> = ({ mode }) => {
   );
 };
 
+const FieldChange: FC<{ label: string; before: string; after: string }> = ({ label, before, after }) => (
+  <Box data-testid="market-proposal-field-change">
+    <Typography level="body-xs" textColor="text.tertiary">
+      {label}
+    </Typography>
+    <Typography level="body-sm">
+      <Typography component="s" textColor="text.tertiary">
+        {before || 'none'}
+      </Typography>
+      {' -> '}
+      {after || 'none'}
+    </Typography>
+  </Box>
+);
+
+/** Description, model and tool lists, each shown only where the proposal differs from the live version. */
+const FieldChanges: FC<{ live: ProposalQueueItem['live']; snapshot: ProposalQueueItem['proposal']['snapshot'] }> = ({
+  live,
+  snapshot,
+}) => {
+  if (!live) return null;
+  const list = (tools?: string[]) => (tools ?? []).join(', ');
+  const rows = [
+    { label: 'Description', before: live.description ?? '', after: snapshot.description ?? '' },
+    { label: 'Model', before: live.claudeCodeModel ?? '', after: snapshot.claudeCodeModel ?? '' },
+    { label: 'Allowed tools', before: list(live.allowedTools), after: list(snapshot.allowedTools) },
+    {
+      label: 'Claude Code allowed tools',
+      before: list(live.claudeCodeAllowedTools),
+      after: list(snapshot.claudeCodeAllowedTools),
+    },
+  ].filter(r => r.before !== r.after);
+  if (!rows.length) return null;
+  return (
+    <Stack spacing={0.5} data-testid="market-proposal-field-changes">
+      <Typography level="title-sm">Other changes</Typography>
+      {rows.map(r => (
+        <FieldChange key={r.label} {...r} />
+      ))}
+    </Stack>
+  );
+};
+
 /** One open proposal: the diff against the live version, then accept or decline. */
 const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
   const decide = useDecideProposal();
+  const queue = useProposalQueue();
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
@@ -288,6 +333,7 @@ const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
       await decide.mutateAsync({
         proposalId: proposal.id,
         action: 'accept',
+        contentHash: proposal.contentHash,
         ...(overwrite ? { overwrite: true } : {}),
       });
       setOverwritePrompt(null);
@@ -299,16 +345,23 @@ const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
       }
       setOverwritePrompt(null);
       setError(getErrorMessage(e));
+      if (isProposalChanged(e)) void queue.refetch();
     }
   };
 
   const decline = async () => {
     setError(null);
     try {
-      await decide.mutateAsync({ proposalId: proposal.id, action: 'decline', note: note.trim() });
+      await decide.mutateAsync({
+        proposalId: proposal.id,
+        action: 'decline',
+        contentHash: proposal.contentHash,
+        note: note.trim(),
+      });
       toast.success('Declined; the proposer was notified');
     } catch (e) {
       setError(getErrorMessage(e));
+      if (isProposalChanged(e)) void queue.refetch();
     }
   };
 
@@ -340,6 +393,8 @@ const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
       ) : (
         <BodyBlock body={proposal.snapshot.body} />
       )}
+      <FieldChanges live={live} snapshot={proposal.snapshot} />
+      <SupportingFiles files={proposal.snapshot.files} />
       <Divider />
       <Textarea
         minRows={2}

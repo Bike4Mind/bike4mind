@@ -160,13 +160,23 @@ export const useMaintainedListings = (opts?: { enabled?: boolean }) =>
 
 export type MarketProposal = Omit<ISkillListingProposal, 'snapshot'> & {
   proposerName: string;
-  snapshot: Pick<ISkillSnapshot, 'name' | 'description' | 'body'>;
+  snapshot: Pick<
+    ISkillSnapshot,
+    'name' | 'description' | 'body' | 'files' | 'claudeCodeModel' | 'allowedTools' | 'claudeCodeAllowedTools'
+  >;
 };
 
 export type ProposalQueueItem = {
   proposal: MarketProposal;
   listing: { id: string; name: string; visibility: ISkillListing['visibility'] };
-  live: { version: number; body: string } | null;
+  live: {
+    version: number;
+    body: string;
+    description?: string;
+    claudeCodeModel?: string;
+    allowedTools: string[];
+    claudeCodeAllowedTools: string[];
+  } | null;
   baseVersion: number | null;
   /** The live version is not the one the proposal's copy was imported from. */
   stale: boolean;
@@ -191,7 +201,9 @@ export const useProposeUpdate = () => {
 };
 
 export type ProposalAction =
-  { action: 'accept'; overwrite?: boolean } | { action: 'decline'; note: string } | { action: 'withdraw' };
+  | { action: 'accept'; contentHash: string; overwrite?: boolean }
+  | { action: 'decline'; contentHash: string; note: string }
+  | { action: 'withdraw' };
 
 export const useDecideProposal = () => {
   const invalidate = useInvalidateMarket();
@@ -444,6 +456,9 @@ export const isOverwriteConflict = (error: unknown): boolean => {
   const code = conflictInfo(error)?.code;
   return code === 'stale_base' || code === 'pending_by_other';
 };
+
+/** The 409 of a proposal decision whose content was replaced after the reviewer loaded it. */
+export const isProposalChanged = (error: unknown): boolean => conflictInfo(error)?.code === 'proposal_changed';
 
 /** An org's Claude Code skill bundles (pages/api/skills/market/bundles) and the listings they may hold. */
 export type SkillBundlesView = {

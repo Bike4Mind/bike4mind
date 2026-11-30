@@ -270,7 +270,7 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         </Button>
       ) : null}
 
-      {viewer.canPropose && myImport?.skill && viewer.myOpenProposal ? (
+      {viewer.myOpenProposal ? (
         <Alert color="primary" variant="soft" data-testid="market-propose-status">
           <Box sx={{ flex: 1 }}>
             <Typography level="title-sm">Your proposal is waiting for a maintainer</Typography>

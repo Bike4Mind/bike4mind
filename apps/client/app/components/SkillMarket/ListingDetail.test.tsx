@@ -441,4 +441,21 @@ describe('ListingDetail propose an update', () => {
     fireEvent.click(screen.getByTestId('market-propose-withdraw-btn'));
     await waitFor(() => expect(hooks.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'withdraw' }));
   });
+
+  it('keeps withdraw reachable when the copy is gone or the viewer can no longer propose', async () => {
+    hooks.decide.mockResolvedValue({ id: 'p1' });
+    renderListing(
+      makeData({
+        myImport: { version: 1, skill: null, locallyModified: false },
+        viewer: {
+          ...makeData().viewer,
+          canPropose: false,
+          myOpenProposal: { id: 'p1', status: 'open', createdAt: '2026-01-01' },
+        },
+      })
+    );
+    expect(screen.queryByTestId('market-propose-btn')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('market-propose-withdraw-btn'));
+    await waitFor(() => expect(hooks.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'withdraw' }));
+  });
 });

@@ -13,6 +13,7 @@ import {
   NotFoundError,
   type ISkillListing,
   type ISkillListingProposal,
+  type ISkillSnapshot,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
@@ -147,8 +148,8 @@ export async function listListingProposals(user: MarketActor, listingId: string)
 }
 
 export type ProposalDecision =
-  | { action: 'accept'; overwrite?: boolean; note?: string }
-  | { action: 'decline'; note: string }
+  | { action: 'accept'; contentHash: string; overwrite?: boolean; note?: string }
+  | { action: 'decline'; contentHash: string; note: string }
   | { action: 'withdraw' };
 
 /**
@@ -186,14 +187,24 @@ export async function decideProposal(
     throw new ForbiddenError('Only the author or an administrator of its organization or Space can decide a proposal');
   }
   if (!isLive(listing)) throw gone();
+  // The proposer can replace an open proposal, so the decision is pinned to the content the reviewer saw.
+  const changed = () =>
+    new ConflictError('This proposal changed since you opened it. Reload to review the new content.', {
+      code: 'proposal_changed',
+    });
+  if (decision.contentHash !== proposal.contentHash) throw changed();
+  const changedOrGone = async () => {
+    const now = await SkillListingProposal.findById(proposalId).select('status contentHash').lean();
+    return now?.status === 'open' && now.contentHash !== decision.contentHash ? changed() : gone();
+  };
 
   if (decision.action === 'decline') {
     const stamped = await SkillListingProposal.findOneAndUpdate(
-      { _id: proposalId, status: 'open' },
+      { _id: proposalId, status: 'open', contentHash: decision.contentHash },
       { $set: { status: 'declined', decidedByUserId: user.id, decidedAt: new Date(), decisionNote: decision.note } },
       { new: true, runValidators: true }
     );
-    if (!stamped) throw gone();
+    if (!stamped) throw await changedOrGone();
     await notifyUser(
       proposal.proposerUserId,
       `Your proposed update to /${listing.name} was declined`,
@@ -202,9 +213,20 @@ export async function decideProposal(
     return toPlain(stamped);
   }
 
-  const displaced = await guardAgainstOverwrite(listing, user.id, proposal.baseVersionId, decision.overwrite);
+  if (!isMember(listing, await audienceIdsFor(proposal.proposerUserId))) {
+    await SkillListingProposal.updateOne(
+      { _id: proposalId, status: 'open' },
+      { $set: { status: 'closed' } },
+      { runValidators: true }
+    );
+    throw new ConflictError('The proposer is no longer a member of this audience, so the proposal was closed', {
+      code: 'proposer_left',
+    });
+  }
+
+  await guardAgainstOverwrite(listing, user.id, proposal.baseVersionId, decision.overwrite, proposalId);
   const claimed = await SkillListingProposal.findOneAndUpdate(
-    { _id: proposalId, status: 'open' },
+    { _id: proposalId, status: 'open', contentHash: decision.contentHash },
     {
       $set: {
         status: 'accepted',
@@ -215,7 +237,7 @@ export async function decideProposal(
     },
     { new: true, runValidators: true }
   );
-  if (!claimed) throw gone();
+  if (!claimed) throw await changedOrGone();
 
   let version;
   try {
@@ -245,16 +267,6 @@ export async function decideProposal(
     `Your proposed update to /${listing.name} was accepted`,
     'It goes through the normal safety scan and review. You will hear again when it is live.'
   );
-  if (displaced) {
-    const after = await SkillListingVersion.findById(displaced.id);
-    if (after?.reviewStatus === 'superseded') {
-      await notifyUser(
-        displaced.submittedByUserId ?? listing.authorUserId,
-        `Your v${displaced.version} of /${listing.name} was replaced`,
-        'Someone else submitted a newer version while yours was waiting for review. Open the listing to see the live version and resubmit your changes if you still want them.'
-      );
-    }
-  }
   return toPlain(result ?? claimed);
 }
 
@@ -291,7 +303,6 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
 
   const proposals = (
     await SkillListingProposal.find({ listingId: { $in: listingIds }, status: 'open' })
-      .select('-snapshot.files')
       .sort({ createdAt: 1, _id: 1 })
       .limit(QUEUE_LIMIT)
   ).map(toPlain);
@@ -305,10 +316,10 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
     ]),
   ].filter(id => mongoose.isObjectIdOrHexString(id));
   const versions = await SkillListingVersion.find({ _id: { $in: versionIds } }).select(
-    'version snapshot.name snapshot.description snapshot.body'
+    'version snapshot.name snapshot.description snapshot.body snapshot.claudeCodeModel snapshot.allowedTools snapshot.claudeCodeAllowedTools'
   );
   const versionById = new Map(
-    versions.map(v => [String(v._id), v.toJSON() as unknown as { version: number; snapshot: { body: string } }])
+    versions.map(v => [String(v._id), v.toJSON() as unknown as { version: number; snapshot: ISkillSnapshot }])
   );
   const names = await userDisplayNames(proposals.map(p => p.proposerUserId));
 
@@ -320,7 +331,16 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
       {
         proposal: renderProposal(proposal, names),
         listing: { id: String(listing.id), name: listing.name, visibility: listing.visibility },
-        live: live ? { version: live.version, body: live.snapshot.body } : null,
+        live: live
+          ? {
+              version: live.version,
+              body: live.snapshot.body,
+              description: live.snapshot.description,
+              claudeCodeModel: live.snapshot.claudeCodeModel,
+              allowedTools: live.snapshot.allowedTools ?? [],
+              claudeCodeAllowedTools: live.snapshot.claudeCodeAllowedTools ?? [],
+            }
+          : null,
         baseVersion: versionById.get(proposal.baseVersionId)?.version ?? null,
         stale: Boolean(listing.currentApprovedVersionId && listing.currentApprovedVersionId !== proposal.baseVersionId),
       },
