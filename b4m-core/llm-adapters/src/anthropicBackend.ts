@@ -137,9 +137,7 @@ interface ToolUseEvent {
 
 const TEMPERATURE_ONLY_MODELS = [
   ChatModels.CLAUDE_4_5_SONNET,
-  ChatModels.CLAUDE_4_1_OPUS,
   ChatModels.CLAUDE_4_5_HAIKU,
-  ChatModels.CLAUDE_4_5_OPUS,
   ChatModels.CLAUDE_4_6_SONNET,
   ChatModels.CLAUDE_4_6_OPUS,
 ];
@@ -547,29 +545,6 @@ export class AnthropicBackend implements ICompletionBackend {
         releaseDate: '2025-10-16',
         description: 'Claude 4.5 Haiku with Anthropic. Latest iteration with the fastest performance and reliability.',
         supportsImageVariation: false,
-      },
-      {
-        id: ChatModels.CLAUDE_4_5_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4.5',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 64000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 5 / 1000000, output: 25 / 1000000 }, // $5 / 1M Input tokens, $25 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-07-01',
-        releaseDate: '2025-11-25',
-        description:
-          'Claude 4.5 Opus with Anthropic. Top-tier extended thinking model with excellent performance for complex reasoning, coding, and creative tasks.',
-        isSlowModel: true,
       },
       {
         id: ChatModels.CLAUDE_4_6_SONNET,

@@ -31,6 +31,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
     return [
       {
         id: ChatModels.LLAMA3_INSTRUCT_8B_V1,
+        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Llama 3 Instruct 8B',
         backend: ModelBackend.Bedrock,
@@ -49,6 +50,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.LLAMA3_INSTRUCT_70B_V1,
+        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Llama 3 Instruct 70B',
         backend: ModelBackend.Bedrock,
@@ -69,6 +71,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       // Llama 4 models
       {
         id: ChatModels.LLAMA4_MAVERICK_17B_INSTRUCT_BEDROCK,
+        deprecationDate: '2027-03-30',
         type: 'text',
         name: 'Llama 4 Maverick 17B Instruct',
         backend: ModelBackend.Bedrock,
@@ -89,6 +92,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.LLAMA4_SCOUT_17B_INSTRUCT_BEDROCK,
+        deprecationDate: '2027-03-30',
         type: 'text',
         name: 'Llama 4 Scout 17B Instruct',
         backend: ModelBackend.Bedrock,

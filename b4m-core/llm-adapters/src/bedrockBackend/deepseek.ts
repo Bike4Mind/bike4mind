@@ -4,6 +4,7 @@ import { ConverseBedrockBackend } from './converse';
 const DEEPSEEK_BEDROCK_MODELS: readonly ModelInfo[] = [
   {
     id: ChatModels.DEEPSEEK_R1_BEDROCK,
+    deprecationDate: '2027-03-30',
     type: 'text',
     name: 'DeepSeek R1',
     backend: ModelBackend.Bedrock,

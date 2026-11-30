@@ -131,6 +131,7 @@ export class XAIBackend implements ICompletionBackend {
       },
       {
         id: ChatModels.GROK_4,
+        deprecationDate: '2026-05-15',
         type: 'text' as const,
         name: 'Grok 4',
         backend: ModelBackend.XAI,
@@ -150,6 +151,7 @@ export class XAIBackend implements ICompletionBackend {
       },
       {
         id: ChatModels.GROK_3_MINI,
+        deprecationDate: '2026-02-28',
         type: 'text' as const,
         name: 'Grok 3 Mini',
         backend: ModelBackend.XAI,

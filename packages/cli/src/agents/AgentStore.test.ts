@@ -194,7 +194,7 @@ describe('MODEL_ALIASES', () => {
     });
 
     it('should map version-specific Claude aliases', () => {
-      expect(MODEL_ALIASES['claude-4.5-opus']).toBe('claude-opus-4-5-20251101');
+      expect(MODEL_ALIASES['claude-4.5-opus']).toBe('claude-opus-4-8');
       expect(MODEL_ALIASES['claude-3.5-sonnet']).toBe('claude-sonnet-5-5');
       expect(MODEL_ALIASES['claude-4.8-opus']).toBe('claude-opus-4-8');
       expect(MODEL_ALIASES['claude-3-opus']).toBe('claude-opus-4-8');

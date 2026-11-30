@@ -38,21 +38,29 @@ import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
  */
 export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Bedrock models
-  'anthropic.claude-3-5-sonnet-20240620-v1:0': 'global.anthropic.claude-sonnet-4-6',
-  'anthropic.claude-3-opus-20240229-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-3-5-sonnet-20241022-v2:0': 'global.anthropic.claude-sonnet-4-6',
-  'us.anthropic.claude-3-7-sonnet-20250219-v1:0': 'global.anthropic.claude-sonnet-4-6',
+  'anthropic.claude-3-5-sonnet-20240620-v1:0': 'global.anthropic.claude-sonnet-5-5',
+  'anthropic.claude-3-opus-20240229-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-3-5-sonnet-20241022-v2:0': 'global.anthropic.claude-sonnet-5-5',
+  'us.anthropic.claude-3-7-sonnet-20250219-v1:0': 'global.anthropic.claude-sonnet-5-5',
   // Haiku 5.5, not 4.5: 3 Haiku is $0.25/$1.25 per 1M and 4.5 is $1/$5, a 4x raise. Haiku 5.5 is
   // $0.10/$0.50 up to 100K prompt tokens and $0.50/$2.50 beyond, so only a prompt over 100K costs more.
   'anthropic.claude-3-haiku-20240307-v1:0': 'global.anthropic.claude-haiku-5-5',
   // Haiku 5.5, not 4.5: 3.5 Haiku is $0.80/$4.00 per 1M and 4.5 is $1/$5, a raise. Haiku 5.5 is
   // $0.10/$0.50 up to 100K prompt tokens and $0.50/$2.50 beyond, cheaper in every tier.
   'us.anthropic.claude-3-5-haiku-20241022-v1:0': 'global.anthropic.claude-haiku-5-5',
-  // Superseded within the Bedrock Claude family by the current Sonnet 4.6 / Opus 4.8;
+  // Superseded within the Bedrock Claude family by the current Sonnet 5.5 / Opus 5.5;
   // successors are no more expensive.
-  'us.anthropic.claude-opus-4-20250514-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-opus-4-1-20250805-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-sonnet-4-20250514-v1:0': 'global.anthropic.claude-sonnet-4-6',
+  'us.anthropic.claude-opus-4-20250514-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-opus-4-1-20250805-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-sonnet-4-20250514-v1:0': 'global.anthropic.claude-sonnet-5-5',
+  // Deprecated in the live Bedrock catalog from 2026-08-03; each 5.5 successor costs the same or less.
+  'global.anthropic.claude-opus-4-5-20251101-v1:0': 'global.anthropic.claude-opus-5-5',
+  'global.anthropic.claude-opus-4-6-v1': 'global.anthropic.claude-opus-5-5',
+  'global.anthropic.claude-opus-4-7': 'global.anthropic.claude-opus-5-5',
+  'global.anthropic.claude-opus-4-8': 'global.anthropic.claude-opus-5-5',
+  'global.anthropic.claude-sonnet-4-6': 'global.anthropic.claude-sonnet-5-5',
+  'global.anthropic.claude-sonnet-5': 'global.anthropic.claude-sonnet-5-5',
+  'us.anthropic.claude-haiku-4-5-20251001-v1:0': 'global.anthropic.claude-haiku-5-5',
   // Legacy on Bedrock, so discovery hides it. Sonnet 5.5 is Anthropic's named replacement and
   // cheaper to serve ($3.30/$16.50 -> $2/$10 per 1M), with a 128K output cap against 4.5's 64K.
   'us.anthropic.claude-sonnet-4-5-20250929-v1:0': 'global.anthropic.claude-sonnet-5-5',
@@ -68,6 +76,8 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   'claude-opus-4-20250514': 'claude-opus-4-8',
   'claude-opus-4-1-20250805': 'claude-opus-4-8',
   'claude-3-opus-20240229': 'claude-opus-4-8',
+  // Deprecated by Anthropic on 2026-11-23; Opus 4.8 is the same price ($5/$25 per 1M).
+  'claude-opus-4-5-20251101': 'claude-opus-4-8',
   'claude-3-haiku-20240307': 'claude-haiku-5-5',
   'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
   // OpenAI-hosted models retired from the API (https://platform.openai.com/docs/deprecations).
@@ -100,6 +110,9 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   'grok-2-vision-1212': 'grok-4.5',
   'grok-beta': 'grok-4.5',
   'grok-vision-beta': 'grok-4.5',
+  // Deprecated by xAI on 2026-05-15. Cheaper below a 200K prompt ($2/$6 against $3/$15 per 1M);
+  // above it Grok 4.5's input rate is $4, accepted for the only current Grok 4 successor.
+  'grok-4-0709': 'grok-4.5',
   // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves kimi-k2.5, so a pinned
   // session hard-fails without this. K2.6 is the capability successor and the cheapest current
   // direct Kimi ($0.95/$4 against k2.5's $0.60/$3 per 1M) - a modest increase, and the only
@@ -109,9 +122,9 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // so Grok 4.5 is the only current xAI reasoning model left. It is a raise over Grok 3 Mini
   // Fast ($0.60/$4 -> $2/$6 per 1M), accepted because the alternative is a dead redirect.
   'grok-3-mini-fast': 'grok-4.5',
-  // Deliberately NOT mapped: `grok-3-mini` ($0.30/$0.50, can_think) is deprecated, not retired, and has no
-  // cheaper replacement. Mapping it to grok-4.5 would raise input cost 6.7x and output 12x
-  // for a user who explicitly chose the budget tier.
+  // Deprecated by xAI on 2026-02-28 with no cheaper successor. Grok 4.5 raises input cost 6.7x and
+  // output 12x ($0.30/$0.50 -> $2/$6 per 1M), accepted so a budget pin does not land on a retired model.
+  'grok-3-mini': 'grok-4.5',
 };
 
 /**

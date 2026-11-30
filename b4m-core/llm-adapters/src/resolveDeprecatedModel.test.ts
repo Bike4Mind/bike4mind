@@ -36,18 +36,18 @@ describe('resolveDeprecatedModelId', () => {
 
   it('should resolve deprecated Bedrock model IDs', () => {
     expect(resolveDeprecatedModelId('anthropic.claude-3-5-sonnet-20240620-v1:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-5-sonnet-20241022-v2:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-7-sonnet-20250219-v1:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('anthropic.claude-3-haiku-20240307-v1:0')).toBe(
       'global.anthropic.claude-haiku-5-5'
     );
-    expect(resolveDeprecatedModelId('anthropic.claude-3-opus-20240229-v1:0')).toBe('global.anthropic.claude-opus-4-8');
+    expect(resolveDeprecatedModelId('anthropic.claude-3-opus-20240229-v1:0')).toBe('global.anthropic.claude-opus-5-5');
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-5-haiku-20241022-v1:0')).toBe(
       'global.anthropic.claude-haiku-5-5'
     );
@@ -93,12 +93,9 @@ describe('resolveDeprecatedModelId', () => {
     expect(resolveDeprecatedModelId('grok-vision-beta')).toBe('grok-4.5');
   });
 
-  it('maps Grok 3 Mini Fast to grok-4.5 and leaves the Grok 3 Mini budget pin alone', () => {
-    // grok-3-mini is deprecated in the catalog, so a redirect to it would be a dead target.
+  it('maps Grok 3 Mini and Grok 3 Mini Fast to grok-4.5', () => {
     expect(resolveDeprecatedModelId('grok-3-mini-fast')).toBe('grok-4.5');
-    // grok-3-mini has no cheaper equivalent, so it must pass through
-    // untouched -- mapping it up would raise input cost 6.7x and output 12x.
-    expect(resolveDeprecatedModelId('grok-3-mini')).toBe('grok-3-mini');
+    expect(resolveDeprecatedModelId('grok-3-mini')).toBe('grok-4.5');
   });
 
   /**
@@ -176,6 +173,12 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
   'gemini-2.5-flash-preview-09-25',
   'gemini-2.5-pro-preview-05-06',
   'flux-pro',
+  // Dated to mirror AWS's lifecycle; no same-family successor on Bedrock to map them to.
+  'meta.llama3-8b-instruct-v1:0',
+  'meta.llama3-70b-instruct-v1:0',
+  'us.meta.llama4-maverick-17b-instruct-v1:0',
+  'us.meta.llama4-scout-17b-instruct-v1:0',
+  'us.deepseek.r1-v1:0',
 ]);
 
 /**
@@ -186,6 +189,8 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
 const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
   'gemini-2.5-pro -> gemini-3.5-flash',
   'gemini-2.5-flash-lite -> gemini-3.1-flash-lite',
+  'grok-3-mini -> grok-4.5',
+  'grok-4-0709 -> grok-4.5',
 ]);
 
 describe('DEPRECATED_MODEL_MAP invariants', () => {
@@ -346,8 +351,8 @@ describe('Bedrock Claude retirements', () => {
   const now = new Date('2026-10-15T00:00:00Z');
 
   it.each([
-    ['us.anthropic.claude-opus-4-20250514-v1:0', 'global.anthropic.claude-opus-4-8'],
-    ['us.anthropic.claude-sonnet-4-20250514-v1:0', 'global.anthropic.claude-sonnet-4-6'],
+    ['us.anthropic.claude-opus-4-20250514-v1:0', 'global.anthropic.claude-opus-5-5'],
+    ['us.anthropic.claude-sonnet-4-20250514-v1:0', 'global.anthropic.claude-sonnet-5-5'],
     ['anthropic.claude-3-haiku-20240307-v1:0', 'global.anthropic.claude-haiku-5-5'],
   ])('drops %s from the table and resolves a pin to %s, a live successor', async (retired, successor) => {
     const models = await bedrockModels();
@@ -375,7 +380,7 @@ describe('Bedrock Claude retirements', () => {
     expect(opus41.disabled).toBe(true);
     expect(opus41.disabledReason).toBe('Legacy on Bedrock; account access lapsed after inactivity');
     expect(opus41.deprecationDate).toBe('2027-01-08');
-    expect(resolveDeprecatedModelId(opus41.id)).toBe('global.anthropic.claude-opus-4-8');
+    expect(resolveDeprecatedModelId(opus41.id)).toBe('global.anthropic.claude-opus-5-5');
   });
 });
 
