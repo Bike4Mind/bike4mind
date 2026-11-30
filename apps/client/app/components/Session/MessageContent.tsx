@@ -10,6 +10,7 @@ import ReasoningDisclosure from '@client/app/components/Session/AgentExecution/R
 import AutoRouteBadge from '@client/app/components/Session/AgentExecution/AutoRouteBadge';
 import FallbackModelNote from '@client/app/components/Session/FallbackModelNote';
 import UserPrompt from '@client/app/components/Session/UserPrompt';
+import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -960,16 +961,26 @@ const MessageContent: React.FC<ContentProps> = memo(
             loading={snipSession.isPending}
           />
         )}
-        {messageData.prompt && (
-          <UserPrompt
-            prompt={messageData.prompt}
-            messageFiles={messageFiles}
-            onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
-            onSendMessage={onSendMessage}
-            search={search}
-            messageId={messageData.id}
-          />
-        )}
+        {messageData.prompt &&
+          (() => {
+            const prompt = (
+              <UserPrompt
+                prompt={messageData.prompt}
+                messageFiles={messageFiles}
+                onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
+                onSendMessage={onSendMessage}
+                search={search}
+                messageId={messageData.id}
+              />
+            );
+            // In a shared notebook a turn records who sent it; only someone else's is signed.
+            const senderId = messageData.promptMeta?.session?.userId;
+            return senderId && currentUser?.id && senderId !== currentUser.id ? (
+              <PromptAuthor userId={senderId}>{prompt}</PromptAuthor>
+            ) : (
+              prompt
+            );
+          })()}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
             it precedes. Only the streaming message is handed a chatCompletion. */}
         {chatCompletion && <RapidReplyBubble chatCompletion={chatCompletion} />}
