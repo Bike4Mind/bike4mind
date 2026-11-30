@@ -147,6 +147,33 @@ export async function notifyLostSubmit(
   return outcome;
 }
 
+/** The proposer whose accepted update was replaced before it went live hears about it too. */
+async function notifyProposerSuperseded(
+  listing: ISkillListing,
+  displaced: Pick<ISkillListingVersion, 'submittedByUserId' | 'proposalId' | 'version'>,
+  newSubmitterId?: string,
+  outcome: LostSubmitOutcome = 'replaced'
+) {
+  if (!displaced.proposalId || !mongoose.isObjectIdOrHexString(displaced.proposalId)) return;
+  const proposal = await SkillListingProposal.findById(displaced.proposalId).select('proposerUserId').lean();
+  if (!proposal) return;
+  const proposerId = String(proposal.proposerUserId);
+  if (proposerId === newSubmitterId || proposerId === versionSubmitterId(displaced, listing.authorUserId)) return;
+  if (outcome === 'closed') {
+    await notifyUser(
+      proposerId,
+      `Your accepted update to /${listing.name} was not published`,
+      'The listing was withdrawn or removed from the Skill Market before your accepted update went live.'
+    );
+    return;
+  }
+  await notifyUser(
+    proposerId,
+    `Your accepted update to /${listing.name} was replaced`,
+    'A newer version was submitted before your accepted update went live. Open the listing to see the live version and propose your changes again if you still want them.'
+  );
+}
+
 /**
  * The author's base follows a version only when the author submitted it from their source skill. A
  * proposal-derived version holds content the source skill lacks, even when the author accepted it.
@@ -380,7 +407,8 @@ async function scanAndDecide(
   const pending = await setPendingListingVersion(listingId, versionId, version.version);
   if (pending === false) {
     await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
-    await notifyLostSubmit(listing, version);
+    const outcome = await notifyLostSubmit(listing, version);
+    await notifyProposerSuperseded(listing, version, undefined, outcome);
     return reload(versionId);
   }
   if (pending.displacedVersionId) {
@@ -389,11 +417,12 @@ async function scanAndDecide(
       { $set: { reviewStatus: 'superseded' } },
       { new: true }
     );
-    if (
-      displaced &&
-      versionSubmitterId(displaced, listing.authorUserId) !== versionSubmitterId(version, listing.authorUserId)
-    ) {
-      await notifySuperseded(listing, displaced);
+    if (displaced) {
+      const newSubmitterId = versionSubmitterId(version, listing.authorUserId);
+      if (versionSubmitterId(displaced, listing.authorUserId) !== newSubmitterId) {
+        await notifySuperseded(listing, displaced);
+      }
+      await notifyProposerSuperseded(listing, displaced, newSubmitterId);
     }
   }
 
@@ -409,7 +438,8 @@ async function scanAndDecide(
     );
     if (!won) {
       await SkillListingVersion.updateOne({ _id: versionId }, { $set: { reviewStatus: 'superseded' } });
-      await notifyLostSubmit(listing, version);
+      const outcome = await notifyLostSubmit(listing, version);
+      await notifyProposerSuperseded(listing, version, undefined, outcome);
       return reload(versionId);
     }
     await notifyVersionParties(

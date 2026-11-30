@@ -290,7 +290,7 @@ const FieldChange: FC<{ label: string; before: string; after: string }> = ({ lab
   </Box>
 );
 
-/** Description, model and tool lists, each shown only where the proposal differs from the live version. */
+/** Description, model, argument hint, model-invocation flag and tool lists, each shown only where the proposal differs from the live version. */
 const FieldChanges: FC<{ live: ProposalQueueItem['live']; snapshot: ProposalQueueItem['proposal']['snapshot'] }> = ({
   live,
   snapshot,
@@ -300,6 +300,12 @@ const FieldChanges: FC<{ live: ProposalQueueItem['live']; snapshot: ProposalQueu
   const rows = [
     { label: 'Description', before: live.description ?? '', after: snapshot.description ?? '' },
     { label: 'Model', before: live.claudeCodeModel ?? '', after: snapshot.claudeCodeModel ?? '' },
+    { label: 'Argument hint', before: live.argumentHint ?? '', after: snapshot.argumentHint ?? '' },
+    {
+      label: 'Disable model invocation',
+      before: live.disableModelInvocation ? 'yes' : 'no',
+      after: snapshot.disableModelInvocation ? 'yes' : 'no',
+    },
     { label: 'Allowed tools', before: list(live.allowedTools), after: list(snapshot.allowedTools) },
     {
       label: 'Claude Code allowed tools',

@@ -2520,6 +2520,8 @@ describe('proposals (real mongod)', () => {
         : { contentHash: (await SkillListingProposal.findById(proposalId))?.contentHash ?? 'missing', ...body };
     return call(proposalDecisionHandler, 'POST', userId, { pid: proposalId }, pinned);
   };
+  const submit = (userId: string, listingId: string, body: Record<string, unknown> = {}) =>
+    call(versionsHandler, 'POST', userId, { id: listingId }, body);
   const openProposals = (listingId: string) => SkillListingProposal.find({ listingId, status: 'open' });
   const inboxTitles = async (receiverId: string) =>
     (await mongoose.connection.db!.collection('inboxes').find({ receiverId }).toArray()).map(m => String(m.title));
@@ -2590,6 +2592,27 @@ describe('proposals (real mongod)', () => {
     );
     expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'approved', auditSample: true });
     expect(await inboxTitles(PROPOSER)).toContain(`Your update to /${listing.name} is live as v2`);
+  });
+
+  it('tells the proposer once when a maintainer overwrites their pending accepted version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(PROPOSER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    const proposal = (await propose(PROPOSER, listing.id, copyId))._getJSONData().proposal;
+    await decide(ADMIN_USER, proposal.id, { action: 'accept' });
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(held).toMatchObject({ reviewStatus: 'pending', proposalId: proposal.id });
+
+    const maintainerCopy = await importAndEdit(ADMIN_USER, listing.id, 'Format text v3.');
+    const refused = await submit(ADMIN_USER, listing.id, { fromSkillId: maintainerCopy }).catch(e => e);
+    expect(refused).toMatchObject({ statusCode: 409, additionalInfo: { code: 'pending_by_other' } });
+
+    const res = await submit(ADMIN_USER, listing.id, { fromSkillId: maintainerCopy, overwrite: true });
+    expect(res._getStatusCode()).toBe(201);
+    expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'superseded' });
+    const notices = (await inboxTitles(PROPOSER)).filter(
+      t => t === `Your accepted update to /${listing.name} was replaced`
+    );
+    expect(notices).toHaveLength(1);
   });
 
   it('needs a note to decline, then tells the proposer the note', async () => {

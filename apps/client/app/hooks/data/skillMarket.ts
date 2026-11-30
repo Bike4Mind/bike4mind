@@ -162,7 +162,15 @@ export type MarketProposal = Omit<ISkillListingProposal, 'snapshot'> & {
   proposerName: string;
   snapshot: Pick<
     ISkillSnapshot,
-    'name' | 'description' | 'body' | 'files' | 'claudeCodeModel' | 'allowedTools' | 'claudeCodeAllowedTools'
+    | 'name'
+    | 'description'
+    | 'body'
+    | 'files'
+    | 'claudeCodeModel'
+    | 'allowedTools'
+    | 'claudeCodeAllowedTools'
+    | 'argumentHint'
+    | 'disableModelInvocation'
   >;
 };
 
@@ -174,6 +182,8 @@ export type ProposalQueueItem = {
     body: string;
     description?: string;
     claudeCodeModel?: string;
+    argumentHint?: string;
+    disableModelInvocation?: boolean;
     allowedTools: string[];
     claudeCodeAllowedTools: string[];
   } | null;

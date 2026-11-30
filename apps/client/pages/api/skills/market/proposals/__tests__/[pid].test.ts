@@ -37,19 +37,24 @@ beforeEach(() => {
 
 describe('POST /api/skills/market/proposals/[pid]', () => {
   it('accepts under the submit rate limits, passing the overwrite confirmation', async () => {
-    const res = await call('POST', 'p1', { action: 'accept', overwrite: true });
+    const res = await call('POST', 'p1', { action: 'accept', overwrite: true, contentHash: 'h1' });
     expect(h.rateLimit).toHaveBeenCalledTimes(1);
-    expect(h.decide).toHaveBeenCalledWith({ id: 'u1' }, 'p1', { action: 'accept', overwrite: true }, expect.anything());
+    expect(h.decide).toHaveBeenCalledWith(
+      { id: 'u1' },
+      'p1',
+      { action: 'accept', overwrite: true, contentHash: 'h1' },
+      expect.anything()
+    );
     expect(res._getJSONData()).toEqual({ proposal: { id: 'p1' } });
   });
 
   it('declines with a trimmed note and skips the submit rate limits', async () => {
-    await call('POST', 'p1', { action: 'decline', note: '  not now ' });
+    await call('POST', 'p1', { action: 'decline', note: '  not now ', contentHash: 'h1' });
     expect(h.rateLimit).not.toHaveBeenCalled();
     expect(h.decide).toHaveBeenCalledWith(
       { id: 'u1' },
       'p1',
-      { action: 'decline', note: 'not now' },
+      { action: 'decline', note: 'not now', contentHash: 'h1' },
       expect.anything()
     );
   });
@@ -71,6 +76,8 @@ describe('POST /api/skills/market/proposals/[pid]', () => {
 
   it('lets a refusal from the shared logic propagate', async () => {
     h.decide.mockRejectedValue(Object.assign(new Error('stale'), { statusCode: 409, code: 'stale_base' }));
-    await expect(call('POST', 'p1', { action: 'accept' })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(call('POST', 'p1', { action: 'accept', contentHash: 'h1' })).rejects.toMatchObject({
+      statusCode: 409,
+    });
   });
 });

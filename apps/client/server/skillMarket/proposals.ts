@@ -316,7 +316,7 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
     ]),
   ].filter(id => mongoose.isObjectIdOrHexString(id));
   const versions = await SkillListingVersion.find({ _id: { $in: versionIds } }).select(
-    'version snapshot.name snapshot.description snapshot.body snapshot.claudeCodeModel snapshot.allowedTools snapshot.claudeCodeAllowedTools'
+    'version snapshot.name snapshot.description snapshot.body snapshot.claudeCodeModel snapshot.argumentHint snapshot.disableModelInvocation snapshot.allowedTools snapshot.claudeCodeAllowedTools'
   );
   const versionById = new Map(
     versions.map(v => [String(v._id), v.toJSON() as unknown as { version: number; snapshot: ISkillSnapshot }])
@@ -337,6 +337,8 @@ export async function listProposalQueue(user: MarketActor, adminAudience: Market
               body: live.snapshot.body,
               description: live.snapshot.description,
               claudeCodeModel: live.snapshot.claudeCodeModel,
+              argumentHint: live.snapshot.argumentHint,
+              disableModelInvocation: live.snapshot.disableModelInvocation,
               allowedTools: live.snapshot.allowedTools ?? [],
               claudeCodeAllowedTools: live.snapshot.claudeCodeAllowedTools ?? [],
             }

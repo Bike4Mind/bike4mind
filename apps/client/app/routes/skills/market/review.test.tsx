@@ -101,6 +101,7 @@ describe('ReviewQueuePage proposals tab', () => {
         description: 'd',
         body: 'new body',
         allowedTools: ['web_fetch'],
+        disableModelInvocation: true,
         files: [{ path: 'scripts/run.sh', content: 'echo hi' }],
       },
     },
@@ -176,9 +177,11 @@ describe('ReviewQueuePage proposals tab', () => {
     const card = screen.getByTestId('market-proposal-item-p1');
     expect(screen.getByTestId('market-supporting-file')).toHaveTextContent('scripts/run.sh');
     const changes = screen.getAllByTestId('market-proposal-field-change');
-    expect(changes).toHaveLength(1);
-    expect(changes[0]).toHaveTextContent('Allowed tools');
-    expect(changes[0]).toHaveTextContent('none -> web_fetch');
+    expect(changes).toHaveLength(2);
+    expect(changes[0]).toHaveTextContent('Disable model invocation');
+    expect(changes[0]).toHaveTextContent('no -> yes');
+    expect(changes[1]).toHaveTextContent('Allowed tools');
+    expect(changes[1]).toHaveTextContent('none -> web_fetch');
     expect(card).not.toHaveTextContent('Description');
   });
 
