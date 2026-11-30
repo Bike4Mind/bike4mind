@@ -83,6 +83,8 @@ import {
   getSendBlockedReason,
   type SendBlockedReason,
 } from './sendBlockedReason';
+import { OTHERS_TURN_STALE_MS, othersRunningTurn } from './othersRunningTurn';
+import OthersTurnNotice from './OthersTurnNotice';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
@@ -321,6 +323,14 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // Get chat history for the current session
   const { data: questsData } = useGetSessionQuests(effectiveSessionId);
   const chatHistory = useMemo(() => (questsData?.pages || []).map(page => page.data).flat(), [questsData?.pages]);
+  const othersTurnBy = othersRunningTurn(chatHistory, currentUserId);
+  // A turn that stops being saved goes stale with no new data to re-render on.
+  const [, recheckOthersTurn] = useState(0);
+  useEffect(() => {
+    if (!othersTurnBy) return;
+    const timer = setTimeout(() => recheckOthersTurn(n => n + 1), OTHERS_TURN_STALE_MS + 1_000);
+    return () => clearTimeout(timer);
+  }, [othersTurnBy, chatHistory]);
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
@@ -375,6 +385,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
 
   const sendBlockedReason = getSendBlockedReason({
     isGenerating: shouldShowStopButton,
+    isOthersTurnRunning: othersTurnBy !== null,
     submitting,
     // Until LLMProvider resolves the default there is no model to send with; hold the send rather
     // than let it run on whatever the store held before the account's own default arrived.
@@ -638,6 +649,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
             onDismiss={affordableOffer.onDismiss}
           />
         )}
+        {othersTurnBy && <OthersTurnNotice userId={othersTurnBy} />}
         <LowCreditsWarning
           show={creditUi.lowCreditsNotice}
           currentCredits={effectiveCredits}
