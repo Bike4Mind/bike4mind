@@ -33,13 +33,6 @@ type Rates = Partial<Record<RateField, string>>;
 type TierDraft = { threshold: string; rates: Rates };
 type StoredPricing = Record<string, IModelPriceTier>;
 
-const ZERO_TIER_MESSAGE =
-  'A tier keyed 0 beside higher tiers bills the higher tier for every prompt. Key the base rate at the token count where the next tier starts.';
-
-/** Why a stored pricing map has a 0 key beside higher ones (mirrors the API's refusal), or null. */
-export const zeroTierProblem = (pricing: Record<string, unknown>): string | null =>
-  hasZeroTierBesideHigher(Object.keys(pricing)) ? ZERO_TIER_MESSAGE : null;
-
 const isRate = (raw: string | undefined) =>
   raw !== undefined && raw.trim() !== '' && Number(raw) >= 0 && Number.isFinite(Number(raw));
 
@@ -54,14 +47,24 @@ const ratesToStored = (rates: Rates) => {
 
 /**
  * The drafts as the stored pricing map the API takes (inclusive upper-bound keys, see toUpperBoundPricing); blank
- * optional rates are left out. `singleKey` keys a single-tier price: 0, unless the seed already keys it elsewhere.
+ * optional rates are left out. `singleKey` keys a single-tier price: 0, unless the seed already keys it elsewhere;
+ * `topKey` overrides the last tier's key.
  */
-export const toPricing = (tiers: TierDraft[], contextWindow?: number, singleKey = 0) =>
+export const toPricing = (tiers: TierDraft[], contextWindow?: number, singleKey = 0, topKey?: number) =>
   toUpperBoundPricing(
     tiers.map((tier, i) => ({ ...(i > 0 ? { above: Number(tier.threshold) } : {}), rates: ratesToStored(tier.rates) })),
     contextWindow,
-    singleKey
+    singleKey,
+    topKey
   );
+
+/** The build literal's top key when the drafted boundaries equal its lower keys, so an unchanged ladder re-saves as is. */
+export const literalTopKey = (tiers: TierDraft[], literalKeys: number[]): number | undefined => {
+  const sorted = [...literalKeys].sort((a, b) => a - b);
+  if (sorted.length < 2 || sorted.length !== tiers.length) return undefined;
+  const boundaries = tiers.slice(1).map(tier => Number(tier.threshold));
+  return boundaries.every((above, i) => above === sorted[i]) ? sorted[sorted.length - 1] : undefined;
+};
 
 /** Drafts for a stored price (a row in force or the build's literal), and whether its keys were read as lower bounds. */
 export const draftsFromPricing = (pricing: StoredPricing): { tiers: TierDraft[]; legacy: boolean } => {
@@ -111,8 +114,7 @@ export const draftProblem = (tiers: TierDraft[], voice: boolean): string | null 
   if (!tiers.some(tier => Number(tier.rates.input) > 0 || Number(tier.rates.output) > 0)) {
     return 'Enter an input or output rate above 0: a price of 0 everywhere makes every call free.';
   }
-  const pricing = toPricing(tiers);
-  return zeroTierProblem(pricing) ?? (voice ? voiceRateProblem(pricing) : null);
+  return voice ? voiceRateProblem(toPricing(tiers)) : null;
 };
 
 type AddPriceDialogProps = {
@@ -167,7 +169,11 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
   );
   // null until the admin edits; then the drafts are theirs and a model change starts over from that model's price.
   const [edited, setEdited] = useState<{ modelId: string | null; tiers: TierDraft[] } | null>(null);
-  const tiers = edited && edited.modelId === modelId ? edited.tiers : (prefill?.tiers ?? BLANK_TIERS);
+  // Rates typed before a model is picked survive picking one with no price to prefill.
+  const tiers =
+    edited && (edited.modelId === modelId || (edited.modelId === null && !prefill))
+      ? edited.tiers
+      : (prefill?.tiers ?? BLANK_TIERS);
   const [error, setError] = useState<string | null>(null);
   const [confirmToken, setConfirmToken] = useState<string | null>(null);
 
@@ -177,8 +183,8 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
   };
   const contextWindow = modelRow?.contextWindow;
   // A seed keyed at one non-zero key (the model's context window) keeps it, so the ladder check stays quiet.
-  const buildKeys = modelRow?.price?.source === 'build' ? Object.keys(modelRow.price.pricing) : [];
-  const singleKey = buildKeys.length === 1 ? Number(buildKeys[0]) : 0;
+  const buildKeys = modelRow?.price?.source === 'build' ? Object.keys(modelRow.price.pricing).map(Number) : [];
+  const singleKey = buildKeys.length === 1 ? buildKeys[0] : 0;
   const setRate = (index: number, field: RateField, value: string) =>
     edit(current =>
       current.map((tier, i) => (i === index ? { ...tier, rates: { ...tier.rates, [field]: value } } : tier))
@@ -191,7 +197,7 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
   const submit = async (reason: string) => {
     const isCurrent = captureRequest();
     if (!modelId) return;
-    const pricing = toPricing(tiers, contextWindow, singleKey);
+    const pricing = toPricing(tiers, contextWindow, singleKey, literalTopKey(tiers, buildKeys));
     setError(null);
     try {
       await api.post('/api/admin/model-prices', {
@@ -209,7 +215,7 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
     }
     onAdded();
     if (!isCurrent()) return;
-    toast.success('Price added. Open pickers update within about 15 seconds.');
+    toast.success('Price saved. Open pickers update within about 15 seconds.');
     onClose();
   };
 
@@ -218,7 +224,7 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
       open
       onClose={onClose}
       title="Add price"
-      description="A first price row for a model that has none. Provider cost in USD per 1M tokens, as the provider publishes it; it takes effect immediately."
+      description="A price row for a model that has none, or a corrected one for a row whose tiers were keyed as lower bounds. Provider cost in USD per 1M tokens, as the provider publishes it; it takes effect immediately."
       reasonPresets={REASON_PRESETS}
       reasonMinLength={NOTE_MIN_LENGTH}
       confirmLabel={confirmToken ? 'Apply anyway' : 'Add price'}
@@ -253,7 +259,7 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
       </FormControl>
       {prefill?.legacy && (
         <Alert color="warning" size="sm" data-testid="add-price-legacy-note">
-          The price in force bills its second tier for every prompt, because its tiers were keyed as lower bounds. The
+          The price in force bills each range at the next tier up, because its tiers were keyed as lower bounds. The
           tiers below are read that way; saving corrects it.
         </Alert>
       )}

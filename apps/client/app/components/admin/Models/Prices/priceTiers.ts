@@ -14,12 +14,19 @@ export type RangeTier<T> = { above?: number; rates: T };
 export const toUpperBoundPricing = <T>(
   tiers: readonly RangeTier<T>[],
   contextWindow?: number,
-  singleKey = 0
+  singleKey = 0,
+  topKey?: number
 ): Record<string, T> => {
   if (tiers.length === 1) return { [String(singleKey)]: tiers[0].rates };
   const above = tiers.slice(1).map(tier => tier.above ?? 0);
   const last = above[above.length - 1];
-  const keys = [...above, contextWindow !== undefined && contextWindow > last ? contextWindow : TOP_TIER_KEY];
+  const top =
+    topKey !== undefined && topKey > last
+      ? topKey
+      : contextWindow !== undefined && contextWindow > last
+        ? contextWindow
+        : TOP_TIER_KEY;
+  const keys = [...above, top];
   return Object.fromEntries(tiers.map((tier, i) => [String(keys[i]), tier.rates]));
 };
 
@@ -41,11 +48,11 @@ export const fromStoredPricing = <T>(pricing: Record<string, T>): { tiers: Range
 
 const grouped = (n: number) => n.toLocaleString('en-US');
 
-/** Compact count for table cells: 272000 -> 272K, 1050000 -> 1.05M. */
+/** Compact count for table cells (272000 -> 272K, 1050000 -> 1.05M); the exact number when compacting would round. */
 export const compactTokens = (n: number): string => {
-  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(2))}M`;
-  if (n >= 1_000) return `${Number((n / 1_000).toFixed(1))}K`;
-  return String(n);
+  if (n >= 1_000_000 && n % 10_000 === 0) return `${n / 1_000_000}M`;
+  if (n >= 1_000 && n < 1_000_000 && n % 100 === 0) return `${n / 1_000}K`;
+  return grouped(n);
 };
 
 type Range = { key: number; from: number; to: number | null };

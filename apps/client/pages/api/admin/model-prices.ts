@@ -224,8 +224,8 @@ async function knownModelType(modelId: string): Promise<string | undefined> {
 }
 
 const ZERO_TIER_MESSAGE =
-  'a tier keyed 0 beside higher tiers would bill the higher tier for every prompt: tier keys are inclusive upper ' +
-  'bounds, so key the base rate at the token count where the next tier starts';
+  'a tier keyed 0 beside higher tiers bills each range at the next tier up: tier keys are inclusive upper bounds, ' +
+  'so key each rate at the token count where its range ends';
 
 const NON_TEXT_PRICE_MESSAGE = "Prices for non-text models come from this build's model tables";
 
@@ -392,13 +392,15 @@ const handler = adminApi({
     // violations and the confirm token can cover exactly what was enumerated.
     // Tier maps are keyed numerically on both sides (see byNumericThreshold).
     // Tolerates a row that predates the pricing map rather than 500ing on it.
-    const inForceTiers = byNumericThreshold(newest?.pricing);
+    // A row keyed as lower bounds shares keys with the corrected ladder but not ranges, so it is no baseline.
+    const inForceLegacy = hasZeroTierBesideHigher(Object.keys(newest?.pricing ?? {}));
+    const inForceTiers = inForceLegacy ? new Map<number, TierRates>() : byNumericThreshold(newest?.pricing);
     const seedTiers = byNumericThreshold(seedEntry?.pricing);
     const submittedTiers = byNumericThreshold(pricing);
     const findings: Finding[] = [];
 
     const baselineLadder = inForceTiers.size > 0 ? inForceTiers : seedTiers;
-    if (baselineLadder.size > 0) {
+    if (baselineLadder.size > 0 && !inForceLegacy) {
       const added = [...submittedTiers.keys()].filter(t => !baselineLadder.has(t)).sort((a, b) => a - b);
       const dropped = [...baselineLadder.keys()].filter(t => !submittedTiers.has(t)).sort((a, b) => a - b);
       if (added.length > 0 || dropped.length > 0) {

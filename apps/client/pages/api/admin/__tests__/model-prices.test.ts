@@ -675,6 +675,27 @@ describe('POST /api/admin/model-prices', () => {
     expect(mockAppend).not.toHaveBeenCalled();
   });
 
+  it('saves the corrected ladder over a lower-bound row without a ladder or band confirm', async () => {
+    mockRowsInForce.mockResolvedValue([
+      {
+        modelId: 'gpt-5.6-sol',
+        unit: 'per_token',
+        pricing: { '0': { input: 1.25e-6, output: 10e-6 }, '272000': { input: 2.5e-6, output: 15e-6 } },
+        note: 'legacy',
+      },
+    ]);
+    const pricing = {
+      '272000': { input: 1.25e-6, output: 10e-6 },
+      '1050000': { input: 2.5e-6, output: 15e-6 },
+    };
+    await call({
+      method: 'POST',
+      body: { modelId: 'gpt-5.6-sol', unit: 'per_token', pricing, note: 'corrected ranges' },
+    }).run();
+    expect(mockAppend).toHaveBeenCalledTimes(1);
+    expect(mockAppend.mock.calls[0][0].pricing).toEqual(pricing);
+  });
+
   it('rejects a leading-zero tier key: one threshold must have exactly one spelling in the map', async () => {
     mockRowsInForce.mockResolvedValue([grokInForce]);
     const err = await post({

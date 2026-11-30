@@ -638,7 +638,7 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
         </Typography>
         {repriceLegacy && (
           <Alert color="warning" size="sm" sx={{ mt: 1 }} data-testid="reprice-legacy-note">
-            This price bills its second tier for every prompt, because its tiers were keyed as lower bounds. Correct it
+            This price bills each range at the next tier up, because its tiers were keyed as lower bounds. Correct it
             from Add price, which reads them that way.
           </Alert>
         )}
