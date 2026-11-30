@@ -1,4 +1,4 @@
-import { FC, type ReactNode, useRef } from 'react';
+import { FC, type ReactNode, useRef, useState } from 'react';
 import { Box, Typography, Tooltip, useTheme } from '@mui/joy';
 
 const creditFormat = new Intl.NumberFormat('en-US');
@@ -15,6 +15,8 @@ const PromptCacheExpiryHint: FC<PromptCacheExpiryHintProps> = ({ children, credi
   const anchorRef = useRef<HTMLDivElement>(null);
   const dark = theme.palette.mode === 'dark';
   const expired = credits !== null;
+  const [pointed, setPointed] = useState(false);
+  const open = expired && pointed;
 
   const bg = dark ? '#3b2a0e' : '#fdf6cf';
   const border = dark ? 'rgba(234, 179, 8, 0.45)' : 'rgba(180, 122, 6, 0.4)';
@@ -25,13 +27,14 @@ const PromptCacheExpiryHint: FC<PromptCacheExpiryHintProps> = ({ children, credi
       arrow
       placement="top-end"
       describeChild
-      disableHoverListener={!expired}
-      disableFocusListener={!expired}
-      disableTouchListener={!expired}
+      open={open}
+      onOpen={() => setPointed(true)}
+      onClose={() => setPointed(false)}
       variant="outlined"
       // Stay inside floating/docked window layers, but escape the opaque composer wrapper.
       slotProps={{
         root: {
+          open,
           container: () => anchorRef.current?.closest<HTMLElement>('[data-chat-overlay-root]') ?? document.body,
         },
       }}
