@@ -1,3 +1,4 @@
+import InviteArrivalCard from '@client/app/components/inbox/InviteArrivalCard';
 import React, { ReactNode } from 'react';
 import { InboxProvider } from './InboxContext';
 import { LLMProvider } from './LLMContext';
@@ -43,6 +44,7 @@ const CoreDataProviders: React.FC<{ children: ReactNode }> = ({ children }) => (
       <AdminSettingsProvider cacheTTL={5 * 60 * 1000} fetchOnMount={true}>
         <MFAEnforcementWrapper>
           <LLMProvider />
+          <InviteArrivalCard />
           {children}
         </MFAEnforcementWrapper>
       </AdminSettingsProvider>
