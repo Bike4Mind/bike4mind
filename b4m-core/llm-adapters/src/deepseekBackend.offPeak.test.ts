@@ -77,6 +77,37 @@ describe('DeepSeek off-peak pricing', () => {
     ]);
   });
 
+  it('stamps an abort-aware retry with the send time of the attempt that answered', async () => {
+    const backend = new DeepSeekBackend('test-key');
+    const sentAt: number[] = [];
+    const create = vi.fn().mockImplementation(async () => {
+      sentAt.push(Date.now());
+      if (sentAt.length === 1) {
+        throw Object.assign(new Error('rate limited'), { status: 429, headers: { 'retry-after-ms': '5' } });
+      }
+      return {
+        choices: [{ index: 0, message: { content: 'hi' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    (backend as unknown as { _api: unknown })._api = { chat: { completions: { create } } };
+
+    let info: CompletionInfo | undefined;
+    await backend.complete(
+      ChatModels.DEEPSEEK_FLASH,
+      [{ role: 'user', content: 'hi' } as IMessage],
+      { stream: false, retryMode: 'abort-aware', abortSignal: new AbortController().signal },
+      async (_text, completionInfo) => {
+        info = completionInfo;
+      }
+    );
+
+    expect(create).toHaveBeenCalledTimes(2);
+    const startedAt = info?.turnUsage?.[0]?.startedAt;
+    expect(startedAt).toBeGreaterThan(sentAt[0]);
+    expect(startedAt).toBeLessThanOrEqual(sentAt[1]);
+  });
+
   it.each([false, true])('gives each recursive tool round its own send and usage times (stream=%s)', async stream => {
     vi.useFakeTimers({ toFake: ['Date'], now: MONDAY_PEAK });
     const backend = new DeepSeekBackend('test-key');

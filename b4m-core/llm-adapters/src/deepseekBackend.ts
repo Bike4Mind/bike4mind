@@ -272,9 +272,10 @@ export class DeepSeekBackend implements ICompletionBackend {
     // the adapter exists to read the cache counters back out.
     const cacheStrategy = options.cacheStrategy;
 
-    // A turn carries the send time of the attempt that answered and the time its usage arrived; it bills at
-    // peak if either falls in a DEEPSEEK_OFF_PEAK peak window. Tools run before a round is appended, so
-    // the append time would be late.
+    // A turn carries the send time of its request and the time its usage arrived; it bills at peak if either
+    // falls in a DEEPSEEK_OFF_PEAK peak window. The OpenAI SDK's own retries run inside one create(), so
+    // outside abort-aware retries startedAt can be the first attempt's send time, which errs toward peak.
+    // Tools run before a round is appended, so the append time would be late.
     let requestStartedAt = Date.now();
     let usageArrivedAt: number | undefined;
     const appendTurn = (prior: CompletionInfo['turnUsage'], prompt: number, cached: number, output: number) =>
