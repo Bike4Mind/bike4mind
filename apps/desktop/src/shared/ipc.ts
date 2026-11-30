@@ -178,7 +178,7 @@ export const IPC_CHANNELS = {
   hostDisconnect: 'host:disconnect',
   hostRemove: 'host:remove',
   hostSshAliases: 'host:ssh-aliases',
-  hostSshDescribe: 'host:ssh-describe',
+  hostSshDescribeAll: 'host:ssh-describe-all',
   hostSshAdd: 'host:ssh-add',
   hostInstall: 'host:install',
   hostUpdate: 'host:update',
