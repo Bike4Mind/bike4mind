@@ -287,11 +287,19 @@ describe('sharingService - createInvite (session arm authority)', () => {
     expect((invite as any).inviterId).toBe('group-member');
   });
 
+  type MintedInvite = {
+    recipients: { pending: string[] };
+    typedRecipients?: string[];
+    isLinkOnly?: boolean;
+    remaining?: number;
+  };
+  const minted = (invite: unknown) => invite as MintedInvite;
+
   describe('named recipient with no account', () => {
     const invitePeople = (recipients: string[]) =>
       createInvite(
         asUser(OWNER),
-        { id: SESSION_ID, type: InviteType.Session, permissions: [Permission.read], recipients } as any,
+        { id: SESSION_ID, type: InviteType.Session, permissions: [Permission.read], recipients } as never,
         { db }
       );
 
@@ -300,10 +308,10 @@ describe('sharingService - createInvite (session arm authority)', () => {
     it('keeps a typed address, normalized, as a pending recipient', async () => {
       const invite = await invitePeople([' New.Person@Example.com ']);
 
-      expect((invite as any).recipients.pending).toEqual(['new.person@example.com']);
-      expect((invite as any).typedRecipients).toEqual(['new.person@example.com']);
-      expect((invite as any).isLinkOnly).toBe(false);
-      expect((invite as any).remaining).toBe(1);
+      expect(minted(invite).recipients.pending).toEqual(['new.person@example.com']);
+      expect(minted(invite).typedRecipients).toEqual(['new.person@example.com']);
+      expect(minted(invite).isLinkOnly).toBe(false);
+      expect(minted(invite).remaining).toBe(1);
     });
 
     it('stores the account email when the typed address belongs to an account', async () => {
@@ -311,7 +319,7 @@ describe('sharingService - createInvite (session arm authority)', () => {
 
       const invite = await invitePeople(['friend@example.com', 'new@example.com']);
 
-      expect((invite as any).recipients.pending).toEqual(['Friend@Example.com', 'new@example.com']);
+      expect(minted(invite).recipients.pending).toEqual(['Friend@Example.com', 'new@example.com']);
     });
 
     it('does not let a self-set username that looks like the address claim the invite', async () => {
@@ -319,7 +327,7 @@ describe('sharingService - createInvite (session arm authority)', () => {
 
       const invite = await invitePeople(['victim@x.com']);
 
-      expect((invite as any).recipients.pending).toEqual(['victim@x.com']);
+      expect(minted(invite).recipients.pending).toEqual(['victim@x.com']);
     });
 
     it.each(['unknown-user', 'not-an-email@'])('still refuses %s', async recipient => {
