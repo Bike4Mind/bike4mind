@@ -2607,6 +2607,63 @@ describe('proposals (real mongod)', () => {
     expect(await inboxTitles(PROPOSER)).toEqual(failed);
   });
 
+  it('tells the proposer the scan could not finish, not that it is waiting for review', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(PROPOSER, listing.id, 'THROW please');
+    const proposal = (await propose(PROPOSER, listing.id, copyId))._getJSONData().proposal;
+    await decide(ADMIN_USER, proposal.id, { action: 'accept' });
+    expect(await SkillListingVersion.findOne({ listingId: listing.id, version: 2 })).toMatchObject({
+      scanStatus: 'error',
+      reviewStatus: 'not_required',
+    });
+    const notices = (
+      await mongoose.connection.db!.collection('inboxes').find({ receiverId: PROPOSER }).toArray()
+    ).filter(m => m.title === `Your proposed update to /${listing.name} was accepted`);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].message).toContain('safety scan could not finish');
+    expect(notices[0].message).not.toContain('waiting for review');
+  });
+
+  it('refuses a proposal from a maintainer who did not write the listing', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(ADMIN_USER, listing.id, 'Format text v2.');
+    await expect(propose(ADMIN_USER, listing.id, copyId)).rejects.toMatchObject({
+      statusCode: 403,
+      message: 'You maintain this listing; submit a new version instead',
+    });
+    expect(await openProposals(listing.id)).toHaveLength(0);
+  });
+
+  it('tells the proposer once when a reviewer approval loses the pending race', async () => {
+    const { listing, spaceId } = await spaceListing();
+    const copyId = await importAndEdit(PROPOSER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    const proposal = (await propose(PROPOSER, listing.id, copyId))._getJSONData().proposal;
+    await decide(ADMIN_USER, proposal.id, { action: 'accept' });
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(held).toMatchObject({ reviewStatus: 'pending', proposalId: proposal.id });
+
+    const { _id, ...rest } = (await SkillListingVersion.findOne({ listingId: listing.id, version: 1 }).lean())!;
+    const rival = await SkillListingVersion.create({ ...rest, version: 99, submittedByUserId: AUTHOR });
+    await SkillListing.updateOne(
+      { _id: listing.id },
+      { $set: { pendingVersion: 99, pendingVersionId: String(rival.id) } }
+    );
+
+    await expect(
+      decideVersion(
+        held.id,
+        { id: SECOND_ADMIN },
+        { orgIds: [], spaceIds: [spaceId] },
+        { action: 'approve', ackHighRisk: true }
+      )
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'superseded' });
+    const replaced = (await inboxTitles(PROPOSER)).filter(
+      t => t === `Your accepted update to /${listing.name} was replaced`
+    );
+    expect(replaced).toHaveLength(1);
+  });
+
   it('refuses a proposal whose content is already live', async () => {
     const { listing } = await spaceListing();
     const copyId = await importAndEdit(PROPOSER, listing.id, 'Format text v2.');

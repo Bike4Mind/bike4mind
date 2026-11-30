@@ -130,7 +130,9 @@ async function lostSubmitOutcome(
   if (!fresh || fresh.deletedAt || (CLOSED_LISTING_STATUSES as readonly string[]).includes(fresh.status)) {
     return 'closed';
   }
-  const winnerIds = [fresh.pendingVersionId, fresh.currentApprovedVersionId].filter((id): id is string => Boolean(id));
+  const winnerIds = [fresh.pendingVersionId, fresh.currentApprovedVersionId].filter(
+    (id): id is string => Boolean(id) && mongoose.isObjectIdOrHexString(id)
+  );
   const winners = await SkillListingVersion.find({ _id: { $in: winnerIds }, version: { $gt: version.version } });
   const submitterId = versionSubmitterId(version, listing.authorUserId);
   return winners.some(w => versionSubmitterId(w, listing.authorUserId) !== submitterId) ? 'replaced' : 'own';
@@ -583,6 +585,8 @@ export async function decideVersion(
           },
         }
       );
+      const outcome = await notifyLostSubmit(listing, version);
+      await notifyProposerSuperseded(listing, version, undefined, outcome);
       throw new ConflictError('This version was superseded or already decided');
     }
     await notifyVersionParties(

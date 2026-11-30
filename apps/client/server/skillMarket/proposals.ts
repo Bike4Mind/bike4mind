@@ -75,6 +75,9 @@ export async function proposeUpdate(
   if (listing.authorUserId === user.id) {
     throw new ForbiddenError('You wrote this listing; submit a new version instead');
   }
+  if (canMaintainListing(user.id, listing, await adminAudienceIdsFor(user.id))) {
+    throw new ForbiddenError('You maintain this listing; submit a new version instead');
+  }
   if (!isMember(listing, await audienceIdsFor(user.id))) {
     throw new ForbiddenError('Only members of the listing audience can propose an update');
   }
@@ -263,12 +266,19 @@ export async function decideProposal(
     throw error;
   }
 
-  // Live, rejected, failed and superseded outcomes already told the proposer; only a waiting version has not.
-  if (version.reviewStatus === 'pending' || version.scanStatus === 'error') {
+  // Live, rejected, failed and superseded outcomes already told the proposer; a version waiting for review
+  // or for a maintainer to retry its errored scan has not.
+  if (version.reviewStatus === 'pending') {
     await notifyUser(
       proposal.proposerUserId,
       `Your proposed update to /${listing.name} was accepted`,
       'It is waiting for review. You will hear again when it is decided.'
+    );
+  } else if (version.scanStatus === 'error') {
+    await notifyUser(
+      proposal.proposerUserId,
+      `Your proposed update to /${listing.name} was accepted`,
+      'The safety scan could not finish. A maintainer has to retry it before it can go live.'
     );
   }
 
