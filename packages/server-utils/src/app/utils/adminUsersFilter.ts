@@ -16,8 +16,9 @@ export const USER_STATUS_FILTERS = ['active', 'suspended', 'restricted'] as cons
 export const USER_PLAN_FILTERS = ['paid', 'comped', 'free'] as const;
 export type AdminUserPlan = (typeof USER_PLAN_FILTERS)[number];
 // The Plan filter matched the legacy `level` field before it read subscriptions; old links and saved
-// views still carry those values. The other levels have no plan meaning: a request carrying one fails
-// validation, and a saved view drops it (parseSavedView in apps/client adminSavedViews.ts).
+// views still carry those values. The other levels have no plan meaning: a request or saved-view write
+// carrying one fails validation, and an already stored view drops it (readStoredSavedView in
+// apps/client adminSavedViews.ts).
 const LEGACY_PLAN_FILTERS = new Map<unknown, AdminUserPlan>([
   ['PaidUser', 'paid'],
   ['DemoUser', 'free'],
