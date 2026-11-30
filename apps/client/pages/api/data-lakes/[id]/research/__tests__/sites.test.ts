@@ -45,7 +45,6 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
   toAccessContext: vi.fn(async () => ({ userId: 'user-1', isAdmin: false })),
 }));
 
-import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import handler from '../configs/[configId]/sites';
 
 const LAKE = { id: 'lake-oid-1' };
@@ -65,10 +64,6 @@ beforeEach(() => {
 });
 
 describe('POST /api/data-lakes/:id/research/configs/:configId/sites', () => {
-  it('is gated on the write scopes', () => {
-    expect(h.requiredScopes).toBe(DATA_LAKE_WRITE_SCOPES);
-  });
-
   it('is browser-only, so no api-key chain is installed', () => {
     expect(h.auth).toBe('jwtOnly');
   });

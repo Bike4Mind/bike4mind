@@ -1,5 +1,4 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { dataLakeResearchService } from '@bike4mind/services';
 import { researchConfigEnvelopeResponseSchema, withResearchFeedStatus } from '@bike4mind/common';
@@ -13,7 +12,7 @@ import { respond } from '@server/utils/respond';
  * Ask me first and Never use lists (or off all three). Writes only those lists, so a card can act
  * on one site without resubmitting the rest of the configuration.
  */
-const handler = baseApi({ auth: 'jwtOnly', requiredScopes: DATA_LAKE_WRITE_SCOPES })
+const handler = baseApi({ auth: 'jwtOnly' })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .post(async (req: Request, res) => {
     const { id, configId } = req.query as { id: string; configId: string };
