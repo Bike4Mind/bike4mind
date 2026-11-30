@@ -243,7 +243,6 @@ export enum ChatModels {
   CLAUDE_4_8_OPUS_BEDROCK = 'global.anthropic.claude-opus-4-8',
   CLAUDE_FABLE_5_BEDROCK = 'global.anthropic.claude-fable-5',
   CLAUDE_FABLE_5_1_BEDROCK = 'global.anthropic.claude-fable-5-1',
-  CLAUDE_FABLE_5_2_BEDROCK = 'global.anthropic.claude-fable-5-2',
   CLAUDE_5_OPUS_BEDROCK = 'global.anthropic.claude-opus-5',
   CLAUDE_5_5_OPUS_BEDROCK = 'global.anthropic.claude-opus-5-5',
   CLAUDE_5_5_HAIKU_BEDROCK = 'global.anthropic.claude-haiku-5-5',
@@ -445,7 +444,6 @@ export const ANTHROPIC_OUTPUT_CONFIG_EFFORT_MODELS: ReadonlySet<string> = new Se
   ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
-  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
   ChatModels.CLAUDE_5_OPUS,
   ChatModels.CLAUDE_5_OPUS_BEDROCK,
   ChatModels.CLAUDE_5_5_OPUS,
@@ -578,7 +576,6 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
   ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
-  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
   ChatModels.CLAUDE_5_OPUS,
   ChatModels.CLAUDE_5_OPUS_BEDROCK,
   ChatModels.CLAUDE_5_5_OPUS,
@@ -625,7 +622,6 @@ export const REFUSAL_FALLBACK_MODELS: ReadonlySet<string> = new Set([
   ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
-  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
 ]);
 
 /**

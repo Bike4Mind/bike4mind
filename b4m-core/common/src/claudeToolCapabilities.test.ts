@@ -37,7 +37,6 @@ const EXPECTED: Record<string, [boolean, boolean, boolean]> = {
   [ChatModels.CLAUDE_4_8_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_FABLE_5_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_FABLE_5_1_BEDROCK]: [true, true, false],
-  [ChatModels.CLAUDE_FABLE_5_2_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_5_OPUS_BEDROCK]: [true, true, false],
   [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK]: [true, true, false],
@@ -363,7 +362,6 @@ describe('resolveApiSurface', () => {
         ChatModels.CLAUDE_FABLE_5_2,
         ChatModels.CLAUDE_FABLE_5_BEDROCK,
         ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
-        ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
       ].sort()
     );
     for (const id of REFUSAL_FALLBACK_MODELS) {

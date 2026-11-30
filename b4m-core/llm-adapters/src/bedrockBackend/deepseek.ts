@@ -30,8 +30,8 @@ const DEEPSEEK_BEDROCK_MODELS: readonly ModelInfo[] = [
     max_tokens: 32_768,
     can_stream: true,
     pricing: {
-      // $0.00135 / 1,000 Input tokens, $0.0054 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-      32_768: { input: 0.00135 / 1000, output: 0.0054 / 1000 },
+      // $0.58 / 1M Input tokens, $1.68 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
+      32_768: { input: 0.58 / 1_000_000, output: 1.68 / 1_000_000 },
     },
     supportsVision: false,
     logoFile: 'deepseek-logo.png',

@@ -77,7 +77,8 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
         max_tokens: 2048,
         can_stream: true,
         pricing: {
-          8000: { input: 0.001 / 1000, output: 0.002 / 1000 }, // Placeholder pricing - update with public rates
+          // $0.24 / 1M Input tokens, $0.97 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
+          8000: { input: 0.24 / 1_000_000, output: 0.97 / 1_000_000 },
         },
         supportsVision: false,
         logoFile: '512px-Meta-Logo.svg',
@@ -96,7 +97,8 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
         max_tokens: 2048,
         can_stream: true,
         pricing: {
-          8000: { input: 0.001 / 1000, output: 0.002 / 1000 }, // Placeholder pricing - update with public rates
+          // $0.17 / 1M Input tokens, $0.66 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
+          8000: { input: 0.17 / 1_000_000, output: 0.66 / 1_000_000 },
         },
         supportsVision: false,
         logoFile: '512px-Meta-Logo.svg',

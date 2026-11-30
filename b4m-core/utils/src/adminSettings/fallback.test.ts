@@ -632,7 +632,6 @@ describe('getLlmWithFallback - Bedrock cross-path fallback chains', () => {
   // Every current-gen Bedrock-hosted Claude ID paired with the first registered
   // Anthropic-direct model its chain must lead with. Keep in sync with fallbackPreferences in fallback.ts.
   const BEDROCK_TO_DIRECT_TWIN: Array<[string, string]> = [
-    ['global.anthropic.claude-fable-5-2', 'claude-fable-5-2'],
     ['global.anthropic.claude-fable-5-1', 'claude-fable-5-1'],
     ['global.anthropic.claude-fable-5', 'claude-fable-5'],
     ['global.anthropic.claude-opus-5-5', 'claude-opus-5-5'],

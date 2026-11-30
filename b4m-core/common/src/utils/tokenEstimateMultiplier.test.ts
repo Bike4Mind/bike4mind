@@ -49,7 +49,6 @@ const CLAUDE_CATALOGUE: Array<[ChatModels, number]> = [
   [ChatModels.CLAUDE_FABLE_5_BEDROCK, 1],
   [ChatModels.CLAUDE_FABLE_5_1, 1],
   [ChatModels.CLAUDE_FABLE_5_2, 1],
-  [ChatModels.CLAUDE_FABLE_5_2_BEDROCK, 1],
 ];
 
 describe('tokenEstimateMultiplier', () => {

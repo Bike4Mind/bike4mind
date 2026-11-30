@@ -143,7 +143,6 @@ export function getLlmByModel(
         case ChatModels.CLAUDE_4_8_OPUS_BEDROCK:
         case ChatModels.CLAUDE_FABLE_5_BEDROCK:
         case ChatModels.CLAUDE_FABLE_5_1_BEDROCK:
-        case ChatModels.CLAUDE_FABLE_5_2_BEDROCK:
         case ChatModels.CLAUDE_5_OPUS_BEDROCK:
         case ChatModels.CLAUDE_5_5_OPUS_BEDROCK:
         case ChatModels.CLAUDE_5_5_HAIKU_BEDROCK:

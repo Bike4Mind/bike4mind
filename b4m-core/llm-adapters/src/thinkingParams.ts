@@ -450,7 +450,6 @@ const ADAPTIVE_THINKING_BY_DEFAULT: ReadonlySet<string> = new Set([
   ChatModels.CLAUDE_FABLE_5_2,
   ChatModels.CLAUDE_FABLE_5_BEDROCK,
   ChatModels.CLAUDE_FABLE_5_1_BEDROCK,
-  ChatModels.CLAUDE_FABLE_5_2_BEDROCK,
   ChatModels.CLAUDE_5_OPUS,
   ChatModels.CLAUDE_5_OPUS_BEDROCK,
   ChatModels.CLAUDE_5_5_OPUS,
