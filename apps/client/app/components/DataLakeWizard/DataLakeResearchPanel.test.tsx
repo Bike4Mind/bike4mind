@@ -2190,6 +2190,8 @@ describe('DataLakeResearchPanel usability copy', () => {
       ['a run that proposed nothing', { proposed: 0, belowRelevance: 1 }, 1, true],
       ['a proposal_limit run where the bucket dominates', { proposed: 2, belowRelevance: 4 }, 4, true],
       ['a bucket under half of what was counted', { proposed: 4, belowRelevance: 2 }, 2, false],
+      ['auto-admitted items are already inside proposed', { proposed: 4, autoAdmitted: 4, belowRelevance: 6 }, 6, true],
+      ['a half-rule bucket under the 3-item floor', { proposed: 1, belowRelevance: 2 }, 2, false],
       ['a bucket of 3 that is under half', { proposed: 10, belowRelevance: 3 }, 3, false],
     ])('%s', (_label, overrides, topCount, expected) => {
       expect(dropHintWorthShowing({ ...emptyResearchRunTotals(), searchHits: 10, ...overrides }, topCount)).toBe(

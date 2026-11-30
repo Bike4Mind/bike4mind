@@ -646,7 +646,7 @@ const DROP_HINT_VERB = { raise: 'Raise', lower: 'Lower', edit_list: 'Check' } as
  * half of everything the run counted. One dropped item on a healthy run is noise.
  */
 export const dropHintWorthShowing = (totals: IDataLakeResearchRunDocument['totals'], topCount: number): boolean => {
-  const kept = (totals.proposed ?? 0) + (totals.autoAdmitted ?? 0);
+  const kept = totals.proposed ?? 0;
   if (kept === 0) return true;
   let denominator = kept;
   for (const key of Object.keys(RESEARCH_DROP_REASONS) as ResearchDropBucket[]) denominator += totals[key] ?? 0;

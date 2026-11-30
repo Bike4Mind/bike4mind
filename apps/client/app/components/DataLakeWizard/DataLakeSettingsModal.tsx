@@ -189,6 +189,8 @@ const formSeed = (lake: EditableLake) => ({
  * to its Visibility (private/organization/public), per Private-by-default on the server.
  */
 
+const GATED_PUBLIC_REASON =
+  "This lake has an access gate, so it can't be made public. Clear the gate to make it public.";
 const ownerOnlyMsg = "Only the lake's owner can change who it is shared with.";
 
 export function DataLakeSettingsModal({
@@ -336,6 +338,7 @@ export function DataLakeSettingsModal({
   const [description, setDescription] = useState('');
   const [requiredUserTag, setRequiredUserTag] = useState('');
   const [requiredEntitlement, setRequiredEntitlement] = useState('');
+  const draftHasGate = !!(requiredUserTag.trim() || requiredEntitlement.trim());
   const [systemPrompt, setSystemPrompt] = useState('');
   const [injectPromptForReaders, setInjectPromptForReaders] = useState(false);
   const [preferredSystemPromptId, setPreferredSystemPromptId] = useState('');
@@ -463,6 +466,10 @@ export function DataLakeSettingsModal({
     if (!name.trim()) return;
     if (targetInvalid) return;
     if (draftVisibility === 'public' && visibility !== 'public') {
+      if (draftHasGate) {
+        setVisibilityError(GATED_PUBLIC_REASON);
+        return;
+      }
       setConfirmPublicOpen(true);
       return;
     }
@@ -639,7 +646,7 @@ export function DataLakeSettingsModal({
             label="Public"
             disabled={
               setVisibility.isPending ||
-              (hasGate && visibility !== 'public') ||
+              ((hasGate || draftHasGate) && visibility !== 'public') ||
               (!lake?.isOwn && visibility !== 'public')
             }
             data-testid="datalake-settings-visibility-public"
@@ -648,7 +655,7 @@ export function DataLakeSettingsModal({
         <FormHelperText>
           {draftVisibility === 'public'
             ? 'Public \u2014 readable by everyone across the app. Only you can manage or add files.'
-            : hasGate
+            : hasGate || draftHasGate
               ? "This lake has an access gate, so it can't be made public. Clear the gate below and save, then reopen settings to make it public."
               : draftVisibility === 'organization'
                 ? `Shared with everyone in ${lakeOrgName ?? 'your organization'}.`

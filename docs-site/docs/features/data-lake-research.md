@@ -109,7 +109,7 @@ Each run card shows what that run spent.
 
 ## Reading a run
 
-Recent runs are listed on the Research tab. Each shows a status chip: **Queued**, **Running**, **Finished**, **Stopped early**, **Failed** or **Did not finish**. A run that stopped at a limit reads **Stopped early**. **Did not finish** marks a run that stopped without settling.
+Recent runs are listed on the Research tab. Each shows a status chip: **Queued**, **Running**, **Finished**, **Reached limit**, **Failed** or **Did not finish**. A run that stopped at a limit reads **Reached limit**. **Did not finish** marks a run that stopped without settling.
 
 The summary line counts where the results went. It lists only the counts that are not zero. For example: "9 found . 5 proposed . 1 below the relevance floor . 2 could not be fetched". Every result the run reached lands in exactly one outcome. A run that stopped early (cost limit, time limit or proposal limit) leaves the rest uncounted, and they are checked on the next run.
 

@@ -376,6 +376,36 @@ describe('DataLakeSettingsModal - visibility applies on Save', () => {
     expect(screen.getByText(/has an access gate, so it can't be made public/)).toBeInTheDocument();
   });
 
+  it('disables Public with the gate reason once an access tag is typed on an ungated lake', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    expect(screen.getByRole('radio', { name: 'Public' })).not.toBeDisabled();
+    await user.type(within(screen.getByTestId('datalake-settings-usertag')).getByRole('textbox'), 'Opti');
+    expect(screen.getByRole('radio', { name: 'Public' })).toBeDisabled();
+    expect(screen.getByText(/has an access gate, so it can't be made public/)).toBeInTheDocument();
+  });
+
+  it('Public then a typed tag then Save posts nothing and shows the reason', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Public' }));
+    await user.type(within(screen.getByTestId('datalake-settings-usertag')).getByRole('textbox'), 'Opti');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(visibilityMutate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('datalake-publish-confirm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('datalake-settings-visibility-error')).toHaveTextContent(/has an access gate/);
+  });
+
   it('puts Visibility directly under Name and Description', () => {
     render(
       <Wrapper>
