@@ -98,7 +98,7 @@ const RlmAnswerInput = z.object({
     .optional(),
 });
 
-const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-4-6';
+const DEFAULT_MODEL = 'global.anthropic.claude-sonnet-5-5';
 // No hardcoded fallback model id - `getAvailableModels()` returns the live
 // roster, so when no model is requested we try DEFAULT_MODEL, then any
 // available Sonnet, then the rest, taking the first the caller is admitted to.
