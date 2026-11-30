@@ -39,6 +39,13 @@ describe('versionOutcome: approved version', () => {
     expect(approved('u2', 'u1').title).toBe('Approved by a reviewer');
   });
 
+  it('compares against the submitter, not the author, when a maintainer submitted', () => {
+    const v = { scanStatus: 'passed', reviewStatus: 'approved', reviewerUserId: 'm1', submittedByUserId: 'm1' };
+    expect(versionOutcome(v as ISkillListingVersion, 'organization', 'u1').title).toBe(SELF_APPROVED_LABEL);
+    const author = { ...v, reviewerUserId: 'u1' };
+    expect(versionOutcome(author as ISkillListingVersion, 'organization', 'u1').title).toBe('Approved by a reviewer');
+  });
+
   it('keeps "Approved by a reviewer" when the author is not supplied', () => {
     expect(approved('u1').title).toBe('Approved by a reviewer');
   });

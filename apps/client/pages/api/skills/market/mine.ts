@@ -1,14 +1,23 @@
 // apps/client/pages/api/skills/market/mine.ts
 import { baseApi } from '@client/server/middlewares/baseApi';
-import { serializeListing } from '@bike4mind/server-utils/skillMarket/market';
-import { listMyListings } from '@server/skillMarket/author';
+import { adminAudienceIdsFor, serializeListing } from '@bike4mind/server-utils/skillMarket/market';
+import { listMaintainedListings, listMyListings } from '@server/skillMarket/author';
 
-/** GET /api/skills/market/mine - the caller's listings with their recent versions, findings and review notes. */
+/**
+ * GET /api/skills/market/mine - the caller's listings with their recent versions, findings and review
+ * notes, plus `maintaining`: Organization and Space listings they administer but did not write.
+ */
 const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
-  const { listings } = await listMyListings(req.user!.id, { limit: 100 });
-  res.json({
-    data: listings.map(({ listing, versions }) => ({ ...serializeListing(listing, { privileged: true }), versions })),
+  const userId = req.user!.id;
+  const [{ listings }, maintained] = await Promise.all([
+    listMyListings(userId, { limit: 100 }),
+    adminAudienceIdsFor(userId).then(audience => listMaintainedListings(userId, audience, 100)),
+  ]);
+  const render = ({ listing, versions }: (typeof listings)[number]) => ({
+    ...serializeListing(listing, { privileged: true }),
+    versions,
   });
+  res.json({ data: listings.map(render), maintaining: maintained.map(render) });
 });
 
 export default handler;

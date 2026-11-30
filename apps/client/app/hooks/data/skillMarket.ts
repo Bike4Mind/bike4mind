@@ -30,6 +30,8 @@ export type MarketVersionView = {
   /** The listing's author approved it themselves; no second reviewer. */
   selfApproved?: boolean;
   reviewStatus?: SkillReviewStatus;
+  /** Set when someone other than the listing's author submitted this version. */
+  submittedByName?: string;
   createdAt: string;
 };
 
@@ -42,6 +44,10 @@ export type ListingDetail = {
     stars?: number;
     review?: string;
     skill: { id: string; name: string } | null;
+    /** The copy was edited since it was imported. */
+    locallyModified?: boolean;
+    /** The copy is already the live or the waiting version, so there is nothing to submit. */
+    matchesListing?: boolean;
   } | null;
   viewer: {
     isAuthor: boolean;
@@ -50,6 +56,12 @@ export type ListingDetail = {
     canRestore: boolean;
     canImport: boolean;
     canRate: boolean;
+    /** An administrator of the listing's audience, with an imported copy to submit from. */
+    canSubmitVersion?: boolean;
+    /** The live version came from a maintainer and the author's source skill has not caught up. */
+    liveBehindAuthor?: boolean;
+    /** The author's source skill was edited since it last synced with the listing. */
+    sourceModified?: boolean;
   };
   similar: MarketListing[];
 };
@@ -65,7 +77,9 @@ export type MarketFilters = {
   tags: string[];
 };
 
-export type MyListing = MarketListing & { versions: ISkillListingVersion[] };
+export type MyListing = MarketListing & {
+  versions: Array<ISkillListingVersion & { submittedByName?: string }>;
+};
 
 export type MarketMe = {
   organizations: Array<{ id: string; name: string }>;
@@ -126,12 +140,18 @@ export const useListingDetail = (args: { id?: string; token?: string }) =>
     retry: false,
   });
 
+const myListingsQuery = (opts?: { enabled?: boolean }) => ({
+  queryKey: ['skill-market', 'mine'],
+  queryFn: async () => (await api.get<{ data: MyListing[]; maintaining: MyListing[] }>('/api/skills/market/mine')).data,
+  enabled: opts?.enabled,
+});
+
 export const useMyListings = (opts?: { enabled?: boolean }) =>
-  useQuery({
-    queryKey: ['skill-market', 'mine'],
-    queryFn: async () => (await api.get<{ data: MyListing[] }>('/api/skills/market/mine')).data.data,
-    enabled: opts?.enabled,
-  });
+  useQuery({ ...myListingsQuery(opts), select: body => body.data });
+
+/** Organization and Space listings the caller administers but did not write. */
+export const useMaintainedListings = (opts?: { enabled?: boolean }) =>
+  useQuery({ ...myListingsQuery(opts), select: body => body.maintaining ?? [] });
 
 export type ReviewQueueFilter = 'pending' | 'audit' | 'reports' | 'legacy';
 
@@ -216,8 +236,32 @@ export const usePublishSkill = () => {
 export const useSubmitNewVersion = () => {
   const invalidate = useInvalidateMarket();
   return useMutation({
-    mutationFn: async ({ listingId, tags }: { listingId: string; tags?: string[] }) =>
-      (await api.post<SubmitResult>(`/api/skills/market/${listingId}/versions`, tags ? { tags } : {})).data,
+    mutationFn: async ({
+      listingId,
+      ...body
+    }: {
+      listingId: string;
+      tags?: string[];
+      /** A maintainer's imported copy to submit instead of the author's source skill. */
+      fromSkillId?: string;
+      /** Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
+    }) => (await api.post<SubmitResult>(`/api/skills/market/${listingId}/versions`, body)).data,
+    onSuccess: invalidate,
+  });
+};
+
+/** The author copies the live version into their source skill. */
+export const usePullLiveVersion = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ listingId, confirmed }: { listingId: string; confirmed?: boolean }) =>
+      (
+        await api.post<{ skill: { id: string; name: string }; version: number }>(
+          `/api/skills/market/${listingId}/pull-live`,
+          confirmed ? { confirmed: true } : {}
+        )
+      ).data,
     onSuccess: invalidate,
   });
 };
@@ -344,6 +388,12 @@ export const useReviewVersion = () => {
 export const conflictInfo = (error: unknown): { code?: string; suggestedName?: string } | null => {
   const res = (error as { response?: { status?: number; data?: { code?: string; suggestedName?: string } } })?.response;
   return res?.status === 409 ? (res.data ?? {}) : null;
+};
+
+/** The 409 codes of a version submit that `overwrite: true` clears after the user confirms. */
+export const isOverwriteConflict = (error: unknown): boolean => {
+  const code = conflictInfo(error)?.code;
+  return code === 'stale_base' || code === 'pending_by_other';
 };
 
 /** An org's Claude Code skill bundles (pages/api/skills/market/bundles) and the listings they may hold. */

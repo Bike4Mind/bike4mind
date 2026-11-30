@@ -20,12 +20,14 @@ import UploadIcon from '@mui/icons-material/Upload';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import type { ISkillListingVersion, SkillListingStatus } from '@bike4mind/common';
+import type { SkillListingStatus } from '@bike4mind/common';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useGetSkills } from '@client/app/hooks/data/skills';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
+  isOverwriteConflict,
   useDeleteListing,
+  useMaintainedListings,
   useMyListings,
   useRescanVersion,
   useSubmitNewVersion,
@@ -46,8 +48,11 @@ const STATUS: Record<SkillListingStatus, { label: string; color: 'success' | 'wa
   withdrawn: { label: 'Withdrawn', color: 'neutral' },
 };
 
-const VersionRow: FC<{ version: ISkillListingVersion; listing: MyListing }> = ({ version, listing }) => {
+const VersionRow: FC<{ version: MyListing['versions'][number]; listing: MyListing }> = ({ version, listing }) => {
   const rescan = useRescanVersion();
+  const { currentUser } = useUser();
+  const canRescan =
+    (version.submittedByUserId ?? listing.authorUserId) === currentUser?.id || listing.authorUserId === currentUser?.id;
   const outcome = versionOutcome(version, listing.visibility, listing.authorUserId);
   return (
     <Accordion>
@@ -67,6 +72,16 @@ const VersionRow: FC<{ version: ISkillListingVersion; listing: MyListing }> = ({
           <Typography level="body-xs" textColor="text.tertiary" noWrap>
             {new Date(version.createdAt).toLocaleString()}
           </Typography>
+          {version.submittedByName ? (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              noWrap
+              data-testid={`market-mine-version-submitter-${version.version}`}
+            >
+              by {version.submittedByName}
+            </Typography>
+          ) : null}
         </Stack>
       </AccordionSummary>
       <AccordionDetails>
@@ -75,7 +90,11 @@ const VersionRow: FC<{ version: ISkillListingVersion; listing: MyListing }> = ({
           visibility={listing.visibility}
           authorUserId={listing.authorUserId}
           rescanning={rescan.isPending}
-          onRescan={() => void rescan.mutateAsync(version.id).catch(e => toast.error(getErrorMessage(e)))}
+          onRescan={
+            canRescan
+              ? () => void rescan.mutateAsync(version.id).catch(e => toast.error(getErrorMessage(e)))
+              : undefined
+          }
         />
         {version.reviewNote && version.reviewStatus !== 'rejected' ? (
           <Typography level="body-sm" sx={{ mt: 1 }}>
@@ -87,7 +106,7 @@ const VersionRow: FC<{ version: ISkillListingVersion; listing: MyListing }> = ({
   );
 };
 
-const ListingRow: FC<{ listing: MyListing }> = ({ listing }) => {
+const ListingRow: FC<{ listing: MyListing; maintained?: boolean }> = ({ listing, maintained = false }) => {
   const navigate = useNavigate();
   const submit = useSubmitNewVersion();
   const withdraw = useWithdrawListing();
@@ -99,13 +118,17 @@ const ListingRow: FC<{ listing: MyListing }> = ({ listing }) => {
   const deletable = listing.status === 'withdrawn' && !listing.hiddenByReports;
   const waiting = listing.versions.some(v => v.reviewStatus === 'pending');
 
-  const resubmit = async () => {
+  const resubmit = async (overwrite = false) => {
     try {
-      const { version } = await submit.mutateAsync({ listingId: listing.id });
+      const { version } = await submit.mutateAsync({ listingId: listing.id, ...(overwrite ? { overwrite } : {}) });
       const outcome = versionOutcome(version, listing.visibility, listing.authorUserId);
       if (outcome.color === 'danger') toast.error(outcome.title);
       else toast.success(`v${version.version}: ${outcome.title}`);
     } catch (e) {
+      if (!overwrite && isOverwriteConflict(e)) {
+        if (window.confirm(getErrorMessage(e))) await resubmit(true);
+        return;
+      }
       toast.error(getErrorMessage(e));
     }
   };
@@ -199,7 +222,7 @@ const ListingRow: FC<{ listing: MyListing }> = ({ listing }) => {
               Copy link
             </Button>
           ) : null}
-          {open ? (
+          {open && !maintained ? (
             <Button
               size="sm"
               variant="outlined"
@@ -211,7 +234,7 @@ const ListingRow: FC<{ listing: MyListing }> = ({ listing }) => {
               Submit new version
             </Button>
           ) : null}
-          {open ? (
+          {open && !maintained ? (
             <Button
               size="sm"
               variant="plain"
@@ -236,7 +259,15 @@ const ListingRow: FC<{ listing: MyListing }> = ({ listing }) => {
           ) : null}
         </Stack>
       </Stack>
-      {open ? (
+      {open && maintained ? (
+        <Typography level="body-xs" textColor="text.tertiary" data-testid={`market-mine-maintain-hint-${listing.name}`}>
+          {listing.authorName ? `By ${listing.authorName}. ` : ''}
+          {listing.status === 'approved' && !listing.hiddenByReports
+            ? 'To submit a new version, import it, edit your copy and submit it from the listing page.'
+            : 'It has no live version to build on yet, or it is hidden, so there is nothing to import and edit.'}
+        </Typography>
+      ) : null}
+      {open && !maintained ? (
         <Typography level="body-xs" textColor="text.tertiary">
           {waiting
             ? 'A version is waiting for review; the live version stays available meanwhile. Submitting again replaces the waiting one.'
@@ -259,6 +290,7 @@ const MyListingsPage: FC = () => {
   const navigate = useNavigate();
   const { currentUser } = useUser();
   const { data: listings = [], isLoading, isError } = useMyListings();
+  const { data: maintained = [] } = useMaintainedListings();
   const { data: skills = [] } = useGetSkills();
   const [publishOpen, setPublishOpen] = useState(false);
 
@@ -309,6 +341,20 @@ const MyListingsPage: FC = () => {
             ))}
           </Stack>
         )}
+
+        {maintained.length > 0 ? (
+          <Stack spacing={2} data-testid="market-mine-maintaining">
+            <Box>
+              <Typography level="h3">Maintaining</Typography>
+              <Typography level="body-sm" textColor="text.tertiary">
+                Organization and Space listings you administer but did not write.
+              </Typography>
+            </Box>
+            {maintained.map(l => (
+              <ListingRow key={l.id} listing={l} maintained />
+            ))}
+          </Stack>
+        ) : null}
       </Stack>
       {publishOpen ? (
         <PublishDialog

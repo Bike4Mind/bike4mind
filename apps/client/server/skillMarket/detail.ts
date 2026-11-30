@@ -2,6 +2,7 @@ import { SkillListingImport, SkillListingVersion, skillRepository } from '@bike4
 import { NotFoundError, type ISkillListing, type ISkillListingVersion } from '@bike4mind/common';
 import {
   canDelistListing,
+  canMaintainListing,
   canRestoreListing,
   canReviewListing,
   canSeeListing,
@@ -10,9 +11,13 @@ import {
   audienceIdsFor,
   publicVersionView,
   serializeListing,
+  skillContentHash,
+  userDisplayNames,
+  versionSubmitterId,
   type MarketActor,
 } from '@bike4mind/server-utils/skillMarket/market';
 import { similarListings } from './search';
+import { isSourceModified } from './sourceModified';
 
 /**
  * What a listing page shows a given viewer. Market viewers get only the current APPROVED version;
@@ -38,11 +43,39 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
 
   // The importer's copy may have been deleted since; only offer "Update" when it still exists.
   const myCopy = myImport ? await skillRepository.findById(myImport.skillId) : null;
+  const copyUsable = Boolean(myCopy && myCopy.userId === actor.id && !myCopy.deletedAt);
+
+  const liveVersion = versionDoc ? (versionDoc.toJSON() as unknown as ISkillListingVersion) : null;
+  const liveSubmitterId = liveVersion ? versionSubmitterId(liveVersion, listing.authorUserId) : null;
+  const submitterNames =
+    liveSubmitterId && liveSubmitterId !== listing.authorUserId
+      ? await userDisplayNames([liveSubmitterId])
+      : new Map<string, string>();
+
+  const authorBase = listing.authorBaseVersionId ?? listing.currentApprovedVersionId;
+
+  // Content hashes the viewer's copy or source skill is compared against.
+  const pendingDoc =
+    listing.pendingVersionId && myCopy && copyUsable
+      ? await SkillListingVersion.findById(listing.pendingVersionId).select('contentHash')
+      : null;
+  const copyHash = myCopy && copyUsable ? skillContentHash(myCopy) : null;
+  // Submitting a copy that already is the live or waiting version would only be refused.
+  const matchesListing = Boolean(
+    copyHash && (copyHash === liveVersion?.contentHash || copyHash === pendingDoc?.contentHash)
+  );
+
+  const sourceModified = isAuthor ? await isSourceModified(listing) : undefined;
 
   return {
     listing: serializeListing(listing, { privileged: isAuthor || canModerate }),
-    version: versionDoc
-      ? publicVersionView(versionDoc.toJSON() as unknown as ISkillListingVersion, String(listing.authorUserId))
+    version: liveVersion
+      ? {
+          ...publicVersionView(liveVersion, String(listing.authorUserId)),
+          ...(liveSubmitterId && submitterNames.has(liveSubmitterId)
+            ? { submittedByName: submitterNames.get(liveSubmitterId) }
+            : {}),
+        }
       : null,
     // Ratings are shown anonymously as "verified importer" reviews.
     ratings: ratingRows.map(r => ({
@@ -56,10 +89,11 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
           version: myImport.version,
           stars: myImport.stars,
           review: myImport.review,
-          skill:
-            myCopy && myCopy.userId === actor.id && !myCopy.deletedAt
-              ? { id: String(myCopy.id), name: myCopy.name }
-              : null,
+          skill: myCopy && copyUsable ? { id: String(myCopy.id), name: myCopy.name } : null,
+          locallyModified: Boolean(
+            myCopy && copyUsable && myCopy.importedFrom && skillContentHash(myCopy) !== myCopy.importedFrom.contentHash
+          ),
+          matchesListing,
         }
       : null,
     viewer: {
@@ -69,6 +103,17 @@ export async function buildListingDetail(listing: ISkillListing, actor: MarketAc
       canRestore: listing.status === 'delisted' && canRestoreListing(listing, actor, adminAudience),
       canImport: visible && !isAuthor,
       canRate: visible && !isAuthor && Boolean(myImport),
+      canSubmitVersion: !isAuthor && copyUsable && canMaintainListing(actor.id, listing, adminAudience),
+      // The live version is not the one the author's source skill was last based on.
+      liveBehindAuthor: Boolean(
+        isAuthor &&
+        liveVersion &&
+        listing.status === 'approved' &&
+        !listing.hiddenByReports &&
+        String(liveVersion.id) !== authorBase
+      ),
+      // The author's source skill differs from the version it was last synced to.
+      ...(sourceModified === undefined ? {} : { sourceModified }),
     },
     similar: visible
       ? await similarListings({ id: listingId, name: listing.name, tags: listing.tags }, actor.id, audience)

@@ -86,6 +86,10 @@ const SkillListingVersionSchema = new Schema<ISkillListingVersionDocument>(
     auditedByUserId: { type: String },
     reminderSentAt: { type: Date, default: null },
     reminderCount: { type: Number, default: 0 },
+
+    submittedByUserId: { type: String },
+    baseVersionId: { type: String },
+    proposalId: { type: String },
   },
   {
     timestamps: true,

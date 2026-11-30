@@ -85,6 +85,8 @@ export interface ISkillListing {
   pendingVersion?: number | null;
   /** Monotonic counter used to number new versions. */
   latestVersion: number;
+  /** The version the author's source skill was last synced to; the author's base falls back to the live version. */
+  authorBaseVersionId?: string;
   /** Organization and Space listings' Claude Code plugin name: assigned at first approval, never changed. */
   claudePluginName?: string;
 
@@ -143,6 +145,13 @@ export interface ISkillListingVersion {
   reminderSentAt?: Date | null;
   /** SLA reminders sent so far; capped so a stuck review does not page reviewers forever. */
   reminderCount?: number;
+
+  /** Who submitted it; absent on older versions, which read as submitted by the listing's author. */
+  submittedByUserId?: string;
+  /** The approved version this content was derived from. */
+  baseVersionId?: string;
+  /** The proposal this version was accepted from, when it came from one. */
+  proposalId?: string;
 
   createdAt: Date;
   updatedAt: Date;

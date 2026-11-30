@@ -139,7 +139,20 @@ const emptyBodyAsAbsent = (body: unknown) => (body === '' ? undefined : body);
 export const SubmitSkillListingVersionRequestSchema = z.preprocess(
   emptyBodyAsAbsent,
   z
-    .object({ tags: tagsField.optional().describe('Replaces the listing tags once the version is accepted.') })
+    .object({
+      tags: tagsField.optional().describe('Replaces the listing tags once the version is accepted.'),
+      from_skill_id: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space."
+        ),
+      overwrite: z
+        .boolean()
+        .optional()
+        .describe('Confirms replacing a live or waiting version that someone else submitted.'),
+    })
     .strict()
     .default({})
 );
@@ -169,6 +182,12 @@ export const SKILL_MARKET_IMPORT_ERROR_CODES = [
   'version_changed',
   'local_changes',
   'name_taken',
+] as const satisfies readonly ApiErrorCode[];
+
+/** The `errorCode` of a version-submit 409; the SPA route sends the same values as `code`. */
+export const SKILL_MARKET_SUBMIT_ERROR_CODES = [
+  'stale_base',
+  'pending_by_other',
 ] as const satisfies readonly ApiErrorCode[];
 
 export const ImportSkillListingResponseSchema = z.object({

@@ -98,7 +98,7 @@ import {
   writeSkillVersionScanVerdict,
 } from '@bike4mind/database';
 import type { ISkill, ISkillListing } from '@bike4mind/common';
-import { submitListingVersion, decideVersion, rescanVersion } from './submitVersion';
+import { submitListingVersion, decideVersion, rescanVersion, notifyLostSubmit } from './submitVersion';
 import { recommendListings, searchListings } from './search';
 import { attachMarketStatus } from './marketStatus';
 import { serializeListing, skillContentHash, withdrawAuthorListings } from '@bike4mind/server-utils/skillMarket/market';
@@ -113,6 +113,8 @@ import moderateHandler from '@pages/api/skills/market/[id]/moderate';
 import reportHandler from '@pages/api/skills/market/[id]/report';
 import publishHandler from '@pages/api/skills/market/publish';
 import versionsHandler from '@pages/api/skills/market/[id]/versions';
+import pullLiveHandler from '@pages/api/skills/market/[id]/pull-live';
+import mineHandler from '@pages/api/skills/market/mine';
 import rescanHandler from '@pages/api/skills/market/versions/[vid]/rescan';
 import reviewHandler from '@pages/api/skills/market/versions/[vid]/review';
 import updateSkillHandler from '@pages/api/skills/[id]/index';
@@ -1966,5 +1968,489 @@ describe('Space audience (real mongod)', () => {
     });
     expect(approved).toBeTruthy();
     expect((await SkillListing.findById(listing.id))!.status).toBe('approved');
+  });
+});
+
+describe('co-maintainers (real mongod)', () => {
+  const logger = { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as never;
+  const author = { id: AUTHOR, createdAt: new Date(0) };
+  const MAINTAINER = new mongoose.Types.ObjectId().toHexString();
+  const MAINTAINER_NAME = 'Dana Admin';
+  const SECOND_ADMIN = 'space-admin-2';
+  const MEMBER = 'plain-member';
+  const OUTSIDER = 'outsider-1';
+
+  async function space() {
+    const joined = { joinedVia: 'invite' as const, joinedAt: new Date() };
+    const doc = await Space.create({
+      name: 'Team',
+      ownerUserId: 'space-owner',
+      members: [
+        { userId: MAINTAINER, role: 'admin' },
+        { userId: SECOND_ADMIN, role: 'admin' },
+        { userId: MEMBER, role: 'member' },
+        { userId: AUTHOR, role: 'member' },
+      ].map(m => ({ ...m, ...joined })),
+    });
+    return String(doc._id);
+  }
+
+  async function spaceListing() {
+    const spaceId = await space();
+    const source = await makeSkill(AUTHOR, 'Format text v1.');
+    const { listing, version } = await publishListing(
+      author,
+      { skillId: source.id, visibility: 'space', spaceId },
+      logger
+    );
+    return { spaceId, source, listing: listing.toJSON() as unknown as ISkillListing, v1: version };
+  }
+
+  async function importAndEdit(userId: string, listingId: string, body: string, extra: Record<string, unknown> = {}) {
+    const imported = await call(importHandler, 'POST', userId, { id: listingId });
+    expect(imported._getStatusCode()).toBe(201);
+    const copyId = imported._getJSONData().skill.id as string;
+    await skillRepository.updateIfNonGlobal({ id: copyId, body, ...extra } as never);
+    return copyId;
+  }
+
+  const forgeCopy = (userId: string, listing: ISkillListing, versionId: string) =>
+    makeSkill(userId, 'Forged edit.', {
+      importedFrom: { listingId: listing.id, versionId, version: 1, contentHash: 'stale' },
+    } as Partial<ISkill>);
+
+  const submit = (userId: string, listingId: string, body: Record<string, unknown> = {}) =>
+    call(versionsHandler, 'POST', userId, { id: listingId }, body);
+
+  const inboxTitles = async (receiverId: string) =>
+    (await mongoose.connection.db!.collection('inboxes').find({ receiverId }).toArray()).map(m => String(m.title));
+
+  beforeEach(async () => {
+    await mongoose.connection.db!.collection('users').insertOne({
+      _id: new mongoose.Types.ObjectId(MAINTAINER),
+      name: MAINTAINER_NAME,
+      username: 'dana',
+    });
+  });
+
+  it('records the submitter on the author submit and the author base on the listing', async () => {
+    const { listing, v1 } = await spaceListing();
+    expect(v1).toMatchObject({ submittedByUserId: AUTHOR });
+    expect((await SkillListing.findById(listing.id))!.authorBaseVersionId).toBe(v1.id);
+  });
+
+  it('lets a Space admin submit from an edited copy: live under the listing name and their own id', async () => {
+    const { listing, v1 } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.', { name: 'renamed-copy' });
+
+    const res = await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect(res._getStatusCode()).toBe(201);
+    const version = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(version).toMatchObject({
+      submittedByUserId: MAINTAINER,
+      baseVersionId: v1.id,
+      reviewStatus: 'auto_approved',
+    });
+    expect(version.snapshot).toMatchObject({ name: listing.name, body: 'Format text v2.' });
+    const live = (await SkillListing.findById(listing.id))!;
+    expect(live).toMatchObject({ currentVersion: 2, name: listing.name });
+    expect(live.authorBaseVersionId).toBe(v1.id);
+
+    expect(await inboxTitles(AUTHOR)).toContain(`/${listing.name} v2 is live`);
+    expect(await inboxTitles(MAINTAINER)).toContain(`/${listing.name} v2 is live`);
+  });
+
+  it('refuses a plain member and an outsider', async () => {
+    const { listing, v1 } = await spaceListing();
+    for (const user of [MEMBER, OUTSIDER]) {
+      const copy = await forgeCopy(user, listing, v1.id);
+      await expect(submit(user, listing.id, { fromSkillId: copy.id })).rejects.toMatchObject({ statusCode: 403 });
+    }
+    await expect(submit(MAINTAINER, listing.id)).rejects.toMatchObject({ statusCode: 403 });
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(1);
+  });
+
+  it('keeps a Public listing author-only', async () => {
+    orgs.admins.set(OTHER, [ORG]);
+    orgs.members.set(OTHER, [ORG]);
+    const { listing, version } = await publish(await makeSkill(AUTHOR, 'Format text v1.'), 'public');
+    const copy = await forgeCopy(OTHER, listing, version.id);
+    await expect(submit(OTHER, listing.id, { fromSkillId: copy.id })).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets an organization admin submit from a copy and refuses a member who is not an admin', async () => {
+    orgs.members.set(AUTHOR, [ORG]);
+    orgs.members.set('org-admin', [ORG]);
+    orgs.admins.set('org-admin', [ORG]);
+    orgs.members.set(MEMBER, [ORG]);
+    const { listing, version } = await publish(await makeSkill(AUTHOR, 'Format text v1.'), 'organization', ORG);
+
+    const copyId = await importAndEdit('org-admin', listing.id, 'Format text v2.');
+    expect((await submit('org-admin', listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    expect(await SkillListingVersion.findOne({ listingId: listing.id, version: 2 })).toMatchObject({
+      submittedByUserId: 'org-admin',
+      baseVersionId: version.id,
+    });
+
+    const memberCopy = await forgeCopy(MEMBER, listing, version.id);
+    await expect(submit(MEMBER, listing.id, { fromSkillId: memberCopy.id })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
+
+  it("refuses a copy that is not the caller's, is of another listing, or was deleted", async () => {
+    const { listing, v1 } = await spaceListing();
+    const someoneElses = await forgeCopy(SECOND_ADMIN, listing, v1.id);
+    await expect(submit(MAINTAINER, listing.id, { fromSkillId: someoneElses.id })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    const unrelated = await makeSkill(MAINTAINER, 'Not imported.');
+    await expect(submit(MAINTAINER, listing.id, { fromSkillId: unrelated.id })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    const gone = await forgeCopy(MAINTAINER, listing, v1.id);
+    await Skill.updateOne({ _id: gone.id }, { $set: { deletedAt: new Date() } });
+    await expect(submit(MAINTAINER, listing.id, { fromSkillId: gone.id })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("answers stale_base to an author who submits over a maintainer's live version, until overwrite", async () => {
+    const { listing, source } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3 by the author.' } as never);
+
+    const refused = await submit(AUTHOR, listing.id).catch(e => e);
+    expect(refused).toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'stale_base', liveVersion: 2, submittedBy: MAINTAINER_NAME },
+    });
+    expect(refused.message).toContain(MAINTAINER_NAME);
+    expect(await SkillListingVersion.countDocuments({ listingId: listing.id })).toBe(2);
+
+    expect((await submit(AUTHOR, listing.id, { overwrite: true }))._getStatusCode()).toBe(201);
+    const live = (await SkillListing.findById(listing.id))!;
+    expect(live.currentVersion).toBe(3);
+    expect(live.authorBaseVersionId).toBe(String(live.currentApprovedVersionId));
+  });
+
+  it("does not trip stale_base on the author's own chain: v2 waiting, then v3", async () => {
+    const { listing, source } = await spaceListing();
+    await skillRepository.updateIfNonGlobal({
+      id: source.id,
+      body: 'Fetch the page.',
+      allowedTools: ['web_fetch'],
+    } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    expect((await SkillListing.findById(listing.id))!.pendingVersion).toBe(2);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3.', allowedTools: [] } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    expect((await SkillListing.findById(listing.id))!.currentVersion).toBe(3);
+  });
+
+  it('lets a maintainer submit again from the same copy after their own version went live', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Format text v3.' } as never);
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    expect((await SkillListing.findById(listing.id))!.currentVersion).toBe(3);
+  });
+
+  it('answers pending_by_other to a plain submit over a pending proposal-derived version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(held.reviewStatus).toBe('pending');
+    await SkillListingVersion.collection.updateOne({ _id: held._id }, { $set: { proposalId: 'proposal-1' } });
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Fetch the page again.' } as never);
+    const refused = await submit(MAINTAINER, listing.id, { fromSkillId: copyId }).catch(e => e);
+    expect(refused).toMatchObject({ statusCode: 409, additionalInfo: { code: 'pending_by_other' } });
+  });
+
+  it('answers pending_by_other, and tells the displaced submitter when it is overwritten', async () => {
+    const { listing, source } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(held.reviewStatus).toBe('pending');
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3 by the author.' } as never);
+    const refused = await submit(AUTHOR, listing.id).catch(e => e);
+    expect(refused).toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'pending_by_other', pendingVersion: 2 },
+    });
+    expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'pending' });
+
+    expect((await submit(AUTHOR, listing.id, { overwrite: true }))._getStatusCode()).toBe(201);
+    expect(await SkillListingVersion.findById(held.id)).toMatchObject({ reviewStatus: 'superseded' });
+    const notices = (await inboxTitles(MAINTAINER)).filter(t => t === `Your v2 of /${listing.name} was replaced`);
+    expect(notices).toHaveLength(1);
+  });
+
+  it("answers stale_base on a legacy listing once a maintainer's version is live", async () => {
+    const { listing, source } = await spaceListing();
+    // A pre-existing listing: the base is whatever the backfill sets, the live version.
+    await SkillListing.collection.updateOne({ _id: new mongoose.Types.ObjectId(listing.id) }, [
+      { $unset: 'authorBaseVersionId' },
+    ]);
+    await SkillListing.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(listing.id), authorBaseVersionId: null },
+      [{ $set: { authorBaseVersionId: '$currentApprovedVersionId' } }]
+    );
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    expect((await submit(MAINTAINER, listing.id, { fromSkillId: copyId }))._getStatusCode()).toBe(201);
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3 by the author.' } as never);
+
+    await expect(submit(AUTHOR, listing.id)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'stale_base' },
+    });
+  });
+
+  it("does not move the author's base when their own version is rejected", async () => {
+    const { listing, source, spaceId } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }))._getStatusCode()).toBe(200);
+    const liveId = String((await SkillListing.findById(listing.id))!.currentApprovedVersionId);
+
+    await skillRepository.updateIfNonGlobal({
+      id: source.id,
+      body: 'Fetch the page.',
+      allowedTools: ['web_fetch'],
+    } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 3 }))!;
+    expect(held.reviewStatus).toBe('pending');
+    expect((await SkillListing.findById(listing.id))!.authorBaseVersionId).toBe(liveId);
+
+    await decideVersion(
+      held.id,
+      { id: MAINTAINER },
+      { orgIds: [], spaceIds: [spaceId] },
+      { action: 'reject', note: 'no' }
+    );
+    const after = (await SkillListing.findById(listing.id))!;
+    expect(after.authorBaseVersionId).toBe(liveId);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v4.', allowedTools: [] } as never);
+    expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+  });
+
+  it('shows liveBehindAuthor only while the listing is live', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const viewFor = async () => (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).viewer.liveBehindAuthor).toBe(true);
+
+    await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });
+    expect((await viewFor()).viewer.liveBehindAuthor).toBe(false);
+  });
+
+  it("samples a maintainer's self-approval for audit, which neither they nor the author may perform", async () => {
+    const { listing, spaceId } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const held = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+
+    await decideVersion(
+      held.id,
+      { id: MAINTAINER },
+      { orgIds: [], spaceIds: [spaceId] },
+      { action: 'approve', ackHighRisk: true }
+    );
+    expect(await SkillListingVersion.findById(held.id)).toMatchObject({
+      reviewStatus: 'approved',
+      auditSample: true,
+      auditedAt: null,
+    });
+
+    await expect(call(reviewHandler, 'POST', MAINTAINER, { vid: held.id }, { action: 'audit' })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    await expect(call(reviewHandler, 'POST', AUTHOR, { vid: held.id }, { action: 'audit' })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    await call(reviewHandler, 'POST', SECOND_ADMIN, { vid: held.id }, { action: 'audit' });
+    expect((await SkillListingVersion.findById(held.id))!.auditedByUserId).toBe(SECOND_ADMIN);
+  });
+
+  it('exposes canSubmitVersion to a maintainer with an edited copy and liveBehindAuthor to the author', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+
+    const maintainerView = (await call(detailHandler, 'GET', MAINTAINER, { id: listing.id }))._getJSONData();
+    expect(maintainerView.viewer).toMatchObject({ canSubmitVersion: true, liveBehindAuthor: false });
+    expect(maintainerView.myImport).toMatchObject({ locallyModified: true, skill: { id: copyId } });
+    const memberView = (await call(detailHandler, 'GET', MEMBER, { id: listing.id }))._getJSONData();
+    expect(memberView.viewer.canSubmitVersion).toBeFalsy();
+
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const authorView = (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect(authorView.viewer.liveBehindAuthor).toBe(true);
+    expect(authorView.version.submittedByName).toBe(MAINTAINER_NAME);
+  });
+
+  it('reports matchesListing once the maintainer copy is the live version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+    const viewFor = async () => (await call(detailHandler, 'GET', MAINTAINER, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).myImport).toMatchObject({ locallyModified: true, matchesListing: false });
+
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await viewFor()).myImport).toMatchObject({ locallyModified: true, matchesListing: true });
+
+    await skillRepository.updateIfNonGlobal({ id: copyId, body: 'Format text v3.' } as never);
+    expect((await viewFor()).myImport.matchesListing).toBe(false);
+  });
+
+  it('reports matchesListing for a copy equal to the waiting version', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'Fetch the page.', { allowedTools: ['web_fetch'] });
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    expect((await SkillListing.findById(listing.id))!.pendingVersionId).toBeTruthy();
+    const view = (await call(detailHandler, 'GET', MAINTAINER, { id: listing.id }))._getJSONData();
+    expect(view.myImport.matchesListing).toBe(true);
+  });
+
+  it('reports sourceModified to the author by comparing the source skill with its base version', async () => {
+    const { listing, source } = await spaceListing();
+    const viewFor = async () => (await call(detailHandler, 'GET', AUTHOR, { id: listing.id }))._getJSONData();
+    expect((await viewFor()).viewer.sourceModified).toBe(false);
+
+    await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text, edited.' } as never);
+    expect((await viewFor()).viewer.sourceModified).toBe(true);
+  });
+
+  describe('lost-race notices', () => {
+    const lost = (submittedByUserId: string) => ({ version: 1, submittedByUserId });
+    const replacedTitle = (name: string) => `Your v1 of /${name} was replaced`;
+
+    async function listingWithLiveV2() {
+      const { listing } = await spaceListing();
+      const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+      await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+      return (await SkillListing.findById(listing.id))!.toJSON() as unknown as ISkillListing;
+    }
+
+    it('tells a submitter a different submitter won', async () => {
+      const listing = await listingWithLiveV2();
+      expect(await notifyLostSubmit(listing, lost(AUTHOR))).toBe('replaced');
+      expect(await inboxTitles(AUTHOR)).toContain(replacedTitle(listing.name));
+    });
+
+    it('stays silent when the winner is the same submitter', async () => {
+      const listing = await listingWithLiveV2();
+      expect(await notifyLostSubmit(listing, lost(MAINTAINER))).toBe('own');
+      expect(await inboxTitles(MAINTAINER)).not.toContain(replacedTitle(listing.name));
+    });
+
+    it('says the listing no longer accepts versions when it is closed', async () => {
+      const listing = await listingWithLiveV2();
+      await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'withdrawn' } });
+      expect(await notifyLostSubmit(listing, lost(AUTHOR))).toBe('closed');
+      const titles = await inboxTitles(AUTHOR);
+      expect(titles).toContain(`/${listing.name} no longer accepts versions`);
+      expect(titles).not.toContain(replacedTitle(listing.name));
+    });
+  });
+
+  it('lists listings a user administers but did not write under "maintaining"', async () => {
+    const { listing } = await spaceListing();
+    const mineFor = async (user: string) => (await call(mineHandler, 'GET', user, {}))._getJSONData();
+    const asMaintainer = await mineFor(MAINTAINER);
+    expect(asMaintainer.maintaining.map((l: { id: string }) => l.id)).toEqual([listing.id]);
+    expect(asMaintainer.data).toEqual([]);
+    expect((await mineFor(AUTHOR)).maintaining).toEqual([]);
+    expect((await mineFor(MEMBER)).maintaining).toEqual([]);
+  });
+
+  it('lets the submitter rescan their own errored version, and refuses a bystander', async () => {
+    const { listing } = await spaceListing();
+    const copyId = await importAndEdit(MAINTAINER, listing.id, 'THROW please');
+    await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+    const errored = (await SkillListingVersion.findOne({ listingId: listing.id, version: 2 }))!;
+    expect(errored.scanStatus).toBe('error');
+
+    await expect(call(rescanHandler, 'POST', SECOND_ADMIN, { vid: errored.id })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect((await call(rescanHandler, 'POST', MAINTAINER, { vid: errored.id }))._getStatusCode()).toBe(200);
+  });
+
+  describe('pull-live', () => {
+    it('copies the live version into the author skill, keeps its name and moves the author base', async () => {
+      const { listing, source } = await spaceListing();
+      const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+      await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+
+      const res = await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id });
+      expect(res._getJSONData()).toMatchObject({ skill: { id: source.id, name: source.name }, version: 2 });
+      expect(await skillRepository.findById(source.id)).toMatchObject({ body: 'Format text v2.', name: source.name });
+      const live = (await SkillListing.findById(listing.id))!;
+      expect(live.authorBaseVersionId).toBe(String(live.currentApprovedVersionId));
+
+      await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Format text v3.' } as never);
+      expect((await submit(AUTHOR, listing.id))._getStatusCode()).toBe(201);
+    });
+
+    describe('over an edited source skill', () => {
+      async function editedSource() {
+        const { listing, source } = await spaceListing();
+        const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+        await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+        await skillRepository.updateIfNonGlobal({ id: source.id, body: 'Edited in another tab.' } as never);
+        return { listing, source };
+      }
+
+      it('answers source_changed and leaves the source untouched without confirmation', async () => {
+        const { listing, source } = await editedSource();
+        await expect(call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id })).rejects.toMatchObject({
+          statusCode: 409,
+          additionalInfo: { code: 'source_changed' },
+        });
+        expect((await skillRepository.findById(source.id))!.body).toBe('Edited in another tab.');
+      });
+
+      it('overwrites when confirmed', async () => {
+        const { listing, source } = await editedSource();
+        const res = await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }, { confirmed: true });
+        expect(res._getStatusCode()).toBe(200);
+        expect((await skillRepository.findById(source.id))!.body).toBe('Format text v2.');
+      });
+
+      it('overwrites an unmodified source without confirmation', async () => {
+        const { listing, source } = await spaceListing();
+        const copyId = await importAndEdit(MAINTAINER, listing.id, 'Format text v2.');
+        await submit(MAINTAINER, listing.id, { fromSkillId: copyId });
+        expect((await call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id }))._getStatusCode()).toBe(200);
+        expect((await skillRepository.findById(source.id))!.body).toBe('Format text v2.');
+      });
+    });
+
+    it('refuses a listing that is no longer live', async () => {
+      const { listing } = await spaceListing();
+      await SkillListing.updateOne({ _id: listing.id }, { $set: { status: 'delisted' } });
+      await expect(call(pullLiveHandler, 'POST', AUTHOR, { id: listing.id })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    });
+
+    it('refuses anyone but the author, and a listing with nothing live', async () => {
+      const { listing } = await spaceListing();
+      await expect(call(pullLiveHandler, 'POST', MAINTAINER, { id: listing.id })).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      const held = await publish(await makeSkill(AUTHOR, 'MISMATCH formatter'), 'public');
+      await expect(call(pullLiveHandler, 'POST', AUTHOR, { id: held.listing.id })).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    });
   });
 });
