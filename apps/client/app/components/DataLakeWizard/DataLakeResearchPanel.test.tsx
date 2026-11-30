@@ -15,7 +15,13 @@ import {
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
 } from '@bike4mind/common';
-import { DataLakeResearchPanel, formatWhen } from './DataLakeResearchPanel';
+import {
+  DataLakeResearchPanel,
+  dropHintWorthShowing,
+  formatWhen,
+  runStatusColor,
+  runStatusWord,
+} from './DataLakeResearchPanel';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -2149,12 +2155,46 @@ describe('DataLakeResearchPanel usability copy', () => {
   describe('run status chip', () => {
     it.each([
       ['a run that covered everything', { stopReason: 'exhausted' as const }, 'Finished'],
-      ['a run that hit its cost ceiling', { stopReason: 'cost_ceiling' as const }, 'Stopped early'],
+      ['a run that hit its cost ceiling', { stopReason: 'cost_ceiling' as const }, 'Reached limit'],
+      ['a run that hit its time budget', { stopReason: 'time_budget' as const }, 'Reached limit'],
+      ['a run that hit its proposal limit', { stopReason: 'proposal_limit' as const }, 'Reached limit'],
       ['a run that failed', { status: 'failed' as const }, 'Failed'],
       ['a queued run', { status: 'queued' as const, startedAt: undefined, createdAt: new Date() }, 'Queued'],
     ])('says %s in words', (_label, overrides, expected) => {
       renderPanel({ runs: [run(overrides)] });
       expect(screen.getByTestId('datalake-research-run-status').textContent).toBe(expected);
+    });
+  });
+
+  describe('run status colour and word per stop reason', () => {
+    it.each([
+      ['exhausted', 'Finished', 'success'],
+      ['proposal_limit', 'Reached limit', 'neutral'],
+      ['cost_ceiling', 'Reached limit', 'neutral'],
+      ['time_budget', 'Reached limit', 'neutral'],
+    ] as const)('%s -> %s in %s', (stopReason, word, color) => {
+      const r = run({ stopReason });
+      expect(runStatusWord(r)).toBe(word);
+      expect(runStatusColor(r)).toBe(color);
+    });
+
+    it('keeps failed in danger and a run with no stop reason in success', () => {
+      expect(runStatusColor(run({ status: 'failed' }))).toBe('danger');
+      expect(runStatusColor(run({ stopReason: undefined }))).toBe('success');
+    });
+  });
+
+  describe('dropHintWorthShowing', () => {
+    it.each([
+      ['one dropped item on a healthy run', { proposed: 5, filteredBySource: 1, fetchFailed: 1 }, 1, false],
+      ['a run that proposed nothing', { proposed: 0, belowRelevance: 1 }, 1, true],
+      ['a proposal_limit run where the bucket dominates', { proposed: 2, belowRelevance: 4 }, 4, true],
+      ['a bucket under half of what was counted', { proposed: 4, belowRelevance: 2 }, 2, false],
+      ['a bucket of 3 that is under half', { proposed: 10, belowRelevance: 3 }, 3, false],
+    ])('%s', (_label, overrides, topCount, expected) => {
+      expect(dropHintWorthShowing({ ...emptyResearchRunTotals(), searchHits: 10, ...overrides }, topCount)).toBe(
+        expected
+      );
     });
   });
 

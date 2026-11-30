@@ -592,13 +592,24 @@ const STOP_REASON_LABEL = {
   judge_unavailable: 'Stopped because the relevance judge was unavailable. No setting applies. Try again later.',
 } as const;
 
+const LIMIT_STOP_REASONS: ReadonlySet<string> = new Set(['proposal_limit', 'cost_ceiling', 'time_budget']);
+
+const hitLimit = (run: IDataLakeResearchRunDocument): boolean =>
+  runStateLabel(run) === 'completed' && !!run.stopReason && LIMIT_STOP_REASONS.has(run.stopReason);
+
 /** The status chip in words. A completed run that hit a limit says so; `abandoned` is a run that stopped without settling. */
-const runStatusWord = (run: IDataLakeResearchRunDocument): string => {
+export const runStatusWord = (run: IDataLakeResearchRunDocument): string => {
   const state = runStateLabel(run);
   if (state === 'abandoned') return 'Did not finish';
-  if (state === 'completed') return run.stopReason && run.stopReason !== 'exhausted' ? 'Stopped early' : 'Finished';
+  if (state === 'completed') return hitLimit(run) ? 'Reached limit' : 'Finished';
   return { queued: 'Queued', running: 'Running', failed: 'Failed' }[state];
 };
+
+/** Hitting a limit is a setting working as intended, so it is not shown as the green of a full pass. */
+export const runStatusColor = (
+  run: IDataLakeResearchRunDocument
+): (typeof RUN_STATUS_COLOR)[keyof typeof RUN_STATUS_COLOR] =>
+  hitLimit(run) ? 'neutral' : RUN_STATUS_COLOR[runStateLabel(run)];
 
 const isFeedRun = (run: IDataLakeResearchRunDocument): boolean => run.levers.source === 'feed';
 
@@ -631,6 +642,18 @@ type FocusLever = keyof typeof FOCUS_LEVER_TEST_ID;
 const DROP_HINT_VERB = { raise: 'Raise', lower: 'Lower', edit_list: 'Check' } as const;
 
 /**
+ * A drop hint is worth showing when the run proposed nothing, or when one bucket explains at least
+ * half of everything the run counted. One dropped item on a healthy run is noise.
+ */
+export const dropHintWorthShowing = (totals: IDataLakeResearchRunDocument['totals'], topCount: number): boolean => {
+  const kept = (totals.proposed ?? 0) + (totals.autoAdmitted ?? 0);
+  if (kept === 0) return true;
+  let denominator = kept;
+  for (const key of Object.keys(RESEARCH_DROP_REASONS) as ResearchDropBucket[]) denominator += totals[key] ?? 0;
+  return topCount >= 3 && topCount * 2 >= denominator;
+};
+
+/**
  * One line for the run's largest drop bucket, naming the setting that explains it and the value the
  * run actually used. Null when nothing was dropped or the largest bucket has no setting to point at.
  */
@@ -649,7 +672,7 @@ const runDropHintParts = (
       topCount = count;
     }
   }
-  if (!top) return null;
+  if (!top || !dropHintWorthShowing(totals, topCount)) return null;
   // A run stored before the split counts both source drops in filteredBySource, so it cannot name one list.
   if (top === 'filteredBySource' && totals.unlistedDropped === undefined) return null;
   // filteredBySource also counts URLs with no usable host, which the Never list cannot explain when empty.
@@ -1843,11 +1866,7 @@ export function DataLakeResearchPanel({
             <Box key={run.id} data-testid="datalake-research-run-row">
               <Stack spacing={0.5}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Chip
-                    size="sm"
-                    color={RUN_STATUS_COLOR[runStateLabel(run)]}
-                    data-testid="datalake-research-run-status"
-                  >
+                  <Chip size="sm" color={runStatusColor(run)} data-testid="datalake-research-run-status">
                     {runStatusWord(run)}
                   </Chip>
                   {run.trigger === 'periodic' && (
