@@ -23,29 +23,29 @@ const FindingSchema = new Schema(
   { _id: false }
 );
 
+/** The snapshot paths shared by versions and proposals, so a proposal freezes exactly what a version stores. */
+export const skillSnapshotDefinition = {
+  name: { type: String, required: true, maxlength: 64 },
+  description: { type: String, required: true, maxlength: 500 },
+  body: { type: String, required: true, maxlength: 50_000 },
+  argumentHint: { type: String, maxlength: 200 },
+  allowedTools: { type: [String], default: undefined },
+  claudeCodeAllowedTools: { type: [String], default: undefined },
+  claudeCodeModel: { type: String, maxlength: 64 },
+  disableModelInvocation: { type: Boolean },
+  files: {
+    type: [
+      new Schema({ path: { type: String, required: true }, content: { type: String, default: '' } }, { _id: false }),
+    ],
+    default: undefined,
+  },
+};
+
 const SkillListingVersionSchema = new Schema<ISkillListingVersionDocument>(
   {
     listingId: { type: String, required: true },
     version: { type: Number, required: true },
-    snapshot: {
-      name: { type: String, required: true, maxlength: 64 },
-      description: { type: String, required: true, maxlength: 500 },
-      body: { type: String, required: true, maxlength: 50_000 },
-      argumentHint: { type: String, maxlength: 200 },
-      allowedTools: { type: [String], default: undefined },
-      claudeCodeAllowedTools: { type: [String], default: undefined },
-      claudeCodeModel: { type: String, maxlength: 64 },
-      disableModelInvocation: { type: Boolean },
-      files: {
-        type: [
-          new Schema(
-            { path: { type: String, required: true }, content: { type: String, default: '' } },
-            { _id: false }
-          ),
-        ],
-        default: undefined,
-      },
-    },
+    snapshot: skillSnapshotDefinition,
     contentHash: { type: String, required: true },
 
     scanStatus: { type: String, required: true, enum: ['scanning', 'passed', 'failed', 'error'] },

@@ -22,16 +22,20 @@ import CloseIcon from '@mui/icons-material/Close';
 import BlockIcon from '@mui/icons-material/Block';
 import RestoreIcon from '@mui/icons-material/Restore';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { getErrorMessage } from '@client/app/utils/error';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import {
   useMarketMe,
+  isOverwriteConflict,
+  useDecideProposal,
   useModerateListing,
+  useProposalQueue,
   useReviewQueue,
   useReviewVersion,
+  type ProposalQueueItem,
   type ReviewQueueVersionItem,
 } from '@client/app/hooks/data/skillMarket';
 import { DelistDialog } from '@client/app/components/SkillMarket/ListingDetail';
@@ -270,6 +274,134 @@ const VersionQueue: FC<{ mode: 'pending' | 'audit' }> = ({ mode }) => {
   );
 };
 
+/** One open proposal: the diff against the live version, then accept or decline. */
+const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
+  const decide = useDecideProposal();
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
+  const { proposal, listing, live } = item;
+
+  const accept = async (overwrite = false) => {
+    setError(null);
+    try {
+      await decide.mutateAsync({
+        proposalId: proposal.id,
+        action: 'accept',
+        ...(overwrite ? { overwrite: true } : {}),
+      });
+      setOverwritePrompt(null);
+      toast.success('Accepted; the new version was submitted');
+    } catch (e) {
+      if (!overwrite && isOverwriteConflict(e)) {
+        setOverwritePrompt(getErrorMessage(e));
+        return;
+      }
+      setOverwritePrompt(null);
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const decline = async () => {
+    setError(null);
+    try {
+      await decide.mutateAsync({ proposalId: proposal.id, action: 'decline', note: note.trim() });
+      toast.success('Declined; the proposer was notified');
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
+  };
+
+  return (
+    <Card variant="outlined" sx={{ gap: 1.5 }} data-testid={`market-proposal-item-${proposal.id}`}>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography level="title-md" component="code" sx={{ fontFamily: 'code' }}>
+          /{listing.name}
+        </Typography>
+        <VisibilityChip visibility={listing.visibility} />
+        {live ? (
+          <Chip size="sm" variant="outlined">
+            live v{live.version}
+          </Chip>
+        ) : null}
+        {item.stale ? (
+          <Chip size="sm" color="warning" variant="soft" data-testid="market-proposal-stale">
+            Based on an older version
+          </Chip>
+        ) : null}
+      </Stack>
+      <Typography level="body-xs" textColor="text.tertiary">
+        from {proposal.proposerName || 'a member'} - {new Date(proposal.createdAt).toLocaleString()}
+      </Typography>
+      {proposal.note ? <Typography level="body-sm">{proposal.note}</Typography> : null}
+      <Typography level="title-sm">{live ? `Changes against v${live.version}` : 'Proposed instructions'}</Typography>
+      {live ? (
+        <BodyDiff before={live.body} after={proposal.snapshot.body} />
+      ) : (
+        <BodyBlock body={proposal.snapshot.body} />
+      )}
+      <Divider />
+      <Textarea
+        minRows={2}
+        placeholder="Note to the proposer (required to decline)"
+        value={note}
+        onChange={e => setNote(e.target.value.slice(0, 2000))}
+        slotProps={{ textarea: { 'data-testid': 'market-proposal-note' } }}
+      />
+      {error ? <Alert color="danger">{error}</Alert> : null}
+      {overwritePrompt !== null ? (
+        <Alert color="warning" data-testid="market-proposal-overwrite-prompt">
+          <Box sx={{ flex: 1 }}>{overwritePrompt}</Box>
+          <Button
+            size="sm"
+            color="warning"
+            loading={decide.isPending}
+            onClick={() => void accept(true)}
+            data-testid="market-proposal-overwrite-confirm"
+          >
+            Accept anyway
+          </Button>
+        </Alert>
+      ) : null}
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button
+          variant="outlined"
+          color="danger"
+          startDecorator={<CloseIcon />}
+          disabled={!note.trim() || decide.isPending}
+          onClick={() => void decline()}
+          data-testid="market-proposal-decline-btn"
+        >
+          Decline
+        </Button>
+        <Button
+          color="success"
+          startDecorator={<CheckIcon />}
+          loading={decide.isPending && overwritePrompt === null}
+          onClick={() => void accept()}
+          data-testid="market-proposal-accept-btn"
+        >
+          Accept
+        </Button>
+      </Stack>
+    </Card>
+  );
+};
+
+const ProposalsQueue: FC = () => {
+  const { data = [], isLoading, isError, error } = useProposalQueue();
+  if (isLoading) return <Loading />;
+  if (isError) return <LoadError error={error} />;
+  if (!data.length) return <Empty text="No open proposals." />;
+  return (
+    <Stack spacing={2}>
+      {data.map(item => (
+        <ProposalCard key={item.proposal.id} item={item} />
+      ))}
+    </Stack>
+  );
+};
+
 const ReportsQueue: FC = () => {
   const { data = [], isLoading, isError, error } = useReviewQueue('reports');
   const moderate = useModerateListing();
@@ -394,9 +526,23 @@ const ReviewQueuePage: FC = () => {
   useDocumentTitle('Skill review queue');
   const navigate = useNavigate();
   const { data: me, isLoading } = useMarketMe();
-  const [tab, setTab] = useState<string>('pending');
+  const search = useSearch({ strict: false }) as { tab?: string };
+  const [tab, setTab] = useState<string>(search.tab === 'proposals' ? 'proposals' : 'pending');
+  const proposalQueue = useProposalQueue();
 
   if (isLoading) return <Loading />;
+  // A listing's author can decide proposals without being a reviewer.
+  const proposalsOnly = !me?.isReviewer && Boolean(proposalQueue.data?.length);
+  if (proposalsOnly) {
+    return (
+      <Box sx={{ height: '100%', overflowY: 'auto', ...scrollbarStyles }} data-testid="market-review-page">
+        <Stack spacing={2} sx={{ p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+          <Typography level="h2">Proposals</Typography>
+          <ProposalsQueue />
+        </Stack>
+      </Box>
+    );
+  }
   if (!me?.isReviewer) {
     return (
       <Stack alignItems="center" spacing={1} sx={{ py: 10 }}>
@@ -436,6 +582,9 @@ const ReviewQueuePage: FC = () => {
             <Tab value="audit" data-testid="market-review-tab-audit">
               Audit sample
             </Tab>
+            <Tab value="proposals" data-testid="market-review-tab-proposals">
+              Proposals
+            </Tab>
             <Tab value="reports" data-testid="market-review-tab-reports">
               Reports
             </Tab>
@@ -450,6 +599,9 @@ const ReviewQueuePage: FC = () => {
           </TabPanel>
           <TabPanel value="audit" sx={{ px: 0 }}>
             <VersionQueue mode="audit" />
+          </TabPanel>
+          <TabPanel value="proposals" sx={{ px: 0 }}>
+            <ProposalsQueue />
           </TabPanel>
           <TabPanel value="reports" sx={{ px: 0 }}>
             <ReportsQueue />

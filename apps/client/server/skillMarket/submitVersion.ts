@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import {
   SkillListing,
+  SkillListingProposal,
   SkillListingVersion,
   approvePendingListingVersion,
   claimSkillVersionScan,
@@ -16,7 +17,6 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
-  type ISkill,
   type ISkillListing,
   type ISkillListingVersion,
   type ISkillScanFinding,
@@ -158,10 +158,28 @@ const notifyVersionParties = (
   message: string
 ) => Promise.all(versionParties(listing, version).map(id => notifyUser(id, title, message)));
 
-/** `skill` only supplies content; a maintainer's imported copy is passed with `options.name` set to the listing's name. */
+/** The proposer hears when the version accepted from their proposal goes live, and is told to refresh their copy. */
+async function notifyProposerLive(
+  listing: ISkillListing,
+  version: Pick<ISkillListingVersion, 'submittedByUserId' | 'proposalId' | 'version' | 'snapshot'>
+) {
+  if (!version.proposalId || !mongoose.isObjectIdOrHexString(version.proposalId)) return;
+  const proposal = await SkillListingProposal.findById(version.proposalId).select('proposerUserId').lean();
+  if (!proposal || versionParties(listing, version).includes(proposal.proposerUserId)) return;
+  await notifyUser(
+    proposal.proposerUserId,
+    `Your update to /${version.snapshot.name} is live as v${version.version}`,
+    'Your proposed changes are now the live version. Open the listing page to update your copy.'
+  );
+}
+
+/**
+ * `skill` only supplies content: a skill, or a proposal's frozen snapshot. A maintainer's imported
+ * copy is passed with `options.name` set to the listing's name.
+ */
 export async function submitListingVersion(
   listing: ISkillListing,
-  skill: ISkill,
+  skill: ISkillSnapshot,
   deps: ScanDeps,
   options: VersionSubmitOptions = { submittedByUserId: listing.authorUserId }
 ): Promise<ISkillListingVersion> {
@@ -392,6 +410,7 @@ async function scanAndDecide(
       `/${version.snapshot.name} v${version.version} is live`,
       'It passed the automated safety scan and is now on the Skill Market.'
     );
+    await notifyProposerLive(listing, version);
   } else {
     await notifyVersionParties(
       listing,
@@ -518,6 +537,7 @@ export async function decideVersion(
       `/${version.snapshot.name} v${version.version} was approved`,
       'A reviewer approved your skill and it is now live on the Skill Market.'
     );
+    await notifyProposerLive(listing, version);
   } else {
     const stamped = await SkillListingVersion.updateOne(
       { _id: versionId, reviewStatus: 'pending' },

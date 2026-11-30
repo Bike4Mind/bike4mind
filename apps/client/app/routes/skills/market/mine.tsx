@@ -175,6 +175,17 @@ const ListingRow: FC<{ listing: MyListing; maintained?: boolean }> = ({ listing,
                 live: v{listing.currentVersion}
               </Chip>
             ) : null}
+            {listing.openProposals ? (
+              <Chip
+                size="sm"
+                color="primary"
+                variant="soft"
+                slotProps={{ action: { 'data-testid': `market-mine-proposals-${listing.name}` } }}
+                onClick={() => navigate({ to: '/skills/market/review', search: { tab: 'proposals' } })}
+              >
+                {listing.openProposals} open proposal{listing.openProposals > 1 ? 's' : ''}
+              </Chip>
+            ) : null}
           </Stack>
           <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 0.75 }}>
             <Stack direction="row" spacing={0.5} alignItems="center">

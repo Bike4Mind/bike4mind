@@ -5,6 +5,7 @@ import type {
   ISkillBundle,
   ISkillHonestSummary,
   ISkillListing,
+  ISkillListingProposal,
   ISkillListingVersion,
   ISkillSnapshot,
   SkillListingReportReason,
@@ -62,6 +63,9 @@ export type ListingDetail = {
     liveBehindAuthor?: boolean;
     /** The author's source skill was edited since it last synced with the listing. */
     sourceModified?: boolean;
+    /** A member of the listing's audience, with an edited copy, who cannot submit versions directly. */
+    canPropose?: boolean;
+    myOpenProposal?: { id: string; status: 'open'; note?: string; createdAt: string } | null;
   };
   similar: MarketListing[];
 };
@@ -79,6 +83,7 @@ export type MarketFilters = {
 
 export type MyListing = MarketListing & {
   versions: Array<ISkillListingVersion & { submittedByName?: string }>;
+  openProposals?: number;
 };
 
 export type MarketMe = {
@@ -152,6 +157,50 @@ export const useMyListings = (opts?: { enabled?: boolean }) =>
 /** Organization and Space listings the caller administers but did not write. */
 export const useMaintainedListings = (opts?: { enabled?: boolean }) =>
   useQuery({ ...myListingsQuery(opts), select: body => body.maintaining ?? [] });
+
+export type MarketProposal = Omit<ISkillListingProposal, 'snapshot'> & {
+  proposerName: string;
+  snapshot: Pick<ISkillSnapshot, 'name' | 'description' | 'body'>;
+};
+
+export type ProposalQueueItem = {
+  proposal: MarketProposal;
+  listing: { id: string; name: string; visibility: ISkillListing['visibility'] };
+  live: { version: number; body: string } | null;
+  baseVersion: number | null;
+  /** The live version is not the one the proposal's copy was imported from. */
+  stale: boolean;
+};
+
+/** Open proposals on every listing the caller can decide, for the review page. */
+export const useProposalQueue = (opts?: { enabled?: boolean }) =>
+  useQuery({
+    queryKey: ['skill-market', 'proposal-queue'],
+    queryFn: async () => (await api.get<{ data: ProposalQueueItem[] }>('/api/skills/market/proposal-queue')).data.data,
+    enabled: opts?.enabled,
+  });
+
+/** Propose the caller's edited imported copy as an update to a Space or organization listing. */
+export const useProposeUpdate = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ listingId, ...body }: { listingId: string; skillId: string; note?: string }) =>
+      (await api.post<{ proposal: MarketProposal }>(`/api/skills/market/${listingId}/proposals`, body)).data.proposal,
+    onSuccess: invalidate,
+  });
+};
+
+export type ProposalAction =
+  { action: 'accept'; overwrite?: boolean } | { action: 'decline'; note: string } | { action: 'withdraw' };
+
+export const useDecideProposal = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ proposalId, ...body }: { proposalId: string } & ProposalAction) =>
+      (await api.post<{ proposal: MarketProposal }>(`/api/skills/market/proposals/${proposalId}`, body)).data.proposal,
+    onSuccess: invalidate,
+  });
+};
 
 export type ReviewQueueFilter = 'pending' | 'audit' | 'reports' | 'legacy';
 

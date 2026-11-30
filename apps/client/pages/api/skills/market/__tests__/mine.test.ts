@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const h = vi.hoisted(() => ({ mine: vi.fn(), maintained: vi.fn(), adminAudience: vi.fn() }));
+const h = vi.hoisted(() => ({ mine: vi.fn(), maintained: vi.fn(), adminAudience: vi.fn(), counts: vi.fn() }));
 
 vi.mock('@client/server/middlewares/baseApi', () => ({
   baseApi: () => {
@@ -24,6 +24,8 @@ vi.mock('@server/skillMarket/author', () => ({
   listMaintainedListings: h.maintained,
 }));
 
+vi.mock('@server/skillMarket/proposals', () => ({ openProposalCounts: h.counts }));
+
 import handler from '@pages/api/skills/market/mine';
 
 const call = async (userId: string) => {
@@ -36,6 +38,7 @@ const call = async (userId: string) => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.adminAudience.mockResolvedValue({ orgIds: ['o1'], spaceIds: ['s1'] });
+  h.counts.mockResolvedValue(new Map());
 });
 
 describe('GET /api/skills/market/mine', () => {
@@ -43,10 +46,20 @@ describe('GET /api/skills/market/mine', () => {
     h.mine.mockResolvedValue({ listings: [{ listing: { id: 'own' }, versions: [{ id: 'v1' }] }] });
     h.maintained.mockResolvedValue([{ listing: { id: 'shared' }, versions: [{ id: 'v9', submittedByName: 'Dana' }] }]);
     expect(await call('u1')).toEqual({
-      data: [{ id: 'own', versions: [{ id: 'v1' }] }],
-      maintaining: [{ id: 'shared', versions: [{ id: 'v9', submittedByName: 'Dana' }] }],
+      data: [{ id: 'own', versions: [{ id: 'v1' }], openProposals: 0 }],
+      maintaining: [{ id: 'shared', versions: [{ id: 'v9', submittedByName: 'Dana' }], openProposals: 0 }],
     });
     expect(h.maintained).toHaveBeenCalledWith('u1', { orgIds: ['o1'], spaceIds: ['s1'] }, 100);
+  });
+
+  it('adds the open proposal count to each listing', async () => {
+    h.mine.mockResolvedValue({ listings: [{ listing: { id: 'own' }, versions: [] }] });
+    h.maintained.mockResolvedValue([{ listing: { id: 'shared' }, versions: [] }]);
+    h.counts.mockResolvedValue(new Map([['shared', 2]]));
+    const body = await call('u1');
+    expect(h.counts).toHaveBeenCalledWith(['own', 'shared']);
+    expect(body.data).toMatchObject([{ id: 'own', openProposals: 0 }]);
+    expect(body.maintaining).toMatchObject([{ id: 'shared', openProposals: 2 }]);
   });
 
   it('returns an empty maintaining list for a user who administers nothing', async () => {

@@ -18,6 +18,8 @@ const hooks = vi.hoisted(() => ({
   mutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
   submit: vi.fn(),
   pull: vi.fn(),
+  propose: vi.fn(),
+  decide: vi.fn(),
   me: undefined as
     { organizations: Array<{ id: string; name: string }>; spaces?: Array<{ id: string; name: string }> } | undefined,
 }));
@@ -27,6 +29,8 @@ vi.mock('@client/app/hooks/data/skillMarket', () => ({
   isOverwriteConflict: (e: { code?: string }) => e.code === 'stale_base' || e.code === 'pending_by_other',
   useSubmitNewVersion: () => ({ isPending: false, mutateAsync: hooks.submit }),
   usePullLiveVersion: () => ({ isPending: false, mutateAsync: hooks.pull }),
+  useProposeUpdate: () => ({ isPending: false, mutateAsync: hooks.propose }),
+  useDecideProposal: () => ({ isPending: false, mutateAsync: hooks.decide }),
   useListingDetail: hooks.detail,
   useImportListing: hooks.mutation,
   useRateListing: hooks.mutation,
@@ -388,5 +392,53 @@ describe('ListingDetail co-maintainer actions', () => {
     const version = { ...makeData().version!, version: 2, submittedByName: 'Dana' };
     renderListing(makeData({ version }));
     expect(screen.getByTestId('market-listing-submitter')).toHaveTextContent('v2 published by Dana');
+  });
+});
+
+describe('ListingDetail propose an update', () => {
+  const memberData = (viewer: Partial<ListingDetailData['viewer']> = {}) =>
+    makeData({
+      myImport: { version: 1, skill: { id: 'copy-1', name: 'review-pr' }, locallyModified: true },
+      viewer: { ...makeData().viewer, canImport: false, canPropose: true, ...viewer },
+    });
+
+  beforeEach(() => {
+    hooks.propose.mockReset();
+    hooks.decide.mockReset();
+  });
+
+  it('hides the propose button when the viewer cannot propose', () => {
+    renderListing(makeData({ myImport: { version: 1, skill: { id: 'copy-1', name: 'x' }, locallyModified: true } }));
+    expect(screen.queryByTestId('market-propose-btn')).not.toBeInTheDocument();
+  });
+
+  it('sends the edited copy with the note', async () => {
+    hooks.propose.mockResolvedValue({ id: 'p1' });
+    renderListing(memberData());
+    fireEvent.click(screen.getByTestId('market-propose-btn'));
+    fireEvent.change(screen.getByTestId('market-propose-note'), { target: { value: ' tighter wording ' } });
+    fireEvent.click(screen.getByTestId('market-propose-submit-btn'));
+    await waitFor(() =>
+      expect(hooks.propose).toHaveBeenCalledWith({ listingId: 'l1', skillId: 'copy-1', note: 'tighter wording' })
+    );
+    expect(toast.success).toHaveBeenCalled();
+    expect(screen.queryByTestId('market-propose-dialog')).not.toBeInTheDocument();
+  });
+
+  it('sends no note key when the note is blank', async () => {
+    hooks.propose.mockResolvedValue({ id: 'p1' });
+    renderListing(memberData());
+    fireEvent.click(screen.getByTestId('market-propose-btn'));
+    fireEvent.click(screen.getByTestId('market-propose-submit-btn'));
+    await waitFor(() => expect(hooks.propose).toHaveBeenCalledWith({ listingId: 'l1', skillId: 'copy-1' }));
+  });
+
+  it('shows the open proposal and withdraws it', async () => {
+    hooks.decide.mockResolvedValue({ id: 'p1' });
+    renderListing(memberData({ myOpenProposal: { id: 'p1', status: 'open', createdAt: '2026-01-01' } }));
+    expect(screen.getByTestId('market-propose-status')).toBeInTheDocument();
+    expect(screen.getByTestId('market-propose-btn')).toHaveTextContent('Replace my proposal');
+    fireEvent.click(screen.getByTestId('market-propose-withdraw-btn'));
+    await waitFor(() => expect(hooks.decide).toHaveBeenCalledWith({ proposalId: 'p1', action: 'withdraw' }));
   });
 });
