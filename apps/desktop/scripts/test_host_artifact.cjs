@@ -6,7 +6,8 @@ const { createHash } = require('node:crypto');
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { beforePack, packHostArtifact, requireVersion } = require('./host-artifact.cjs');
+const beforePack = require('./before-pack.cjs');
+const { packHostArtifact, requireVersion } = require('./host-artifact.cjs');
 
 function fakeBuild() {
   const root = mkdtempSync(join(tmpdir(), 'b4m-host-artifact-'));
@@ -67,11 +68,70 @@ test('refuses a build without the entry and a version that is not one', () => {
   }
 });
 
-test('beforePack builds the host with the version being packaged', async () => {
-  const built = [];
-  await beforePack({ packager: { appInfo: { version: '0.3.1' } } }, version => {
-    built.push(version);
-    return { version, tarball: { size: 1 } };
+const NODE = { version: '24.22.3', sha256: 'a'.repeat(64), platform: 'win32-arm64' };
+
+test('the manifest round-trips the Node runtime entry, and leaves it out without one', () => {
+  const { root, source, out } = fakeBuild();
+  try {
+    const withNode = packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out, node: NODE });
+    const written = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+    assert.deepEqual(written, withNode);
+    assert.deepEqual(written.node, NODE);
+
+    const withoutNode = packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out });
+    assert.equal('node' in JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')), false);
+    // The runtime entry is the only difference: the tarball itself is unchanged.
+    assert.deepEqual(withoutNode.tarball, withNode.tarball);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('refuses a Node runtime entry that is not one', () => {
+  const { root, source, out } = fakeBuild();
+  try {
+    for (const node of [null, {}, { ...NODE, sha256: 'xyz' }, { ...NODE, version: 'v24.22.3' }, { ...NODE, platform: '../x' }]) {
+      assert.throws(() => packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out, node }), /Not a Node runtime entry/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('beforePack prepares the runtime, then builds the host with the version being packaged and that runtime', async () => {
+  const calls = [];
+  const context = { electronPlatformName: 'win32', packager: { appInfo: { version: '0.3.1' } } };
+  await beforePack(context, {
+    prepare: async received => {
+      calls.push(['prepare', received]);
+      return NODE;
+    },
+    build: (version, options) => {
+      calls.push(['build', version, options]);
+      return { version, tarball: { size: 1 } };
+    },
   });
-  assert.deepEqual(built, ['0.3.1']);
+  assert.deepEqual(calls, [
+    ['prepare', context],
+    ['build', '0.3.1', { node: NODE }],
+  ]);
+});
+
+test('beforePack fails, and builds nothing, when the runtime cannot be prepared', async () => {
+  let built = false;
+  await assert.rejects(
+    beforePack(
+      { packager: { appInfo: { version: '0.3.1' } } },
+      {
+        prepare: async () => {
+          throw new Error('No Node runtime is pinned for darwin-x64');
+        },
+        build: () => {
+          built = true;
+        },
+      }
+    ),
+    /No Node runtime is pinned/
+  );
+  assert.equal(built, false);
 });

@@ -138,6 +138,15 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
+      # Packaging downloads the Node runtime pinned in apps/desktop/node-runtime.json for each target
+      # it packs (scripts/node-runtime.cjs) into this directory. The cache only saves the download:
+      # every archive's hash is checked again on each use, so a corrupted cache fails the build.
+      - name: Locate the Node runtime download cache
+        run: echo "B4M_NODE_RUNTIME_CACHE=$RUNNER_TEMP/b4m-node-runtime" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.B4M_NODE_RUNTIME_CACHE }}
+          key: desktop-node-runtime-${{ matrix.platform }}-${{ hashFiles('apps/desktop/node-runtime.json') }}
       - name: Build shared packages
         run: pnpm turbo:core:build
       - name: Check desktop types
@@ -145,13 +154,14 @@ jobs:
       # ci.yml's "Run Tests (desktop)" shard owns the desktop suite on PRs (Linux). The
       # macOS run is kept for main only, as a guard on the build that actually ships. The
       # local tool layer assumes a POSIX shell and paths, so Windows runs only the
-      # packaging script tests until that layer is ported.
+      # packaging script tests (the local package build and the bundled Node runtime) until that
+      # layer is ported.
       - name: Test desktop
         if: matrix.platform == 'mac' && github.event_name != 'pull_request'
         run: pnpm --filter @bike4mind/desktop test
       - name: Test desktop packaging script
         if: matrix.platform != 'mac' || github.event_name == 'pull_request'
-        run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs
+        run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs scripts/test_node_runtime.cjs
       - name: Check updater transport with temporary profiles
         if: matrix.platform == 'linux'
         run: node apps/desktop/scripts/smoke-updater.cjs

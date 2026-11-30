@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,6 +90,32 @@ describe('readHostArtifact', () => {
     writeArtifact(root, '1.2.3');
     writeFileSync(join(root, 'b4m-host.tar.gz'), 'build 1.2.4');
     await expect(readHostArtifact(root, '1.2.3')).rejects.toThrow('does not match its manifest');
+  });
+
+  it('ignores the Node runtime entry a packaged app adds, whatever its shape', async () => {
+    const { packHostArtifact } = createRequire(import.meta.url)('../../../../../scripts/host-artifact.cjs') as {
+      packHostArtifact(options: { sourceDir: string; version: string; outDir: string; node?: unknown }): unknown;
+    };
+    const source = join(root, 'build');
+    mkdirSync(source);
+    writeFileSync(join(source, 'b4m-host.cjs'), 'console.log("host");\n');
+    const read = async (name: string, node?: unknown) => {
+      const outDir = join(root, name);
+      packHostArtifact({ sourceDir: source, version: '1.2.3', outDir, node });
+      const { tarballPath, ...artifact } = await readHostArtifact(outDir, '1.2.3');
+      expect(tarballPath).toBe(join(outDir, 'b4m-host.tar.gz'));
+      return artifact;
+    };
+    const plain = await read('plain');
+    expect(await read('with-node', { version: '24.22.3', sha256: 'a'.repeat(64), platform: 'darwin-arm64' })).toEqual(
+      plain
+    );
+
+    // A later app may change the entry's shape; a reader that predates it must still install.
+    const manifestPath = join(root, 'with-node', 'manifest.json');
+    const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    writeFileSync(manifestPath, JSON.stringify({ ...(manifest as object), node: { schema: 2, binaries: [] } }));
+    await expect(readHostArtifact(join(root, 'with-node'), '1.2.3')).resolves.toMatchObject(plain);
   });
 
   it('refuses a missing or malformed manifest', async () => {
