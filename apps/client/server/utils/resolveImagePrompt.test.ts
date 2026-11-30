@@ -20,7 +20,7 @@ const { mockLogger, mockLlmComplete, mockOperationsModelService, mockSystemKeys 
 
 vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
-  return { ...actual };
+  return { ...actual, getSettingsByNames: async () => ({}) };
 });
 
 // getLlmByModel moved to @bike4mind/llm-adapters - mock it here.
@@ -62,7 +62,11 @@ const resolveImagePrompt = (args: Omit<Parameters<typeof resolveImagePromptImpl>
 vi.mock('@bike4mind/database', () => ({ apiKeyRepository: {}, adminSettingsRepository: {} }));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
-  apiKeyService: { getEffectiveLLMApiKeys: mockSystemKeys, sharedAdminKeyProviders: () => undefined },
+  apiKeyService: {
+    getEffectiveLLMApiKeys: mockSystemKeys,
+    sharedAdminKeyProviders: () => undefined,
+    userKeyProviders: () => new Set(),
+  },
 }));
 vi.mock('./imagePromptAccounting', async original => ({
   ...(await original<typeof import('./imagePromptAccounting')>()),

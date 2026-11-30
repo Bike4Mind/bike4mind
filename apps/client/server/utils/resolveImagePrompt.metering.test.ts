@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   federated: undefined as undefined | { openai: boolean; anthropic: boolean },
   backend: 'openai',
   family: undefined as string | undefined,
+  modes: {} as Record<string, unknown>,
+  userKeys: new Set<string>(),
   model: 'resolver-model',
   stageFails: false,
   writeFails: false,
@@ -114,10 +116,18 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
 }));
+vi.mock('@bike4mind/utils', async original => ({
+  ...(await original<typeof import('@bike4mind/utils')>()),
+  getSettingsByNames: async () => h.modes,
+}));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformAccounting')),
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
-  apiKeyService: { getEffectiveLLMApiKeys: async () => h.keys, sharedAdminKeyProviders: () => h.federated },
+  apiKeyService: {
+    getEffectiveLLMApiKeys: async () => h.keys,
+    sharedAdminKeyProviders: () => h.federated,
+    userKeyProviders: () => h.userKeys,
+  },
 }));
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
   OperationsModelService: {
@@ -161,6 +171,8 @@ beforeEach(() => {
   h.federated = undefined;
   h.backend = 'openai';
   h.family = undefined;
+  h.modes = {};
+  h.userKeys = new Set();
   h.model = 'resolver-model';
   h.stageFails = h.writeFails = h.unresolvedFails = h.lookupFails = h.recoveryFails = false;
   h.settleDelay = 0;
@@ -539,6 +551,7 @@ describe('image prompt durable platform metering', () => {
   });
   it('preserves shared-key federation provenance and refuses before registration', async () => {
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    h.modes = { openaiCredentialMode: 'federated' };
     h.federated = { openai: true, anthropic: false };
     expect(await run()).toEqual(fallback);
     expect(h.factory).not.toHaveBeenCalled();
@@ -580,6 +593,32 @@ describe('image prompt durable platform metering', () => {
             ? 'test'
             : 'development';
     expect(createImagePromptAccounting({ id: 'stage-check', stage }).attribution.environment).toBe(expected);
+  });
+
+  it('keeps a static credential mode active even when federation capability is deployed', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    h.modes = { openaiCredentialMode: 'static' };
+    h.federated = { openai: true, anthropic: false };
+    expect(await run()).toEqual(answer);
+    expect(h.complete).toHaveBeenCalledTimes(1);
+    expect(h.facts.size).toBe(1);
+  });
+  it('uses the planned static fallback when federation is requested without deployment capability', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', undefined);
+    h.modes = { openaiCredentialMode: 'federated' };
+    h.federated = { openai: true, anthropic: false };
+    expect(await run()).toEqual(answer);
+    expect(h.complete).toHaveBeenCalledTimes(1);
+    expect(h.facts.size).toBe(1);
+  });
+  it('preserves user-key provenance without federating that credential', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    h.modes = { openaiCredentialMode: 'federated' };
+    h.federated = { openai: true, anthropic: false };
+    h.userKeys = new Set(['openai']);
+    expect(await run()).toEqual(answer);
+    expect(h.complete).toHaveBeenCalledTimes(1);
+    expect(h.facts.size).toBe(1);
   });
 
   it('requires a server-owned execution identity before using a provider', async () => {

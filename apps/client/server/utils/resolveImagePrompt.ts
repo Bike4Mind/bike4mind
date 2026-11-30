@@ -6,7 +6,8 @@ import {
   SafetyRefusalError,
   type ICompletionBackend,
   type CompletionInfo,
-  withFederatedSharedKeys,
+  withProviderCredentialPlan,
+  parseProviderCredentialMode,
 } from '@bike4mind/llm-adapters';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
 import { apiKeyService, PlatformCompletionMeter } from '@bike4mind/services';
@@ -197,10 +198,20 @@ export const resolveImagePrompt = async (args: {
       db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
       getSettingsByNames,
     });
-    const apiKeyTable = withFederatedSharedKeys(
-      buildApiKeyTable(coreKeys),
-      apiKeyService.sharedAdminKeyProviders(coreKeys)
+    const credentialSettings = await getSettingsByNames(
+      ['openaiCredentialMode', 'anthropicCredentialMode'],
+      { adminSettings: adminSettingsRepository },
+      { logger }
     );
+    const apiKeyTable = withProviderCredentialPlan(buildApiKeyTable(coreKeys), {
+      platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+      userKeys: apiKeyService.userKeyProviders(coreKeys),
+      modes: {
+        openai: parseProviderCredentialMode(credentialSettings.openaiCredentialMode),
+        anthropic: parseProviderCredentialMode(credentialSettings.anthropicCredentialMode),
+      },
+      logger,
+    });
     const directProvider = operationsModelInfo.backend === 'openai' || operationsModelInfo.backend === 'anthropic';
     const supportedFamily =
       !operationsModelInfo.adapterFamily ||
