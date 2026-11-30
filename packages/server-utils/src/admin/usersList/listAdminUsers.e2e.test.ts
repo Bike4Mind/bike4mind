@@ -399,6 +399,135 @@ describe('analytics drill-down filters', () => {
   });
 });
 
+describe('plan from live subscriptions', () => {
+  let rowCount = 0;
+  const seedSubscription = (
+    ownerType: 'User' | 'Organization',
+    ownerId: string,
+    fields: Record<string, unknown> = {}
+  ) =>
+    Subscription.collection.insertOne({
+      ownerType,
+      ownerId,
+      subscriptionId: `sub_${rowCount++}`,
+      priceId: 'price_1',
+      status: 'active',
+      source: 'stripe',
+      quantity: 1,
+      periodStartsAt: new Date(NOW.getTime() - 10 * DAY),
+      periodEndsAt: new Date(NOW.getTime() + 20 * DAY),
+      ...fields,
+    });
+  const idOf = async (name: string, fields: Record<string, unknown> = {}) => String((await seedUser(name, fields))._id);
+  const plansByName = (result: { users: { username?: string; plan: string | null }[] }) =>
+    Object.fromEntries(result.users.map(user => [user.username, user.plan]));
+  const namesFor = async (plan: 'paid' | 'comped' | 'free') =>
+    (await listAdminUsers({ ...params, plan }, viewer, { logError }, NOW)).users.map(user => user.username).sort();
+
+  beforeEach(async () => {
+    await Promise.all([User.createIndexes(), Organization.createIndexes(), Subscription.createIndexes()]);
+    const payer = await idOf('payer', { level: 'DemoUser' });
+    await seedSubscription('User', payer);
+    await seedSubscription('User', await idOf('dunning'), { status: 'past_due' });
+    await seedSubscription('User', await idOf('canceled', { level: 'PaidUser' }), { status: 'canceled' });
+    await seedSubscription('User', await idOf('expired', { level: 'PaidUser' }), { status: 'incomplete_expired' });
+    await seedSubscription('User', await idOf('trialing'), { status: 'trialing' });
+    const comped = await idOf('comped');
+    await seedSubscription('User', comped, { source: 'admin_grant', subscriptionId: 'admin_grant_1' });
+    const compedPayer = await idOf('compedPayer');
+    await seedSubscription('User', compedPayer, { source: 'admin_grant', subscriptionId: 'admin_grant_2' });
+    await seedSubscription('User', compedPayer);
+    await idOf('legacyPaid', { level: 'PaidUser' });
+
+    const [seatOwner, seatMember, seatManager, noAccess] = await Promise.all(
+      ['seatOwner', 'seatMember', 'seatManager', 'noAccess'].map(name => idOf(name))
+    );
+    const team = await Organization.create({
+      name: 'Team',
+      userId: seatOwner,
+      users: [
+        { userId: seatMember, permissions: ['read'] },
+        { userId: noAccess, permissions: [] },
+      ],
+      adminUserIds: [seatManager],
+    });
+    await seedSubscription('Organization', String(team._id));
+
+    const compedTeamMember = await idOf('compedTeamMember');
+    const compedTeam = await Organization.create({
+      name: 'Comped team',
+      userId: 'f'.repeat(24),
+      users: [{ userId: compedTeamMember, permissions: ['read'] }],
+    });
+    await seedSubscription('Organization', String(compedTeam._id), {
+      source: 'admin_grant',
+      subscriptionId: 'admin_grant_3',
+    });
+
+    const lapsedTeamMember = await idOf('lapsedTeamMember');
+    const lapsedTeam = await Organization.create({
+      name: 'Lapsed team',
+      userId: 'e'.repeat(24),
+      users: [{ userId: lapsedTeamMember, permissions: ['read'] }],
+    });
+    await seedSubscription('Organization', String(lapsedTeam._id), { status: 'canceled' });
+  });
+
+  it('labels each row from the subscriptions that reach it, personal or through an organization', async () => {
+    const list = await listAdminUsers({ ...params, limit: 100 }, viewer, { logError }, NOW);
+
+    expect(plansByName(list)).toEqual({
+      payer: 'paid',
+      dunning: 'paid',
+      seatOwner: 'paid',
+      seatMember: 'paid',
+      seatManager: 'paid',
+      compedPayer: 'paid',
+      comped: 'comped',
+      compedTeamMember: 'comped',
+      canceled: 'free',
+      expired: 'free',
+      trialing: 'free',
+      legacyPaid: 'free',
+      noAccess: 'free',
+      lapsedTeamMember: 'free',
+    });
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('filters to the same plans the rows show', async () => {
+    expect(await namesFor('paid')).toEqual([
+      'compedPayer',
+      'dunning',
+      'payer',
+      'seatManager',
+      'seatMember',
+      'seatOwner',
+    ]);
+    expect(await namesFor('comped')).toEqual(['comped', 'compedTeamMember']);
+    expect(await namesFor('free')).toEqual([
+      'canceled',
+      'expired',
+      'lapsedTeamMember',
+      'legacyPaid',
+      'noAccess',
+      'trialing',
+    ]);
+  });
+
+  it('keeps the list up with no plan when the subscription read fails', async () => {
+    vi.spyOn(Subscription, 'find').mockImplementation(() => {
+      throw new Error('subscriptions unavailable');
+    });
+
+    const list = await listAdminUsers({ ...params, limit: 100 }, viewer, { logError }, NOW);
+
+    expect(list.totalUsers).toBe(14);
+    expect(new Set(list.users.map(user => user.plan))).toEqual(new Set([null]));
+    expect(logError).toHaveBeenCalledWith('Users list plan lookup failed', expect.any(Error));
+  });
+});
+
 describe('exportAdminUsers', () => {
   it('joins organization names and derives login figures', async () => {
     const org = await Organization.create({ name: 'Acme Corp', userId: viewer.userId });

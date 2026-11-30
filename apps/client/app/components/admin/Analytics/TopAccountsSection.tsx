@@ -1,7 +1,7 @@
 import { Stack, Typography } from '@mui/joy';
 import type { AnalyticsTopAccounts, TopAccountRow } from '@client/app/utils/analyticsOverview';
 import { DataTable, InlineBar, StatusChip, type DataColumn } from '../shared';
-import { PLAN_LABELS } from '../Users/List/usersColumns';
+import { LEVEL_LABELS } from '../Users/Profile/userProfileModel';
 import { AnalyticsSection } from './AnalyticsSection';
 import { formatCount, formatShare } from './analyticsFormat';
 
@@ -68,7 +68,7 @@ export function TopAccountsSection({ kind, data, loading, error, onRetry, onShow
         row.plan ? (
           <StatusChip
             tone={row.plan === 'Free' || row.plan === 'DemoUser' ? 'neutral' : 'info'}
-            label={PLAN_LABELS[row.plan] ?? row.plan}
+            label={LEVEL_LABELS[row.plan] ?? row.plan}
             data-testid={`analytics-top-${kind}-plan-${row.id}`}
           />
         ) : (

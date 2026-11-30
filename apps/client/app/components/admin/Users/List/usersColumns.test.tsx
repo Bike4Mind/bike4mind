@@ -64,6 +64,38 @@ describe('Verdict column', () => {
   });
 });
 
+describe('Plan column', () => {
+  const planColumn = () =>
+    usersColumns({ now: new Date(), maxSpend: 0, verdict: { range: '7d', loading: false } }).find(
+      candidate => candidate.id === 'plan'
+    );
+  const renderPlan = (row: Partial<AdminUsersListRow>) =>
+    render(<>{planColumn()?.render({ id: 'u1', ...row } as AdminUsersListRow)}</>, { wrapper: Wrapper });
+
+  it.each([
+    ['paid', 'Paid'],
+    ['comped', 'Comped'],
+    ['free', 'Free'],
+  ] as const)('labels a %s plan %s', (plan, label) => {
+    renderPlan({ plan });
+    expect(screen.getByTestId('admin-users-plan-u1').textContent).toBe(label);
+  });
+
+  it('reads the subscription plan, not the legacy level', () => {
+    renderPlan({ plan: 'free', level: 'PaidUser' });
+    expect(screen.getByTestId('admin-users-plan-u1').textContent).toBe('Free');
+  });
+
+  it('shows a dash when the plan could not be read', () => {
+    const { container } = renderPlan({ plan: null });
+    expect(container.textContent).toBe('\u2014');
+  });
+
+  it('defines the plans in the header help', () => {
+    expect(planColumn()?.help).toContain('as Revenue counts it');
+  });
+});
+
 describe('Clients column', () => {
   const renderClients = (row: Partial<AdminUsersListRow>) => {
     const column = usersColumns({ now: new Date(), maxSpend: 0, verdict: { range: '7d', loading: false } }).find(

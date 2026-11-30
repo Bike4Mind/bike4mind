@@ -99,11 +99,8 @@ describe('buildAdminUsersMatch', () => {
     ]);
   });
 
-  it('maps plan, verified, signed-up window and risk band', () => {
-    expect(
-      conditionsOf(buildAdminUsersMatch({ plan: 'PaidUser', verified: 'no', signedUp: 'hour', risk: 'high' }, context))
-    ).toEqual([
-      { level: 'PaidUser' },
+  it('maps verified, signed-up window and risk band', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ verified: 'no', signedUp: 'hour', risk: 'high' }, context))).toEqual([
       { emailVerified: { $ne: true } },
       { createdAt: { $gte: new Date('2026-10-27T11:00:00.000Z') } },
       { 'signupGrantAssessment.band': 'review' },
@@ -162,6 +159,34 @@ describe('buildAdminUsersMatch hasApiKey', () => {
 
   it('refuses a key filter whose holders were not resolved', () => {
     expect(() => buildAdminUsersMatch({ hasApiKey: 'yes' }, context)).toThrow('liveApiKeyUserIds');
+  });
+});
+
+describe('buildAdminUsersMatch plan', () => {
+  const paid = 'b'.repeat(24);
+  const comped = 'c'.repeat(24);
+  const resolved = { ...context, planUserIds: { paid: [paid, 'not-an-object-id'], comped: [comped] } };
+
+  it('matches the resolved plan holders by _id, never the legacy level', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'paid' }, resolved))).toEqual([
+      { _id: { $in: [{ objectId: paid }] } },
+    ]);
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'comped' }, resolved))).toEqual([
+      { _id: { $in: [{ objectId: comped }] } },
+    ]);
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'free' }, resolved))).toEqual([
+      { _id: { $nin: [{ objectId: paid }, { objectId: comped }] } },
+    ]);
+  });
+
+  it('refuses a plan filter whose holders were not resolved', () => {
+    expect(() => buildAdminUsersMatch({ plan: 'paid' }, context)).toThrow('planUserIds');
+  });
+
+  it('reads an old level value as the matching plan', () => {
+    expect(AdminUsersQuerySchema.parse({ plan: 'PaidUser' }).plan).toBe('paid');
+    expect(AdminUsersQuerySchema.parse({ plan: 'DemoUser' }).plan).toBe('free');
+    expect(AdminUsersQuerySchema.safeParse({ plan: 'VIPUser' }).success).toBe(false);
   });
 });
 

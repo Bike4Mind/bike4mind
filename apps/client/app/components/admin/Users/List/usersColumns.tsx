@@ -3,6 +3,7 @@ import { Box, Skeleton, Stack, Tooltip, Typography } from '@mui/joy';
 import {
   NEW_ACCOUNT_WINDOW_MS,
   RISK_BAND,
+  type AdminUserPlan,
   type AdminUsersListRow,
   type AdminUsersSortField,
 } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
@@ -24,13 +25,14 @@ import { AiAdvisoryBadge } from './AiAdvisoryBadge';
 import { formatAccountAge, formatAccountCreatedTitle, formatLastActiveTitle } from '../formatAccountAge';
 import { clientSurfacesSummary } from '../Profile/userProfileModel';
 
-export const PLAN_LABELS: Record<string, string> = {
-  DemoUser: 'Demo',
-  PaidUser: 'Paid',
-  VIPUser: 'VIP',
-  ManagerUser: 'Manager',
-  AdminUser: 'Admin',
+export const PLAN_LABELS: Record<AdminUserPlan, string> = {
+  paid: 'Paid',
+  comped: 'Comped',
+  free: 'Free',
 };
+
+const PLAN_HELP =
+  'Paid: an active or past due Stripe subscription, on the account or on an organization it belongs to, as Revenue counts it. Comped: a live admin grant and no paid subscription. Free: neither.';
 
 export const SIGNUP_METHOD_LABELS: Record<string, string> = {
   email: 'Email',
@@ -164,12 +166,16 @@ export function usersColumns({
     {
       id: 'plan',
       label: 'Plan',
-      width: '5rem',
-      render: row => (
-        <Typography level="body-sm" sx={{ color: 'admin.inkSecondary' }}>
-          {PLAN_LABELS[row.level] ?? row.level}
-        </Typography>
-      ),
+      help: PLAN_HELP,
+      width: '6.5rem',
+      render: row =>
+        row.plan ? (
+          <Typography level="body-sm" sx={{ color: 'admin.inkSecondary' }} data-testid={`admin-users-plan-${row.id}`}>
+            {PLAN_LABELS[row.plan]}
+          </Typography>
+        ) : (
+          <Dash />
+        ),
     },
     {
       id: 'signedUp',
