@@ -216,6 +216,8 @@ export class WindowConnection {
       if (parsed.success && track) {
         if (track.seq !== null && parsed.data.seq <= track.seq) return;
         track.seq = parsed.data.seq;
+        // An edit or regenerate rotates the epoch; a resume from the old one would need a snapshot.
+        if (parsed.data.epoch !== undefined) track.epoch = parsed.data.epoch;
       }
     }
     this.options.deliver({ hostId: this.options.hostId, notification });
