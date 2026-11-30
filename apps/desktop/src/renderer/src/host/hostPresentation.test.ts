@@ -175,4 +175,15 @@ describe('accountLine', () => {
     expect(accountLine({ userId: 'u', environmentUrl: 'not a url' })).toBe('Signed in');
     expect(accountLine(null)).toBe('Not signed in');
   });
+
+  it('names who the host is signed in as when it reports it, as a 1.4 host does', () => {
+    const account = { userId: 'u', environmentUrl: 'https://app.example.com' };
+    expect(accountLine({ ...account, displayName: 'Ada', email: 'ada@example.com' })).toBe(
+      'Signed in as Ada (ada@example.com) on app.example.com'
+    );
+    expect(accountLine({ ...account, email: 'ada@example.com' })).toBe(
+      'Signed in as ada@example.com on app.example.com'
+    );
+    expect(accountLine({ ...account, environmentUrl: 'not a url', displayName: 'Ada' })).toBe('Signed in as Ada');
+  });
 });

@@ -698,6 +698,57 @@ describe('ConnectionManager: resuming across a cut', () => {
     });
   });
 
+  // A restarted host numbers from 1 under a new epoch: the event must still reach the renderer,
+  // which reads the session again on the epoch change.
+  it('delivers an event under a new epoch even when its seq is not past the old cursor', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 1,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 1 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 1]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 1 } },
+    });
+  });
+
+  it('moves every window watching a session to the epoch an edit in one of them rotated', async () => {
+    const { manager, host } = setUp();
+    await settle();
+    const first = fakeWindow(1);
+    const second = fakeWindow(2);
+    await manager.request(first.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    await manager.request(second.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    host.emit('s1');
+    const rotated = (seq: number) =>
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq },
+      });
+    // The host fans the rotated event out to each window's own connection.
+    host.open[1].push(rotated(2));
+    host.open[2].push(rotated(2));
+    expect(first.seqs('s1')).toEqual([1, 2]);
+    expect(second.seqs('s1')).toEqual([1, 2]);
+
+    host.open[2].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.open[2].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 2 } },
+    });
+  });
+
   it('loses and repeats no event when the resubscribe answer overtakes the replay', async () => {
     const { host, window } = await subscribedWindow();
     host.answerBeforeReplay = true;

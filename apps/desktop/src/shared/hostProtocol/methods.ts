@@ -29,7 +29,17 @@ import {
 const noParams = z.object({}).optional();
 const emptyResult = z.object({});
 
-const hostAccountSchema = z.object({ userId: z.string(), environmentUrl: z.string() });
+export const HOST_ACCOUNT_DISPLAY_NAME_MAX = 200;
+export const HOST_ACCOUNT_EMAIL_MAX = 320;
+
+// `displayName` and `email` are for showing who a host is signed in as, never for matching an
+// account (userId and environmentUrl do that); a host before them leaves them out.
+const hostAccountSchema = z.object({
+  userId: z.string(),
+  environmentUrl: z.string(),
+  displayName: z.string().max(HOST_ACCOUNT_DISPLAY_NAME_MAX).optional(),
+  email: z.string().max(HOST_ACCOUNT_EMAIL_MAX).optional(),
+});
 
 const hostInfoSchema = z.object({
   hostId: z.string(),

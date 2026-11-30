@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { registerOrchestrationIpc } from './orchestrationIpc';
 import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
@@ -20,13 +19,10 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import { isPromptCacheTtl } from '@bike4mind/common';
 import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
-  ChatApprovalMode,
   ChatArtifactPublishRequest,
-  ChatAttachmentInput,
   ChatSessionStatusEvent,
   ChatStreamEvent,
   StartSpawnSuggestionRequest,
@@ -69,7 +65,6 @@ import { SpawnLocationPreference } from './SpawnLocationPreference';
 import { registerSpawnLocationIpc } from './spawnLocationIpc';
 import { SPAWN_LOCATION_FILE_NAME } from '@shared/spawnLocation';
 import { createLateReload } from './lateReload';
-import { registerGenerationIpc } from './generationIpc';
 import { modelSettingsChanged, registerModelSettingsIpc } from './modelSettingsIpc';
 import { ModelSettingsStore } from './ModelSettingsStore';
 import { registerLocalContextIpc } from './localContextIpc';
@@ -88,7 +83,7 @@ import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
 import { AttachmentStore } from './AttachmentStore';
 import { BrowserManager, NO_PAGE } from './browser/BrowserManager';
-import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE, isImageMediaType } from './attachments';
+import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE } from './attachments';
 import { ArtifactLibrary } from './artifacts/ArtifactLibrary';
 import { SkillMarket } from './skills/SkillMarket';
 import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
@@ -136,7 +131,6 @@ import { detectLaunchSignals } from './launchSignals';
 import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
-import { storedReasoningEffortSetting } from './reasoningEffort';
 import type { PreparedImage } from './tools/types';
 import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
@@ -150,12 +144,6 @@ import { HostRuntime, hostProtectedLocations, type HostEnvironment, type HostEve
 import { HostEventRelay } from '../../host/server';
 import { createHostPermissionStack, permissionRulesPath } from '../../host/permissionStack';
 import type { LocalHost } from '../host/registerHostConnections';
-
-const editMessageRequestSchema = z.object({
-  sessionId: z.string(),
-  messageId: z.string(),
-  text: z.string(),
-});
 
 const VERBOSE = process.env.B4M_DESKTOP_VERBOSE === '1';
 
@@ -183,7 +171,11 @@ const SHRUNK_JPEG_QUALITY = 82;
  * when that is already small enough, because re-encoding a screenshot of text as JPEG blurs
  * exactly the part the user attached it for; JPEG is only the fallback for what is still large.
  */
-function shrinkImage(bytes: Buffer, mediaType: string, maxEdge: number): { bytes: Buffer; mediaType: string } | null {
+export function shrinkImage(
+  bytes: Buffer,
+  mediaType: string,
+  maxEdge: number
+): { bytes: Buffer; mediaType: string } | null {
   const image = nativeImage.createFromBuffer(bytes);
   if (image.isEmpty()) return null;
 
@@ -338,6 +330,15 @@ async function pickDirectory(sender: WebContents): Promise<string | null> {
   const options = { properties, defaultPath: pickerStart() };
   const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
   return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0];
+}
+
+/** The OS file picker for attachments, parented to the window that asked; the files chosen, or none. */
+export async function pickAttachmentFiles(sender: WebContents): Promise<string[]> {
+  const window = BrowserWindow.fromWebContents(sender);
+  const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
+  const options = { properties, defaultPath: pickerStart() };
+  const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
+  return picked.canceled ? [] : picked.filePaths;
 }
 
 export function registerChat(
@@ -788,28 +789,15 @@ export function registerChat(
     skillMarket.copyShareLink(listingId)
   );
   ipcMain.handle(IPC_CHANNELS.skillMarketOpenSource, (_event, url: string) => skillMarket.openSourceUrl(url));
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionModel, (_event, sessionId: string, model: string) =>
-    service.setSessionModel(sessionId, model)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
   );
   registerHistoryIpc(ipcMain, service, history);
-  // Validated here rather than trusted, like the approval mode below: an unrecognised value
-  // must not reach the store, where it would be sent verbatim on the next turn.
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionReasoningEffort, (_event, sessionId: string, effort: unknown) => {
-    const setting = storedReasoningEffortSetting(effort);
-    return setting ? service.setSessionReasoningEffort(sessionId, setting) : null;
-  });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPromptCacheTtl, (_event, sessionId: string, ttl: unknown) =>
-    isPromptCacheTtl(ttl) ? service.setSessionPromptCacheTtl(sessionId, ttl) : null
-  );
   ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
   // Coerced by the preference: anything out of range is saved as the default.
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
     runtime.turnExtensions.record(extensions)
   );
-  registerGenerationIpc(ipcMain, service);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -829,12 +817,6 @@ export function registerChat(
   registerOrchestrationIpc(ipcMain, service);
   // Decisions asked before a restart badge the dock and notify even before a window asks for them.
   void service.listTaskDecisions();
-  // Validated here rather than trusted, for the same reason the folder grant goes through a
-  // native picker: this is the only door to the approval mode, so an unrecognised value must
-  // not reach the store and land as something looser than the user asked for.
-  ipcMain.handle(IPC_CHANNELS.chatSetApprovalMode, (_event, sessionId: string, mode: ChatApprovalMode) =>
-    mode === 'ask' || mode === 'auto' || mode === 'full' ? service.setApprovalMode(sessionId, mode) : null
-  );
   ipcMain.handle(IPC_CHANNELS.chatListSessions, () => runtime.listSessions());
   ipcMain.handle(IPC_CHANNELS.permissionsGetState, () => permissions.state());
   // Shapes checked here: this is the only door a rule comes in by besides the approval card.
@@ -1011,17 +993,6 @@ export function registerChat(
     service.loopCommand(sessionId, args)
   );
   ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatContinueReply, (_event, sessionId: string) => service.continueReply(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatEditMessage, (_event, request: unknown) => {
-    const parsed = editMessageRequestSchema.safeParse(request);
-    if (!parsed.success) return { ok: false, error: 'That edit could not be read.' };
-    return service.editMessage(parsed.data.sessionId, parsed.data.messageId, parsed.data.text);
-  });
-  ipcMain.handle(IPC_CHANNELS.chatRegenerateReply, (_event, sessionId: unknown) =>
-    typeof sessionId === 'string'
-      ? service.regenerateReply(sessionId)
-      : { ok: false, error: 'That conversation no longer exists.' }
-  );
   ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
   ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
     service.compactContext(sessionId, focus ?? '')
@@ -1049,51 +1020,6 @@ export function registerChat(
   // `respondToApproval`; the app's own cards go through the host server's request/respond.
   const respondToApproval = (approvalId: string, answer: ChatApprovalAnswer) =>
     runtime.respondToApproval(approvalId, answer);
-
-  // The picker runs in main because that is where Electron's dialog lives, and it is the one
-  // entry path that can name a file the renderer never saw.
-  ipcMain.handle(IPC_CHANNELS.chatPickAttachments, async (event, sessionId: string) => {
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
-    const options = { properties, defaultPath: pickerStart() };
-    const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
-    if (picked.canceled || picked.filePaths.length === 0) return { attachments: [], rejected: [] };
-    return attachments.add(
-      sessionId,
-      picked.filePaths.map(path => ({ source: 'path' as const, path }))
-    );
-  });
-
-  ipcMain.handle(IPC_CHANNELS.chatAddAttachments, (_event, sessionId: string, inputs: ChatAttachmentInput[]) =>
-    attachments.add(sessionId, Array.isArray(inputs) ? inputs : [])
-  );
-
-  // One channel for both kinds, because the renderer wants one thing from each: something it
-  // can put in an <img src> or in a <pre>.
-  // `mediaType` comes from the descriptor the renderer already holds, and is validated against
-  // the image allowlist here rather than trusted: it ends up inside a `data:` URL, and the one
-  // thing that must not be reachable is an attacker-chosen scheme in an <img src>.
-  ipcMain.handle(
-    IPC_CHANNELS.chatReadAttachment,
-    async (_event, sessionId: string, attachmentId: string, mediaType: string) => {
-      const bytes = await attachments.read(sessionId, attachmentId);
-      if (!bytes) return null;
-      return isImageMediaType(mediaType)
-        ? `data:${mediaType};base64,${bytes.toString('base64')}`
-        : bytes.toString('utf8');
-    }
-  );
-
-  ipcMain.handle(IPC_CHANNELS.chatDiscardAttachment, (_event, sessionId: string, attachmentId: string) =>
-    attachments.discard(sessionId, attachmentId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatCopyDraftAttachments, (_event, draftId: string, sessionId: string, ids: string[]) =>
-    attachments.copyDraft(draftId, sessionId, ids)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatDiscardDraftAttachments, (_event, draftId: string) => {
-    if (!draftId.startsWith('draft-')) throw new Error('Invalid draft id.');
-    return attachments.disposeDraft(draftId);
-  });
 
   registerImageMenuIpc(ipcMain, {
     media,
@@ -1127,7 +1053,6 @@ export function registerChat(
     openPath: path => shell.openPath(path),
     reveal: path => shell.showItemInFolder(path),
     copyText: async text => clipboard.writeText(text),
-    attach: (sessionId, path) => attachments.add(sessionId, [{ source: 'path', path }]),
   });
 
   registerSessionExportIpc(ipcMain, {
@@ -1160,9 +1085,6 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatListBackground, (_event, sessionId: string) => background.list(sessionId));
   ipcMain.handle(IPC_CHANNELS.chatReadBackground, (_event, sessionId: string, processId: string) =>
     background.tail(processId, sessionId, PANEL_TAIL_CHARS)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatStopBackground, (_event, sessionId: string, processId: string) =>
-    runtime.stopBackgroundProcess(sessionId, processId).then(() => undefined)
   );
   ipcMain.handle(IPC_CHANNELS.chatMoveToBackground, (_event, sessionId: string, callId: string) =>
     foreground.moveToBackground(sessionId, callId)

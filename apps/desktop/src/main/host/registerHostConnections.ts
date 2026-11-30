@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ipcMain, type WebContents } from 'electron';
 import type { AuthState } from '@shared/auth';
+import type { AttachmentUploadResult, ChatAttachmentInput } from '@shared/chat';
 import type { HostBridgeResponse } from '@shared/hostBridge';
 import type { HostEntry } from '@shared/hostConnection';
 import { IPC_CHANNELS } from '@shared/ipc';
@@ -13,7 +14,9 @@ import {
   type HostServerLogger,
   type HostServerRuntime,
 } from '../../host/server';
+import type { ShrinkImage } from '../chat/attachments';
 import { appWindows } from '../windows';
+import { AttachmentUploader } from './AttachmentUploader';
 import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint, type SystemSignals } from './ConnectionManager';
 
 export type LocalHost = {
@@ -29,6 +32,12 @@ export type HostConnectionsOptions = {
   onAuthStateChanged(listener: (state: AuthState) => void): () => void;
   version: string;
   signals: SystemSignals;
+  attachments: {
+    /** Electron's image decoder, which only main has; see AttachmentUploader. */
+    shrink: ShrinkImage;
+    /** The native file picker, parented to the asking window; the paths it chose, or none. */
+    pickFiles(sender: WebContents): Promise<string[]>;
+  };
 };
 
 const LOCAL_HOST_LABEL = 'This computer';
@@ -93,9 +102,85 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     (event, hostId: unknown, method: unknown, params: unknown): Promise<HostBridgeResponse> =>
       manager.request(endpointFor(event.sender), hostId, method, params)
   );
+  registerAttachmentUploads(manager, options.attachments);
   ipcMain.handle(IPC_CHANNELS.hostList, () => manager.list());
   ipcMain.handle(IPC_CHANNELS.hostConnect, (_event, hostId: unknown) => manager.connect(requireHostId(hostId)));
   ipcMain.handle(IPC_CHANNELS.hostDisconnect, (_event, hostId: unknown) => manager.disconnect(requireHostId(hostId)));
   ipcMain.handle(IPC_CHANNELS.hostRemove, (_event, hostId: unknown) => manager.remove(requireHostId(hostId)));
   return manager;
+}
+
+const EMPTY_UPLOAD: AttachmentUploadResult = { attachments: [], rejected: [], failed: [] };
+
+/**
+ * The renderer's attachment uploads, which main sends for it so it never holds a picked file's
+ * bytes, over the same per-window connection its host requests use. Progress goes back to the
+ * asking window only.
+ */
+function registerAttachmentUploads(manager: ConnectionManager, deps: HostConnectionsOptions['attachments']): void {
+  const uploader = new AttachmentUploader(deps.shrink);
+  const watched = new Set<number>();
+
+  const upload = (sender: WebContents, hostId: unknown, sessionId: unknown, batchId: unknown, inputs: unknown) => {
+    if (typeof hostId !== 'string' || typeof sessionId !== 'string' || typeof batchId !== 'string') {
+      throw new Error('An upload needs a host, a session and a batch id.');
+    }
+    const endpoint = endpointFor(sender);
+    if (!watched.has(sender.id)) {
+      watched.add(sender.id);
+      sender.once('destroyed', () => {
+        watched.delete(sender.id);
+        uploader.cancelOwner(sender.id);
+      });
+    }
+    return uploader.upload({
+      owner: sender.id,
+      hostId,
+      batchId,
+      sessionId,
+      inputs: Array.isArray(inputs) ? inputs.filter(isAttachmentInput) : [],
+      request: (method, params) => manager.request(endpoint, hostId, method, params),
+      onProgress: progress => {
+        if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.chatAttachmentUploadProgress, progress);
+      },
+    });
+  };
+
+  ipcMain.handle(
+    IPC_CHANNELS.chatAddAttachments,
+    (event, hostId: unknown, sessionId: unknown, inputs: unknown, batchId: unknown): Promise<AttachmentUploadResult> =>
+      upload(event.sender, hostId, sessionId, batchId, inputs)
+  );
+  // The picker is a native dialog, so it is always this machine's files, sent to whichever host
+  // the session is on like any other.
+  ipcMain.handle(
+    IPC_CHANNELS.chatPickAttachments,
+    async (event, hostId: unknown, sessionId: unknown, batchId: unknown): Promise<AttachmentUploadResult> => {
+      const paths = await deps.pickFiles(event.sender);
+      if (paths.length === 0) return EMPTY_UPLOAD;
+      return upload(
+        event.sender,
+        hostId,
+        sessionId,
+        batchId,
+        paths.map(path => ({ source: 'path', path }))
+      );
+    }
+  );
+  ipcMain.handle(IPC_CHANNELS.chatCancelAttachmentUpload, (event, batchId: unknown, fileIndex: unknown) => {
+    if (typeof batchId !== 'string') return;
+    uploader.cancel(event.sender.id, batchId, typeof fileIndex === 'number' ? fileIndex : undefined);
+  });
+}
+
+function isAttachmentInput(value: unknown): value is ChatAttachmentInput {
+  if (typeof value !== 'object' || value === null) return false;
+  const input = value as Record<string, unknown>;
+  if (input.source === 'path') return typeof input.path === 'string' && input.path.length > 0;
+  return (
+    input.source === 'bytes' &&
+    typeof input.name === 'string' &&
+    input.data instanceof Uint8Array &&
+    (input.mediaType === undefined || typeof input.mediaType === 'string')
+  );
 }

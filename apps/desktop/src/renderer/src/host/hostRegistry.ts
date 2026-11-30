@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { HostConnectionsApi, HostEntry } from '@shared/hostConnection';
+import { hostServesMethod, type GatedHostMethod } from '@shared/hostProtocol';
 
 /**
  * The hosts this window knows of and where each connection stands, mirrored from main's
@@ -81,6 +82,28 @@ export function servingHostIds(entries: readonly HostEntry[]): string[] {
 export function hostCapabilities(hostId: string, entries: readonly HostEntry[]): readonly string[] {
   const entry = entries.find(candidate => candidate.hostId === hostId);
   return entry?.state.status === 'connected' ? entry.state.info.capabilities : [];
+}
+
+/**
+ * The protocol minor this client and a connected host agreed on in `host/info`; null for one that
+ * is not connected. Gated methods need it beside the capability (see hostServesMethod).
+ */
+export function hostAgreedMinor(hostId: string, entries: readonly HostEntry[]): number | null {
+  const entry = entries.find(candidate => candidate.hostId === hostId);
+  return entry?.state.status === 'connected' ? entry.state.info.protocol.minor : null;
+}
+
+/**
+ * Whether `hostId` serves a gated method right now. The local host is this build's own, so it
+ * always does; a remote host must be connected, advertise the capability and have agreed a minor
+ * that carries the method.
+ */
+export function hostServes(hostId: string, method: GatedHostMethod, entries: readonly HostEntry[]): boolean {
+  if (hostId === LOCAL_HOST_ID) return true;
+  const agreedMinor = hostAgreedMinor(hostId, entries);
+  return (
+    agreedMinor !== null && hostServesMethod(method, { capabilities: hostCapabilities(hostId, entries), agreedMinor })
+  );
 }
 
 export function useHostEntries(registry: HostRegistry = hostRegistry): readonly HostEntry[] {

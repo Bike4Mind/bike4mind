@@ -10,7 +10,7 @@ import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { onAuthStateChanged, registerAuth } from './auth';
-import { registerChat } from './chat';
+import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
 import { localHostControl } from './host/localHostControl';
 import { registerHostConnections } from './host/registerHostConnections';
 import { registerSshHosts } from './host/remote/registerSshHosts';
@@ -252,6 +252,7 @@ void app.whenReady().then(async () => {
     onAuthStateChanged,
     version: currentVersion(),
     signals: electronSystemSignals(),
+    attachments: { shrink: shrinkImage, pickFiles: pickAttachmentFiles },
   });
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),

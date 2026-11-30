@@ -231,10 +231,4 @@ export function registerImageMenuIpc(ipc: Pick<IpcMain, 'handle'>, deps: ImageMe
       }
     }
   );
-
-  ipc.handle(
-    IPC_CHANNELS.chatAttachImage,
-    (_event, sessionId: unknown, value: unknown): Promise<AddAttachmentsResult> =>
-      attachStoredImage(sessionId, value, deps)
-  );
 }

@@ -5,6 +5,7 @@ import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { SESSION_EXPIRED_STOP, type SendMessageResult } from '@shared/chat';
+import { hostChat } from '../../host/hostChat';
 import type { ErrorPendingDecision, PendingDecision, StoppedPendingDecision } from '@shared/pendingDecisions';
 import { ASK_USER_TOOL_NAME } from '@shared/questions';
 import { HeldRelayRow } from '../HeldRelayCard';
@@ -178,8 +179,8 @@ function RerunCard({
     setError(null);
     try {
       const result: SendMessageResult = retry
-        ? await window.b4m.chat.regenerateReply(decision.sessionId)
-        : await window.b4m.chat.continueReply(decision.sessionId);
+        ? await hostChat.regenerateTurn(decision.sessionId)
+        : await hostChat.continueTurn(decision.sessionId);
       if (result.ok) setStarted(true);
       // `busy`: a turn is already running, most likely this same click from another surface.
       else if (!result.busy) setError(result.error);

@@ -190,16 +190,22 @@ export function sendBlockedReason(label: string, state: HostConnectionState | un
 }
 
 /**
- * Who a host is signed in as. The protocol reports an opaque account id and the server it belongs
- * to, not a name or an email, so only the server is shown.
+ * Who a host is signed in as: the name and email when the host reports them (1.4 on), then the
+ * server. An older host reports only an opaque account id, so its line names the server alone.
  */
 export function accountLine(account: HostAccount): string {
   if (!account) return 'Not signed in';
+  const { displayName, email } = account;
+  const who = displayName && email ? `${displayName} (${email})` : (displayName ?? email);
+  let server: string | null = null;
   try {
-    return `Signed in on ${new URL(account.environmentUrl).host}`;
+    server = new URL(account.environmentUrl).host;
   } catch {
-    return 'Signed in';
+    // Not a URL: the line names whoever it can without it.
   }
+  if (who && server) return `Signed in as ${who} on ${server}`;
+  if (who) return `Signed in as ${who}`;
+  return server ? `Signed in on ${server}` : 'Signed in';
 }
 
 /** The few words beside a host's name in the sidebar; null when it is connected and current. */
