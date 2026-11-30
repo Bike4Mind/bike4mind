@@ -161,12 +161,19 @@ export class ClientRequestRouter {
         `No connected app offers ${CAPABILITY_LABELS[definition.capability]}`
       );
     }
-    const { id, result } = peer.pending.open(method, {
+    const write = (id: string | number) => {
+      try {
+        peer.send(hostRequest(id, method, checked));
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new ClientRequestError('disconnected', `${describe(method)} could not be sent: ${reason}`);
+      }
+    };
+    const result = peer.pending.send(method, write, {
       timeoutMs: this.timeoutMs,
       onTimeout: () =>
         new ClientRequestError('timedOut', `${describe(method)} was not answered within ${this.timeoutMs / 1000} s`),
     });
-    peer.send(hostRequest(id, method, checked));
     // receive() resolves only with a result parsed by this method's own result schema.
     return result as Promise<ClientRequestResult<M>>;
   }

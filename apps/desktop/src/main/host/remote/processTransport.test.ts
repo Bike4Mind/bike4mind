@@ -185,6 +185,22 @@ describePosix('createProcessTransport', () => {
     expect(tail.endsWith('END')).toBe(true);
   });
 
+  it('rejects a request it cannot encode, and leaves nothing for a later close to reject', async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    try {
+      const transport = await createProcessTransport(nodeSpec(`lines.on('line', () => undefined);`));
+      await expect(transport.request('host/info', { size: 1n })).rejects.toThrow(TypeError);
+      transport.close();
+      await until(() => !isAlive(transport.pid));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', record);
+    }
+  });
+
   it('kills the child on close and rejects what was pending', async () => {
     const transport = await createProcessTransport(nodeSpec(`lines.on('line', () => undefined);`));
     const pending = transport.request('host/info');

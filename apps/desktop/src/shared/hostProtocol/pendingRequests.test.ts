@@ -37,12 +37,13 @@ describe('PendingRequestTable', () => {
   it('times a request out with its own error, and clears the timer of one answered in time', async () => {
     const table = new PendingRequestTable(counter());
     const late = table.open('slow', { timeoutMs: 100, onTimeout: () => new Error('too slow') });
+    const lateError = rejectionOf(late.result);
     const answered = table.open('fast', { timeoutMs: 100 });
     table.take(answered.id)?.resolve(1);
     expect(vi.getTimerCount()).toBe(1);
 
     await vi.advanceTimersByTimeAsync(100);
-    expect(await rejectionOf(late.result)).toEqual(new Error('too slow'));
+    expect(await lateError).toEqual(new Error('too slow'));
     await expect(answered.result).resolves.toBe(1);
     expect(table.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
@@ -50,14 +51,31 @@ describe('PendingRequestTable', () => {
 
   it('rejects everything still waiting, with no timer left behind', async () => {
     const table = new PendingRequestTable(counter());
-    const waiting = [table.open('a', { timeoutMs: 100 }), table.open('b')];
+    const waiting = [table.open('a', { timeoutMs: 100 }), table.open('b')].map(entry => rejectionOf(entry.result));
     table.rejectAll(method => new Error(`closed before ${method}`));
 
-    expect(await Promise.all(waiting.map(entry => rejectionOf(entry.result)))).toEqual([
-      new Error('closed before a'),
-      new Error('closed before b'),
-    ]);
+    expect(await Promise.all(waiting)).toEqual([new Error('closed before a'), new Error('closed before b')]);
     expect(table.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('fails a request whose write throws, and leaves nothing to reject later', async () => {
+    const table = new PendingRequestTable(counter());
+    const written: Array<string | number> = [];
+    const failed = table.send(
+      'a',
+      () => {
+        throw new Error('stream closed');
+      },
+      { timeoutMs: 100 }
+    );
+    const sent = table.send('b', id => written.push(id));
+
+    expect(await rejectionOf(failed)).toEqual(new Error('stream closed'));
+    expect(written).toEqual(['2']);
+    expect(table.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    table.take('2')?.resolve('ok');
+    await expect(sent).resolves.toBe('ok');
   });
 });

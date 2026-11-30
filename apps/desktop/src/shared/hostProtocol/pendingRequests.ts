@@ -47,6 +47,20 @@ export class PendingRequestTable<M extends string = string> {
     return { id, result };
   }
 
+  /**
+   * Opens a request and writes it under its id. A write that throws fails this request at once,
+   * with the thrown error, instead of leaving an entry that would reject later with no one waiting.
+   */
+  send(method: M, write: (id: HostRequestId) => void, options: OpenRequestOptions = {}): Promise<unknown> {
+    const { id, result } = this.open(method, options);
+    try {
+      write(id);
+    } catch (error) {
+      this.take(id)?.reject(error);
+    }
+    return result;
+  }
+
   /** Removes and returns the request `id` answers, or undefined when none waits under it. */
   take(id: HostRequestId | null): PendingRequest<M> | undefined {
     if (id === null) return undefined;

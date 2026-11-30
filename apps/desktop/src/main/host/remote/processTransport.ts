@@ -237,9 +237,7 @@ export function createProcessTransport(
             })
           );
         }
-        const { id, result } = pending.open(method);
-        child.stdin.write(encodeHostFrame(hostRequest(id, method, params)));
-        return result;
+        return pending.send(method, id => child.stdin.write(encodeHostFrame(hostRequest(id, method, params))));
       },
       onNotification(listener) {
         if (ended) return () => undefined;

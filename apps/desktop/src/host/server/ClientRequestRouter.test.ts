@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HOST_ISSUED_ID_PREFIX, hostResult, type HostRequest } from '@shared/hostProtocol';
 import { ClientRequestRouter } from './ClientRequestRouter';
 
@@ -38,6 +38,17 @@ describe('ClientRequestRouter ids', () => {
     expect(a.peer.receive(hostResult(toA.id, PNG))).toBe(false);
   });
 
+  it('fails a request whose send throws as disconnected, with nothing left waiting', async () => {
+    const router = new ClientRequestRouter();
+    const peer = router.attach(() => {
+      throw new Error('socket closed');
+    });
+    peer.declare(['screenCapture']);
+    await expect(router.request('client/screen.capture', {})).rejects.toMatchObject({ kind: 'disconnected' });
+    // A later detach finds nothing to reject.
+    peer.detach();
+  });
+
   it('honours a smaller payload cap', async () => {
     const router = new ClientRequestRouter({ maxPayloadBytes: 64 });
     const { peer, sent } = peerOf(router);
@@ -46,5 +57,43 @@ describe('ClientRequestRouter ids', () => {
     if (!request) throw new Error('expected a request');
     peer.receive(hostResult(request.id, { mediaType: 'image/png', base64: 'A'.repeat(64) }));
     await expect(asked).rejects.toMatchObject({ kind: 'tooLarge' });
+  });
+});
+
+describe('ClientRequestRouter rejections', () => {
+  it('leaves no unhandled rejection when a request times out, its client leaves, or its send throws', async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    try {
+      vi.useFakeTimers();
+      const router = new ClientRequestRouter({ timeoutMs: 10 });
+      const timesOut = peerOf(router);
+      const timedOut = router.request('client/screen.capture', {}).catch((error: unknown) => error);
+      const leaves = peerOf(router);
+      const leaving = router.request('client/screen.capture', {}).catch((error: unknown) => error);
+      leaves.peer.detach();
+      const broken = router.attach(() => {
+        throw new Error('socket closed');
+      });
+      broken.declare(['screenCapture']);
+      const unsent = router.request('client/screen.capture', {}).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(10);
+      timesOut.peer.detach();
+      broken.detach();
+
+      expect(await Promise.all([timedOut, leaving, unsent])).toEqual([
+        expect.objectContaining({ kind: 'timedOut' }),
+        expect.objectContaining({ kind: 'disconnected' }),
+        expect.objectContaining({ kind: 'disconnected' }),
+      ]);
+      vi.useRealTimers();
+      // Node reports an unhandled rejection after a macrotask turn.
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      process.off('unhandledRejection', record);
+    }
   });
 });
