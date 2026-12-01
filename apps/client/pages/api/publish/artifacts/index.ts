@@ -63,21 +63,20 @@ const handler = baseApi({
   // reopening Publish & Share on an answer lands on the live page instead of a blank form.
   const sourceMessageId = typeof req.query.sourceMessageId === 'string' ? req.query.sourceMessageId : undefined;
 
-  // `?mine=true` scopes to the caller's OWN artifacts that they still hold: an org-tier page drops
-  // out once they leave its org (publicationControl.ownerHoldsPublication). Otherwise apply the
-  // visibility filter.
+  // `?mine=true` scopes to the caller's OWN artifacts. Otherwise apply the visibility filter.
   const mine = req.query.mine === 'true' || req.query.mine === '1';
 
   const scope: Record<string, unknown> = { deletedAt: null };
-  if (sourceArtifactId) {
+  if (sourceArtifactId || sourceMessageId || mine) {
     scope.ownerId = userId;
-    scope['source.artifactId'] = sourceArtifactId;
-  } else if (sourceMessageId) {
-    scope.ownerId = userId;
-    scope['source.kind'] = 'reply';
-    scope['source.messageId'] = sourceMessageId;
-  } else if (mine) {
-    scope.ownerId = userId;
+    if (sourceArtifactId) {
+      scope['source.artifactId'] = sourceArtifactId;
+    } else if (sourceMessageId) {
+      scope['source.kind'] = 'reply';
+      scope['source.messageId'] = sourceMessageId;
+    }
+    // Every owner-scoped lookup lists only pages the caller still holds: an org-tier page drops out
+    // once they leave its org (publicationControl.ownerHoldsPublication).
     const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
       .select('_id')
       .lean<Array<{ _id: unknown }>>();

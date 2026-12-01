@@ -190,6 +190,24 @@ describe('GET /api/publish/artifacts — ?sourceArtifactId gating', () => {
     expect(buildListVisibilityFilter).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['?sourceArtifactId', { sourceArtifactId: 'artifact_x' }],
+    ['?sourceMessageId', { sourceMessageId: 'msg_x' }],
+  ])('%s keeps org-tier pages only for orgs the caller is still in', async (_label, query) => {
+    await run(query);
+    expect(orgFind).toHaveBeenCalledWith({ $or: [{ userId: USER }, { 'users.userId': USER }] });
+    expect(matchStage().$or).toEqual(MINE_SCOPE.$or);
+  });
+
+  it.each([
+    ['?sourceArtifactId', { sourceArtifactId: 'artifact_x' }],
+    ['?sourceMessageId', { sourceMessageId: 'msg_x' }],
+  ])('%s drops every org-tier page for a member who left the org', async (_label, query) => {
+    orgFind.mockReturnValueOnce({ select: () => ({ lean: () => Promise.resolve([]) }) });
+    await run(query);
+    expect(matchStage().$or).toEqual([{ tier: { $ne: 'organization' } }, { scopeId: { $in: [] } }]);
+  });
+
   it('ignores a non-string sourceMessageId (NoSQL-injection guard)', async () => {
     await run({ sourceMessageId: { $ne: null } });
     expect(matchStage()['source.messageId']).toBeUndefined();
