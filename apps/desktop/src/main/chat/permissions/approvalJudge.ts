@@ -271,10 +271,6 @@ export class JudgeCache {
     }
     chat.allowed.set(key, record);
   }
-
-  forget(sessionId: string): void {
-    this.chats.delete(sessionId);
-  }
 }
 
 /**
