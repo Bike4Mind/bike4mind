@@ -113,6 +113,20 @@ describe('PATCH /api/admin/oauth-clients/[id]', () => {
     expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledTimes(1);
   });
 
+  it('still audits the deactivation when the key sweep fails, then surfaces the failure', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockRejectedValueOnce(new Error('db down'));
+    const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow('db down');
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'oauth_client.deactivated',
+        details: { clientId: 'b4m_my_app_0011aabb' },
+      })
+    );
+  });
+
   it('leaves exchange keys alone on any other update', async () => {
     db.updateOAuthClient.mockResolvedValue({
       before: view(),

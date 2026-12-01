@@ -18,13 +18,19 @@ const handler = adminApi({
 
   // After the flip, so no new mint can land behind the sweep; ai-token re-checks the client after it mints.
   // Runs on every isActive=false write, not only the transition, so a failed sweep is retried by resending it.
-  const revokedExchangeKeys =
-    input.isActive === false && !after.isActive
-      ? await userApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId(after.clientId, {
-          revokedBy: req.user.impersonatedBy ?? req.user.id,
-          revokedReason: 'OAuth client deactivated',
-        })
-      : undefined;
+  let revokedExchangeKeys: number | undefined;
+  let sweepError: unknown;
+  if (input.isActive === false && !after.isActive) {
+    try {
+      revokedExchangeKeys = await userApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId(after.clientId, {
+        revokedBy: req.user.impersonatedBy ?? req.user.id,
+        revokedReason: 'OAuth client deactivated',
+      });
+    } catch (err) {
+      // The deactivation already landed, so it is audited before the failure surfaces.
+      sweepError = err;
+    }
+  }
 
   const action =
     input.isActive !== undefined && input.isActive !== before.isActive
@@ -62,6 +68,8 @@ const handler = adminApi({
     ],
     details: { clientId: after.clientId, ...(revokedExchangeKeys !== undefined ? { revokedExchangeKeys } : {}) },
   });
+
+  if (sweepError) throw sweepError;
 
   res.status(200).json(after);
 });
