@@ -3,6 +3,7 @@ import {
   getTextModelCost,
   getTurnsCost,
   resolveAppliedRates,
+  turnPricingInstants,
   ModelBackend,
   type ModelInfo,
   type TurnUsage,
@@ -154,6 +155,28 @@ describe('buildUsagePriceStamp rates', () => {
       output: 30 / 1_000_000,
       offPeakMultiplier: 1,
     });
+  });
+
+  it('stamps on each turn exactly the timestamps it was priced at', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const offPeak = Date.parse('2026-11-30T12:00:00Z');
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: Number.NaN, finishedAt: offPeak },
+      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak, finishedAt: Number.POSITIVE_INFINITY },
+    ];
+
+    const stamp = buildUsagePriceStamp(scheduled, { turns });
+    expect(stamp.rates).toMatchObject({ offPeakMultiplier: 0.5 });
+    expect(turns.map(turn => turnPricingInstants(turn).map(at => at.getTime()))).toEqual([[offPeak], [offPeak]]);
+    expect(stamp.turnUsage?.[0]).not.toHaveProperty('startedAt');
+    expect(stamp.turnUsage?.[1]).not.toHaveProperty('finishedAt');
+    expect(stamp.turnUsage?.map(({ startedAt, finishedAt }) => [startedAt, finishedAt])).toEqual([
+      [undefined, offPeak],
+      [offPeak, undefined],
+    ]);
   });
 
   it('stamps no multiplier for a model without an off-peak schedule', () => {

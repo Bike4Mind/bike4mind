@@ -920,11 +920,12 @@ export type TurnUsage = {
   finishedAt?: number;
 };
 
+/** A TurnUsage startedAt or finishedAt that prices its turn; the usage stamp keeps exactly these. */
+export const isPricingInstant = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms);
+
 /** The instants a turn is priced at: its finite startedAt and finishedAt. None prices it at the list rate. */
 export const turnPricingInstants = (turn: TurnUsage): Date[] =>
-  [turn.startedAt, turn.finishedAt]
-    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms))
-    .map(ms => new Date(ms));
+  [turn.startedAt, turn.finishedAt].filter(isPricingInstant).map(ms => new Date(ms));
 
 /** Total 1-hour cache writes across `turns`. */
 export const sumOneHourCacheWrites = (turns: readonly TurnUsage[] | undefined): number =>

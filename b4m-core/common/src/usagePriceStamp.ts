@@ -1,4 +1,5 @@
 import {
+  isPricingInstant,
   oneHourCacheWriteRate,
   pricingTierForTokens,
   resolveAppliedRates,
@@ -35,8 +36,6 @@ export type UsagePriceStampBasis = {
 const promptTokens = (turn: TurnUsage): number =>
   turn.inputTokens + (turn.cacheReadInputTokens ?? 0) + (turn.cacheCreationInputTokens ?? 0);
 
-const isInstant = (ms: unknown): ms is number => typeof ms === 'number' && Number.isFinite(ms);
-
 const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
   inputTokens: turn.inputTokens,
   outputTokens: turn.outputTokens,
@@ -44,8 +43,8 @@ const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
   ...(turn.cacheCreationInputTokens ? { cacheWriteTokens: turn.cacheCreationInputTokens } : {}),
   ...(turn.cacheWrite1hInputTokens ? { cacheWrite1hTokens: turn.cacheWrite1hInputTokens } : {}),
   tierKey,
-  ...(isInstant(turn.startedAt) ? { startedAt: turn.startedAt } : {}),
-  ...(isInstant(turn.finishedAt) ? { finishedAt: turn.finishedAt } : {}),
+  ...(isPricingInstant(turn.startedAt) ? { startedAt: turn.startedAt } : {}),
+  ...(isPricingInstant(turn.finishedAt) ? { finishedAt: turn.finishedAt } : {}),
 });
 
 /**
