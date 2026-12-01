@@ -420,6 +420,34 @@ function checkField(raw: unknown, path: string, depth: number, problems: Functio
   }
 }
 
+/** Nesting cap for the raw contract value; fixed here so the verdict does not depend on the host's stack size. */
+export const MAX_CONTRACT_DEPTH = 64;
+
+const TOO_DEEP_MESSAGE = 'FUNCTION is nested too deeply to read';
+
+/** Iterative so a hostile value cannot overflow the stack. A cycle is skipped and left to JSON.stringify to refuse. */
+function exceedsContractDepth(root: unknown, limit: number): boolean {
+  const ancestors = new Set<object>();
+  const stack: { node: object; children: unknown[]; next: number }[] = [];
+  const enter = (value: unknown): boolean => {
+    if (typeof value !== 'object' || value === null || ancestors.has(value)) return false;
+    ancestors.add(value);
+    stack.push({ node: value, children: Object.values(value), next: 0 });
+    return stack.length > limit;
+  };
+  if (enter(root)) return true;
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.next >= top.children.length) {
+      ancestors.delete(top.node);
+      stack.pop();
+    } else if (enter(top.children[top.next++])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Validate a contract read from guest code, collecting up to `maxProblems` problems; a contract is returned only
  * when there are none. A keyword outside the subset, such as `$ref` or `pattern`, is refused by name.
@@ -428,13 +456,15 @@ export function parseFunctionContract(raw: unknown): FunctionContractParse {
   if (!isPlainObject(raw)) {
     return { ok: false, problems: [{ path: '', message: 'FUNCTION must be a dict' }] };
   }
+  if (exceedsContractDepth(raw, MAX_CONTRACT_DEPTH)) {
+    return { ok: false, problems: [{ path: '', message: TOO_DEEP_MESSAGE }] };
+  }
   let size: number;
   try {
     size = functionJsonBytes(JSON.stringify(raw));
   } catch (error) {
     // Deep nesting overflows the stack in JSON.stringify; a cycle or a BigInt is a TypeError.
-    const message =
-      error instanceof RangeError ? 'FUNCTION is nested too deeply to read' : 'FUNCTION is not valid JSON';
+    const message = error instanceof RangeError ? TOO_DEEP_MESSAGE : 'FUNCTION is not valid JSON';
     return { ok: false, problems: [{ path: '', message }] };
   }
   if (size > FUNCTION_CONTRACT_LIMITS.maxContractBytes) {
