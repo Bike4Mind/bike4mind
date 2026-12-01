@@ -219,7 +219,8 @@ const readProgramConfig: ProgramConfigReader = async directory => {
   return entries;
 };
 
-const HOOK_SETTING = /^hook\.(.+)\.[^.]+$/s;
+// git runs a hook whose name is empty (`[hook ""]`), so `.*`, not `.+`.
+const HOOK_SETTING = /^hook\.(.*)\.[^.]+$/s;
 
 /** Disables every config-defined hook (git 2.54+); throws `unpinnable` for a name `-c` cannot carry. */
 function disabledHooks(entries: readonly ConfigEntry[], unpinnable: () => Error): string[] {

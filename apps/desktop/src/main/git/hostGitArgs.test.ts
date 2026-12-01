@@ -271,9 +271,14 @@ describe('hostGitArgs', () => {
           ['global', 'hook.fmt.command', 'fmt'],
           ['local', 'hook.mark.command', 'touch marker'],
           ['local', 'hook.mark.event', 'reference-transaction'],
+          ['local', 'hook..command', 'touch marker'],
         ])
       );
-      expect(args.filter(a => a.startsWith('hook.'))).toEqual(['hook.fmt.enabled=false', 'hook.mark.enabled=false']);
+      expect(args.filter(a => a.startsWith('hook.'))).toEqual([
+        'hook.fmt.enabled=false',
+        'hook.mark.enabled=false',
+        'hook..enabled=false',
+      ]);
       await expect(
         hostWorkTreeGitArgs(['branch', '-D', 'b'], '/repo', read([['local', 'hook.x=y.command', 'touch marker']]))
       ).rejects.toThrow(UnpinnableGitConfigError);
@@ -515,10 +520,15 @@ describe('hostGitArgs', () => {
           ['local', 'hook.lint.command', 'touch marker'],
           ['global', 'hook.a.b.event', 'reference-transaction'],
           ['local', 'hook.lint.event', 'reference-transaction'],
+          ['local', 'hook..event', 'reference-transaction'],
         ]),
         {}
       );
-      expect(args.filter(a => a.startsWith('hook.'))).toEqual(['hook.lint.enabled=false', 'hook.a.b.enabled=false']);
+      expect(args.filter(a => a.startsWith('hook.'))).toEqual([
+        'hook.lint.enabled=false',
+        'hook.a.b.enabled=false',
+        'hook..enabled=false',
+      ]);
     });
 
     it('refuses when the settings cannot be read', async () => {
