@@ -10,7 +10,7 @@
  * "Admitted" is observed at apiKeyAnomalyDetection, the middleware baseApi installs right after apiKeyAuth; it is
  * replaced with a probe that ends the response, so no handler, rate limit or service runs.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { existsSync } from 'fs';
 import path from 'path';
@@ -157,6 +157,12 @@ describe('MCP operation map: static', () => {
 });
 
 describe('MCP operation map: the route chain', () => {
+  // The first route import loads the whole baseApi graph; pay it once here, not inside one case's timeout.
+  beforeAll(async () => {
+    const files = keyed.map(op => routeFile(op.path)).filter((f): f is string => !!f);
+    await Promise.all(files.map(f => import(/* @vite-ignore */ f)));
+  }, 60_000);
+
   it.each(keyed.map(op => [op.name, op] as const))(
     '%s admits an MCP key only through a declared scope',
     async (_, op) => {
