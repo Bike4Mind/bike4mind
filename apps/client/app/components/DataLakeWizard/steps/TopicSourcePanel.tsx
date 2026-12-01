@@ -1,4 +1,5 @@
 import { Box, Card, FormControl, FormHelperText, FormLabel, Stack, Textarea, Typography } from '@mui/joy';
+import { RESEARCH_CONFIG_QUERY_MAX_CHARS } from '@bike4mind/common';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import {
   LAKE_TOPIC_TEMPLATES,
@@ -77,9 +78,14 @@ export default function TopicSourcePanel() {
               maxRows={4}
               value={topic.query}
               onChange={e => setTopic({ query: e.target.value })}
-              slotProps={{ textarea: { 'data-testid': 'topic-query-input' } }}
+              slotProps={{
+                textarea: { 'data-testid': 'topic-query-input', maxLength: RESEARCH_CONFIG_QUERY_MAX_CHARS },
+              }}
             />
             {queryIssue && <FormHelperText data-testid="topic-query-issue">{queryIssue}</FormHelperText>}
+            <FormHelperText data-testid="topic-query-counter">
+              {`${topic.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
+            </FormHelperText>
           </FormControl>
 
           <SiteListsEditor

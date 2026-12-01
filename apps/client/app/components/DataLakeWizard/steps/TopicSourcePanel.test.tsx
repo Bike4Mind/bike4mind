@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { RESEARCH_CONFIG_QUERY_MAX_CHARS } from '@bike4mind/common';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { LAKE_TOPIC_TEMPLATES } from '@client/app/components/datalake/lakeTopicTemplates';
 import TopicSourcePanel from './TopicSourcePanel';
@@ -95,5 +96,18 @@ describe('TopicSourcePanel', () => {
     expect(screen.getByTestId('topic-query-issue')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('topic-query-input'), { target: { value: 'Launches from Example Corp' } });
     expect(screen.queryByTestId('topic-query-issue')).toBeNull();
+  });
+
+  it('caps the query at the research limit and shows a counter', () => {
+    renderPanel();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    const query = useDataLakeWizardStore.getState().topic.query;
+    expect(screen.getByTestId('topic-query-input')).toHaveAttribute(
+      'maxlength',
+      String(RESEARCH_CONFIG_QUERY_MAX_CHARS)
+    );
+    expect(screen.getByTestId('topic-query-counter').textContent).toBe(
+      `${query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`
+    );
   });
 });

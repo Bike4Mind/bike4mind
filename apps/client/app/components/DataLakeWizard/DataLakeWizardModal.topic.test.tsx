@@ -6,7 +6,11 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import DataLakeWizardModal from './DataLakeWizardModal';
 
-const { topicMutate, batchUploadMutate } = vi.hoisted(() => ({ topicMutate: vi.fn(), batchUploadMutate: vi.fn() }));
+const { topicMutate, batchUploadMutate, prefixClash } = vi.hoisted(() => ({
+  topicMutate: vi.fn(),
+  batchUploadMutate: vi.fn(),
+  prefixClash: { current: undefined as { name: string; fileTagPrefix: string } | undefined },
+}));
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 vi.mock('@client/app/hooks/data/dataLakeWizard', () => ({
@@ -21,7 +25,7 @@ vi.mock('@client/app/hooks/data/useCreateLakeFromTopic', () => ({
 }));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useGetDataLakes: () => ({ data: [] }),
-  useDuplicatePrefixLake: () => undefined,
+  useDuplicatePrefixLake: (_prefix: string, skip = false) => (skip ? undefined : prefixClash.current),
   activeOrgId: () => undefined,
   useDataLakeSlugPreview: () => ({ data: undefined }),
 }));
@@ -60,6 +64,7 @@ describe('DataLakeWizardModal - topic source', () => {
   beforeEach(() => {
     topicMutate.mockClear();
     batchUploadMutate.mockClear();
+    prefixClash.current = undefined;
     const store = useDataLakeWizardStore.getState();
     store.openWizard();
     store.setCreateSource('topic');
@@ -127,5 +132,69 @@ describe('DataLakeWizardModal - topic source', () => {
         .updateTopicProgress({ status: 'error', lakeId: 'lake-1', failedStep: 'config', errorMessage: 'x' })
     );
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  });
+
+  describe('close, back and the create gate', () => {
+    const toConfig = () => {
+      renderModal();
+      fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+      fireEvent.click(nextBtn());
+    };
+    const progress = (
+      patch: Parameters<ReturnType<typeof useDataLakeWizardStore.getState>['updateTopicProgress']>[0]
+    ) => act(() => useDataLakeWizardStore.getState().updateTopicProgress(patch));
+    let confirmSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    });
+    afterEach(() => confirmSpy.mockRestore());
+
+    it('confirms before closing while the create is running, and stays open on cancel', () => {
+      toConfig();
+      progress({ status: 'running' });
+      confirmSpy.mockReturnValue(false);
+      fireEvent.click(screen.getByTestId('wizard-cancel-btn'));
+      expect(confirmSpy).toHaveBeenCalledWith(
+        'A lake is still being created. Close anyway? It will finish in the background.'
+      );
+      expect(useDataLakeWizardStore.getState().isOpen).toBe(true);
+
+      confirmSpy.mockReturnValue(true);
+      fireEvent.click(screen.getByTestId('wizard-cancel-btn'));
+      expect(useDataLakeWizardStore.getState().isOpen).toBe(false);
+    });
+
+    it('confirms before closing after a partial failure', () => {
+      toConfig();
+      progress({ status: 'error', lakeId: 'lake-1', failedStep: 'config', errorMessage: 'x' });
+      fireEvent.click(screen.getByTestId('wizard-cancel-btn'));
+      expect(confirmSpy).toHaveBeenCalledWith('The lake was created as a draft and stays in your list. Close anyway?');
+      expect(useDataLakeWizardStore.getState().isOpen).toBe(false);
+    });
+
+    it('closes without a prompt once the create is complete', () => {
+      toConfig();
+      progress({ status: 'complete', lakeId: 'lake-1' });
+      fireEvent.keyDown(screen.getByTestId('data-lake-wizard-modal'), { key: 'Escape' });
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(useDataLakeWizardStore.getState().isOpen).toBe(false);
+    });
+
+    it('hides Back while the create is running', () => {
+      toConfig();
+      expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+      progress({ status: 'running' });
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    });
+
+    it('keeps Retry enabled after the lake exists even if its own prefix now looks taken', () => {
+      prefixClash.current = { name: 'ai-lab-releases', fileTagPrefix: 'ai-lab-releases:' };
+      toConfig();
+      expect(screen.getByTestId('wizard-start-upload-btn')).toBeDisabled();
+
+      progress({ status: 'error', lakeId: 'lake-1', failedStep: 'config', errorMessage: 'x' });
+      expect(screen.getByTestId('wizard-start-upload-btn')).not.toBeDisabled();
+    });
   });
 });

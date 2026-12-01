@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
+import { createElement, type ReactNode } from 'react';
+import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { apiPost } = vi.hoisted(() => ({ apiPost: vi.fn() }));
+const { apiPost, toastSuccess } = vi.hoisted(() => ({ apiPost: vi.fn(), toastSuccess: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: apiPost, put: vi.fn(), delete: vi.fn() } }));
 
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import type { LakeTopicTemplateId } from '@client/app/components/datalake/lakeTopicTemplates';
-import { runTopicCreate, TOPIC_STEP_FAILURE } from './useCreateLakeFromTopic';
+import { dataLakeKeys } from '@client/app/hooks/data/dataLakeKeys';
+import { runTopicCreate, TOPIC_STEP_FAILURE, useCreateLakeFromTopic } from './useCreateLakeFromTopic';
 
 const LAKE = '/api/data-lakes';
 const LIFECYCLE = `${LAKE}/lake-1/lifecycle`;
@@ -147,5 +152,119 @@ describe('runTopicCreate', () => {
 
     expect(postedUrls()).toEqual([LAKE]);
     expect(useDataLakeWizardStore.getState().topicProgress.status).toBe('complete');
+  });
+
+  it("drops a stale run's writes after the session was reset", async () => {
+    let release!: () => void;
+    routeResponses();
+    const respond = apiPost.getMockImplementation()!;
+    apiPost.mockImplementation((url: string) =>
+      url === LAKE
+        ? new Promise(resolve => {
+            release = () => resolve(respond(url));
+          })
+        : respond(url)
+    );
+    seed('aiLabReleases', false);
+
+    const stale = runTopicCreate();
+    await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+    useDataLakeWizardStore.getState().resetWizard();
+    const fresh = useDataLakeWizardStore.getState().topicProgress;
+    release();
+    await stale.catch(() => undefined);
+
+    expect(useDataLakeWizardStore.getState().topicProgress).toEqual(fresh);
+    expect(useDataLakeWizardStore.getState().topicProgress.lakeId).toBeUndefined();
+  });
+
+  it('returns the trimmed lake name and id', async () => {
+    routeResponses();
+    seed('aiLabReleases', false);
+    useDataLakeWizardStore.getState().setConfig({ name: '  AI lab releases  ' });
+    await expect(runTopicCreate()).resolves.toEqual({ lakeId: 'lake-1', name: 'AI lab releases' });
+  });
+
+  it('reports the go-live failure and retries from go-live', async () => {
+    routeResponses(LIFECYCLE);
+    seed('aiLabReleases', true);
+
+    await expect(runTopicCreate()).rejects.toBeDefined();
+    expect(useDataLakeWizardStore.getState().topicProgress).toMatchObject({
+      status: 'error',
+      failedStep: 'goLive',
+      lakeId: 'lake-1',
+      errorMessage: `${TOPIC_STEP_FAILURE.goLive} Server said no.`,
+    });
+
+    apiPost.mockClear();
+    await runTopicCreate();
+    expect(postedUrls()).toEqual([LIFECYCLE, CONFIGS, RUNS]);
+  });
+
+  it('names the config step when a retry is offline after a config failure', async () => {
+    routeResponses(CONFIGS);
+    seed('aiLabReleases', true);
+    await expect(runTopicCreate()).rejects.toBeDefined();
+
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      apiPost.mockClear();
+      await expect(runTopicCreate()).rejects.toBeDefined();
+    } finally {
+      online.mockRestore();
+    }
+    expect(postedUrls()).toEqual([]);
+    expect(useDataLakeWizardStore.getState().topicProgress).toMatchObject({
+      status: 'error',
+      failedStep: 'config',
+    });
+    expect(useDataLakeWizardStore.getState().topicProgress.errorMessage).toContain(TOPIC_STEP_FAILURE.config);
+  });
+});
+
+describe('useCreateLakeFromTopic callbacks', () => {
+  const wrapper = (client: QueryClient) =>
+    function Wrapper({ children }: { children: ReactNode }) {
+      return createElement(QueryClientProvider, { client }, children);
+    };
+
+  beforeEach(() => {
+    apiPost.mockReset();
+    toastSuccess.mockClear();
+  });
+
+  afterEach(() => {
+    useDataLakeWizardStore.getState().resetWizard();
+  });
+
+  it('toasts the result name, not whatever the store holds afterwards', async () => {
+    routeResponses();
+    seed('aiLabReleases', false);
+    const client = new QueryClient();
+    const { result } = renderHook(() => useCreateLakeFromTopic(), { wrapper: wrapper(client) });
+
+    await act(async () => {
+      const pending = result.current.mutateAsync();
+      await vi.waitFor(() => expect(apiPost).toHaveBeenCalled());
+      useDataLakeWizardStore.getState().setConfig({ name: '' });
+      await pending;
+    });
+
+    expect(toastSuccess).toHaveBeenCalledWith('Data lake "AI lab releases" created');
+  });
+
+  it('still refreshes the lake list after a partial failure', async () => {
+    routeResponses(CONFIGS);
+    seed('aiLabReleases', true);
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useCreateLakeFromTopic(), { wrapper: wrapper(client) });
+
+    await act(async () => {
+      await result.current.mutateAsync().catch(() => undefined);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: dataLakeKeys.list });
   });
 });

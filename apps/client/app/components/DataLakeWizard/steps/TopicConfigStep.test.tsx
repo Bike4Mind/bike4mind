@@ -98,4 +98,27 @@ describe('TopicConfigStep', () => {
     expect(screen.queryByTestId('topic-cadence-select')).toBeNull();
     expect(screen.getByTestId('topic-create-summary').textContent).toContain('no research');
   });
+
+  it('locks the go-live radios once the lake exists', () => {
+    renderStep();
+    expect(screen.getByTestId('topic-golive-live-radio')).not.toBeDisabled();
+
+    act(() =>
+      useDataLakeWizardStore
+        .getState()
+        .updateTopicProgress({ status: 'error', lakeId: 'lake-1', lakeStatus: 'draft', failedStep: 'goLive' })
+    );
+    expect(screen.getByTestId('topic-golive-live-radio')).toBeDisabled();
+    expect(screen.getByTestId('topic-golive-draft-radio')).toBeDisabled();
+  });
+
+  it('reports the real lake status in the draft notice once the lake exists', () => {
+    renderStep();
+    act(() => useDataLakeWizardStore.getState().updateTopicProgress({ lakeId: 'lake-1', lakeStatus: 'active' }));
+    act(() => useDataLakeWizardStore.getState().setTopic({ goLive: false }));
+    expect(screen.queryByTestId('topic-draft-schedule-notice')).toBeNull();
+
+    act(() => useDataLakeWizardStore.getState().updateTopicProgress({ lakeStatus: 'draft' }));
+    expect(screen.getByTestId('topic-draft-schedule-notice')).toBeInTheDocument();
+  });
 });

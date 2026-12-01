@@ -112,13 +112,18 @@ export default function DataLakeWizardModal() {
   // submittedTagPrefix. The overlap lookup gets it too, or a colon-less entry silently
   // matches no lake (normalizeTagPrefix drops it) and the collision goes unreported.
   const effectivePrefix = submittedTagPrefix(config.tagPrefix);
-  const duplicatePrefixLake = useDuplicatePrefixLake(effectivePrefix, !!targetLake);
+  // A topic lake that already exists holds its own prefix, so these checks would flag it against itself.
+  const topicLakeExists = isTopic && !!topicProgress.lakeId;
+  const duplicatePrefixLake = useDuplicatePrefixLake(effectivePrefix, !!targetLake || topicLakeExists);
   // Only on Configure: the name changes per keystroke on the source step.
-  const { heldTypedPrefix } = useWizardIdentityPreview(step === 'config');
+  const { heldTypedPrefix } = useWizardIdentityPreview(step === 'config' && !topicLakeExists);
   const currentIndex = STEP_ORDER.indexOf(step);
 
   // Once a topic create has made its lake, going back could only edit fields that lake no longer reads.
-  const canGoBack = currentIndex > 0 && step !== 'upload' && !(isTopic && !!topicProgress.lakeId);
+  const canGoBack =
+    currentIndex > 0 &&
+    step !== 'upload' &&
+    !(isTopic && (!!topicProgress.lakeId || topicProgress.status === 'running'));
 
   // The GitHub card is a hand-off (Continue leaves the page), not a step: no stepper, no Next.
   // Mirrors SourceSelectionStep's GitHubCreatePanel branch minus its availability check: if
@@ -197,6 +202,13 @@ export default function DataLakeWizardModal() {
   };
 
   const handleClose = () => {
+    if (isTopic) {
+      if (topicProgress.status === 'running') {
+        if (!window.confirm('A lake is still being created. Close anyway? It will finish in the background.')) return;
+      } else if (topicProgress.lakeId && topicProgress.status !== 'complete') {
+        if (!window.confirm('The lake was created as a draft and stays in your list. Close anyway?')) return;
+      }
+    }
     // Files can now be gathered without leaving the source step, so having a source - not being
     // past source - is what marks unsaved progress worth confirming away. A picked Drive folder
     // counts: nothing has been created yet, so closing really does discard it (#1916).

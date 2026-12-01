@@ -146,6 +146,8 @@ export interface TopicCreateProgress {
   lakeStatus?: DataLakeStatus;
   configId?: string;
   runStarted?: boolean;
+  /** Identifies the run that owns this progress; a run whose token no longer matches must not write. */
+  runToken?: string;
   failedStep?: TopicCreateStep;
   errorMessage?: string;
 }

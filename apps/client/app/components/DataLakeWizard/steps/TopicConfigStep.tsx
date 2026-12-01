@@ -43,23 +43,24 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
   const progress = useDataLakeWizardStore(s => s.topicProgress);
   const template = getLakeTopicTemplate(topic.templateId);
   const research = template?.research ?? null;
+  const lakeExists = !!progress.lakeId;
   const slug = useWizardLakeSlug();
-  const duplicatePrefixLake = useDuplicatePrefixLake(submittedTagPrefix(config.tagPrefix), false);
-  const { isAutoPrefix, suggestedTagPrefix, heldTypedPrefix } = useWizardIdentityPreview(true);
+  // Once the lake exists it holds its own prefix, so the collision checks would only flag it against itself.
+  const duplicatePrefixLake = useDuplicatePrefixLake(submittedTagPrefix(config.tagPrefix), lakeExists);
+  const { isAutoPrefix, suggestedTagPrefix, heldTypedPrefix } = useWizardIdentityPreview(!lakeExists);
   const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
-    if (isAutoPrefix && suggestedTagPrefix && suggestedTagPrefix !== config.tagPrefix) {
+    if (!lakeExists && isAutoPrefix && suggestedTagPrefix && suggestedTagPrefix !== config.tagPrefix) {
       adoptAutoTagPrefix(suggestedTagPrefix);
     }
-  }, [isAutoPrefix, suggestedTagPrefix, config.tagPrefix, adoptAutoTagPrefix]);
+  }, [lakeExists, isAutoPrefix, suggestedTagPrefix, config.tagPrefix, adoptAutoTagPrefix]);
 
   const prefixIssue =
     tagPrefixIssue(config.tagPrefix, duplicatePrefixLake) ??
     (heldTypedPrefix ? `This prefix is held by another lake. Try "${suggestedTagPrefix}".` : null);
   // A prefix problem must never hide behind a closed disclosure, or the create button is disabled for no visible reason.
   const showMore = moreOpen || !!prefixIssue;
-  const lakeExists = !!progress.lakeId;
   const busy = progress.status === 'running';
   const locked = busy || progress.status === 'complete';
 
@@ -119,13 +120,13 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
             <Radio
               value="live"
               label="Create live lake"
-              disabled={locked}
+              disabled={locked || lakeExists}
               slotProps={{ input: { 'data-testid': 'topic-golive-live-radio' } }}
             />
             <Radio
               value="draft"
               label="Create as draft (it grounds nothing until you take it live)"
-              disabled={locked}
+              disabled={locked || lakeExists}
               slotProps={{ input: { 'data-testid': 'topic-golive-draft-radio' } }}
             />
           </RadioGroup>
@@ -139,11 +140,13 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
           ) : (
             <Typography level="body-sm">An empty lake with no research.</Typography>
           )}
-          {research && !topic.goLive && topic.cadence !== 'off' && (
-            <Typography level="body-sm" color="warning" data-testid="topic-draft-schedule-notice">
-              {DRAFT_SCHEDULE_NOTICE}
-            </Typography>
-          )}
+          {research &&
+            !(progress.lakeStatus ? progress.lakeStatus === 'active' : topic.goLive) &&
+            topic.cadence !== 'off' && (
+              <Typography level="body-sm" color="warning" data-testid="topic-draft-schedule-notice">
+                {DRAFT_SCHEDULE_NOTICE}
+              </Typography>
+            )}
         </Box>
 
         <Box>
