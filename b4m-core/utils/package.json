@@ -110,6 +110,16 @@
         "default": "./dist/llm/backend.cjs"
       }
     },
+    "./lambdaErrorHandler": {
+      "import": {
+        "types": "./dist/lambdaErrorHandler.d.mts",
+        "default": "./dist/lambdaErrorHandler.mjs"
+      },
+      "require": {
+        "types": "./dist/lambdaErrorHandler.d.cts",
+        "default": "./dist/lambdaErrorHandler.cjs"
+      }
+    },
     "./escapeRegex": {
       "import": {
         "types": "./dist/escapeRegex.d.mts",
