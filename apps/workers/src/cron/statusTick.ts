@@ -48,7 +48,7 @@ export async function runStatusTickCron(options: { emitMetrics: boolean; now?: D
   );
 }
 
-/** Cron handler for rate(1 minute); a failed tick throws so the run lands in the dead-letter queue. */
+/** Hosted cron handler, meant for rate(1 minute); nothing schedules it yet. A failed tick throws. */
 export async function handler(event?: { time?: string }) {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), undefined, {
     autoIndex: false,
