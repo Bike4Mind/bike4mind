@@ -66,6 +66,9 @@ describe('organizationService - revokeAccess', () => {
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
+        publishedArtifacts: {
+          transferOrgTierOwnership: vi.fn().mockResolvedValue(0),
+        },
         users: {
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
           // Default: the removed user has no home-org pointer, so the clear below is a no-op and the
@@ -409,6 +412,53 @@ describe('organizationService - revokeAccess', () => {
     await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
 
     expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
+  });
+
+  it("passes the removed member's org-namespace pages to the billing owner", async () => {
+    await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
+  it('passes the pages to a named successor who is a current member, and reports how many moved', async () => {
+    mockAdapters.db.publishedArtifacts.transferOrgTierOwnership.mockResolvedValue(3);
+
+    const result = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'user2');
+    expect(result.transferredPageCount).toBe(3);
+  });
+
+  it.each([
+    ['a non-member', 'stranger'],
+    ['the removed member', 'user1'],
+  ])('falls back to the billing owner when the named successor is %s', async (_label, successor) => {
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: successor },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
+  it('falls back to the billing owner when the named successor holds a roster row with no membership permission', async () => {
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      users: [userToRevoke, { ...secondUser, permissions: [] }],
+    });
+
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
   });
 
   it('should validate and secure parameters', async () => {

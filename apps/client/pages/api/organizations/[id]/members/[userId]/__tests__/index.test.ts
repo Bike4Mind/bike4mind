@@ -46,6 +46,7 @@ const revokeAccess = vi.hoisted(() =>
     return {
       organization: { id: 'org1', userId: 'owner1', name: 'Acme', stripeCustomerId: 'cus_SECRET', users: [] },
       revokedOrgBilledApiKeyIds: ['key-1', 'key-2'],
+      transferredPageCount: 4,
     };
   })
 );
@@ -180,7 +181,7 @@ describe('DELETE /api/organizations/[id]/members/[userId]', () => {
         actorScope: 'organization',
         target: expect.objectContaining({ kind: 'user', id: 'member2' }),
         organizationId: 'org1',
-        details: { organizationName: 'Acme', revokedOrgBilledKeys: 2 },
+        details: { organizationName: 'Acme', revokedOrgBilledKeys: 2, transferredPages: 4 },
       })
     );
     expect(res._getJSONData().revokedOrgBilledKeys).toBe(2);
@@ -294,6 +295,11 @@ describe('DELETE /api/organizations/[id]/members/[userId] - content transfer', (
       expect.objectContaining({ db: expect.objectContaining({ fabFiles: expect.anything() }) })
     );
     expect(txState.persisted).toEqual(['reassign', 'revoke']);
+    expect(revokeAccess).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pageSuccessorUserId: 'member3' }),
+      expect.anything()
+    );
     expect(recordAdminActionFromRequest).toHaveBeenCalledTimes(2);
     expect(recordAdminActionFromRequest).toHaveBeenLastCalledWith(
       req,

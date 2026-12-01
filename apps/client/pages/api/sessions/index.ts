@@ -11,7 +11,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import qs from 'qs';
 import { Request } from 'express';
-import { sessionService } from '@bike4mind/services';
+import * as sessionService from '@bike4mind/services/sessionService';
 import { Session as SessionModel, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';

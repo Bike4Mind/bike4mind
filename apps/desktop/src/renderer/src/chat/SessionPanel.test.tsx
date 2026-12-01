@@ -401,7 +401,7 @@ describe('the Background tasks section', () => {
       },
     });
     expect(get('session-panel-section-background').contains(get('loop-status'))).toBe(true);
-    expect(get('loop-status').textContent).toContain('30s after completion');
+    expect(get('loop-status-meta').getAttribute('title')).toBe('Every 30s after completion');
     await act(async () => get('loop-stop-btn').click());
     expect(stop).toHaveBeenCalledWith('s', 'stop');
     await act(async () => get('session-panel-background-toggle-btn').click());

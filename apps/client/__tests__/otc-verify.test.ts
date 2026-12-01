@@ -146,11 +146,13 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: vi.fn().mockResolvedValue({ accessToken: 'access', refreshToken: 'refresh', sid: 'sid' }),
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
   getSettingsValue: vi.fn().mockReturnValue(false), // enforceMFA = false
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 // baseApi passes the final handler straight through (skips middleware).
 vi.mock('@server/middlewares/baseApi', () => ({

@@ -17,8 +17,8 @@ afterAll(async () => {
 });
 
 // Guards the index the correction-chain walk reads. Dense rather than sparse or partial:
-// sparse keys off the leading field (sessionId, present on every quest) and DocumentDB
-// rejects most partial filters (see models/DOCUMENTDB_COMPATIBILITY_NOTES.md).
+// sparse keys off the leading field (sessionId, present on every quest), and a dense index
+// needs no partial filter.
 describe('Quest sessionId+correctsQuestId index', () => {
   it('builds the named compound index, dense and non-unique', async () => {
     // A fresh in-memory collection has nothing to drop, so this is a real assertion on the

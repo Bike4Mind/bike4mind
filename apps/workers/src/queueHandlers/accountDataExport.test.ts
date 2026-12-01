@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   artifactContentFind: vi.fn(),
   agentFind: vi.fn(),
   projectFind: vi.fn(),
+  listRoleAssignments: vi.fn(),
+  findClientsByIds: vi.fn(),
   readProfile: vi.fn(),
   personalOrganizations: vi.fn(),
   sendToClient: vi.fn(),
@@ -78,6 +80,8 @@ vi.mock('@bike4mind/database', () => ({
   artifactContentRepository: { find: h.artifactContentFind },
   agentRepository: { find: h.agentFind },
   projectRepository: { find: h.projectFind },
+  oauthClientRoleAssignmentRepository: { listByUser: h.listRoleAssignments },
+  oauthClientRepository: { findByClientIds: h.findClientsByIds },
   sessionRepository: {},
   questRepository: {},
   toolRepository: {},
@@ -257,6 +261,8 @@ beforeEach(() => {
   h.artifactContentFind.mockResolvedValue([{ artifactId: 'artifact_1', version: 2, content: '# Plan v2' }]);
   h.agentFind.mockResolvedValue([{ id: 'a1', name: 'Helper', description: 'Helps' }]);
   h.projectFind.mockResolvedValue([{ id: 'p1', name: 'Home', description: '' }]);
+  h.listRoleAssignments.mockResolvedValue([]);
+  h.findClientsByIds.mockResolvedValue(new Map());
 });
 
 describe('account data export worker', () => {
@@ -273,6 +279,7 @@ describe('account data export worker', () => {
     expect([...entries.keys()].sort()).toEqual([
       'README.txt',
       'agents.json',
+      'app-roles.json',
       'artifacts/artifact_1-Plan.json',
       'artifacts/index.json',
       'collections/ToolModel.jsonl',
@@ -325,6 +332,107 @@ describe('account data export worker', () => {
     expect(h.sendToClient).toHaveBeenCalledWith(USER_ID, 'https://ws.example.com', {
       action: 'account_data_export_ready',
       exportJobId: JOB_ID,
+    });
+  });
+
+  describe('app roles', () => {
+    const assignment = (clientId: string, role: string, assignedAt = new Date('2025-03-01T00:00:00Z')) => ({
+      userId: USER_ID,
+      clientId,
+      role,
+      assignedAt,
+      assignedBy: 'admin-secret-id',
+    });
+    const client = (name: string, roles: Array<{ key: string; label: string }>) => ({ name, roles });
+
+    it.each([
+      ['self-service', { exportJobId: JOB_ID, userId: USER_ID }],
+      ['admin', { exportJobId: JOB_ID, userId: USER_ID, requestedBy: 'admin-1' }],
+    ])('lists roles by app name and label in a %s export', async (_mode, body) => {
+      h.listRoleAssignments.mockResolvedValue([
+        assignment('zeta-app', 'viewer'),
+        assignment('alpha-app', 'editor'),
+        assignment('alpha-app', 'admin'),
+      ]);
+      h.findClientsByIds.mockResolvedValue(
+        new Map([
+          ['zeta-app', client('Zeta', [{ key: 'viewer', label: 'Viewer' }])],
+          [
+            'alpha-app',
+            client('Alpha', [
+              { key: 'editor', label: 'Editor' },
+              { key: 'admin', label: 'Administrator' },
+            ]),
+          ],
+        ])
+      );
+
+      await run(body);
+
+      expect(h.findClientsByIds).toHaveBeenCalledTimes(1);
+      expect(h.findClientsByIds).toHaveBeenCalledWith(['zeta-app', 'alpha-app']);
+      const entries = await unzip(h.uploaded!);
+      const file = entries.get('app-roles.json')!;
+      expect(JSON.parse(file)).toEqual({
+        apps: [
+          {
+            clientName: 'Alpha',
+            clientId: 'alpha-app',
+            roles: [
+              { key: 'admin', label: 'Administrator', assignedAt: '2025-03-01T00:00:00.000Z' },
+              { key: 'editor', label: 'Editor', assignedAt: '2025-03-01T00:00:00.000Z' },
+            ],
+          },
+          {
+            clientName: 'Zeta',
+            clientId: 'zeta-app',
+            roles: [{ key: 'viewer', label: 'Viewer', assignedAt: '2025-03-01T00:00:00.000Z' }],
+          },
+        ],
+      });
+      expect(file).not.toContain('assignedBy');
+      expect(file).not.toContain('admin-secret-id');
+      expect(JSON.parse(entries.get('manifest.json')!).collections).toContainEqual({
+        name: 'appRoles',
+        path: 'app-roles.json',
+        count: 3,
+      });
+      expect(entries.get('README.txt')).toContain('app-roles.json');
+    });
+
+    it('keeps a role whose app or role definition is gone, with null names', async () => {
+      h.listRoleAssignments.mockResolvedValue([assignment('gone-app', 'owner'), assignment('live-app', 'retired')]);
+      h.findClientsByIds.mockResolvedValue(
+        new Map([['live-app', client('Live', [{ key: 'editor', label: 'Editor' }])]])
+      );
+
+      await run();
+
+      const entries = await unzip(h.uploaded!);
+      expect(JSON.parse(entries.get('app-roles.json')!).apps).toEqual([
+        {
+          clientName: 'Live',
+          clientId: 'live-app',
+          roles: [{ key: 'retired', label: null, assignedAt: '2025-03-01T00:00:00.000Z' }],
+        },
+        {
+          clientName: null,
+          clientId: 'gone-app',
+          roles: [{ key: 'owner', label: null, assignedAt: '2025-03-01T00:00:00.000Z' }],
+        },
+      ]);
+    });
+
+    it('writes an empty list when the user holds no roles', async () => {
+      await run();
+
+      const entries = await unzip(h.uploaded!);
+      expect(JSON.parse(entries.get('app-roles.json')!)).toEqual({ apps: [] });
+      expect(JSON.parse(entries.get('manifest.json')!).collections).toContainEqual({
+        name: 'appRoles',
+        path: 'app-roles.json',
+        count: 0,
+      });
     });
   });
 

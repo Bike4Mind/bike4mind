@@ -102,6 +102,8 @@ vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   };
 });
 
+vi.mock('@server/artifacts/loadPublishedUrls', () => ({ loadPublishedUrls: vi.fn().mockResolvedValue(new Map()) }));
+
 vi.mock('@server/services/publish/publishStoredArtifact', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   publishStoredArtifact: (...a: unknown[]) => mockPublish(...a),

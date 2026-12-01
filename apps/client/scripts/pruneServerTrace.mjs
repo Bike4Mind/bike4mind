@@ -46,6 +46,12 @@ export const PRUNED_TRACE_PATTERNS = [
   // encoding's ranks. lite/ is the `tiktoken/lite` entry point and encoders/ the rank files it is
   // fed; nothing here imports either. About 18 MB.
   /\/node_modules\/tiktoken\/(?:encoders|lite)(?:\/|$)/,
+  // Publish-time React transpilation runs in the reactArtifactTranspiler Lambda
+  // (infra/reactArtifactTranspiler.ts); the server reaches @babel/standalone only through the lazy
+  // in-process fallback in packages/server-utils/src/services/publish/reactBundleRunner.ts, which a
+  // hosted runtime never takes. next.config.mjs keeps it external so it is traced as a package
+  // here. About 4.3 MB.
+  /\/node_modules\/@babel\/standalone(?:-[0-9a-f]+)?(?:\/|$)/,
   // isolated-vm IS loaded here (the REPL sandbox routes), but node-gyp-build picks exactly one
   // prebuild for the running platform and ABI. next.config.mjs includes every linux glibc
   // prebuild because the self-host image (which copies the untouched standalone tree) may be

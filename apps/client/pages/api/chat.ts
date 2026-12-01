@@ -1,3 +1,5 @@
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   ChatCompletionFeature,
   ChatCompletionInvoke,
@@ -330,6 +332,7 @@ async function handleChat(
   }
 
   if (!quest) throw new NotFoundError('Failed to create quest');
+  await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
   if (simplifiedRequest.wait) {
     // Reuse the cached settings map from above - avoids a second uncached DB call.
@@ -374,7 +377,11 @@ async function handleChat(
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    );
+    ).catch(async (error: unknown) => {
+      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
+      throw error;
+    });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).
@@ -424,6 +431,7 @@ async function handleChat(
           .sendStatusUpdate(quest, null, { skipPayloadOptimization: true })
           .catch(err => req.logger.warn(`Failed to push settled timeout state for quest ${quest.id}`, { err }));
       }
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
       const timeoutError = new GatewayTimeoutError(
         'This turn ran past the wait=true deadline and was ended. Send long turns without wait and poll the quest.',
         { errorCode: REQUEST_TIMEOUT_ERROR_CODE, quest_id: quest.id, sessionId }
@@ -432,6 +440,8 @@ async function handleChat(
       timeoutError.expected = true;
       throw timeoutError;
     }
+
+    await settleFeatureOperationFromQuest(quest.id, req.logger);
 
     // A reasoning model spent its whole output budget: process() settled the quest as an error
     // without rethrowing. Who chose the budget decides the status - the caller (422) or us (502).

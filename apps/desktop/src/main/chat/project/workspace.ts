@@ -24,7 +24,7 @@ import {
   resolveBaseRef,
   WORKTREE_ADD_TIMEOUT_MS,
 } from './git';
-import { gitArgumentPath } from '../../git/hostGitArgs';
+import { gitArgumentPath, UnpinnableGitConfigError } from '../../git/hostGitArgs';
 import { hostRealpath } from '../tools/paths';
 
 /**
@@ -200,10 +200,14 @@ async function baseRefFor(directory: string, base: string): Promise<string> {
       } catch (err) {
         // The app's sandboxed git can fail where the user's terminal git works (repo-scoped
         // credential helpers and ssh commands are dropped, see hostGitArgs.ts), so name the fix.
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = (err instanceof Error ? err.message : String(err)).replace(/\.$/, '');
+        const fix =
+          err instanceof UnpinnableGitConfigError
+            ? 'Use git 2.26 or newer and check the alias and hook names in this repository config'
+            : 'Check network access and credentials for this repository';
         throw new Error(
           `Could not update origin/main, so this session cannot start from upstream main: ${reason}. ` +
-            'Check network access and credentials for this repository, or pick another base branch.'
+            `${fix}, or pick another base branch.`
         );
       }
       await git(directory, ['rev-parse', '--verify', '--quiet', 'origin/main^{commit}']);
@@ -615,7 +619,7 @@ const FALLBACK_BASES = ['main', 'master'];
 
 async function lastCommitOf(path: string): Promise<string | null> {
   try {
-    return (await git(path, ['log', '-1', '--format=%cI'])).trim() || null;
+    return (await git(path, ['log', '-1', '--no-show-signature', '--format=%cI'])).trim() || null;
   } catch {
     return null;
   }

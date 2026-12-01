@@ -360,6 +360,16 @@
         "default": "./dist/countersService/incrementUserCounter.cjs"
       }
     },
+    "./sessionService": {
+      "import": {
+        "types": "./dist/sessionService/index.d.mts",
+        "default": "./dist/sessionService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/sessionService/index.d.cts",
+        "default": "./dist/sessionService/index.cjs"
+      }
+    },
     "./llm/modelAdmission": {
       "import": {
         "types": "./dist/llm/modelAdmission.d.mts",
