@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { isTypedPrompt } from '@shared/threadRewind';
 import type { CompletionMessage } from '../completions';
 import type { ApprovalReasonCode } from './approvalReasons';
 
@@ -53,11 +54,12 @@ export type JudgeInput = {
 };
 
 /** The messages the judge input is built from: the transcript's user turns, never anything else. */
-export type JudgeTranscriptMessage = { role: string; content: string; system?: unknown };
+export type JudgeTranscriptMessage = Parameters<typeof isTypedPrompt>[0] & { content: string };
 
 /**
- * The judge's view of a call. Only messages the user typed are read (`role === 'user'` and not a
- * system notice the app wrote in the user's place); assistant turns and tool results are dropped.
+ * The judge's view of a call. Only messages the user typed are read (isTypedPrompt: not a notice,
+ * relay, automatic turn or spawn seed the app wrote in the user's place); assistant turns and tool
+ * results are dropped.
  */
 export function buildJudgeInput(
   messages: readonly JudgeTranscriptMessage[],
@@ -66,7 +68,7 @@ export function buildJudgeInput(
   scan: readonly ApprovalReasonCode[] | undefined
 ): JudgeInput {
   const typed = messages
-    .filter(message => message.role === 'user' && !message.system && message.content.trim())
+    .filter(message => isTypedPrompt(message) && message.content.trim())
     .map(message => message.content.trim());
   const recent: string[] = [];
   let budget = RECENT_USER_CHARS;
