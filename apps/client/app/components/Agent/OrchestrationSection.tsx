@@ -41,6 +41,7 @@ import { ChipListInput } from '../common/ChipListInput';
 import { isOrchestrationConfigured } from '../../utils/agentFormUtils';
 import { TOOL_MAPPING } from '../../utils/toolMapping';
 import { useAccessibleModels } from '../../hooks/useAccessibleModels';
+import { CHIP_DECORATOR_BUTTON_SX } from '../common/chipDecoratorButtonSx';
 
 interface OrchestrationSectionProps {
   value: AgentOrchestration;
@@ -539,7 +540,14 @@ const ModelChipPickerField: React.FC<ModelChipPickerFieldProps> = ({
                 variant="soft"
                 endDecorator={
                   !readOnly && (
-                    <IconButton size="sm" variant="plain" onClick={() => onRemoveByEntry(entry)}>
+                    <IconButton
+                      size="sm"
+                      variant="plain"
+                      aria-label={`Remove ${model?.name ?? entry}`}
+                      onClick={() => onRemoveByEntry(entry)}
+                      sx={CHIP_DECORATOR_BUTTON_SX}
+                      data-testid={`${testId}-remove-${entry}`}
+                    >
                       <DeleteOutlineIcon fontSize="small" />
                     </IconButton>
                   )

@@ -181,7 +181,7 @@ const ROWS: [string, string, string][] = [
   ['git rm a.ts', '', 'rrrr'],
   ['git mv a.ts b.ts', '', 'rrrr'],
   ['git clean -n', '', 'rrrr'],
-  ['git clean -fd', '', 'rrrr'],
+  ['git clean -fd', '', 'raaa'], // hard floor: the allow rule column is the rule set alone
   ['git worktree add ../wt -b wt', '', 'rrrr'],
   ['git worktree remove ../wt', '', 'rrrr'],
   ['git init newrepo', '', 'rrrr'],
@@ -199,8 +199,8 @@ const ROWS: [string, string, string][] = [
   ['git push', '', 'rrrr'],
   ['git push origin HEAD', '', 'rrrr'],
   ['git push -u origin topic', '', 'rrrr'],
-  ['git push --force-with-lease', '', 'rrrr'],
-  ['git push origin --delete topic', '', 'rrrr'],
+  ['git push --force-with-lease', '', 'raaa'], // hard floor: forces a branch it does not name
+  ['git push origin --delete topic', '', 'raaa'], // hard floor: deletes a remote branch
   ['git push --tags', '', 'rrrr'],
   ['git ls-remote origin', '', 'rrrr'],
   ['git clone https://example.com/acme/proj.git cl1', '', 'raar'],

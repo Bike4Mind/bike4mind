@@ -2,6 +2,7 @@ import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
 import { redact } from '../../devlog/redact';
+import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
 
 /** One line of the log: one approval decision. */
@@ -25,6 +26,8 @@ export type ApprovalLogEntry = {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code on the tool's prompt, including ones that did not stop the call (`outbound` in Approve for me). */
   reasonCodes?: ApprovalReasonCode[];
+  /** An MCP tool's own annotations, as its server declared them. */
+  mcpHints?: McpToolHints;
   approval: ChatToolApproval;
 };
 

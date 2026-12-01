@@ -165,9 +165,7 @@ describe('data holder registry', () => {
     expect(added).toEqual([]);
   });
 
-  it('sets exportScope and identifies only on retain references', () => {
-    // An `anonymize` already exports only its match, with `alsoRedact` repeating the person, and
-    // erasure clears those fields; the two export-only fields would silently mean nothing there.
+  it('sets exportScope and identifies only where the action uses them', () => {
     const misplaced = classifiedModels.flatMap(name =>
       referencesOf(DATA_HOLDER_REGISTRY[name])
         .filter(hasMisplacedExportFields)

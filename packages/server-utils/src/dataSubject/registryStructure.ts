@@ -1,7 +1,7 @@
 import { mongoose } from '@bike4mind/database';
 import { uniqueIndexPaths } from './placeholder';
 import { schemaDeclaresPath } from './schemaPaths';
-import type { DataHolder, DataHolderRegistry, UserReference } from './types';
+import { isNonNullCondition, type DataHolder, type DataHolderRegistry, type UserReference } from './types';
 
 export function alsoRedactOf(reference: UserReference): readonly string[] {
   return reference.action === 'anonymize' || reference.action === 'retain' ? (reference.alsoRedact ?? []) : [];
@@ -90,20 +90,35 @@ export const WHERE_WITHOUT_ENUM: readonly string[] = [
   'FailedRefund.ownerType',
 ];
 
-/** `exportScope` and `identifies` only mean something on a `retain` reference. */
 export function hasMisplacedExportFields(reference: UserReference): boolean {
-  return reference.action !== 'retain' && Boolean(reference.exportScope || reference.identifies);
+  if (reference.identifies !== undefined && reference.action !== 'retain') return true;
+  if (reference.exportScope === undefined) return false;
+  return !(
+    (reference.exportScope === 'reference' && reference.action === 'retain') ||
+    (reference.exportScope === 'document' && reference.action === 'anonymize')
+  );
 }
 
 /** Why a `where` value cannot match on this model, or undefined when the schema allows it. */
 export function whereValueProblem(modelName: string, key: string, value: unknown): string | undefined {
   const schemaPath = mongoose.model(modelName).schema.path(key) as
-    { enumValues?: unknown[]; isRequired?: boolean } | undefined;
+    { enumValues?: unknown[]; isRequired?: boolean; instance: string } | undefined;
   if (value === null) {
     // Matching an absent field is only meaningful on a declared path that may be absent.
     if (!schemaPath) return `${modelName}.${key} is not a schema path`;
     if (schemaPath.isRequired === true) return `${modelName}.${key} is required, so it is never absent`;
     return undefined;
+  }
+  if (typeof value === 'boolean') {
+    return schemaPath?.instance === 'Boolean' ? undefined : `${modelName}.${key} is not a Boolean schema path`;
+  }
+  if (isNonNullCondition(value)) {
+    return schemaPath?.instance === 'String' || schemaPath?.instance === 'ObjectId'
+      ? undefined
+      : `${modelName}.${key} must be a String or ObjectId schema path for a non-null match`;
+  }
+  if (typeof value !== 'string' && !(value instanceof mongoose.mongo.ObjectId)) {
+    return `${modelName}.${key} has an unsupported condition`;
   }
   const enumValues = schemaPath?.enumValues;
   if (!enumValues?.length) {
@@ -147,6 +162,23 @@ export function assertEntryStructure(modelName: string, registry: DataHolderRegi
   const mismatch = discriminatorMismatch(modelName, holder);
   if (mismatch) return fail(mismatch);
 
+  if (holder.kind === 'holder' && holder.collectionAliasOf !== undefined) {
+    const canonicalName = holder.collectionAliasOf;
+    if (typeof canonicalName !== 'string' || canonicalName.length === 0 || canonicalName === modelName) {
+      return fail('collectionAliasOf must name a different model');
+    }
+    const canonical = Object.hasOwn(registry, canonicalName) ? registry[canonicalName] : undefined;
+    if (
+      canonical &&
+      (canonical.kind !== 'holder' ||
+        canonical.collectionAliasOf !== undefined ||
+        !mongoose.modelNames().includes(canonicalName) ||
+        mongoose.model(canonicalName).collection.name !== mongoose.model(modelName).collection.name)
+    ) {
+      return fail(`collectionAliasOf "${canonicalName}" must be the canonical holder of the same collection`);
+    }
+  }
+
   if (holder.kind === 'viaParent') {
     const chain = walkParentChain(modelName, registry);
     const end = registry[chain[chain.length - 1]];
@@ -154,6 +186,7 @@ export function assertEntryStructure(modelName: string, registry: DataHolderRegi
     if (end.kind !== 'holder') {
       return fail(`parent chain ${chain.join(' -> ')} does not end at a holder (ends at kind "${end.kind}")`);
     }
+    if (end.collectionAliasOf !== undefined) return fail('parent chain must use the canonical collection holder');
     const parentKey = holder.parentKey ?? '_id';
     if (!mongoose.modelNames().includes(holder.parent))
       return fail(`parent "${holder.parent}" is not a registered model`);
@@ -176,7 +209,7 @@ export function assertEntryStructure(modelName: string, registry: DataHolderRegi
   if (collisions.length) fail(`alsoRedact paths carry a unique index: ${collisions.join(', ')}`);
 
   const misplaced = references.filter(hasMisplacedExportFields).map(reference => reference.path);
-  if (misplaced.length) fail(`exportScope or identifies set on non-retain references: ${misplaced.join(', ')}`);
+  if (misplaced.length) fail(`exportScope or identifies incompatible with reference action: ${misplaced.join(', ')}`);
   for (const reference of references) {
     for (const [key, value] of Object.entries(reference.where ?? {})) {
       const problem = whereValueProblem(modelName, key, value);
