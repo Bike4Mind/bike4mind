@@ -24,6 +24,7 @@ vi.mock('@bike4mind/database', () => ({
   sessionRepository: {},
   userRepository: {},
   dataLakeRepository: {},
+  dataLakeAccessGrantRepository: {},
   organizationRepository: {},
   User: {},
   withTransaction: (fn: () => unknown) => fn(),
