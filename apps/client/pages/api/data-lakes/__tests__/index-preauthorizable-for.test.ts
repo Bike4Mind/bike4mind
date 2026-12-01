@@ -48,6 +48,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
   assertDataLakeWriteScope: vi.fn(),
 }));
+vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({
+  resolveCallerFollowedLakeIds: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: {
     listAllDataLakes: mockListAll,
@@ -65,7 +68,6 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: REPO,
   adminSettingsRepository: REPO,
   fallbackLakeSettingsRepository: REPO,
-  lakeFollowRepository: { listLakeIdsForUser: vi.fn(async () => []) },
   orgGitHubLakeConnectionRepository: REPO,
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: mockToAccessContext }));

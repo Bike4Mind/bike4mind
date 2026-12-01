@@ -34,6 +34,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: mockToAccessContext }));
 vi.mock('@server/dataLakes/resolveLakeListRetrievalScope', () => ({ resolveLakeListRetrievalScope: mockResolveScope }));
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg: vi.fn() }));
+vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({
+  resolveCallerFollowedLakeIds: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: {
     listAllDataLakes: mockListAll,
@@ -52,7 +55,6 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   adminSettingsRepository: {},
   fallbackLakeSettingsRepository: {},
-  lakeFollowRepository: { listLakeIdsForUser: vi.fn(async () => []) },
   orgGitHubLakeConnectionRepository: {},
 }));
 

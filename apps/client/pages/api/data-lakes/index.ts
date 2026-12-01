@@ -4,7 +4,7 @@ import {
   assertDataLakeShareScope,
   assertDataLakeWriteScope,
 } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
-import { isFeatureEnabled, requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { dataLakeService } from '@bike4mind/services';
 import {
   dataLakeRepository,
@@ -15,7 +15,6 @@ import {
   adminSettingsRepository,
   fallbackLakeSettingsRepository,
   orgGitHubLakeConnectionRepository,
-  lakeFollowRepository,
 } from '@bike4mind/database';
 import {
   CreateDataLakeRequestInput,
@@ -31,6 +30,7 @@ import { respond } from '@server/utils/respond';
 import { resolveLakeListRetrievalScope } from '@server/dataLakes/resolveLakeListRetrievalScope';
 import { labelLakeRetrievability } from '@server/dataLakes/labelLakeRetrievability';
 import { labelLakeAccessReasons } from '@server/dataLakes/lakeAccessReason';
+import { resolveCallerFollowedLakeIds } from '@server/dataLakes/resolveCallerFollowedLakeIds';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { assertLakePlanAllowed } from '@server/entitlements/lakePlanGate';
@@ -111,15 +111,14 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     let rows: ManageableDataLakeConfig[] = dataLakes;
     if (!ctx.isAdmin) {
       const includeReaders = (await dataLakeService.resolveEnforceReadGrantsResult(db.settings, req.logger)).enforced;
-      const [reach, followedIds, followEnabled] = await Promise.all([
+      const [reach, followedIds] = await Promise.all([
         dataLakeService.grantedLakeReachFor(
           ctx.userId,
           ctx.organizationIds ?? [],
           dataLakeAccessGrantRepository,
           includeReaders
         ),
-        lakeFollowRepository.listLakeIdsForUser(ctx.userId),
-        isFeatureEnabled('EnableLakeFollow'),
+        resolveCallerFollowedLakeIds(ctx.userId, req.logger),
       ]);
       rows = labelLakeAccessReasons(
         dataLakes,
@@ -129,9 +128,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
           entitlementKeys: ctx.entitlementKeys ?? [],
           grantedLakeIds: reach.grantedLakeIds,
           orgGrantedLakes: reach.orgGrantedLakes,
-          followedLakeIds: new Set(followedIds),
+          followedLakeIds: new Set(followedIds ?? []),
         },
-        followEnabled
+        followedIds !== undefined
       );
     }
 

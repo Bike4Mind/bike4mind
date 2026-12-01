@@ -7,7 +7,6 @@ const h = vi.hoisted(() => ({
   list: vi.fn(),
   listAll: vi.fn(),
   followed: vi.fn(),
-  flag: vi.fn(),
   reach: vi.fn(),
 }));
 
@@ -23,8 +22,8 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: () => (_r: unknown, _s: unknown, next: () => void) => next(),
-  isFeatureEnabled: h.flag,
 }));
+vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({ resolveCallerFollowedLakeIds: h.followed }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
   assertDataLakeWriteScope: vi.fn(),
@@ -51,7 +50,6 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   fallbackLakeSettingsRepository: {},
   orgGitHubLakeConnectionRepository: {},
-  lakeFollowRepository: { listLakeIdsForUser: h.followed },
 }));
 
 import '../index';
@@ -81,9 +79,8 @@ beforeEach(() => {
   });
   h.list.mockReset().mockResolvedValue(ROWS);
   h.listAll.mockReset();
-  h.followed.mockReset().mockResolvedValue(['followed']);
+  h.followed.mockReset().mockResolvedValue(undefined);
   h.reach.mockReset().mockResolvedValue({ grantedLakeIds: ['granted'], orgGrantedLakes: {} });
-  h.flag.mockReset().mockResolvedValue(false);
 });
 
 describe('GET /api/data-lakes - accessReason', () => {
@@ -92,21 +89,21 @@ describe('GET /api/data-lakes - accessReason', () => {
     expect(data.map(r => [r.id, r.accessReason])).toEqual([
       ['mine', 'owner'],
       ['tagged', 'tag'],
-      ['followed', 'followed'],
+      ['followed', 'public'],
       ['unfollowed', 'public'],
       ['granted', 'shared'],
     ]);
   });
 
   it('with the flag on, drops only the unfollowed public lake', async () => {
-    h.flag.mockResolvedValue(true);
+    h.followed.mockResolvedValue(['followed']);
     expect((await run()).map(r => r.id)).toEqual(['mine', 'tagged', 'followed', 'granted']);
   });
 
   it('leaves the admin list unlabeled and unfiltered', async () => {
     h.toAccessContext.mockResolvedValue({ userId: 'admin', isAdmin: true, userTags: [] });
     h.listAll.mockResolvedValue(ROWS);
-    h.flag.mockResolvedValue(true);
+    h.followed.mockResolvedValue(['followed']);
     const data = await run();
     expect(data).toHaveLength(5);
     expect(data.every(r => r.accessReason === undefined)).toBe(true);
