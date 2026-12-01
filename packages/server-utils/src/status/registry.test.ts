@@ -230,6 +230,7 @@ describe('contributor registration', () => {
     ['a numeric name', { name: 7 }, 'invalid_name'],
     ['a missing group', { group: undefined }, 'invalid_group'],
     ['an unknown monitoring value', { monitoring: 'derived' }, 'invalid_monitoring'],
+    ['vendor monitoring', { monitoring: 'vendor' }, 'unsupported_monitoring'],
     ['empty hysteresis', { hysteresis: {} }, 'invalid_hysteresis'],
     ['hysteresis out of range', { hysteresis: { fail: 11, recover: 5 } }, 'invalid_hysteresis'],
     ['a non-string slug', { publicSlug: 5 }, 'invalid_slug'],

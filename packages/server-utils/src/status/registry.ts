@@ -198,6 +198,8 @@ export function validateContributedDefinition(
   if (def.description !== undefined && typeof def.description !== 'string') return 'invalid_description';
   if (typeof def.group !== 'string' || def.group === '') return 'invalid_group';
   if (typeof def.monitoring !== 'string' || !MONITORING_VALUES.includes(def.monitoring)) return 'invalid_monitoring';
+  // A vendor row reads only a core feed probe, and a contributor cannot register one.
+  if (def.monitoring === 'vendor') return 'unsupported_monitoring';
   if (def.order !== undefined && (typeof def.order !== 'number' || !Number.isFinite(def.order))) return 'invalid_order';
   if (
     def.probeKeys !== undefined &&
