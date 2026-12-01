@@ -22,7 +22,9 @@ vi.mock('next-connect', () => ({
 
 vi.mock('@bike4mind/server-utils/lib/settings/registerContributedSettings', () => ({}));
 vi.mock('@bike4mind/server-utils/services/gears/toolGearObserver', () => ({ registerToolGearObserver: () => {} }));
-vi.mock('@bike4mind/database', () => ({ connectDB: async () => {} }));
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: async () => {},
+}));
 vi.mock('@server/auth/auth', () => ({ authMiddleware: [], auth: harness.pass }));
 vi.mock('@server/middlewares/logging', () => ({ logging: harness.pass }));
 vi.mock('@server/middlewares/deployRevision', () => ({ deployRevision: harness.pass }));

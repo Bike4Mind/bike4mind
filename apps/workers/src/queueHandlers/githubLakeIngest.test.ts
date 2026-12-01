@@ -30,9 +30,11 @@ const h = vi.hoisted(() => ({
   canRead: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
+}));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: h.userFindById },
-  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
   adminSettingsRepository: {},
   dataLakeRepository: { findById: h.lakeFindById },
   dataLakeBatchRepository: { findById: h.batchFindById },

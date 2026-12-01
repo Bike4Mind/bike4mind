@@ -147,6 +147,23 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mocks.userFindById(...a) }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      incrementCredits: (...a: unknown[]) => mocks.incrementCredits(...a),
+      // reserveVoiceHold's new-account spend cap reads the user; this one has no createdAt, so it is never capped.
+      findById: async (id: string) => ({ id }),
+    },
+  };
+});
 
 const JWT_USER = { id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, currentCredits: 1000 };
 vi.mock('@server/auth/auth', async orig => {

@@ -16,7 +16,13 @@ vi.mock('@bike4mind/database', () => ({
   SamlRequestId: { findOne: vi.fn(), updateOne: vi.fn(), findOneAndDelete: vi.fn() },
   authSessionRepository: { revokeAllByUserId: vi.fn() },
 }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findOne: vi.fn(), updateOne: vi.fn(), create: vi.fn(), findById: (...a: unknown[]) => mockFindById(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: { revokeAllByUserId: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findBySecretName: vi.fn() },
 }));
 // auth.ts pulls in the CASL ability, which drags the whole Mongoose model graph behind it.

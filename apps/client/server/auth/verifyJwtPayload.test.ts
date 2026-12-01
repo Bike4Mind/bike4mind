@@ -12,8 +12,10 @@ const mockFindSession = vi.hoisted(() => vi.fn());
 const mockAssertAccountStateUsable = vi.hoisted(() => vi.fn());
 const mockIsImpersonatorAuthorized = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { findById: mockFindById },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
   authSessionRepository: { findBySid: mockFindSession },
 }));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({

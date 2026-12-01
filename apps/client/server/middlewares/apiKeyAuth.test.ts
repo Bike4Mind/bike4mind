@@ -41,8 +41,12 @@ vi.mock('@bike4mind/services/userApiKeyService/validate', () => ({
   validateUserApiKey: validateUserApiKeyMock,
   findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
-vi.mock('@bike4mind/database', () => ({ User: { findById: findByIdMock } }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
+  userApiKeyRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: findByIdMock },
+}));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: resolveUntrustedKeyLimitsMock,

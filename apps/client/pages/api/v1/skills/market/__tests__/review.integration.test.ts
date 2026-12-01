@@ -51,10 +51,32 @@ vi.mock('@bike4mind/database', async orig => {
     userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => h.findUser(...a),
+      updateMany: vi.fn().mockResolvedValue(undefined),
+    }),
+    userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
+  };
+});
 vi.mock('@bike4mind/database/infra', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   organizationRepository: { findIdsAdministeredBy: (...a: unknown[]) => h.adminOrgs(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: { findIdsAdministeredBy: (...a: unknown[]) => h.adminOrgs(...a) },
+  };
+});
 vi.mock('@bike4mind/server-utils/skillMarket/market', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   adminAudienceIdsFor: async (...a: unknown[]) => ({ orgIds: (await h.adminOrgs(...a)) as string[], spaceIds: [] }),

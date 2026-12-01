@@ -113,6 +113,28 @@ vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: {},
   passkeyCredentialRepository: { countByUser: (...a: unknown[]) => mockCountPasskeys(...a) },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: () => ({ select: () => ({ lean: async () => null }) }) },
+  userRepository: {
+    findByEmail: (...a: unknown[]) => mockFindByEmail(...a),
+    update: (...a: unknown[]) => mockUpdate(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, count: 1, expiresAt: new Date() })),
+    tryAddWithinLimitFixedWindow: vi.fn(async () => ({ success: true, count: 0, expiresAt: new Date() })),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { findBySettingName: vi.fn(async () => null) },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({
+  oauthClientRepository: {},
+}));
 
 vi.mock('@bike4mind/services', () => ({
   userService: {

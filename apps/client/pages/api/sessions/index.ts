@@ -12,7 +12,7 @@ import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeySco
 import qs from 'qs';
 import { Request } from 'express';
 import * as sessionService from '@bike4mind/services/sessionService';
-import { Session as SessionModel, sessionRepository } from '@bike4mind/database/auth';
+import { Session as SessionModel, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
 import { purgeDeletedNotebookMedia } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';

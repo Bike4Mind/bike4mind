@@ -29,10 +29,7 @@ vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...args: unknown[]) => mocks.validate(...args),
 }));
-vi.mock('@bike4mind/database', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   auth: async (

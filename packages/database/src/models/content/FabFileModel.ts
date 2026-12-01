@@ -42,7 +42,10 @@ import {
   BadRequestError,
 } from '@bike4mind/common';
 import mongoose, { Model, PipelineStage, Schema } from 'mongoose';
-import { getAtlasIndexForModel, getAtlasIndexStatus as getAtlasIndexStatusForModel } from '@bike4mind/fab-pipeline';
+import {
+  getAtlasIndexForModel,
+  getAtlasIndexStatus as getAtlasIndexStatusForModel,
+} from '@bike4mind/fab-pipeline/atlasSearchIndex';
 import { convertId, convertIds, softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { addLowercaseField } from '../../utils/lowercaseField';

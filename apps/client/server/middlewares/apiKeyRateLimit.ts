@@ -1,5 +1,6 @@
 import { loadShadowTierSettings } from '@bike4mind/services/llm/shadowTier';
-import { adminSettingsRepository, cacheRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import type { Request, RequestHandler } from 'express';
 import {
   checkApiKeyRateLimit,

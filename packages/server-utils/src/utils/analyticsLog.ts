@@ -1,5 +1,10 @@
 import { IUserDocument, WithOrgRef, IOrganizationDocument, ICounterLog, OrganizationEvents } from '@bike4mind/common';
-import { mongoose, Ability, User, UserActivityCounter, CounterLog } from '@bike4mind/database';
+import type mongoose from 'mongoose';
+import type { Ability } from '@bike4mind/database/ability';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
+import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { CounterLog } from '@bike4mind/database/models/infra/ops/CounterLogModel';
 import {
   incrementUserCounter,
   type AddUserCounterParameters,
@@ -51,9 +56,11 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
       db: {
         users: {
           findByIdWithOrganization: async (userId: string) => {
-            const user = await User.findById(userId).populate<{ organizationId: IOrganizationDocument }>(
-              'organizationId'
-            );
+            // The model is passed so the populate does not depend on Organization being registered elsewhere.
+            const user = await User.findById(userId).populate<{ organizationId: IOrganizationDocument }>({
+              path: 'organizationId',
+              model: Organization,
+            });
             if (!user) return null;
             const userObj = user.toObject();
             return {

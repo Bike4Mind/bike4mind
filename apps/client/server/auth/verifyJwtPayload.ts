@@ -1,4 +1,5 @@
-import { User, authSessionRepository } from '@bike4mind/database';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isAuthSessionActive } from '@bike4mind/common';
 import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/auth';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';

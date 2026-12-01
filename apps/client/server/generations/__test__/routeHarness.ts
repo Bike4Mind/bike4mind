@@ -105,6 +105,17 @@ export const databaseMock = async (orig: ImportOriginal) => {
   };
 };
 
+// baseApi's middleware imports connectDB and User per module, past the databaseMock above.
+export const connectMock = () => ({ connectDB: vi.fn().mockResolvedValue(undefined) });
+
+export const userModelMock = async (orig: ImportOriginal) => {
+  const actual = await orig<ModuleExports>();
+  return {
+    ...actual,
+    User: Object.assign(Object.create(actual.User as object), { findById: (...a: unknown[]) => h.userFindById(...a) }),
+  };
+};
+
 export const wiringMock = () => ({
   getCreateVideoJobDeps: () => ({ providers: { get: (...a: unknown[]) => h.providersGet(...a) } }),
   getVideoJobDeps: () => ({}),

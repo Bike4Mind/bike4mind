@@ -43,6 +43,7 @@ vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock('@bike4mind/utils', async orig => ({
   ...(await orig<Record<string, unknown>>()),
