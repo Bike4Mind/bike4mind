@@ -1110,7 +1110,7 @@ async function rankChunksForFiles(args: {
   // ann-served file is never handed to scanAndRank and never spends its chunk budget - per-file
   // subset selection, not all-or-nothing. Every gate below defaults closed: the ann path only
   // engages when the caller opted in AND the backend/index are actually ready right now: a
-  // disabled/DocumentDB/not-yet-queryable deployment scans every rankable file exactly as it did
+  // disabled/non-Atlas/not-yet-queryable deployment scans every rankable file exactly as it did
   // before this cutover existed.
   let annEligible: typeof rankable = [];
   let scanEligible = rankable;

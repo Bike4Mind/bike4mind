@@ -28,6 +28,15 @@ vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics: mockEm
 // server doesn't drag in the whole world and so we can assert it's invoked on a valid 202.
 const mockProcessQuest = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@server/queueHandlers/questProcessor', () => ({ processQuest: mockProcessQuest }));
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+}));
+
+// The session turns route has its own suite (external/turnsRoute.test.ts); its import chain builds
+// mongoose models, so here it is only checked to be registered.
+const mockRegisterTurnsRoutes = vi.hoisted(() => vi.fn());
+vi.mock('./external/turnsRoute', () => ({ registerTurnsRoutes: mockRegisterTurnsRoutes }));
 
 // Scale-in protection is driven by the drain set's in-flight count (unit-tested in taskProtection.test.ts).
 const mockProtectionUpdate = vi.hoisted(() => vi.fn());
@@ -214,6 +223,12 @@ const post = (
     body: raw,
   });
 };
+
+describe('ChatCompletion public routes', () => {
+  it('registers the session turns route with the drain tracker', () => {
+    expect(mockRegisterTurnsRoutes).toHaveBeenCalledWith(expect.anything(), expect.any(Function));
+  });
+});
 
 describe('ChatCompletion /process', () => {
   it('returns 401 when the bearer token is missing', async () => {
@@ -417,6 +432,13 @@ describe('ChatCompletion /process', () => {
     await vi.waitFor(() => expect(mockEmitMetrics).toHaveBeenCalledTimes(1));
     expect(mockCategorizeToolError).toHaveBeenCalledWith('a raw string failure');
     await vi.waitFor(() => expect(mockQuestSettleIfUnfinished).toHaveBeenCalledTimes(1));
+  });
+
+  it('still settles the feature operation when the quest write fails', async () => {
+    mockProcessQuest.mockRejectedValueOnce(new Error('boom'));
+    mockQuestSettleIfUnfinished.mockRejectedValueOnce(new Error('write failed'));
+    await post(VALID_BODY, { authorization: AUTH });
+    await vi.waitFor(() => expect(mockSettleFeatureOperation).toHaveBeenCalledWith('q1', expect.anything()));
   });
 
   it('leaves the processor-persisted reply alone when the quest is already settled', async () => {

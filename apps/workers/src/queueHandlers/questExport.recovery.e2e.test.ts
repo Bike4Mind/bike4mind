@@ -240,7 +240,7 @@ it('routes organization summary through durable completion, releases its hold an
     status: 'pending',
     activeKey: 'active',
   });
-  h.models.mockResolvedValue([{ id: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK }]);
+  h.models.mockResolvedValue([{ id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK }]);
   const payload = {
     jobType: 'orgFeedbackSummary',
     summaryJobId,

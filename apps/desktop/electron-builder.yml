@@ -18,14 +18,32 @@ directories:
 # so they have to ship.
 files:
   - out/**
-  # The headless host (`pnpm build:host`) is a separate program, not part of the app.
+  # The headless host (`pnpm build:host`) is a separate program, not part of the app; it ships
+  # packed, as a resource (below).
   - "!out/host/**"
+  - "!out/host-artifact/**"
+  # The Node runtime for the local host ships as a resource too (below), never inside the archive.
+  - "!out/node-runtime/**"
   - package.json
   # node-pty ships prebuilt binaries for every platform, plus Windows debug symbols (~20 MB)
   # and the sources it would compile from without them; none of that is needed to run.
   - "!**/node_modules/node-pty/prebuilds/*/*.pdb"
   - "!**/node_modules/node-pty/{src,third_party,scripts,binding.gyp}"
   - "!**/node_modules/node-pty/lib/*.test.js"
+
+# The host program Desktop installs on remote machines: one tarball and its manifest, built by the
+# beforePack hook with the version being packaged, so the two always match. The same hook puts the
+# Node runtime pinned in node-runtime.json for the platform/arch being packed in
+# out/node-runtime/<os>-<arch>; a target with no pin fails there, and afterPack fails the build
+# unless the packed app holds that target's runtime. The binary is signed after extraction, so the
+# host manifest's binarySha256 is written once it is final (afterPack, or mac-sign.cjs on macOS).
+beforePack: scripts/before-pack.cjs
+afterPack: scripts/after-pack.cjs
+extraResources:
+  - from: out/host-artifact
+    to: host
+  - from: out/node-runtime/${os}-${arch}
+    to: node-runtime
 
 asar: true
 # node-pty is the only native dependency, and it is N-API with prebuilt binaries for every target,
@@ -57,6 +75,10 @@ mac:
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # electron-builder's signing, but the Node runtime gets build/entitlements.node.plist.
+  # A custom sign hook means a missing identity skips signing rather than failing under
+  # forceCodeSigning; the release job's codesign, Authority and stapler checks catch that.
+  sign: scripts/mac-sign.cjs
   gatekeeperAssess: false
   # Text of the macOS Local Network prompt; the declined-permission hint is in src/main/modelServers/localNetworkHint.ts.
   extendInfo:

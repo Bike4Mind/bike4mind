@@ -200,6 +200,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   tshirtSize: true,
   geoLocation: true,
   tokenVersion: true,
+  roleAssignmentVersion: true,
   forcePasswordChangeRequired: true,
   aupAcceptedVersion: true,
   aupAcceptedAt: true,

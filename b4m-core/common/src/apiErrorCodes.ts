@@ -222,6 +222,12 @@ export const API_ERROR_CODES = [
   'local_changes',
   /** The caller already has a skill with that name; retry with another `name`. */
   'name_taken',
+  // Skill Market version-submit conflicts (POST /api/v1/skills/market/listings/{id}/versions); see
+  // SKILL_MARKET_SUBMIT_ERROR_CODES in schemas/skillMarketPublic.ts.
+  /** The live version was submitted by someone else and is not the one the submission was based on; retry with `overwrite`. */
+  'stale_base',
+  /** Another person's version is waiting for review and this submission would replace it; retry with `overwrite`. */
+  'pending_by_other',
   // Slack posting (POST /api/v1/slack/messages); see SLACK_MESSAGE_ERROR_CODES in schemas/slackMessagesApi.ts.
   /** The Bike4Mind bot is not a member of the channel; remediation is inviting it (`/invite @<bot name>`). */
   'slack_bot_not_in_channel',

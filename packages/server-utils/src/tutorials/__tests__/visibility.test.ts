@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const userHasEntitlement = vi.hoisted(() => vi.fn());
 vi.mock('../../entitlements/index', () => ({ userHasEntitlement }));
+const isFeatureEnabled = vi.hoisted(() => vi.fn());
+vi.mock('../../middlewares/featureFlag', () => ({ isFeatureEnabled }));
 
-import { coreTutorialVisibleTo, filterCoreTutorialsVisibleTo } from '../visibility';
+import { coreTutorialAvailable, coreTutorialVisibleTo, filterCoreTutorialsVisibleTo } from '../visibility';
 
 const KEY = 'tutorials:pro';
 const gated = { entitlement: KEY } as const;
@@ -54,5 +56,24 @@ describe('filterCoreTutorialsVisibleTo', () => {
   it('keeps everything for a developer', async () => {
     const result = await filterCoreTutorialsVisibleTo(user({ tags: ['developer'] }), tutorials);
     expect(result.map(t => t.id)).toEqual(['open', 'locked']);
+  });
+});
+
+describe('coreTutorialAvailable', () => {
+  it('is available with nothing required, without reading a flag', async () => {
+    await expect(coreTutorialAvailable(undefined)).resolves.toBe(true);
+    await expect(coreTutorialAvailable([])).resolves.toBe(true);
+    expect(isFeatureEnabled).not.toHaveBeenCalled();
+  });
+
+  it('is available when every required flag is on', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    await expect(coreTutorialAvailable(['EnableDeepResearch'])).resolves.toBe(true);
+    expect(isFeatureEnabled).toHaveBeenCalledWith('EnableDeepResearch');
+  });
+
+  it('is unavailable when any required flag is off', async () => {
+    isFeatureEnabled.mockImplementation(async (key: string) => key === 'EnableDeepResearch');
+    await expect(coreTutorialAvailable(['EnableDeepResearch', 'EnableDataLakes'])).resolves.toBe(false);
   });
 });

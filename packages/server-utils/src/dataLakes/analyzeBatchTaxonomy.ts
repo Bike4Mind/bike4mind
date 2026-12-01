@@ -127,7 +127,7 @@ export async function analyzeBatchTaxonomy(
   const user = (await userRepository.findById(userId)) as IUserDocument | null;
   if (!user) return fail('User not found');
   const models = await getAvailableModels({ openai: openaiApiKey });
-  const modelInfo = models.find(m => m.id === ChatModels.GPT4o_MINI);
+  const modelInfo = models.find(m => m.id === ChatModels.GPT6_LUNA);
   if (!modelInfo) return fail('Taxonomy model is not available');
   const batch = options.req ? null : await dataLakeBatchRepository.findById(batchId);
   if (!options.req && !batch) return fail('Batch not found');

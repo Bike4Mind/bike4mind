@@ -260,6 +260,14 @@ describe('side app health state and delivery', () => {
     expect(after?.lastNotifiedAt?.getTime()).toBe(cleared.getTime());
   });
 
+  it('links a per-client alert to its app on the board and leaves the platform alert unlinked', async () => {
+    const platform: DesiredAlert = { scope: PLATFORM_SCOPE, rule: PLATFORM_RULE, muted: false };
+    await reconcileAlerts([failing('a:b'), platform], ctxAt(t0));
+    const messages = post.mock.calls.map(([m]) => JSON.stringify(m));
+    expect(messages.filter(m => m.includes('sideApp=a%3Ab'))).toHaveLength(1);
+    expect(messages.filter(m => m.includes('all connected apps are down') && !m.includes('sideApp='))).toHaveLength(1);
+  });
+
   it('never carries user identifiers in a message', async () => {
     await reconcileAlerts([failing('a')], ctxAt(t0));
     expect(JSON.stringify(post.mock.calls[0][0])).not.toMatch(/userId|email/i);

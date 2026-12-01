@@ -21,6 +21,33 @@ import {
   type TutorialQuest,
 } from '../service';
 
+const RECORDED_RESEARCH = {
+  findings: [{ text: 'A finding', source: 'https://example.com' }],
+  activities: [
+    {
+      type: 'search' as const,
+      status: 'complete' as const,
+      message: 'Searching',
+      timestamp: '2026-01-01T00:00:00Z',
+      depth: 0,
+    },
+  ],
+  sources: [
+    {
+      url: 'https://example.com',
+      title: 'Example',
+      description: 'An example source',
+      status: 'complete' as const,
+      timestamp: '2026-01-01T00:00:00Z',
+    },
+  ],
+  depth: 1,
+  completed: true,
+  nextSearchQueries: [],
+  completedSteps: 1,
+  totalExpectedSteps: 1,
+};
+
 const MODULE: TutorialModule = {
   id: 'demo',
   title: 'Demo',
@@ -37,7 +64,12 @@ const MODULE: TutorialModule = {
   transcript: [
     { prompt: 'open', reply: 'hello' },
     { prompt: 'second', reply: 'two', attachSheet: true },
-    { prompt: 'third', reply: 'three', uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }] },
+    {
+      prompt: 'third',
+      reply: 'three',
+      uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }],
+      deepResearchState: RECORDED_RESEARCH,
+    },
   ],
 };
 
@@ -184,17 +216,39 @@ describe('startModule', () => {
     expect(deleted).toEqual([]);
   });
 
-  it('restart keeps a previous session the user left', async () => {
-    const { deps, progress, deleted } = makeDeps();
+  it('a replay deletes a previous session the user left that holds only recorded turns', async () => {
+    const { deps, progress, sessions, deleted } = makeDeps();
     await startModule(deps, 'u1', 'demo');
     progress.get('u1')!.demo.status = 'left';
+    await startModule(deps, 'u1', 'demo');
+    expect(deleted).toEqual([sessions[0].id]);
+  });
+
+  it('a replay deletes a previous session the user finished that holds only recorded turns', async () => {
+    const { deps, progress, sessions, deleted } = makeDeps();
+    await startModule(deps, 'u1', 'demo');
+    progress.get('u1')!.demo.status = 'finished';
+    await startModule(deps, 'u1', 'demo');
+    expect(deleted).toEqual([sessions[0].id]);
+  });
+
+  it('a replay keeps a finished session the user wrote in', async () => {
+    const { deps, quests, progress, deleted } = makeDeps();
+    const first = await startModule(deps, 'u1', 'demo');
+    if (!first.ok) throw new Error('start failed');
+    await advanceModule(deps, 'u1', { moduleId: 'demo', sessionId: first.sessionId, turn: 0 });
+    quests.push({ ...quests[0], id: 'mine', prompt: 'what is this?', uiSideEffects: [] });
+    progress.get('u1')!.demo.status = 'finished';
     await startModule(deps, 'u1', 'demo');
     expect(deleted).toEqual([]);
   });
 
-  it('restart keeps a previous session the user finished', async () => {
-    const { deps, progress, deleted } = makeDeps();
-    await startModule(deps, 'u1', 'demo');
+  it('a replay keeps a finished session with a recorded turn the user pinned', async () => {
+    const { deps, quests, progress, deleted } = makeDeps();
+    const first = await startModule(deps, 'u1', 'demo');
+    if (!first.ok) throw new Error('start failed');
+    await advanceModule(deps, 'u1', { moduleId: 'demo', sessionId: first.sessionId, turn: 0 });
+    quests[0].pinned = true;
     progress.get('u1')!.demo.status = 'finished';
     await startModule(deps, 'u1', 'demo');
     expect(deleted).toEqual([]);
@@ -335,6 +389,13 @@ describe('advanceModule', () => {
     await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
     expect(ctx.quests[2].uiSideEffects[0]).toEqual({ type: 'applyChange', payload: { x: 1 } });
     expect(ctx.quests[2].fabFileIds).toBeUndefined();
+  });
+
+  it('carries a recorded deepResearchState onto the quest, and only on the turn that has one', async () => {
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 1 });
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
+    expect(ctx.quests[1]).not.toHaveProperty('deepResearchState');
+    expect(ctx.quests[2].deepResearchState).toEqual(RECORDED_RESEARCH);
   });
 
   it('refuses to advance a left or finished walk and appends nothing', async () => {
@@ -560,6 +621,7 @@ describe('answerTurn', () => {
     expect((await send('m1'))?.replies).toEqual(['two']);
     expect(await send('m2')).toEqual({
       replies: ['three'],
+      deepResearchState: RECORDED_RESEARCH,
       uiSideEffects: [
         { type: 'applyChange', payload: { x: 1 } },
         { type: TUTORIAL_MARKER_TYPE, payload: { moduleId: 'demo', turn: 2 } },

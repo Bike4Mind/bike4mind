@@ -178,6 +178,12 @@ const ImageSourceSchema = z.discriminatedUnion('type', [
   z.looseObject({ type: z.literal('file'), file_id: z.string() }),
 ]);
 
+/** Chars. Far above any signature Gemini has returned; bounds what one echoed tool_use block can carry. */
+export const MAX_THOUGHT_SIGNATURE_CHARS = 65_536;
+
+/** The opaque Gemini signature streamed on `tools[].thought_signature`, echoed back unchanged. */
+const ThoughtSignatureSchema = z.string().min(1, { abort: true }).max(MAX_THOUGHT_SIGNATURE_CHARS, { abort: true });
+
 /**
  * The content blocks a completions caller sends, in every dialect the canonicalizer in
  * utils/multimodalContent.ts accepts. Each known block checks only the fields a provider needs and keeps
@@ -203,6 +209,7 @@ const KnownCompletionContentBlockSchema = z.discriminatedUnion('type', [
     id: z.string(),
     name: z.string(),
     input: z.record(z.string(), z.unknown()),
+    thought_signature: ThoughtSignatureSchema.optional(),
   }),
   z.looseObject({
     type: z.literal('tool_result'),
@@ -617,7 +624,21 @@ const CompletionContentEventSchema = z.object({
   type: z.enum(['content', 'tool_use']),
   text: z.string(),
   tools: z
-    .array(z.object({ name: z.string(), arguments: z.string().optional(), id: z.string().optional() }))
+    .array(
+      z.object({
+        name: z.string(),
+        arguments: z.string().optional(),
+        id: z.string().optional(),
+        thought_signature: z
+          .string()
+          .optional()
+          .describe(
+            'Gemini only, and only when the model returned one. A client that runs the tool itself sends it back ' +
+              'unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later ' +
+              'never see that call or its result.'
+          ),
+      })
+    )
     .optional(),
   usage: CompletionUsageSchema.optional(),
   credits: z.object({ used: z.number().optional(), usdCost: z.number().optional() }).optional(),

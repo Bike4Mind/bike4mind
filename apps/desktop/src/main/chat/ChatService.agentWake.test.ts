@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatMessage, ChatSessionSummary } from '@shared/chat';
+import { HOST_STOPPED_STOP, type ChatMessage, type ChatSessionSummary } from '@shared/chat';
+import { MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_WAKES_PAUSED_NOTICE, type AgentWakeLedger, MAX_AGENT_WAKES_PER_PARENT } from './agentWake';
 import { ChatService } from './ChatService';
@@ -357,5 +358,86 @@ describe('ChatService waking an Orchestrate parent', () => {
     await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 1, WAIT);
     await settleTime();
     expect(await wakes(parent.id)).toHaveLength(0);
+  });
+
+  describe('for an agent the startup sweep blocked', () => {
+    /** A child as a host that stopped under it leaves it once the sweep has settled it. */
+    async function sweptChild(parentId: string): Promise<string> {
+      const child = await store.create('test-model', {
+        origin: { parentSessionId: parentId, depth: 1, seedPrompt: 'task swept' },
+        workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+        workerTask: {
+          version: 1,
+          contract: {
+            version: 1,
+            outcome: 'Bounded task',
+            rationale: 'Focused scope',
+            role: 'implementation',
+            paths: [],
+            contextReferences: [],
+            ownedChanges: [],
+            coordinationConstraints: [],
+            nonGoals: [],
+            acceptanceCriteria: ['Observed result'],
+            verification: [],
+            assumptions: [],
+            escalationConditions: [],
+          },
+          automaticUpgrades: 0,
+          resolvedDecisions: [],
+          attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+          state: { status: 'blocked', reason: MISSING_TASK_RESULT_REASON, evidence: [MISSING_TASK_RESULT_EVIDENCE] },
+        },
+      });
+      return child.id;
+    }
+
+    const reportOf = async (parentId: string, childId: string) =>
+      (await messagesOf(parentId)).filter(message => message.reportedChildId === childId);
+
+    it('tells an Orchestrate parent, and wakes it to carry its plan on', async () => {
+      const parent = await orchestrator();
+      const child = await sweptChild(parent.id);
+
+      await service.reportRecoveredAgents([child]);
+
+      const [report] = await reportOf(parent.id, child);
+      expect(report.content).toContain(MISSING_TASK_RESULT_REASON);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.automatic).toMatchObject({ kind: 'agents-settled', sessionIds: [child] });
+    });
+
+    it('leaves the report where the next turn of a parent the host also stopped under reads it', async () => {
+      const parent = await store.create('test-model');
+      await store.appendMessage(parent.id, { id: 'p1', role: 'user', content: 'start a helper', createdAt: 'then' });
+      await store.appendMessage(parent.id, {
+        id: 'host-stopped-p1',
+        role: 'assistant',
+        content: '',
+        stopReason: HOST_STOPPED_STOP,
+        createdAt: 'now',
+      });
+      const child = await sweptChild(parent.id);
+
+      await service.reportRecoveredAgents([child]);
+      await settleTime();
+
+      const messages = await messagesOf(parent.id);
+      expect(messages.map(message => message.id).slice(0, 2)).toEqual(['p1', 'host-stopped-p1']);
+      expect(messages.at(-1)).toMatchObject({ system: true, reportedChildId: child });
+      expect(messages.at(-1)?.content).toContain(MISSING_TASK_RESULT_REASON);
+      // Not an Orchestrate parent, so nothing spends a turn until the user takes one.
+      expect(await wakes(parent.id)).toHaveLength(0);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('gets past a parent that is gone, or a task that is', async () => {
+      const orphan = await sweptChild('gone');
+
+      await expect(service.reportRecoveredAgents([orphan, 'missing'])).resolves.toBeUndefined();
+    });
   });
 });

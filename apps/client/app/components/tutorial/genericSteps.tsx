@@ -4,6 +4,7 @@ import { useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { markedTurn, samePrompt, type TutorialCardSide } from '@bike4mind/common';
 import { useAgentModeCue } from './agentMode';
+import { dialogInTheWay } from './dialogFocus';
 import type { TutorialStepProps, TutorialStepRegistry } from './types';
 
 export const SEND_ANCHOR = 'send-message-btn';
@@ -33,10 +34,10 @@ export function PromptStep({ step, sessionId, quests, complete, setAnchor }: Tut
     input.requestFocus();
   }, [sessionId, step.prompt]);
 
-  // Turn 0 is sent from the host's start box and may still be in flight, so it is pasted only on request
-  // (a resume whose opening never landed). Never over text the user is typing.
+  // Every prompt step starts with its message in the box, never over text the user is typing. A turn already in
+  // flight is safe to paste over: once it lands, the effect below clears the stale copy.
   useEffect(() => {
-    if (step.turn !== 0 && !sent && !useChatInput.getState().chatInputValue.trim()) paste();
+    if (!sent && !useChatInput.getState().chatInputValue.trim()) paste();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -72,7 +73,7 @@ export function PromptStep({ step, sessionId, quests, complete, setAnchor }: Tut
         </Typography>
       ) : (
         <Button size="sm" variant="plain" onClick={paste} data-testid="tutorial-step-paste">
-          {step.turn === 0 ? 'Paste the message' : 'Paste it again'}
+          Paste it again
         </Button>
       )}
     </Stack>
@@ -252,11 +253,62 @@ export function AttachStep({ step, sessionId, complete, setAnchor, sheetFileId }
   );
 }
 
-/** Explains what is on screen; the user moves on when ready. */
-export function PointStep({ step, complete }: TutorialStepProps) {
+/**
+ * Explains what is on screen; the user moves on when ready. Next waits while a dialog is open that the next step
+ * does not point into, so the tour cannot get ahead of it; Skip and Leave on the card still work.
+ */
+export function PointStep({ step, next, complete }: TutorialStepProps) {
+  const [blocked, setBlocked] = useState(() => dialogInTheWay(next));
+  const nextRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const sync = () => setBlocked(dialogInTheWay(next));
+    sync();
+    // At most one look per frame: the page mutates on every token of a streaming reply.
+    let frame: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        sync();
+      });
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-hidden'],
+    });
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [next]);
+
+  // Closing the dialog can drop focus to the page (its opener was replaced), so Next picks it up from there.
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && (!document.activeElement || document.activeElement === document.body)) {
+      nextRef.current?.focus({ preventScroll: true });
+    }
+    wasBlocked.current = blocked;
+  }, [blocked]);
+
   return (
-    <Stack direction="row" justifyContent="flex-end">
-      <Button size="sm" variant="solid" onClick={complete} data-testid="tutorial-step-next" data-tutorial-primary>
+    <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={1}>
+      {blocked && (
+        <Typography level="body-xs" sx={{ flex: 1 }} data-testid="tutorial-step-next-blocked">
+          Finish or close the dialog first.
+        </Typography>
+      )}
+      <Button
+        ref={nextRef}
+        size="sm"
+        variant="solid"
+        disabled={blocked}
+        onClick={complete}
+        data-testid="tutorial-step-next"
+        data-tutorial-primary
+      >
         {step.action ?? 'Next'}
       </Button>
     </Stack>

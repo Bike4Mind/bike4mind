@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { Connection, questRepository } from '@bike4mind/database';
 import { publishPushNotification, sessionDeepLink } from '@bike4mind/server-utils/utils/pushNotifications';
@@ -17,6 +18,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   } finally {
     // Also on a throw: process() may have written the terminal status before failing.
     await dispatchQuestCallback(body.questId, logger);
+    await settleFeatureOperationFromQuest(body.questId, logger);
   }
 
   await publishImageQuestReadyPush(

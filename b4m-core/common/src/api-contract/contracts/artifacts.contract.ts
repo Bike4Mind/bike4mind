@@ -55,6 +55,8 @@ const ARTIFACT_EXAMPLE = {
   session_id: '<sessionId>',
   project_id: null,
   visibility: 'private',
+  published: false,
+  published_url: null,
   created_at: '2026-10-01T12:00:00.000Z',
   updated_at: '2026-10-02T09:30:00.000Z',
   content: 'graph TD; A[Sign up] --> B[Verify email]',

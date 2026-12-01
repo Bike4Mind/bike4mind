@@ -143,6 +143,13 @@ describe('durable evaluation admission', () => {
     ]);
   });
 
+  it('accepts a flat price keyed 0 and refuses a negative key', async () => {
+    const { budget } = await setup();
+    const flat = { ...model, pricing: { 0: { input: 0.000001, output: 0.000004 } } };
+    expect(() => budget.reserve('flat', request(), flat)()).not.toThrow();
+    expect(() => budget.reserve('neg', request(), { ...model, pricing: { '-1': flat.pricing[0] } })).toThrow('pricing');
+  });
+
   it('refuses unknown pricing, expensive reservations, excessive input and other models', async () => {
     const { budget } = await setup();
     expect(() => budget.reserve('a', { ...request(), maxTokens: NaN }, model)).toThrow('output bound');

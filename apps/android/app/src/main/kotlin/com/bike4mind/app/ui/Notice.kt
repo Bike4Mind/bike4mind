@@ -2,9 +2,14 @@ package com.bike4mind.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -43,4 +48,16 @@ internal fun Notice(
 @Composable
 internal fun Centered(tag: String, content: @Composable () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) { content() }
+}
+
+/**
+ * Makes a screen-sized [content] that does not scroll (a [Notice]) scroll by zero, so a PullToRefreshBox around it
+ * still sees the pull. [content] gets the full height, so fillMaxSize inside it works as usual.
+ */
+@Composable
+internal fun Pullable(content: @Composable () -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val height = maxHeight
+        Box(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).height(height)) { content() }
+    }
 }

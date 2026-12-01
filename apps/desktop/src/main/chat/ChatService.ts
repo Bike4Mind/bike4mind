@@ -25,11 +25,13 @@ import {
   type TaskDecisionAnswer,
   type WorkerTask,
 } from '@shared/orchestration';
+import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
 import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
-import { isUpdateOnlyTask, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
+import { isUpdateOnlyTask, MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState } from '@shared/loop';
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
+import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
@@ -70,6 +72,7 @@ import type {
   ChatSessionMode,
   ChatSessionStatusEvent,
   ChatSessionSummary,
+  OrchestratorLabel,
   RaiseRunBudgetResult,
   ChatSpawnSuggestion,
   ChatStreamEvent,
@@ -290,7 +293,16 @@ import {
   suggestionRequestMessages,
 } from './nextPrompt';
 import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
-import { deriveTitle, isValidSessionId, type SessionStore } from './SessionStore';
+import { isLinkedReplyRunning, isLinkedWebSend } from '@shared/webLinkedChat';
+import { webQuestMessageId } from '@shared/claudeImport';
+import { LinkedReplySlots, sessionTurnsEndpoint, stopSessionTurn, streamSessionTurn } from './webLinkedTurn';
+import {
+  deriveTitle,
+  isValidSessionId,
+  type SessionSettingsChange,
+  type SessionStore,
+  unchangedSettingsDropped,
+} from './SessionStore';
 import { expandSkill, parseSkillInvocation } from './skills/expand';
 import { resolveInlineSkills } from './skills/inline';
 import { SkillsPromptCache } from './skills/prompt';
@@ -323,9 +335,17 @@ import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimit
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
 import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
-import { summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
+import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
+import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
+import type { McpToolHints } from '@bike4mind/mcp';
+import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
 import { resolveSubject } from './permissions/resolveSubject';
-import type { CompiledRule, PermissionRuleSet, PermissionSubject } from './permissions/rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  type PermissionRuleSet,
+  type PermissionSubject,
+} from './permissions/rules';
 import {
   capOutput,
   outputCapFor,
@@ -353,6 +373,7 @@ import {
   type ScreenContext,
   type ModelContext,
   type ModelViewPort,
+  type OrchestratorLabelOutcome,
   type SimulatorContext,
   type SimulatorDriver,
   type ToolContext,
@@ -880,6 +901,10 @@ function childProject(project: ChatProject, worktree: { branch: string; base: st
  */
 export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; error: string };
 
+/** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
+type LinkedTurnReport =
+  { kind: 'started'; replyId: string } | { kind: 'refused'; error: string } | { kind: 'text'; text: string };
+
 export class ChatService {
   studioDisposed?: () => void;
   studioWithSessionDeletion?: <T>(sessionId: string, remove: () => Promise<T>) => Promise<T>;
@@ -1060,6 +1085,8 @@ export class ChatService {
 
   /** The events of each reply in flight since its 'start'; see getSession. */
   private readonly live = new Map<string, { messageId: string; startedAt: number; events: ChatStreamEvent[] }>();
+  /** Which reply each session has in flight, on disk, for the startup sweep; see turnMarkers. */
+  private readonly turnMarkers: TurnMarkers;
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
@@ -1242,6 +1269,7 @@ export class ChatService {
   private readonly eventLog: SessionEventLog;
 
   constructor(private readonly deps: ChatServiceDeps) {
+    this.turnMarkers = new TurnMarkers(deps.store, deps.logger);
     this.eventLog = deps.eventLog ?? new SessionEventLog();
     this.wake = deps.background
       ? new BackgroundWake(
@@ -2073,13 +2101,7 @@ export class ChatService {
     const scope = this.deps.store.scopeKey();
     const session = await this.deps.store.get(sessionId);
     if (session?.workerSelection) {
-      if (this.hasTurnInFlight(sessionId))
-        throw new Error('Stop the worker attempt before explicitly changing its model.');
-      // An explicit pick is how local work moves to a hosted model, so only device-local mode blocks it.
-      validateWorkerModel(model, (await this.listModels()).models, {
-        localOnly: this.workerLocality(false),
-        ...session.workerSelection?.requirements,
-      });
+      await this.checkWorkerModelPick(session, model);
       const updated = await this.deps.store.setWorkerModel(sessionId, model, scope);
       if (updated) this.markTaskDecisionMutation(sessionId, scope);
       this.syncTaskDecision(updated, scope);
@@ -2093,6 +2115,44 @@ export class ChatService {
         this.deps.logger.warn(`CHAT: could not remember the model pick: ${err instanceof Error ? err.message : err}`);
       });
     }
+    return this.liveSummary(updated);
+  }
+
+  /** Throws when a worker session may not move to `model` now. */
+  private async checkWorkerModelPick(session: ChatSession, model: string): Promise<void> {
+    if (this.hasTurnInFlight(session.id))
+      throw new Error('Stop the worker attempt before explicitly changing its model.');
+    // An explicit pick is how local work moves to a hosted model, so only device-local mode blocks it.
+    validateWorkerModel(model, (await this.listModels()).models, {
+      localOnly: this.workerLocality(false),
+      ...session.workerSelection?.requirements,
+    });
+  }
+
+  /**
+   * Several session settings in one write, for the host protocol's session/configure: each field
+   * follows the rules of its own setter here (a worker's model as setSessionModel checks it), and
+   * either every field lands or none does. Every connection hears of it through summaryChanged.
+   */
+  async configureSession(sessionId: string, settings: SessionSettingsChange): Promise<ChatSessionSummary | null> {
+    const scope = this.deps.store.scopeKey();
+    const session = await this.deps.store.get(sessionId);
+    if (!session) return null;
+    const changed = unchangedSettingsDropped(session, settings);
+    if (Object.keys(changed).length === 0) return this.withLivePlan(summarizeSession(session));
+    const isWorker = Boolean(session.workerSelection);
+    if (isWorker && changed.model !== undefined) await this.checkWorkerModelPick(session, changed.model);
+    const updated = await this.deps.store.configure(sessionId, changed, scope);
+    if (!updated) return null;
+    if (isWorker && changed.model !== undefined) {
+      this.markTaskDecisionMutation(sessionId, scope);
+      this.syncTaskDecision(updated, scope);
+    } else if (changed.model !== undefined) {
+      await this.deps.modelMemory?.record(changed.model).catch(err => {
+        this.deps.logger.warn(`CHAT: could not remember the model pick: ${err instanceof Error ? err.message : err}`);
+      });
+    }
+    this.emitSummary(updated);
     return this.liveSummary(updated);
   }
 
@@ -2112,6 +2172,33 @@ export class ChatService {
 
   setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
     return this.liveSummary(this.deps.store.setPinned(sessionId, pinned));
+  }
+
+  /** Emits the summary too, so an open Code draft and other windows see the change at once. */
+  async setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
+  }
+
+  /**
+   * The orchestrator_label tool's write. A wanted label that matches the automatic rule is stored
+   * as 'auto', as the row menu does, so it never pins the icon. 'off' is refused while agents run.
+   */
+  private async setOrchestratorLabelForAgent(
+    sessionId: string,
+    wanted: OrchestratorLabel
+  ): Promise<OrchestratorLabelOutcome> {
+    const sessions = await this.deps.store.list();
+    const self = sessions.find(session => session.id === sessionId);
+    if (!self) return { ok: false, reason: 'gone' };
+    const agents = sessions.filter(session => session.origin?.parentSessionId === sessionId && isAgentSession(session));
+    if (wanted === 'off' && agents.some(agent => !agent.archived)) return { ok: false, reason: 'live-agents' };
+    const label = settledOrchestratorLabel(wanted, isAutomaticOrchestrator(self, agents.length > 0));
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (!updated) return { ok: false, reason: 'gone' };
+    this.emitSummary(updated);
+    return { ok: true };
   }
 
   /** Read at the start of each turn, so a change applies from the next one. */
@@ -2968,7 +3055,8 @@ export class ChatService {
   /**
    * Set how much this conversation may do without asking.
    *
-   * Reached from one IPC channel the composer pill calls, and from nothing else. It is not on
+   * Reached from one IPC channel the composer pill calls, and from the host protocol's
+   * session/configure (configureSession), which a connected client's user sends. It is not on
    * HostContext, it is not in ToolContext, and no tool schema mentions it - a tool able to
    * raise its own approval mode would turn a single prompt injection into unrestricted read
    * access to the machine, which is the one escalation this whole feature has to not have.
@@ -3503,7 +3591,7 @@ export class ChatService {
     // Before the stop, so an open card is recorded as closed by the delete rather than by a stop.
     const scopeKey = this.deps.store.scopeKey() ?? 'local';
     const decisionScope = expectedScope;
-    this.deps.approvals?.forgetSession(sessionId);
+    const approvalsForgotten = this.deps.approvals?.forgetSession(sessionId);
     this.deps.history?.removeSession(sessionId, historyScope);
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
@@ -3524,6 +3612,7 @@ export class ChatService {
     await this.deps.background?.killSession(sessionId);
     // Only on delete: an archived conversation can be unarchived, and its scripts must still ask.
     await forgetSessionWrites(sessionId);
+    await approvalsForgotten;
     await removeScratchDirectory(sessionId).catch(error =>
       this.deps.logger.warn(`SCRATCH: could not remove the scratch folder: ${String(error)}`)
     );
@@ -3720,6 +3809,20 @@ export class ChatService {
       if (inline.note) turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
     }
 
+    // A synced web chat's plain message is a turn of the web session itself. Decided after the
+    // skill checks (a skill runs locally) and before queueing, which a linked chat never does.
+    if (
+      isLinkedWebSend(existing, {
+        attachments: attachments.length,
+        replaces: !!options.replaces,
+        skill: !!invocation,
+        notes: turnOptions.notes?.length ?? 0,
+        automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
+      })
+    ) {
+      return this.sendLinkedTurn(existing, prompt);
+    }
+
     /**
      * Typing ahead. Decided HERE rather than in the renderer: a reply that finishes between a
      * renderer-side "is it streaming?" check and this call would otherwise queue a message
@@ -3775,6 +3878,198 @@ export class ChatService {
     } finally {
       this.accepting.delete(sessionId);
       if (cutsWorktree) this.deps.activity?.preparingEnded(sessionId);
+    }
+  }
+
+  /**
+   * Send a synced web chat's message as a turn of its web session (POST /api/v1/turns) instead of
+   * running the local agent loop. The server builds the context and bills it as the web composer
+   * does, and the web app sees the turn live.
+   *
+   * Resolves once the server has created the turn's quest, so the prompt and reply are stored
+   * under the ids the importer gives that quest (webQuestMessageId) from the start: the chat stays
+   * synced (nothing here sets `forkedAt`) and the next sync replaces them with the server's copy
+   * rather than adding to them. The renderer already shows the prompt optimistically meanwhile.
+   *
+   * A failure before the quest exists stores nothing, since the web session has no such turn: the
+   * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
+   */
+  private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
+    const sessionId = session.id;
+    if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
+    if (isLinkedReplyRunning(session.importOrigin)) {
+      return { ok: false, busy: true, error: 'A reply in this chat is still being written on the web.' };
+    }
+    const api = this.deps.getApiClient();
+    if (!api) return { ok: false, error: 'Sign in to send a message.' };
+
+    const controller = new AbortController();
+    this.active.set(sessionId, controller);
+    this.deps.activity?.replyStarted(sessionId);
+    let answer: (result: SendMessageResult) => void = () => undefined;
+    const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
+    let replyText = '';
+    let refused = false;
+    void this.runLinkedTurn(session, prompt, api, controller, report => {
+      if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
+      else if (report.kind === 'text') replyText = report.text;
+      else {
+        refused = true;
+        answer({ ok: false, error: report.error });
+      }
+    })
+      .catch(error => {
+        this.deps.logger.warn(`CHAT: linked turn bookkeeping failed: ${String(error)}`);
+        return 'failed' as const;
+      })
+      .then(outcome => {
+        // Never left pending, whatever happened: the renderer is waiting on this send.
+        answer({ ok: true, messageId: randomUUID() });
+        if (this.active.get(sessionId) !== controller) return;
+        this.active.delete(sessionId);
+        // A refused send has no reply to read: the composer shows its error instead.
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
+        // The same end-of-turn hand-off as a local turn: a relay queued meanwhile is sent now (it
+        // is automated, so it runs locally), and a stopped or failed turn hands it back instead.
+        this.settleQueue(sessionId, outcome);
+        this.loops.idle(sessionId);
+      });
+    return answered;
+  }
+
+  private async runLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    api: AuthenticatedApiClient,
+    controller: AbortController,
+    report: (report: LinkedTurnReport) => void
+  ): Promise<TurnOutcome> {
+    const sessionId = session.id;
+    const sourceId = session.importOrigin?.sourceId;
+    const promptAt = new Date().toISOString();
+    const slots = new LinkedReplySlots();
+    let replyId: string | null = null;
+    let questId: string | null = null;
+    let failed = false;
+    let settled = false;
+    // Events are applied one after another: the prompt's store write must land before the reply's.
+    let applying = Promise.resolve();
+    const begin = (id: string): string => {
+      replyId = id;
+      this.emit({ type: 'start', sessionId, messageId: id });
+      report({ kind: 'started', replyId: id });
+      return id;
+    };
+    const storeReply = (changes: Partial<ChatMessage>, running = false) => {
+      // Dropped before the write, as settleReply does, so no read folds the stream onto it twice.
+      this.live.delete(sessionId);
+      return this.deps.store.putLinkedMessage(
+        sessionId,
+        {
+          id: replyId ?? randomUUID(),
+          role: 'assistant',
+          content: slots.text,
+          createdAt: new Date().toISOString(),
+          model: session.model,
+          ...changes,
+        },
+        { running }
+      );
+    };
+
+    // Stop never cancels the POST once it is sent: the route creates the quest before it answers,
+    // so a cancelled POST would leave a turn running with no id to stop it by. Until the `turn`
+    // frame names the quest, a Stop only waits for it; then the stream drops and stop-reply ends it.
+    const stream = new AbortController();
+    let posted = false;
+    controller.signal.addEventListener('abort', () => {
+      if (!posted || questId !== null) stream.abort();
+    });
+
+    try {
+      if (!sourceId) throw new Error('This chat is not linked to a web session.');
+      const { endpoint } = await this.resolveServerConfig(api);
+      const { organization_id: organizationId } = await currentBillingPayer();
+      posted = true;
+      await streamSessionTurn(
+        api.getAxiosInstance(),
+        sessionTurnsEndpoint(endpoint),
+        {
+          session_id: sourceId,
+          message: prompt,
+          model: session.model,
+          ...(organizationId ? { organization_id: organizationId } : {}),
+          client_submitted_at: Date.parse(promptAt),
+        },
+        event => {
+          applying = applying.then(async () => {
+            if (event.type === 'turn' && questId === null) {
+              questId = event.quest_id;
+              await this.deps.store.putLinkedMessage(sessionId, {
+                id: webQuestMessageId(questId, 'p'),
+                role: 'user',
+                content: prompt,
+                createdAt: promptAt,
+              });
+              begin(webQuestMessageId(questId, 'r'));
+              if (controller.signal.aborted) stream.abort();
+              return;
+            }
+            if ((event.type === 'delta' || event.type === 'replace') && event.quest_id === questId && replyId) {
+              const added = slots.apply(event);
+              if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
+              return;
+            }
+            if (event.type === 'settled' && event.quest_id === questId) {
+              settled = true;
+              failed = event.failed;
+            }
+          });
+        },
+        stream.signal
+      );
+      await applying;
+      if (!replyId) {
+        if (controller.signal.aborted) {
+          // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
+          const messageId = begin(randomUUID());
+          this.emit({ type: 'done', sessionId, messageId, content: '', stopReason: 'aborted' });
+          return 'aborted';
+        }
+        throw new Error('The server ended the turn before starting it.');
+      }
+      const messageId: string = replyId;
+      report({ kind: 'text', text: slots.text });
+      if (failed) {
+        // A refusal that settles as `done` explains itself in the reply slots.
+        const message = slots.text || 'The server could not complete this reply.';
+        await storeReply({ content: '', error: message });
+        this.emit({ type: 'error', sessionId, messageId, message });
+        return 'failed';
+      }
+      const stopReason = controller.signal.aborted ? 'aborted' : undefined;
+      // Walking away from the stream does not end the turn on the server. Until it confirms the
+      // stop, the chat stays busy, so a next message cannot start a turn that misses this reply.
+      const stoppedQuest: string | null = questId;
+      const stillRunning =
+        stopReason !== undefined &&
+        (stoppedQuest === null || !(await stopSessionTurn(api.getAxiosInstance(), sourceId, stoppedQuest)));
+      await storeReply(stopReason ? { stopReason } : {}, stillRunning);
+      this.emit({ type: 'done', sessionId, messageId, content: slots.text, ...(stopReason ? { stopReason } : {}) });
+      return stopReason ? 'aborted' : 'completed';
+    } catch (err) {
+      await applying.catch(() => undefined);
+      const message = err instanceof Error ? err.message : String(err);
+      this.deps.logger.warn(`CHAT: linked web turn failed: ${message}`);
+      if (!replyId) {
+        report({ kind: 'refused', error: message });
+        return 'failed';
+      }
+      // A quest that started and never settled keeps running on the server after the stream is
+      // lost, so the chat stays busy until a sync sees it settle.
+      await storeReply({ error: message }, !settled);
+      this.emit({ type: 'error', sessionId, messageId: replyId, message });
+      return 'failed';
     }
   }
 
@@ -3888,6 +4183,7 @@ export class ChatService {
     if (options.replaces) {
       const truncated = await this.deps.store.truncateFrom(sessionId, options.replaces, isTypedPrompt);
       if (!truncated) return { ok: false, error: 'That message is no longer in this conversation.' };
+      this.eventLog.rotate(sessionId);
       compactable = { ...reconciled, messages: truncated.messages };
     }
     await this.autoCompact(compactable);
@@ -4149,9 +4445,11 @@ export class ChatService {
   /**
    * Run the last prompt again and replace the reply it got: the reply is dropped from the
    * stored thread and a new one starts with the conversation's current settings. As with an
-   * edit, what the dropped reply's tools did is not undone.
+   * edit, what the dropped reply's tools did is not undone. With `expectedReplyId`, refused
+   * unless that is still the reply being replaced, so a caller looking at an older thread
+   * cannot drop a reply it never saw.
    */
-  async regenerateReply(sessionId: string): Promise<SendMessageResult> {
+  async regenerateReply(sessionId: string, expectedReplyId?: string): Promise<SendMessageResult> {
     const historyScope = this.deps.history?.scopeKey() ?? null;
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const refusal = this.rerunRefusal(sessionId);
@@ -4169,6 +4467,9 @@ export class ChatService {
       }
       const reply = regenerableReply(session.messages);
       if (!reply) return { ok: false, error: 'There is no reply to regenerate.' };
+      if (expectedReplyId !== undefined && reply.id !== expectedReplyId) {
+        return { ok: false, error: 'That reply is no longer the last one in this conversation.' };
+      }
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
 
@@ -4178,6 +4479,7 @@ export class ChatService {
         (message, stored) => regenerableReply(stored.messages)?.id === message.id
       );
       if (!truncated) return { ok: false, error: 'There is no reply to regenerate.' };
+      this.eventLog.rotate(sessionId);
       void this.pruneAttachments(truncated);
       this.attendedTurns.add(sessionId);
       return { ok: true, messageId: this.startReply(truncated, api, historyScope) };
@@ -4291,6 +4593,11 @@ export class ChatService {
     } catch {
       return undefined;
     }
+  }
+
+  /** True while this session has a turn of its own in hand (running, starting or compacting). */
+  isReplying(sessionId: string): boolean {
+    return this.isBusy(sessionId);
   }
 
   private isBusy(sessionId: string, spawnSeed = false): boolean {
@@ -4435,6 +4742,8 @@ export class ChatService {
     const controller = new AbortController();
     this.active.set(sessionId, controller);
     this.deps.activity?.replyStarted(sessionId);
+    // runReply waits for this before the turn stores anything.
+    this.turnMarkers.start(sessionId, { replyId, startedAt: new Date().toISOString() });
     if (hops !== undefined) this.turnRelay.set(sessionId, { hops, sends: 0 });
 
     let finalReply = { content: '' } as { content: string; stopReason?: string };
@@ -4463,6 +4772,8 @@ export class ChatService {
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
+        // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
+        this.turnMarkers.end(sessionId);
         this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
@@ -4744,6 +5055,7 @@ export class ChatService {
     try {
       // Read before any await: a folder changed while the config loads must still reach the first refresh.
       let scopeVersion = this.scopeVersion(sessionId);
+      await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
       // A local turn posts nowhere, so it needs no completions endpoint.
@@ -4961,6 +5273,8 @@ export class ChatService {
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
       let tools = toolsFor(roots);
       this.deps.approvals?.setParent(session.id, session.origin?.parentSessionId);
+      // Before any tool runs: a browser tool checks its standing consent without going through awaitApproval.
+      await this.deps.approvals?.ready(session.id);
       const directoryTurn: DirectoryTurn = {
         declined: [],
         granted: [],
@@ -5633,6 +5947,10 @@ export class ChatService {
         const arrivals = controller.signal.aborted ? [] : await this.takeArrivals(sessionId, session.model);
         if (arrivals.length > 0) {
           const unaccepted = [...arrivals];
+          // Moved first, so a stop anywhere below leaves a marker naming a reply that is not stored.
+          const nextReplyId = randomUUID();
+          this.turnMarkers.start(sessionId, { replyId: nextReplyId, startedAt: new Date().toISOString() });
+          await this.turnMarkers.written(sessionId);
           try {
             await settleSegment();
             segmentSettled = true;
@@ -5653,7 +5971,7 @@ export class ChatService {
           // The rest of the turn is a new reply under the new messages. The resumed message, if
           // any, was just written back whole, so nothing more carries over from it.
           resume = undefined;
-          replyId = randomUUID();
+          replyId = nextReplyId;
           segmentSettled = false;
           content = '';
           toolCalls = [];
@@ -6431,6 +6749,14 @@ export class ChatService {
                 },
               }
             : {}),
+          // Attended only, like pullRequests: 'off' hides the Agents button even while agents run.
+          ...(attended
+            ? {
+                orchestratorLabel: {
+                  set: (label: OrchestratorLabel) => this.setOrchestratorLabelForAgent(sessionId, label),
+                },
+              }
+            : {}),
           ...(ask
             ? {
                 loop: {
@@ -6465,14 +6791,13 @@ export class ChatService {
         if (gated.approval) {
           // The mode the gate decided under, or - on a path no mode can answer - the one in force now.
           const mode = gated.mode ?? (await this.currentApprovalMode(sessionId));
-          this.logApproval(
-            sessionId,
-            call.name,
-            gated.settled?.input ?? gated.input,
-            gated.approval,
+          this.logApproval(sessionId, call.name, gated.settled?.input ?? gated.input, gated.approval, {
             mode,
-            gated.patterns
-          );
+            patterns: gated.patterns,
+            askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
+            reasonCodes: gated.reasonCodes,
+            mcpHints: tool.mcpHints,
+          });
         }
         if (gated.settled) return gated.settled;
         // The user's choice becomes part of the call, so every later reader of this row - the
@@ -8166,7 +8491,7 @@ export class ChatService {
                 state: {
                   status: 'blocked',
                   reason: MISSING_TASK_RESULT_REASON,
-                  evidence: ['Read the attempt transcript and request missing acceptance evidence.'],
+                  evidence: [MISSING_TASK_RESULT_EVIDENCE],
                 },
               }
             : task
@@ -8180,6 +8505,33 @@ export class ChatService {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
     await this.wakeParentForAgents(parentId);
+  }
+
+  /**
+   * The half of settleSpawnedTurn a host that stopped never got to: the startup sweep
+   * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
+   * and wakes an Orchestrate parent whose agents have now all settled.
+   */
+  async reportRecoveredAgents(childIds: readonly string[]): Promise<void> {
+    const parents = new Set<string>();
+    for (const childId of childIds) {
+      try {
+        const child = await this.deps.store.get(childId);
+        const parentId = child?.origin?.parentSessionId;
+        if (!child || !parentId) continue;
+        this.emitSummary(summarizeSession(child));
+        if (pendingDecisionOf(child.workerTask)) continue;
+        await this.reportSettledAgent(parentId, child, isLocalModel(child.model));
+        parents.add(parentId);
+      } catch (error) {
+        this.deps.logger.warn(`CHAT: could not report recovered task ${childId}: ${String(error)}`);
+      }
+    }
+    for (const parentId of parents) {
+      await this.wakeParentForAgents(parentId).catch(error =>
+        this.deps.logger.warn(`CHAT: could not wake ${parentId} after recovery: ${String(error)}`)
+      );
+    }
   }
 
   /** Tell the parent how a spawned session ended, and count it toward the parent's next wake. */
@@ -8481,11 +8833,22 @@ export class ChatService {
     tool: string,
     input: Record<string, unknown>,
     approval: ChatToolApproval,
-    mode: ChatApprovalMode | undefined,
-    patterns: readonly string[] | undefined
+    details: {
+      mode: ChatApprovalMode | undefined;
+      patterns: readonly string[] | undefined;
+      askedFor: readonly ApprovalReasonCode[] | undefined;
+      reasonCodes: readonly ApprovalReasonCode[] | undefined;
+      mcpHints?: McpToolHints;
+    }
   ): void {
     const log = this.deps.approvalLog;
     if (!log) return;
+    const { mode, patterns, reasonCodes } = details;
+    const askedFor: readonly ApprovalReasonCode[] | undefined = approval.asked
+      ? details.askedFor?.length
+        ? details.askedFor
+        : ['unknown']
+      : undefined;
     void (async () => {
       const session = await this.deps.store.get(sessionId).catch((error: unknown) => {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
@@ -8498,10 +8861,13 @@ export class ChatService {
         ...(mode ? { mode } : {}),
         ...(session?.project ? { project: session.project.directory } : {}),
         tool,
-        input: summarizeToolInput(input),
+        ...describeToolInput(input),
         ...(patterns && patterns.length > 0
           ? { patterns: patterns.map(pattern => summarizeToolInput({ command: pattern })) }
           : {}),
+        ...(askedFor ? { askedFor: [...askedFor] } : {}),
+        ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
+        ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -8583,6 +8949,14 @@ export class ChatService {
     if (verdict.decision === 'deny') {
       return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
     }
+    // The hard floor comes next, before ask rules, allow rules, allowances and the mode: see hardFloor.ts.
+    const floor = hardFloor(gatedPrompt, shellCommandOf(call));
+    if (floor.kind === 'refuse') {
+      const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
+      return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
+    }
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
+    const floorHeld = floorStops.length > 0;
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -8611,28 +8985,34 @@ export class ChatService {
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
     const patterns = prompt.always?.commands.map(command => command.pattern);
-    // The same call a third time in a row is asked about in 'auto' whatever was allowed before:
-    // the model is more likely stuck than making progress, and this is the point to find out.
-    const stuck = looping && mode === 'auto';
+    const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
+    // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
+    // more likely stuck than making progress, and this is the point to find out. It replaces only
+    // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
+    // and a call that only observes (prompt.repeatSafe) never counts as a loop.
+    const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
-    // command does. A loop still stops, and the rule set itself keeps
-    // the floors (irreversible, opaque commands, outside folders) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !stuck) {
+    // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet.
+    if (verdict.decision === 'allow' && !floorHeld) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
         mode,
         patterns,
+        reasonCodes,
       };
     }
 
     const intrinsicAllowOnce = prompt.allowOnce;
+    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
+    await gate.ready(sessionId);
 
     // An irreversible tool is asked every time, whatever was answered before: the standing set
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
     // enough reason to skip asking. The gate refuses to record one for these either.
     const standingAnswer = (): ChatApprovalAnswer | null => {
-      if (prompt.irreversible || prompt.allowOnce || stuck || askedByRule) return null;
+      if (prompt.irreversible || prompt.allowOnce || askedByRule) return null;
       const standing = gate.isStanding(
         sessionId,
         allowanceKey,
@@ -8645,6 +9025,8 @@ export class ChatService {
           ...(standing.value === undefined ? {} : { value: standing.value }),
         };
       }
+      // A hard-floor call is covered only by an "Allow in this chat" given for this exact call.
+      if (floorHeld) return null;
       // A shell command whose every sub-command was allowed before, by prefix, runs - but not
       // past a directory outside the project that the user has not allowed too.
       const always = prompt.always;
@@ -8652,6 +9034,14 @@ export class ChatService {
         always &&
         !prompt.askInAuto &&
         gate.coversCommands(sessionId, always) &&
+        gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
+      ) {
+        return { decision: 'once' };
+      }
+      // A command the scan cannot follow, allowed before with only its run-time words different.
+      if (
+        always?.shape &&
+        gate.coversShape(sessionId, always.namespace, always.shape) &&
         gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
       ) {
         return { decision: 'once' };
@@ -8665,19 +9055,22 @@ export class ChatService {
         approval: approvalRecord('allowed', { kind: 'chat-allowance' }),
         mode,
         patterns,
+        reasonCodes,
       };
     }
 
     // A script with no reason to ask that holds for all of it is decided part by part, and asks only
     // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || stuck || askedByRule);
-    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode) : null;
+    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
+    // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
+    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', parts.decidedBy),
         mode,
         patterns,
+        reasonCodes,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -8686,16 +9079,20 @@ export class ChatService {
     // every granted root - is still refused rather than waved through by a loose mode. A mode
     // loose enough to skip the question takes the card's primary action, which is the one the
     // user would have been shown pre-selected.
-    if (!askedByRule && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
+    if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', { kind: 'mode', mode }),
         mode,
         patterns,
+        reasonCodes,
       };
     }
 
     const askedAlways = asked.prompt.always;
+    // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
+    // offers no command pattern or shape it could never honour; folder grants still apply.
+    const cardAlways = askedAlways && floorHeld ? exactCallScope(askedAlways) : askedAlways;
     const outsideReason = askedAlways
       ? outsideFoldersReason(
           askedAlways,
@@ -8704,13 +9101,19 @@ export class ChatService {
         )
       : null;
     // Only the reasons beyond the tool's own: an ask rule, a loop, folders not yet allowed.
-    const askedReasons = [askedByRule, stuck ? LOOP_ASK_REASON : null, outsideReason].filter(
-      (reason): reason is string => !!reason
-    );
+    const askedGateReasons: CodedReason[] = [
+      ...(askedByRule ? [['ask-rule', askedByRule] as const] : []),
+      ...(stuck ? [['loop', LOOP_ASK_REASON] as const] : []),
+      ...(outsideReason ? [['outside-folders', outsideReason] as const] : []),
+    ];
+    const askedReasons = askedGateReasons.map(([, reason]) => reason);
     // Full access asks only at its own stops; naming the stop keeps such a card from reading as
     // a mode that never applied. The card gains only a stop the tool's detail does not already say.
-    const fullAccessStops = mode === 'full' ? fullAccessStopReasons(prompt) : [];
-    const unshownStops = fullAccessStops.filter(reason => !asked.prompt.detail.includes(reason));
+    // A hard-floor card names the floor in every mode instead of the mode's own stops.
+    const floorReasons = floorStops.map(([, reason]) => reason);
+    const codedFullAccessStops = mode === 'full' && !floorHeld ? fullAccessStopReasons(prompt) : [];
+    const fullAccessStops = codedFullAccessStops.map(([, reason]) => reason);
+    const unshownStops = [...floorReasons, ...fullAccessStops].filter(reason => !asked.prompt.detail.includes(reason));
     const fullAccessExplanation = fullAccessStops.join(' ');
     // A tool's reasons can include context that does not itself stop Full access. Name the
     // every-mode floor separately instead of attributing that floor to every tool check.
@@ -8718,11 +9121,22 @@ export class ChatService {
       prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
         ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
         : fullAccessExplanation;
-    const modeStop = modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
+    const modeStop = floorHeld ? null : modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
+    const askedFor: ApprovalReasonCode[] = [
+      ...new Set([
+        ...askedGateReasons.map(([code]) => code),
+        ...floorStops.map(([code]) => code),
+        ...(modeStop?.codes ?? []),
+        ...(prompt.irreversible || !prompt.reasons?.length
+          ? codedFullAccessStops.map(([code]) => code)
+          : stoppingFullCodes(prompt, codedFullAccessStops)),
+      ]),
+    ];
     const askedBecause =
       [
         ...askedReasons,
-        ...(modeStop ? [modeStop] : []),
+        ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
+        ...(modeStop ? [modeStop.text] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
     // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
@@ -8732,8 +9146,8 @@ export class ChatService {
     let coveredBy: ChatApprovalDecidedBy | undefined;
 
     const choice = prompt.choice ? { options: prompt.choice.options.map(toWireOption) } : undefined;
-    const alwaysScope = asked.prompt.always
-      ? describeAlways(asked.prompt.always, context.workingDirectory)
+    const alwaysScope = cardAlways
+      ? describeAlways(cardAlways, context.workingDirectory)
       : prompt.alwaysCovers
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
@@ -8784,6 +9198,7 @@ export class ChatService {
         });
       },
       {
+        tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
@@ -8799,8 +9214,8 @@ export class ChatService {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || stuck || askedByRule || decision === 'ask') return null;
-            if (freshVerdict?.decision === 'allow') {
+            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || decision === 'ask') return null;
+            if (freshVerdict?.decision === 'allow' && !floorHeld) {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
             }
@@ -8809,7 +9224,7 @@ export class ChatService {
               coveredBy = { kind: 'chat-allowance' };
               return covering;
             }
-            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode) : null;
+            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode, stuck) : null;
             if (fresher && fresher.uncovered.length === 0 && fresher.directories.length === 0) {
               coveredBy = fresher.decidedBy;
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
@@ -8820,7 +9235,7 @@ export class ChatService {
             return null;
           }
         },
-        ...(asked.prompt.always ? { always: asked.prompt.always } : {}),
+        ...(cardAlways ? { always: cardAlways } : {}),
         ...(asked.parts ? { partial: true } : {}),
         // Only the options that RUN the call may become standing. The card offers no "always"
         // beside a redirect, and this is the second lock on that door: a redirect is an
@@ -8891,6 +9306,7 @@ export class ChatService {
 
     const picked = findOption(prompt, answer.optionId);
     const card = shownCard(answer, requestedAt, askedBecause);
+    const askedForCard = card ? askedFor : undefined;
     const decidedBy = cardDecider(
       answer.settledBy,
       { ...answer, everywhere: savedEverywhere, project: savedForProject === true },
@@ -8915,14 +9331,14 @@ export class ChatService {
         approval,
       };
       this.emit({ type: 'tool-end', sessionId, messageId, call: redirected });
-      return { settled: redirected, input: call.input, approval, mode, patterns };
+      return { settled: redirected, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
-      return { settled: denied, input: call.input, approval, mode, patterns };
+      return { settled: denied, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
     }
 
     return {
@@ -8930,6 +9346,8 @@ export class ChatService {
       approval: approvalRecord('allowed', decidedBy, card),
       mode,
       patterns,
+      askedFor: askedForCard,
+      reasonCodes,
     };
   }
 
@@ -8998,7 +9416,7 @@ export class ChatService {
       },
       // A question card, so a new message closes it via cancelQuestions; never remembered, so no
       // earlier click stands in for this one.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const answered = (outcome: ChatToolApproval['outcome'], decidedBy: ChatApprovalDecidedBy) =>
       approvalRecord(outcome, decidedBy, shownCard(answer, requestedAt));
@@ -9087,7 +9505,7 @@ export class ChatService {
       },
       // Never remembered, so no earlier click stands in for this one, and a question card so a
       // new message closes it rather than leaving a live button on an abandoned turn.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const withOutcome = (
       outcome: McpServerRequestOutcome,
@@ -9230,7 +9648,7 @@ export class ChatService {
           call: { ...call, input, status: 'awaiting-approval', approvalId },
         });
       },
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
 
     let outcome: ChatQuestionOutcome;
@@ -9247,11 +9665,11 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * Two exclusions hold in every mode, 'full' included. An irreversible call is asked because
-   * there is nothing to undo it with, and an `askInFull` call is asked because its risk is
-   * someone else's - a signed-in site's. Deciding the agent may edit files and run the shell
-   * says nothing about whether the user wants a script run with their cookies on a site they
-   * happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
+   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
+   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
+   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
+   * about whether the user wants a script run with their cookies on a site they happen to have open.
    *
    * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
    * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
@@ -10085,8 +10503,8 @@ const SCREEN_GUIDANCE: readonly string[] = [
   'screen_capture looks at other apps on this computer: without a target it lists the open',
   'windows, and with a window title or id it captures that window as an image you and the user',
   'see. To check a desktop app - an Electron dev build you started with bash_background, say -',
-  'wait for its window to open, then capture it by title instead of guessing how it looks. Each',
-  'capture asks the user first. For web pages use the browser tools.',
+  'wait for its window to open, then capture it by title instead of guessing how it looks. A',
+  'whole-screen capture asks the user first. For web pages use the browser tools.',
 ];
 
 const SIMULATOR_GUIDANCE: readonly string[] = [
@@ -10094,8 +10512,8 @@ const SIMULATOR_GUIDANCE: readonly string[] = [
   'wants to see or try their iOS app, call simulator_view to open their live panel first, then',
   'simulator_build (xcodebuild for a scheme) and simulator_launch with the .app it returns. Check',
   'the app with simulator_screenshot rather than predicting it from the code: the image is in',
-  'points, so read tap coordinates straight off it for simulator_input. Each device asks the user',
-  'once. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
+  'points, so read tap coordinates straight off it for simulator_input. Whether it asks the user',
+  'first follows their approval mode. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
   'missing runtime or AXe) is for the user to run: tell them the exact fix and do not retry.',
 ];
 
@@ -10637,6 +11055,10 @@ interface ApprovalOutcome {
   mode?: ChatApprovalMode;
   /** What "always allow" would remember for each sub-command, e.g. `git commit *`; for the approval log. */
   patterns?: string[];
+  /** Why a card was shown, as codes; only set when one was. For the approval log. */
+  askedFor?: ApprovalReasonCode[];
+  /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
+  reasonCodes?: ApprovalReasonCode[];
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;
@@ -10660,27 +11082,71 @@ function modeAskReason(
   prompt: ApprovalPrompt,
   shown: ApprovalPrompt,
   gateReasons: number
-): string | null {
+): { text: string; codes: ApprovalReasonCode[] } | null {
   if (mode === 'full') return null;
-  if (mode === 'ask') return gateReasons > 0 ? null : ASK_MODE_REASON;
+  if (mode === 'ask') return gateReasons > 0 ? null : { text: ASK_MODE_REASON, codes: ['ask-mode'] };
   const toolStopped = prompt.irreversible || prompt.askInFull || prompt.askInAuto;
   if (!toolStopped && gateReasons > 0) return null;
-  const reasons = shown.reasons?.length ? shown.reasons : (prompt.reasons ?? []);
-  if (reasons.length > 0) return `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`;
-  if (prompt.irreversible) return `${AUTO_ASK_PREFIX} It cannot be undone, so it is asked every time.`;
+  const source = shown.reasons?.length ? shown : prompt;
+  const reasons = source.reasons ?? [];
+  if (reasons.length > 0) {
+    const stopping = stoppingCodes(source, 'auto');
+    const fallback: ApprovalReasonCode = toolStopped ? 'tool-asks-in-auto' : 'part-undecided';
+    return {
+      text: `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`,
+      codes: stopping.length > 0 ? stopping : [fallback],
+    };
+  }
   return toolStopped
-    ? `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`
-    : `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`;
+    ? { text: `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`, codes: ['tool-asks-in-auto'] }
+    : { text: `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`, codes: ['part-undecided'] };
+}
+
+/** One code per entry of `prompt.reasons`; a reason a tool left uncoded counts as `unknown`. */
+function reasonCodesOf(prompt: ApprovalPrompt): ApprovalReasonCode[] {
+  return (prompt.reasons ?? []).map((_, index) => prompt.reasonCodes?.[index] ?? 'unknown');
 }
 
 /**
- * Why Full access stops for a call it would otherwise run: the same two flags `autoApproves`
- * checks before any mode, with the tool's own words for them.
+ * The codes among a prompt's reasons that stop the mode, for `askedFor`; the rest is card context.
+ * A prompt that does not say which stop (`stopCodes` unset) has every reason code count.
  */
-function fullAccessStopReasons(prompt: ApprovalPrompt): string[] {
-  if (prompt.irreversible) return ['It cannot be undone, so it is asked every time.'];
+function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalReasonCode[] {
+  const codes = reasonCodesOf(prompt);
+  const stops = prompt.stopCodes?.[mode];
+  return stops ? codes.filter(code => stops.includes(code)) : codes;
+}
+
+/**
+ * Why Full access stops for a call that is not a hard-floor item: the same `askInFull` flag
+ * `autoApproves` checks, with the tool's own words for it.
+ */
+function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.askInFull) return [];
-  return prompt.reasons?.length ? [...prompt.reasons] : ['This tool asks in every mode, Full access included.'];
+  if (!prompt.reasons?.length) return [['tool-asks-in-full', 'This tool asks in every mode, Full access included.']];
+  const codes = reasonCodesOf(prompt);
+  return prompt.reasons.map((reason, index) => [codes[index], reason]);
+}
+
+/** The Full access stop codes that name a reason the tool says stops Full access; the generic code when none does. */
+function stoppingFullCodes(prompt: ApprovalPrompt, stops: readonly CodedReason[]): ApprovalReasonCode[] {
+  if (stops.length === 0) return [];
+  const stopping = stoppingCodes(prompt, 'full');
+  return stopping.length > 0 ? stopping : ['tool-asks-in-full'];
+}
+
+/** An "always" scope without its command patterns or shape: what a floor card may still remember. */
+function exactCallScope(always: ApprovalAlways): ApprovalAlways {
+  const { shape: _shape, ...rest } = always;
+  return { ...rest, commands: [] };
+}
+
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
+
+/** The command of a shell tool call, which the hard floor reads for its refusals. */
+function shellCommandOf(call: ChatToolCall): string | undefined {
+  const command = call.input.command;
+  return SHELL_TOOL_NAMES.has(call.name) && typeof command === 'string' ? command : undefined;
 }
 
 function approvalRecord(
@@ -10773,7 +11239,9 @@ function decideParts(
   rules: PermissionRuleSet | undefined,
   gate: ApprovalGate,
   sessionId: string,
-  mode: ChatApprovalMode
+  mode: ChatApprovalMode,
+  // The repeat-call guard: the mode's own cover is withdrawn, rules and allowances still count.
+  withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
   if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
@@ -10786,7 +11254,7 @@ function decideParts(
     const covering = byRule?.[index] ?? null;
     if (covering) rule ??= covering;
     else if (partAllowed(allowed, part)) allowance = true;
-    else if (!modeCovers(mode, part)) uncovered.push(part);
+    else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);
@@ -10852,6 +11320,9 @@ function deniedMessage(decidedBy: ChatApprovalDecidedBy): string {
   if (decidedBy.kind === 'rule') {
     const where = decidedBy.source ? ` in ${decidedBy.source}` : '';
     return `Refused by the user's deny rule ${decidedBy.rule}${where}. Do not try to run it again or work around it; tell the user what you wanted to do.`;
+  }
+  if (decidedBy.kind === 'floor') {
+    return `Refused: ${decidedBy.reason} It was not run. Do not try to run it again or work around it.`;
   }
   if (decidedBy.kind !== 'system') {
     return 'The user declined to run this. Do not try to run it again; ask them what to do instead.';
@@ -10955,6 +11426,9 @@ async function toCompletionMessages(
   deferredReplies?: Set<number>
 ): Promise<CompletionMessage[]> {
   const wire: CompletionMessage[] = [];
+  // A record whose guidance matches the last one sent changes only tools, which its tool change
+  // message carries; re-sending the guidance would add its full length to the cache write.
+  let sentGuidance: string | undefined;
 
   // Not `session.messages`: everything before the last `/clear` or `/compact` is deliberately
   // not sent. See contextPruning.sentHistory, including what it costs the prompt cache.
@@ -10964,13 +11438,14 @@ async function toCompletionMessages(
     // that cannot see the artifact it just wrote cannot revise it.
     const noted = withNotes(message, frameBoundary(message, frameRelay(message, restoreArtifactMarkup(message))));
     const toolState = toolStateMarks && message.role === 'user' ? message.toolState : undefined;
-    const text = toolState
-      ? noted
-        ? `${noted}\n\n${toolStateReminder(toolState)}`
-        : toolStateReminder(toolState)
-      : noted;
+    // An empty turn still carries its record, or the turn is not sent and its tool change is lost.
+    const guidance =
+      toolState && (toolState.text !== sentGuidance || !noted) ? toolStateReminder(toolState) : undefined;
+    const text = guidance ? (noted ? `${noted}\n\n${guidance}` : guidance) : noted;
     const markToolState = () => {
-      if (toolState) toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      if (!toolState) return;
+      toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      sentGuidance = toolState.text;
     };
 
     if (isImportedToolTurn(message)) {

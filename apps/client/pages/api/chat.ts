@@ -1,3 +1,5 @@
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   ChatCompletionFeature,
   ChatCompletionInvoke,
@@ -52,6 +54,7 @@ import {
   type ChatToolMode,
   type RequestBodyOf,
   type SimplifiedChatRequest,
+  setFreeTierDailyCreditHeaders,
 } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
@@ -59,6 +62,7 @@ import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import type { Request, Response } from 'express';
 import { dispatchQuest } from '@server/utils/dispatchQuest';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
@@ -198,7 +202,14 @@ async function handleChat(
   //    name. The other branches already deduped: `smart` via `mergeTools`, `fast` via `[]`.
   //  - The unrecognized ids are deduped too: what a caller debugging a typo needs is the SET of
   //    ids that are not tools here, not one entry per occurrence.
-  const requestedTools = Array.from(new Set(filterKnownTools(simplifiedRequest.tools)));
+  // Overlay-contributed names are recognized by the generated map, not the enum; they are typed as
+  // B4MLLMTools here only because the downstream signatures predate open tool names.
+  const requestedTools = Array.from(
+    new Set([
+      ...filterKnownTools(simplifiedRequest.tools),
+      ...((simplifiedRequest.tools ?? []).filter(id => premiumLlmToolNames.has(id)) as B4MLLMTools[]),
+    ])
+  );
   const recognized = new Set<string>(requestedTools);
   const unrecognizedIds = new Set((simplifiedRequest.tools ?? []).filter(id => !recognized.has(id)));
   const unrecognizedTools = Array.from(unrecognizedIds).slice(0, UNRECOGNIZED_TOOL_REPORT_LIMIT);
@@ -214,13 +225,14 @@ async function handleChat(
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, organizationId ?? null), {
     db: { spendFreezes: spendFreezeRepository },
   });
-  await checkFreeTierDailySpendCap({
+  const dailyAllowance = await checkFreeTierDailySpendCap({
     user: req.user,
     req,
     billingOrganizationId: organizationId,
     usageEventRepository,
     logger: req.logger,
   });
+  setFreeTierDailyCreditHeaders(res, dailyAllowance);
 
   // Resolve the notebook only AFTER the org check: an API-key/newConversation caller gets a
   // freshly created notebook, and a request that resolveActiveOrg rejects (403/404) must not have
@@ -297,6 +309,7 @@ async function handleChat(
       oauthClientId: req.apiKeyInfo?.oauthExchangeClientId,
       adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),
       fileInputsAllowed: fileInputsAllowedFor(req),
+      contributedToolNames: premiumLlmToolNames,
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: turnAuth.authOrigin === 'session' ? readVisitId(req.headers.cookie) : undefined,
     });
@@ -319,6 +332,7 @@ async function handleChat(
   }
 
   if (!quest) throw new NotFoundError('Failed to create quest');
+  await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
   if (simplifiedRequest.wait) {
     // Reuse the cached settings map from above - avoids a second uncached DB call.
@@ -358,11 +372,16 @@ async function handleChat(
             // (its own, or its workspace's resolved at read time) include premium names needs
             // the merge or those tools silently no-op on this synchronous path.
             externalTools: premiumLlmTools,
+            contributedToolNames: premiumLlmToolNames,
             abortSignal,
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    );
+    ).catch(async (error: unknown) => {
+      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
+      throw error;
+    });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).
@@ -412,6 +431,7 @@ async function handleChat(
           .sendStatusUpdate(quest, null, { skipPayloadOptimization: true })
           .catch(err => req.logger.warn(`Failed to push settled timeout state for quest ${quest.id}`, { err }));
       }
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
       const timeoutError = new GatewayTimeoutError(
         'This turn ran past the wait=true deadline and was ended. Send long turns without wait and poll the quest.',
         { errorCode: REQUEST_TIMEOUT_ERROR_CODE, quest_id: quest.id, sessionId }
@@ -420,6 +440,8 @@ async function handleChat(
       timeoutError.expected = true;
       throw timeoutError;
     }
+
+    await settleFeatureOperationFromQuest(quest.id, req.logger);
 
     // A reasoning model spent its whole output budget: process() settled the quest as an error
     // without rethrowing. Who chose the budget decides the status - the caller (422) or us (502).

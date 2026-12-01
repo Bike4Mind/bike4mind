@@ -88,5 +88,81 @@
       "title",
       "body"
     ]
+  },
+  "projects": {
+    "projects-open": [
+      "title",
+      "body"
+    ],
+    "projects-create": [
+      "title",
+      "body"
+    ],
+    "projects-name": [
+      "title",
+      "body"
+    ],
+    "projects-files-tab": [
+      "title",
+      "body"
+    ],
+    "projects-pick-file": [
+      "title",
+      "body"
+    ],
+    "projects-notebooks-tab": [
+      "title",
+      "body"
+    ],
+    "projects-pick-notebook": [
+      "title",
+      "body"
+    ],
+    "projects-open-notebook": [
+      "title",
+      "body"
+    ],
+    "projects-ask": [
+      "title",
+      "body"
+    ],
+    "projects-done": [
+      "title",
+      "body"
+    ]
+  },
+  "import-history": {
+    "import-history-ask": [
+      "title",
+      "body"
+    ],
+    "import-history-export": [
+      "title",
+      "body"
+    ],
+    "import-history-open-profile": [
+      "title",
+      "body"
+    ],
+    "import-history-settings": [
+      "title",
+      "body"
+    ],
+    "import-history-open-importer": [
+      "title",
+      "body"
+    ],
+    "import-history-upload": [
+      "title",
+      "body"
+    ],
+    "import-history-after": [
+      "title",
+      "body"
+    ],
+    "import-history-done": [
+      "title",
+      "body"
+    ]
   }
 }

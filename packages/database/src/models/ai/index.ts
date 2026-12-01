@@ -60,6 +60,7 @@ export * from './SkillListingModel';
 export * from './SkillBundleModel';
 export * from './SkillListingVersionModel';
 export * from './SkillListingImportModel';
+export * from './SkillListingProposalModel';
 export * from './SkillListingReportModel';
 export * from './ToolDefinitionOverrideModel';
 export * from './ToolExecutionLogModel';

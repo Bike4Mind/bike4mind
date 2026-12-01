@@ -489,9 +489,9 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
               .respondToApproval(agent.id, approvalId, answer)
               .then(refresh, error => setActionError(errorText(error)));
           }}
-          onContinue={() => rerun(window.b4m.chat.continueReply)}
+          onContinue={() => rerun(id => hostChat.continueTurn(id))}
           // Only on a failed turn: regenerating a finished worker would set its task running again.
-          {...(agent.state === 'failed' && { onRegenerate: () => rerun(window.b4m.chat.regenerateReply) })}
+          {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
         />
       </Box>
 

@@ -31,6 +31,7 @@ import { useUpdateSession } from '@client/app/hooks/data/sessions';
 import { renameDuplicateFiles } from '@client/app/utils/fabFileUtils';
 import { useModelInfo } from '../../hooks/data/useModelInfo';
 import { useTranslation } from 'react-i18next';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 const mimeTypeToIcon: Record<MimeType | 'default', React.ReactNode> = {
   'text/plain': <DescriptionIcon />,
@@ -569,6 +570,7 @@ const WorkBench: React.FC<WorkBenchProps> = ({ model, collapsed = false, onToggl
                                   handleRemove(file.id);
                                 }}
                                 sx={{
+                                  ...CHIP_DECORATOR_BUTTON_SX,
                                   minWidth: 'auto',
                                   minHeight: 'auto',
                                   padding: '2px',

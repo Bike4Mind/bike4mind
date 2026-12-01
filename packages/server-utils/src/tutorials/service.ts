@@ -11,7 +11,7 @@ import { questRepository } from '@bike4mind/database';
 import type { ITutorialModuleProgress, TutorialModels, TutorialModuleStatus } from './models';
 import { progressStoreFor } from './progressStore';
 import type { EnsureSheetOptions } from './sheet';
-import type { TutorialCanvas, TutorialModule } from './types';
+import type { TutorialCanvas, TutorialModule, TutorialTurn } from './types';
 
 /** How long a claimed turn may sit without its quest before a retry inserts it. */
 export const TURN_INSERT_GRACE_MS = 10_000;
@@ -25,8 +25,10 @@ export interface TutorialQuest {
   reply: string;
   replies: string[];
   status: 'done';
+  pinned?: boolean;
   fabFileIds?: string[];
   toolResults?: { tool_use_id: string; content: string; is_error?: boolean }[];
+  deepResearchState?: TutorialTurn['deepResearchState'];
   uiSideEffects: { type: string; payload: unknown }[];
   promptMeta: { session: { id: string; userId: string } };
 }
@@ -100,6 +102,7 @@ export interface TutorialDeps extends TutorialTurnDeps {
 export interface TutorialTurnReply {
   replies: string[];
   toolResults?: TutorialQuest['toolResults'];
+  deepResearchState?: TutorialQuest['deepResearchState'];
   uiSideEffects: TutorialQuest['uiSideEffects'];
 }
 
@@ -143,6 +146,7 @@ function questFor(
     status: 'done',
     ...(t.attachSheet && sheetFileId ? { fabFileIds: [sheetFileId] } : {}),
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
     promptMeta: { session: { id: sessionId, userId } },
   };
@@ -191,8 +195,10 @@ async function seedCanvas(
 }
 
 /**
- * A restart supersedes the module's previous session. An unfinished one holding only recorded turns goes,
- * so the sidebar keeps at most one untouched session per module. One the user finished, left, or wrote in, stays.
+ * A restart or replay supersedes the module's previous session. One holding only recorded turns goes, whether the
+ * walk was running, finished or left, so the sidebar keeps one tutorial notebook per module. One the user wrote in or
+ * pinned a turn of stays (checked here), as does one renamed, uploaded to, shared, put in a project or given
+ * knowledge (deleteSession refuses those) or moved into a workspace (ownsSession).
  * Best effort: a failed check or delete keeps the session and never fails the restart.
  */
 async function discardUntouchedSession(
@@ -202,12 +208,12 @@ async function discardUntouchedSession(
   prior: ITutorialModuleProgress | undefined,
   current: string
 ): Promise<void> {
-  if (!prior || prior.status !== 'in_progress' || prior.sessionId === current) return;
+  if (!prior || prior.sessionId === current) return;
   try {
     if (!(await deps.ownsSession(prior.sessionId, userId))) return;
     const quests = await deps.quests.findAllBySessionId(prior.sessionId);
     // An unmarked quest is the user's own message, or one still waiting for its reply.
-    if (quests.some(q => markedTurn(q, moduleId) === undefined)) return;
+    if (quests.some(q => q.pinned || markedTurn(q, moduleId) === undefined)) return;
     await deps.deleteSession(prior.sessionId, userId);
   } catch (error) {
     deps.warn(`tutorial: kept superseded session ${prior.sessionId}: ${String(error)}`);
@@ -414,6 +420,7 @@ export async function answerTurn(
   return {
     replies: [t.reply],
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
   };
 }

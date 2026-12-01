@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSessionSummary } from '@shared/chat';
 import type { AuthState } from '@shared/auth';
 import { IPC_CHANNELS } from '@shared/ipc';
-import { HostEventRelay } from '../../host/server';
+import { HostEventRelay, HostServer } from '../../host/server';
 import type { HostEventSink } from '../../host';
 import type { HostControl, HostServerRuntime } from '../../host/server';
 import { LOCAL_HOST_ID } from './ConnectionManager';
@@ -13,6 +13,7 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 vi.mock('electron', () => ({
   ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
   BrowserWindow: { getAllWindows: () => [] },
+  app: { on: () => undefined },
 }));
 
 class FakeWebContents extends EventEmitter {
@@ -62,14 +63,15 @@ function setUp(control: HostControl = signedOutControl) {
     service: { eventsSince: () => ({ ok: true as const, events: [] }) },
     eventLog: { cursor: () => ({ epoch: 'e', seq: 0 }) },
   } as unknown as HostServerRuntime;
+  const logger = { warn: vi.fn() };
   const manager = registerHostConnections(
-    { runtime, events: relay, logger: { warn: vi.fn() } },
+    { server: new HostServer(runtime, relay, logger, control), logger },
     {
-      control,
       auth: { getState: () => ({ status: 'signed-out' }) as AuthState },
       onAuthStateChanged: () => () => undefined,
       version: '1.2.3',
       signals: { isOnline: () => true, onWake: () => () => undefined, onOnline: () => () => undefined },
+      attachments: { shrink: () => null, pickFiles: async () => [] },
     }
   );
   const request = handlers.get(IPC_CHANNELS.hostRequest);

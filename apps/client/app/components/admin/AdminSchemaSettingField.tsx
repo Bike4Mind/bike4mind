@@ -432,7 +432,7 @@ const AdminSchemaSettingField = ({
 
   return (
     <SettingFieldRow data-testid={`${testIdPrefix}-form`}>
-      <Stack data-admin-settings-editor tabIndex={0} aria-label={`${setting.name} settings editor`} gap={2}>
+      <Stack tabIndex={0} aria-label={`${setting.name} settings editor`} gap={2}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={1}>
           <Box sx={{ minWidth: 0 }}>
             <Typography level="title-md" component="h3">

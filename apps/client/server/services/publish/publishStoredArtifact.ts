@@ -4,7 +4,6 @@ import mongoose from 'mongoose';
 import {
   PUBLISH_LIMITS,
   SlugSchema,
-  requireEnv,
   type ArtifactFile,
   type ArtifactType,
   type PublishAccessGateRequest,
@@ -30,16 +29,17 @@ import {
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
+import { absolutePublishUrl, LATEST_PAGE_FIRST } from './publishedPageUrl';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { planVersionedPublish, versionsPushUpdate } from './planPublishVersions';
 import { consumePublishAction } from './publishRateLimit';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
 import { resolveVisibility } from './resolveVisibility';
 import {
-  buildReactArtifactBundle,
   ReactArtifactTranspileError,
   UnsupportedReactDependencyError,
-} from './transpileReactArtifact';
+} from '@bike4mind/server-utils/services/publish/reactArtifactErrors';
+import { buildReactArtifactBundle } from '@bike4mind/server-utils/services/publish/reactBundleRunner';
 import type { PublishUser } from './checkScopePermission';
 
 /**
@@ -103,9 +103,8 @@ interface PreviousPage {
 // Keep in sync with DOMAIN_RE in pages/api/publish/artifacts/[id].ts, which gates the same field.
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 
-export function absolutePublishUrl(path: string): string {
-  return `${requireEnv('APP_URL', process.env.APP_URL).trim().replace(/\/+$/, '')}${path}`;
-}
+// Re-exported so existing importers keep one entry point.
+export { absolutePublishUrl };
 
 // The suffix is derived from the artifact id, not random: two concurrent publishes of one artifact without a
 // slug then target the same slug, so the unique index turns the loser into a 409 instead of a second page.
@@ -178,6 +177,7 @@ function findPreviousPage(artifactId: string, userId: string) {
     scopeId: userId,
     deletedAt: null,
   })
+    .sort(LATEST_PAGE_FIRST)
     .select(
       'publicId slug publishedAt ownerId lastPublishedBy visibility size sha256Index storageKeyPrefix indexObjectPath versions shareTokens'
     )

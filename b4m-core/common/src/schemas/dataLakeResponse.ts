@@ -181,6 +181,11 @@ export const lakeProposalResponseSchema = z.object(passthroughShape(LAKE_PROPOSA
 /** GET /api/data-lakes/:id/proposals. */
 export const lakeProposalListResponseSchema = z.object({ data: z.array(lakeProposalResponseSchema) });
 
+/** GET /api/data-lakes/:id/proposals/host-counts. */
+export const lakeProposalHostCountsResponseSchema = z.object({
+  data: z.record(z.string(), z.object({ approved: z.number(), declined: z.number() })),
+});
+
 /** POST /api/data-lakes/:id/proposals/:proposalId, `decline` and `restore` decisions. */
 export const lakeProposalReviewResponseSchema = z.object({ data: lakeProposalResponseSchema });
 
