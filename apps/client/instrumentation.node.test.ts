@@ -26,4 +26,17 @@ describe('instrumentation.node register', () => {
 
     expect(warnIfPlaintextSecretsOptOut).toHaveBeenCalledOnce();
   });
+
+  it('stays off the utils and llm-adapters root barrels', async () => {
+    vi.resetModules();
+    vi.doMock('@bike4mind/utils', () => {
+      throw new Error('instrumentation.node must not import the @bike4mind/utils barrel');
+    });
+    vi.doMock('@bike4mind/llm-adapters', () => {
+      throw new Error('instrumentation.node must not import the @bike4mind/llm-adapters barrel');
+    });
+    await expect(import('./instrumentation.node')).resolves.toHaveProperty('register');
+    vi.doUnmock('@bike4mind/utils');
+    vi.doUnmock('@bike4mind/llm-adapters');
+  });
 });
