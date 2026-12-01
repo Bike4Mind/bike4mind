@@ -119,7 +119,9 @@ export const createPublishedPageUploadContract = defineEndpoint({
   description:
     'Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with ' +
     'one presigned upload URL per file. PUT each file to its URL, then call `finalize`. Drafts expire after ' +
-    'a short time. Republishing an existing slug you own replaces its content.',
+    'a short time. Republishing an existing slug you own replaces its content. A republish can send only what ' +
+    'changed: list unchanged files in `keep` with `base_sha256_index`, and copy stored files in with `file_id` ' +
+    'entries (needs `files:read`).',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -136,13 +138,29 @@ export const createPublishedPageUploadContract = defineEndpoint({
         ],
       },
     },
-    403: FORBIDDEN_OR_TRUST,
-    422: {
+    403: {
       description:
-        'The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, or the publish quota is used up.',
+        TRUST_403 +
+        ' A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`).',
+      schema: PublishForbiddenErrorSchema,
+    },
+    404: {
+      description: 'A `file_id` names a file that does not exist or you cannot read (`file_source_not_found`).',
       schema: ApiErrorSchema,
     },
-    409: { description: 'The slug is published by another user.', schema: ApiErrorSchema },
+    422: {
+      description:
+        'The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, ' +
+        'the publish quota is used up, a `keep` entry is not in the current version with that SHA-256 (`keep_mismatch`), or ' +
+        'a `file_id` was blocked by moderation (`file_source_blocked`).',
+      schema: ApiErrorSchema,
+    },
+    409: {
+      description:
+        'The slug is published by another user, `base_sha256_index` is not the current version or the page does not exist ' +
+        '(`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`).',
+      schema: ApiErrorSchema,
+    },
     429: RATE_LIMITED,
   },
   codeSample: {
@@ -164,8 +182,9 @@ export const finalizePublishedPageContract = defineEndpoint({
   operationId: 'finalizePublishedPage',
   summary: 'Finalize a published-page upload',
   description:
-    'Step 3 of publishing a bundle. Verifies every uploaded file, validates `index.html` and promotes the draft to ' +
-    'the live page. Returns the page, or 422 with the validation `violations`.',
+    'Step 3 of publishing a bundle. Verifies every uploaded file, re-hashes every `keep` file, copies `file_id` ' +
+    'sources, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the ' +
+    'validation `violations`.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -173,13 +192,31 @@ export const finalizePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The published page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
-    403: FORBIDDEN_OR_TRUST,
+    403: {
+      description:
+        TRUST_403 +
+        ' A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`).',
+      schema: PublishForbiddenErrorSchema,
+    },
     404: {
-      description: 'The draft does not exist, has expired, or was not created by the caller.',
+      description:
+        'The draft does not exist, has expired, or was not created by the caller, or a `file_id` is no longer readable ' +
+        '(`file_source_not_found`).',
       schema: ApiErrorSchema,
     },
-    409: { description: 'The slug was published by another request.', schema: ApiErrorSchema },
-    422: { description: 'A file is missing or does not match, or the page failed validation.', schema: ApiErrorSchema },
+    409: {
+      description:
+        'The slug was published by another request, the page moved on from `base_sha256_index` ' +
+        '(`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned ' +
+        '(`file_source_not_ready`).',
+      schema: ApiErrorSchema,
+    },
+    422: {
+      description:
+        'A file is missing or does not match, a `keep` file no longer has its SHA-256 (`keep_mismatch`), a `file_id` ' +
+        'was blocked by moderation (`file_source_blocked`), or the page failed validation.',
+      schema: ApiErrorSchema,
+    },
     429: RATE_LIMITED,
   },
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },

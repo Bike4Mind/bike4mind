@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import * as c from './publishedPages.contract';
+import { PUBLISH_LIMITS } from '../../schemas/publishedArtifact';
 import {
+  CreatePublishedPageUploadRequestSchema,
   CreatedPublishedPageShareLinkSchema,
   ListPublishedPageShareLinksResponseSchema,
   PublishedPageShareLinkSchema,
@@ -54,5 +56,49 @@ describe('published pages contracts', () => {
 
   it('requires share_url on the create response', () => {
     expect(CreatedPublishedPageShareLinkSchema.safeParse({ id: 'l1', expires_at: null }).success).toBe(false);
+  });
+
+  describe('upload request', () => {
+    const SHA = 'a'.repeat(64);
+    const base = { tier: 'user', scope_id: 'u1', slug: 'q3-report', title: 'Q3' };
+    const upload = { path: 'index.html', size: 10, mime_type: 'text/html' };
+    const ok = (body: Record<string, unknown>) =>
+      CreatePublishedPageUploadRequestSchema.safeParse({ ...base, ...body }).success;
+
+    it('accepts a republish of one changed file that keeps the rest', () => {
+      expect(
+        ok({
+          files: [{ path: 'app.js', size: 3, mime_type: 'text/javascript' }],
+          keep: [{ path: 'index.html', sha256: SHA }],
+          base_sha256_index: SHA,
+        })
+      ).toBe(true);
+    });
+
+    it('accepts a file_id source', () => {
+      expect(ok({ files: [upload, { path: 'logo.png', file_id: '0123456789abcdef01234567' }] })).toBe(true);
+    });
+
+    it('rejects keep without base_sha256_index', () => {
+      expect(ok({ files: [], keep: [{ path: 'index.html', sha256: SHA }] })).toBe(false);
+    });
+
+    it('rejects a path listed twice across files and keep', () => {
+      expect(ok({ files: [upload], keep: [{ path: 'index.html', sha256: SHA }], base_sha256_index: SHA })).toBe(false);
+    });
+
+    it('rejects files plus keep over the file limit', () => {
+      const n = PUBLISH_LIMITS.maxFiles;
+      const files = Array.from({ length: n }, (_, i) => ({ path: `f${i}.css`, size: 1, mime_type: 'text/css' }));
+      expect(ok({ files, keep: [{ path: 'index.html', sha256: SHA }], base_sha256_index: SHA })).toBe(false);
+    });
+
+    it('rejects an empty bundle', () => {
+      expect(ok({ files: [] })).toBe(false);
+    });
+
+    it('rejects an entry that mixes file_id with size', () => {
+      expect(ok({ files: [{ ...upload, file_id: '0123456789abcdef01234567' }] })).toBe(false);
+    });
   });
 });

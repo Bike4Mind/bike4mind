@@ -45,7 +45,35 @@ const UploadFileSchema = z
   })
   .strict();
 
-/** Strict like the other public bodies. The bundle must contain exactly one root `index.html`. */
+const StoredFileSourceSchema = z
+  .object({
+    path: z.string().min(1).describe('Path relative to the bundle root.'),
+    file_id: z
+      .string()
+      .regex(/^[0-9a-f]{24}$/)
+      .describe(
+        'A stored file to copy in server-side. Needs `files:read` and a file you can read that has passed moderation.'
+      ),
+  })
+  .strict();
+
+const KeepFileSchema = z
+  .object({
+    path: z.string().min(1).describe('A path of the current version to carry over unchanged.'),
+    sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .describe('The SHA-256 of that file in the current version; the server re-hashes it.'),
+  })
+  .strict();
+
+const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * Strict like the other public bodies. Across `files` and `keep` the bundle must contain exactly
+ * one root `index.html` and each path once. `keep` is a republish carrying files over from the
+ * version named by `base_sha256_index`.
+ */
 export const CreatePublishedPageUploadRequestSchema = z
   .object({
     tier: PublishScopeTierSchema.describe('`user`, `project` or `organization`.'),
@@ -58,11 +86,40 @@ export const CreatePublishedPageUploadRequestSchema = z
     visibility: VisibilitySchema.optional().describe('Defaults to the scope default.'),
     tags: PublishTagsSchema.optional(),
     gated_to_group_id: z.string().optional(),
-    comment_policy: CommentPolicySchema.optional().describe('Who may comment. Defaults to `none`.'),
+    comment_policy: CommentPolicySchema.optional().describe(
+      'Who may comment. Defaults to `none` on a first publish; a republish that omits it keeps the current policy.'
+    ),
     embed_origins: EmbedOriginsSchema.optional().describe('Exact https origins allowed to embed the page.'),
-    files: z.array(UploadFileSchema).min(1).max(PUBLISH_LIMITS.maxFiles),
+    files: z
+      .array(z.union([UploadFileSchema, StoredFileSourceSchema]))
+      .max(PUBLISH_LIMITS.maxFiles)
+      .describe('Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`).'),
+    keep: z
+      .array(KeepFileSchema)
+      .max(PUBLISH_LIMITS.maxFiles)
+      .optional()
+      .describe('Files of the current version to carry over unchanged. Requires `base_sha256_index`.'),
+    base_sha256_index: Sha256Schema.optional().describe(
+      'The `index.html` SHA-256 of the version this republish was built on. Finalize answers 409 if the page has moved on.'
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    const keep = body.keep ?? [];
+    if (keep.length > 0 && !body.base_sha256_index) {
+      ctx.addIssue({ code: 'custom', path: ['base_sha256_index'], message: '`keep` requires `base_sha256_index`' });
+    }
+    const total = body.files.length + keep.length;
+    if (total < 1) ctx.addIssue({ code: 'custom', path: ['files'], message: 'The bundle has no files' });
+    if (total > PUBLISH_LIMITS.maxFiles) {
+      ctx.addIssue({ code: 'custom', path: ['files'], message: `Too many files (max ${PUBLISH_LIMITS.maxFiles})` });
+    }
+    const seen = new Set<string>();
+    for (const { path } of [...body.files, ...keep]) {
+      if (seen.has(path)) ctx.addIssue({ code: 'custom', path: ['files'], message: `Duplicate path: ${path}` });
+      seen.add(path);
+    }
+  });
 export type CreatePublishedPageUploadRequest = z.infer<typeof CreatePublishedPageUploadRequestSchema>;
 
 export const PublishedPageUploadResourceSchema = z.object({
@@ -76,7 +133,7 @@ export const PublishedPageUploadResourceSchema = z.object({
         headers: z.record(z.string(), z.string()).optional().describe('Headers the PUT must send.'),
       })
     )
-    .describe('One upload URL per file in the request.'),
+    .describe('One upload URL per uploaded file; none for `keep` or `file_id` entries.'),
 });
 export type PublishedPageUploadResource = z.infer<typeof PublishedPageUploadResourceSchema>;
 
