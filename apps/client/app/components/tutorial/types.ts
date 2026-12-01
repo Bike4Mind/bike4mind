@@ -45,6 +45,8 @@ export interface TutorialAnchorOptions {
 
 export interface TutorialStepProps {
   step: TutorialStep;
+  /** The step after this one; absent on the last. */
+  next?: TutorialStep;
   sessionId: string;
   /** The session's quests, newest first, for steps that act on what a seeded turn carried. */
   quests: readonly TutorialQuest[];

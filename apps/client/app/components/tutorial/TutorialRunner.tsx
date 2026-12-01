@@ -378,6 +378,7 @@ export function TutorialRunner({
         <Step
           key={step.id}
           step={step}
+          next={script.steps[script.steps.findIndex(s => s.id === step.id) + 1]}
           sessionId={active.sessionId}
           quests={quests ?? NO_QUESTS}
           complete={() => completeFrom(step.id)}

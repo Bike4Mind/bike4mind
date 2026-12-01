@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { TutorialStep } from '@bike4mind/common';
+import { stepTargetsDialog, topModalDialog } from './dialogFocus';
+
+const mount = (html: string) => {
+  document.body.innerHTML = html;
+};
+
+const step = (fields: Partial<TutorialStep>): TutorialStep => ({ id: 's', type: 'point', body: 'b', ...fields });
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('topModalDialog', () => {
+  it('returns the last open modal dialog', () => {
+    mount(`
+      <div><div role="dialog" aria-modal="true" data-testid="under"></div></div>
+      <div><div role="dialog" aria-modal="true" data-testid="top"></div></div>
+    `);
+    expect(topModalDialog()?.getAttribute('data-testid')).toBe('top');
+  });
+
+  it('skips a modal hidden from assistive tech, such as one kept mounted while closed', () => {
+    mount(`
+      <div><div role="dialog" aria-modal="true" data-testid="open"></div></div>
+      <div aria-hidden="true"><div role="dialog" aria-modal="true" data-testid="closed"></div></div>
+    `);
+    expect(topModalDialog()?.getAttribute('data-testid')).toBe('open');
+  });
+
+  it('ignores the coach card, a non-modal dialog, and a page with neither', () => {
+    mount(`
+      <div role="dialog" aria-modal="true" data-testid="tutorial-coach-card"></div>
+      <div role="dialog" data-testid="popover"></div>
+    `);
+    expect(topModalDialog()).toBeNull();
+  });
+});
+
+describe('stepTargetsDialog', () => {
+  const page = `
+    <button data-testid="project-tab-files"></button>
+    <div role="dialog" aria-modal="true" data-testid="dialog">
+      <section data-testid="form"><button data-testid="create-project-submit-btn"></button></section>
+    </div>
+  `;
+  const dialog = () => document.querySelector('[data-testid="dialog"]')!;
+
+  it('is true for a step anchored inside the dialog, within its scope', () => {
+    mount(page);
+    expect(stepTargetsDialog(step({ anchor: 'create-project-submit-btn' }), dialog())).toBe(true);
+    expect(
+      stepTargetsDialog(step({ anchor: 'create-project-submit-btn', anchorScope: '[data-testid="form"]' }), dialog())
+    ).toBe(true);
+    expect(
+      stepTargetsDialog(
+        step({ anchor: 'create-project-submit-btn', anchorScope: '[data-testid="elsewhere"]' }),
+        dialog()
+      )
+    ).toBe(false);
+  });
+
+  it('is true for a step whose card avoids something inside the dialog', () => {
+    mount(page);
+    expect(stepTargetsDialog(step({ avoid: '[data-testid="create-project-submit-btn"]' }), dialog())).toBe(true);
+  });
+
+  it('is false for a step anchored on the page behind the dialog, or pointing at nothing', () => {
+    mount(page);
+    expect(stepTargetsDialog(step({ anchor: 'project-tab-files' }), dialog())).toBe(false);
+    expect(stepTargetsDialog(step({ avoid: '[data-testid="project-tab-files"]' }), dialog())).toBe(false);
+    expect(stepTargetsDialog(step({}), dialog())).toBe(false);
+  });
+
+  it('is false for an avoid selector the browser cannot parse', () => {
+    mount(page);
+    expect(stepTargetsDialog(step({ avoid: '[data-testid=' }), dialog())).toBe(false);
+  });
+});
