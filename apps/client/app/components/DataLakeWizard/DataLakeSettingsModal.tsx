@@ -23,6 +23,7 @@ import {
   TabPanel,
   Tabs,
   Textarea,
+  Typography,
 } from '@mui/joy';
 import { toast } from 'sonner';
 import {
@@ -372,7 +373,10 @@ export function DataLakeSettingsModal({
   const boundPromptListed = activatable.some(prompt => prompt.promptId === preferredSystemPromptId);
   // Platform kill-switch: read only to explain a disabled toggle, never to hide it -
   // an owner who already opted in should still see and be able to see their own choice.
-  const { EnableLakeMemory: lakeMemoryPlatformEnabled } = useFeatureFlags(['EnableLakeMemory']);
+  const { EnableLakeMemory: lakeMemoryPlatformEnabled, EnableLakeFollow: lakeFollowEnabled } = useFeatureFlags([
+    'EnableLakeMemory',
+    'EnableLakeFollow',
+  ]);
 
   // Seed the form once per opened lake, keyed on id (NOT the object): `lake` is now derived
   // from the live list, so it changes identity on every refetch - keying on id keeps a
@@ -1120,6 +1124,12 @@ export function DataLakeSettingsModal({
           <DialogContent>
             Every file in <b>{lake?.name}</b> becomes readable by all users across the app, in every organization. You
             stay the only person who can manage or add files, and you can switch it back to private at any time.
+            {lakeFollowEnabled && (
+              <Typography level="body-sm" sx={{ mt: 1 }} data-testid="datalake-publish-confirm-discover-note">
+                People can find it in Discover and follow it. Its Discover card also shows up to three of its trusted
+                research sites.
+              </Typography>
+            )}
           </DialogContent>
           <DialogActions>
             <Button

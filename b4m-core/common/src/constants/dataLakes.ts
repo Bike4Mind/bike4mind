@@ -657,6 +657,14 @@ export interface PublicDataLakeSummary {
   isOwn: boolean;
   /** True when the caller may manage the lake (admin or owner) - gates management affordances. */
   canManage: boolean;
+  /** When the lake's content last changed: its last stats sync, else its last write. */
+  lastUpdatedAt?: Date | string;
+  /** Up to 3 trusted sites from the lake's research configs; empty when it has none. */
+  trustedSites?: string[];
+  /** How many users follow the lake. Present only while EnableLakeFollow is on. */
+  followerCount?: number;
+  /** Whether the caller follows the lake. Present only while EnableLakeFollow is on. */
+  isFollowed?: boolean;
 }
 
 /** One page of public-lake browse results plus the unpaged total for "showing X of Y". */
