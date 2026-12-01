@@ -43,7 +43,7 @@ const FORBIDDEN_ROOTS = [
   '@bike4mind/auth',
 ];
 
-// Sign-in strategies other than passport-jwt; they belong to the /api/auth routes alone.
+// Sign-in strategies other than passport-jwt and the MFA setup libraries; they belong to the /api/auth routes alone.
 const FORBIDDEN_PACKAGES = [
   'passport-google-oauth20',
   'passport-github',
@@ -52,6 +52,8 @@ const FORBIDDEN_PACKAGES = [
   '@node-saml/passport-saml',
   'openid-client',
   'disposable-domains',
+  '@simplewebauthn/server',
+  'qrcode',
 ];
 
 // Model and search SDKs belong to the routes that call a provider.
