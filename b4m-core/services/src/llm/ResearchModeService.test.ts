@@ -609,7 +609,8 @@ describe('ResearchModeService edge cases', () => {
       'none'
     );
 
-    expect(results[0]).toMatchObject({ success: true, response: 'plain', completionInfo: { channel: 'text' } });
+    expect(onStream).toHaveBeenCalledWith('a', ['plain'], { channel: 'text' });
+    expect(results[0]).toMatchObject({ success: true, response: 'plain' });
   });
 });
 
