@@ -1,4 +1,5 @@
-import { User } from '@bike4mind/database';
+import { User, authSessionRepository } from '@bike4mind/database';
+import { isAuthSessionActive } from '@bike4mind/common';
 import { secretRotationRepository } from '@bike4mind/database/infra';
 import { isTokenTypeAcceptable, isTokenVersionCurrent } from '@bike4mind/services';
 import { isRotatedSecretWithinGraceWindow } from '@bike4mind/server-utils/auth/secretRotationGrace';
@@ -14,11 +15,12 @@ import jwt from 'jsonwebtoken';
 /**
  * Rotation-aware access-token verification for the data subscribe/unsubscribe WS actions.
  *
- * Applies seven gates: signature (with the rotation grace window), the `typ` claim, the OAuth `kind`
- * refusal, the `mfaPending` refusal, the tokenVersion kill switch, assertAccountStateUsable, and
- * the MFA enrollment gate (isMfaEnrollmentOwed, shared with auth.ts and cli/auth.ts).
- * Signature, `typ`, tokenVersion and account state match the REST strategy (auth/verifyJwtPayload.ts),
- * the CLI verifier (cli/auth.ts verifyJwtToken) and connect.ts. The `kind` and `mfaPending` refusals
+ * Applies eight gates: signature (with the rotation grace window), the `typ` claim, the OAuth `kind`
+ * refusal, the `mfaPending` refusal, the tokenVersion kill switch, AuthSession liveness for a token
+ * carrying a sid, assertAccountStateUsable, and the MFA enrollment gate (isMfaEnrollmentOwed, shared
+ * with auth.ts and cli/auth.ts). Signature, `typ`, tokenVersion, session liveness and account state
+ * match the REST strategy (auth/verifyJwtPayload.ts), the CLI verifier (cli/auth.ts verifyJwtToken)
+ * and connect.ts. The `kind` and `mfaPending` refusals
  * match the CLI verifier and connect.ts; REST instead surfaces both on the user for oauthRouteGate
  * and the mfaPending block in auth.ts. MUST stay in sync with those paths so a credential refused
  * there cannot ride the socket instead.
@@ -75,12 +77,19 @@ export async function verifyWsAccessTokenClaims(accessToken: string | undefined)
     throw new ForbiddenError('Impersonated sessions cannot use realtime credentials.');
   }
 
-  const user = await User.findById(decoded.id);
+  const [user, session] = await Promise.all([
+    User.findById(decoded.id),
+    decoded.sid ? authSessionRepository.findBySid(decoded.sid) : null,
+  ]);
   if (!user) throw new NotFoundError('User not found');
 
   // Legacy tokens carry no version and normalize to 0, so they stay valid until a revoke
   // bumps the user's version.
   if (!isTokenVersionCurrent(decoded.tokenVersion, user.tokenVersion)) {
+    throw new UnauthorizedError('Session expired');
+  }
+  // A token carrying a sid is only as live as its AuthSession (logout, per-device sign-out).
+  if (decoded.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
     throw new UnauthorizedError('Session expired');
   }
   assertAccountStateUsable(user);
