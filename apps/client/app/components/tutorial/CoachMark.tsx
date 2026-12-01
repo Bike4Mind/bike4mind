@@ -280,12 +280,19 @@ const intersect = (a: Rect, b: Rect): Rect => ({
 });
 const hasArea = (rect: Rect) => rect.right > rect.left && rect.bottom > rect.top;
 
-/** The part of `element` its scrolling boxes inside `dialog` show, so a row scrolled out of a list is no obstacle. */
-function shownRect(element: HTMLElement, dialog: HTMLElement): Rect {
+/**
+ * The part of `element` its scrolling boxes inside `dialog` show, so a row scrolled out of a list is no obstacle.
+ * `clips` caches each ancestor's clip (null when it clips nothing) for one measure, since rows share ancestors.
+ */
+function shownRect(element: HTMLElement, dialog: HTMLElement, clips: Map<HTMLElement, Rect | null>): Rect {
   let shown = toRect(element.getBoundingClientRect());
   for (let box = element.parentElement; box && box !== dialog.parentElement; box = box.parentElement) {
-    if (/(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY))
-      shown = intersect(shown, toRect(box.getBoundingClientRect()));
+    let clip = clips.get(box);
+    if (clip === undefined) {
+      clip = /(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY) ? toRect(box.getBoundingClientRect()) : null;
+      clips.set(box, clip);
+    }
+    if (clip) shown = intersect(shown, clip);
   }
   return shown;
 }
@@ -307,10 +314,11 @@ function useDialogObstacles(enabled: boolean) {
       frame = requestAnimationFrame(() => {
         const top = topModalDialog();
         const dialog = top && !top.classList.contains('MuiDrawer-content') ? top : null;
+        const clips = new Map<HTMLElement, Rect | null>();
         const rectsOf = (selector: string) =>
           dialog
             ? Array.from(dialog.querySelectorAll<HTMLElement>(selector))
-                .map(element => shownRect(element, dialog))
+                .map(element => shownRect(element, dialog, clips))
                 .filter(hasArea)
             : [];
         const actions = rectsOf(DIALOG_ACTIONS_SELECTOR);
@@ -1046,7 +1054,7 @@ export function CoachMark({
           label={label}
           side={dockSide}
           viewport={viewport}
-          avoided={[...pillAvoided, ...avoided]}
+          avoided={[...pillAvoided, ...avoided, ...dialog.actions]}
           onShow={show}
         />
       )}
