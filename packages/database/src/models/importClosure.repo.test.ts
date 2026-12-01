@@ -48,13 +48,25 @@ const resolveFile = (base: string): string | null => {
   return null;
 };
 
+type Manifest = { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+
 const workspaceDirs = new Map<string, string>();
+const manifests: Manifest[] = [];
 for (const parent of ['b4m-core', 'packages']) {
   for (const entry of fs.readdirSync(path.join(REPO, parent))) {
     const manifest = path.join(REPO, parent, entry, 'package.json');
     if (!fs.existsSync(manifest)) continue;
-    const { name } = JSON.parse(fs.readFileSync(manifest, 'utf8')) as { name?: string };
-    if (name) workspaceDirs.set(name, path.join(REPO, parent, entry));
+    const parsed = JSON.parse(fs.readFileSync(manifest, 'utf8')) as Manifest;
+    manifests.push(parsed);
+    if (parsed.name) workspaceDirs.set(parsed.name, path.join(REPO, parent, entry));
+  }
+}
+// Consumers import some workspaces under an alias, e.g. `"@bike4mind/services": "workspace:@bike4mind/services-core@*"`.
+for (const { dependencies, devDependencies } of manifests) {
+  for (const [alias, version] of Object.entries({ ...dependencies, ...devDependencies })) {
+    const target = version.match(/^workspace:(@?[^@]+)@/)?.[1];
+    const dir = target && workspaceDirs.get(target);
+    if (dir && !workspaceDirs.has(alias)) workspaceDirs.set(alias, dir);
   }
 }
 
@@ -153,21 +165,23 @@ const modelFiles = (dir: string): string[] =>
     return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [full] : [];
   });
 
+// Soft, so one violation does not hide the others behind it (the services barrel also loads utils).
 const assertClean = (closure: Closure, label: string) => {
   for (const barrel of FORBIDDEN_BARRELS) {
     const file = path.join(REPO, barrel);
-    expect(
-      closure.files.has(file),
-      `${label} must not load the ${barrel} barrel. It now does, via:\n  ${closure.files.has(file) ? closure.trail(file) : ''}\n` +
-        'Import the narrow subpath that holds the symbol (add one to the package exports if none exists).'
-    ).toBe(false);
+    expect
+      .soft(
+        closure.files.has(file),
+        `${label} must not load the ${barrel} barrel. It now does, via:\n  ${closure.files.has(file) ? closure.trail(file) : ''}\n` +
+          'Import the narrow subpath that holds the symbol (add one to the package exports if none exists).'
+      )
+      .toBe(false);
   }
   for (const pkg of FORBIDDEN_PACKAGES) {
     const importer = closure.externals.get(pkg);
-    expect(
-      importer,
-      `${label} must not load ${pkg}. It is imported by:\n  ${importer ? closure.trail(importer) : ''}`
-    ).toBeUndefined();
+    expect
+      .soft(importer, `${label} must not load ${pkg}. It is imported by:\n  ${importer ? closure.trail(importer) : ''}`)
+      .toBeUndefined();
   }
 };
 
@@ -190,5 +204,10 @@ describe('database model import closure', () => {
     const closure = traceFrom([path.join(DATABASE_SRC, 'index.ts')]);
     expect(closure.files.has(path.join(REPO, 'b4m-core/llm-adapters/src/index.ts'))).toBe(true);
     expect(closure.externals.has('openai')).toBe(true);
+  });
+
+  it.each(FORBIDDEN_BARRELS)('resolves %s from the specifier consumers import', barrel => {
+    const spec = `@bike4mind/${barrel.split('/')[1]}`;
+    expect(resolveWorkspace(spec), spec).toBe(path.join(REPO, barrel));
   });
 });
