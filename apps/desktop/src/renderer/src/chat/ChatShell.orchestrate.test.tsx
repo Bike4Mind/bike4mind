@@ -681,6 +681,55 @@ describe('orchestrate mode in the chat shell', () => {
     expect(hidden('chat-shell-navigation')).toBe(false);
   });
 
+  it('drops the running-agent chips in Agent View, where the stage shows each agent', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    expect(query('children-strip')).not.toBeNull();
+    await enterOrchestrate();
+    expect(query('children-strip')).toBeNull();
+    expect(query('orchestrator-stage')).not.toBeNull();
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(query('children-strip')).not.toBeNull();
+  });
+
+  it('hides the composer in Agent View when asked, and brings it back with Message or /', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const press = (key: string, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    // Off by default.
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+
+    act(() => el('orchestrator-view-menu-btn').click());
+    act(() => el('orchestrator-hide-composer-toggle').click());
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    expect(hidden()).toBe(true);
+    // Hidden, not unmounted, so a draft survives.
+    expect(query('chat-composer-input')).not.toBeNull();
+
+    act(() => el('orchestrator-show-composer-btn').click());
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // Esc in an empty composer tucks it again; / brings it back, but not while typing elsewhere.
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    press('/');
+    expect(hidden()).toBe(false);
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+
+    // The chat surface always shows its composer.
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(hidden()).toBe(false);
+  });
+
   it('keeps the ambient settle off while the window is filled', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();

@@ -1074,6 +1074,43 @@ export function ChatShell({
   // composer out of the way until Exit or Escape. Never settles: its own header is already minimal.
   const fillWindow = useFillWindow(orchestrating && activeId !== null && screen === 'conversation' && inSessionPlace);
 
+  // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
+  // back; Esc in an empty composer or a session switch tucks it again at the current request count.
+  const [composerTuck, setComposerTuck] = useState({ sessionId: activeId, at: composerFocus });
+  if (composerTuck.sessionId !== activeId) setComposerTuck({ sessionId: activeId, at: composerFocus });
+  const composerTucked =
+    orchestrating &&
+    orchestratorPrefs.hideComposer &&
+    (composerTuck.sessionId !== activeId || composerFocus === composerTuck.at);
+  const tuckComposer = useCallback(
+    () => setComposerTuck({ sessionId: activeId, at: composerFocus }),
+    [activeId, composerFocus]
+  );
+  const revealComposer = useCallback(() => setComposerFocus(request => request + 1), []);
+  const setHideComposer = orchestratorPrefs.setHideComposer;
+  const stageComposer = useMemo(
+    () => ({
+      hide: orchestratorPrefs.hideComposer,
+      onToggleHide: (on: boolean) => {
+        setHideComposer(on);
+        tuckComposer();
+      },
+      tucked: composerTucked,
+      onReveal: revealComposer,
+    }),
+    [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer]
+  );
+  useEffect(() => {
+    if (!composerTucked) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented || !isPrintableKey(event) || isEditable(event.target)) return;
+      event.preventDefault();
+      revealComposer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerTucked, revealComposer]);
+
   // Focus lands on the header toggle, the way back in, rather than on a dock that just hid.
   const closeDock = useCallback(() => {
     setDockOpen(false);
@@ -2426,6 +2463,7 @@ export function ChatShell({
                     desk={innkeeperDesk}
                     ambient={stageAmbient}
                     focus={stageFocus}
+                    composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
                     paneSessions={paneSessions}
@@ -2559,7 +2597,13 @@ export function ChatShell({
             {/* Hidden, never unmounted, while the Tavern is quiet or fills the window: the composer keeps its draft. */}
             <Box
               data-testid="chat-composer-region"
-              sx={{ display: ambient.settled || fillWindow.on ? 'none' : 'contents' }}
+              sx={{ display: ambient.settled || fillWindow.on || composerTucked ? 'none' : 'contents' }}
+              onKeyDown={event => {
+                if (!orchestrating || !orchestratorPrefs.hideComposer) return;
+                if (event.key !== 'Escape' || event.defaultPrevented) return;
+                if (!(event.target instanceof HTMLTextAreaElement) || event.target.value !== '') return;
+                tuckComposer();
+              }}
             >
               {!panelShown && <TodoPanel todos={plan} turnOpen={turnOpen} />}
 
@@ -2685,13 +2729,16 @@ export function ChatShell({
                     location={spawnLocation}
                   />
 
-                  <ChildrenStrip
-                    sessions={sessions}
-                    statuses={statuses}
-                    parentId={persistedId}
-                    reportedIds={reportedChildIds}
-                    onOpenSession={selectSession}
-                  />
+                  {/* Agent View's stage already shows every agent, its state and branch (on hover). */}
+                  {!orchestrating && (
+                    <ChildrenStrip
+                      sessions={sessions}
+                      statuses={statuses}
+                      parentId={persistedId}
+                      reportedIds={reportedChildIds}
+                      onOpenSession={selectSession}
+                    />
+                  )}
                 </>
               )}
 
