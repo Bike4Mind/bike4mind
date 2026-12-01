@@ -118,8 +118,8 @@ The filter box narrows the table to matching model ids; a full model id shows on
 
 | Action | Description |
 | --- | --- |
-| **Add price** | Adds the first price row for a model that has none. Offered for text models without a price row and for realtime voice models priced by the built-in tables. Enter rates per 1M tokens, with optional extra tiers that start at a token count, and a reason. At least one input or output rate must be above 0 |
-| **Reprice** | Appends a new operator price row that takes effect immediately. Requires a note saying where the price comes from, such as an invoice or a provider pricing page. While an operator row is newest, automatic seed updates skip that model |
+| **Add price** | Adds a price row for a model that has none, or corrects a row whose tiers were keyed as lower bounds. Offered for text models without a price row and for realtime voice models priced by the built-in tables. Enter rates per 1M tokens as a "Base rate" plus optional tiers entered as "Above N tokens", and a reason. A preview under the tiers shows the resolved token ranges. At least one input or output rate must be above 0 |
+| **Reprice** | Appends a new operator price row that takes effect immediately. A row whose tiers were keyed as lower bounds cannot be repriced here; the dialog points to Add price, which loads it and corrects it. Requires a note saying where the price comes from, such as an invoice or a provider pricing page. While an operator row is newest, automatic seed updates skip that model |
 | **History** | Shows every price the model has had as a change log: who made each change, the note, and the old and new rate for every field that changed. Rows are never edited, so the history is complete |
 | **Revert** | Offered on rows set by an admin or by discovery, for models the built-in tables price. Appends the built-in table's current rates back under automatic management, so future automatic price updates reach the model again. The earlier row stays in history |
 

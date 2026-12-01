@@ -12,10 +12,45 @@ import {
   RESEARCH_ITEM_RULES_MAX,
   RESEARCH_MAX_RESULTS_LIMIT,
   RESEARCH_MIN_RELEVANCE_DEFAULT,
+  RESEARCH_RELEVANCE_MODEL_DEFAULT,
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
 } from '@bike4mind/common';
-import { DataLakeResearchPanel, formatWhen } from './DataLakeResearchPanel';
+import {
+  DataLakeResearchPanel,
+  dropHintWorthShowing,
+  formatWhen,
+  runStatusColor,
+  runStatusWord,
+} from './DataLakeResearchPanel';
+
+// The real picker pulls app-global hooks and contexts this suite does not provide.
+vi.mock('@client/app/components/Session/ModelSelection', () => ({
+  default: (props: {
+    setModel: (id: string) => void;
+    onSelectionComplete?: () => void;
+    isModelSelectable?: (model: { id: string }) => boolean;
+    stickyHeader?: ReactNode;
+    hideManageModels?: boolean;
+  }) => (
+    <div data-testid="model-selection-stub" data-hide-manage-models={String(props.hideManageModels)}>
+      {props.stickyHeader}
+      {['gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
+        .filter(id => props.isModelSelectable?.({ id }) ?? true)
+        .map(id => (
+          <button
+            key={id}
+            type="button"
+            data-testid={`stub-pick-${id}`}
+            onClick={() => {
+              props.setModel(id);
+              props.onSelectionComplete?.();
+            }}
+          />
+        ))}
+    </div>
+  ),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -109,6 +144,22 @@ const renderPanel = (props: Partial<React.ComponentProps<typeof DataLakeResearch
 };
 
 beforeEach(() => vi.clearAllMocks());
+
+const addSite = (list: 'trusted' | 'review' | 'blocked', ...hosts: string[]) => {
+  hosts.forEach(host => {
+    const input = screen.getByTestId(`research-sites-${list}-input`);
+    fireEvent.change(input, { target: { value: host } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  });
+};
+
+const removeSite = (list: 'trusted' | 'review' | 'blocked', host: string) =>
+  fireEvent.click(screen.getByTestId(`research-sites-${list}-remove-${host}`));
+
+const siteChips = (list: 'trusted' | 'review' | 'blocked') => {
+  const chips = screen.queryByTestId(`research-sites-${list}-chips`);
+  return chips ? Array.from(chips.children).map(chip => chip.textContent) : [];
+};
 
 describe('DataLakeResearchPanel', () => {
   it('says up front that only a trusted site can skip review, never a score', () => {
@@ -335,6 +386,56 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.getByTestId('datalake-research-rules-error').textContent).toMatch(/300 characters/);
     });
 
+    describe('site lists and a move made while the form is open', () => {
+      const open = () => {
+        const spies = renderPanel({
+          configs: [config({ trustedDomains: [], reviewDomains: ['example.com'], blockedDomains: ['spam.net'] })],
+        });
+        fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+        return spies;
+      };
+      const moved = config({
+        trustedDomains: [],
+        reviewDomains: ['example.com'],
+        blockedDomains: ['spam.net', 'new.org'],
+      });
+
+      it('does not send the old lists when the form never touched them', () => {
+        const spies = open();
+        spies.rerender({ configs: [moved] });
+        fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+
+        const sent = spies.onUpdate.mock.calls[0][1];
+        expect(sent).not.toHaveProperty('trustedDomains');
+        expect(sent).not.toHaveProperty('reviewDomains');
+        expect(sent).not.toHaveProperty('blockedDomains');
+      });
+
+      it('sends a list the form edited, and only that list', () => {
+        const spies = open();
+        spies.rerender({ configs: [moved] });
+        addSite('review', 'added.io');
+        fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+
+        const sent = spies.onUpdate.mock.calls[0][1];
+        expect(sent.reviewDomains).toEqual(['example.com', 'added.io']);
+        expect(sent).not.toHaveProperty('trustedDomains');
+        expect(sent).not.toHaveProperty('blockedDomains');
+      });
+
+      it('checks reachability against the saved lists for lists it does not send', () => {
+        const spies = renderPanel({
+          configs: [config({ trustedDomains: [], reviewDomains: [], unlistedSources: 'drop' })],
+        });
+        fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+        spies.rerender({
+          configs: [config({ trustedDomains: [], reviewDomains: ['fresh.com'], unlistedSources: 'drop' })],
+        });
+        expect(screen.queryByTestId('datalake-research-unlisted-error')).toBeNull();
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+      });
+    });
+
     it('round-trips a saved rule through edit and save', () => {
       const spies = renderPanel({
         configs: [config({ itemRules: [{ condition: 'it is a press release', action: 'block' }] })],
@@ -390,11 +491,9 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.change(screen.getByTestId('datalake-research-max-results-input'), { target: { value: '12' } });
       fireEvent.change(screen.getByTestId('datalake-research-recency-input'), { target: { value: '45' } });
       fireEvent.change(screen.getByTestId('datalake-research-cost-ceiling-input'), { target: { value: '0.25' } });
-      fireEvent.change(screen.getByTestId('datalake-research-review-input'), {
-        target: { value: 'example.com\ndocs.example.com' },
-      });
-      fireEvent.click(screen.getByTestId('datalake-research-unlisted-select'));
-      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Ignore' }));
+      addSite('review', 'example.com', 'docs.example.com');
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
       fireEvent.change(screen.getByTestId('datalake-research-tags-input'), { target: { value: 'research, weekly' } });
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
 
@@ -433,16 +532,91 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
       fireEvent.change(screen.getByTestId('datalake-research-name-input'), { target: { value: 'Weekly' } });
       fireEvent.change(screen.getByTestId('datalake-research-query-input'), { target: { value: 'erosion' } });
-      fireEvent.click(screen.getByTestId('datalake-research-unlisted-select'));
-      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Ignore' }));
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
 
       expect(screen.getByTestId('datalake-research-unlisted-error')).toBeInTheDocument();
       expect(screen.getByTestId('datalake-research-save-btn')).toBeDisabled();
 
-      fireEvent.change(screen.getByTestId('datalake-research-review-input'), { target: { value: 'example.com' } });
+      addSite('review', 'example.com');
       expect(screen.queryByTestId('datalake-research-unlisted-error')).not.toBeInTheDocument();
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
       expect(spies.onCreate).toHaveBeenCalled();
+    });
+
+    it('accepts Skip when the only listed site is under Always use', () => {
+      renderPanel();
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      fireEvent.change(screen.getByTestId('datalake-research-name-input'), { target: { value: 'Weekly' } });
+      fireEvent.change(screen.getByTestId('datalake-research-query-input'), { target: { value: 'erosion' } });
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
+      addSite('trusted', 'example.com');
+
+      expect(screen.queryByTestId('datalake-research-unlisted-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+    });
+
+    it('names the server rule when only Never use is filled and clears it once a listed site can be reached', () => {
+      renderPanel();
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      addSite('blocked', 'spam.net');
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
+
+      expect(screen.getByTestId('datalake-research-unlisted-error').textContent).toBe(
+        'To skip sites not on any list, add at least one site to Always use or Ask me first.'
+      );
+      addSite('review', 'example.com');
+      expect(screen.queryByTestId('datalake-research-unlisted-error')).not.toBeInTheDocument();
+    });
+
+    it('sends an edited list as an array, without the Advanced section, and leaves the others out', () => {
+      const onUpdate = vi.fn().mockResolvedValue(undefined);
+      renderPanel({
+        configs: [
+          config({
+            trustedDomains: ['a.com'],
+            reviewDomains: ['b.com'],
+            blockedDomains: ['c.com'],
+            allowedDomains: [],
+            unlistedSources: 'review',
+          }),
+        ],
+        onUpdate,
+      });
+      fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+      expect(screen.getByTestId('research-sites-trusted-input')).toBeVisible();
+      addSite('blocked', 'https://www.d.org/path');
+      fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+
+      expect(onUpdate).toHaveBeenCalledWith(
+        'config-1',
+        expect.objectContaining({ blockedDomains: ['c.com', 'd.org'] })
+      );
+      const sent = onUpdate.mock.calls[0][1];
+      expect(sent).not.toHaveProperty('trustedDomains');
+      expect(sent).not.toHaveProperty('reviewDomains');
+    });
+
+    it('shows each non-empty list on the saved card as coloured chips, four then a count', () => {
+      renderPanel({
+        configs: [
+          config({
+            trustedDomains: ['a.com', 'b.com', 'c.com', 'd.com', 'e.com', 'f.com'],
+            reviewDomains: [],
+            blockedDomains: ['spam.net'],
+            allowedDomains: [],
+            unlistedSources: 'review',
+          }),
+        ],
+      });
+      const trusted = screen.getByTestId('research-config-sites-trusted');
+      expect(within(trusted).getByText('a.com')).toBeInTheDocument();
+      expect(within(trusted).queryByText('e.com')).toBeNull();
+      expect(within(trusted).getByText('+2')).toBeInTheDocument();
+      expect(screen.queryByTestId('research-config-sites-review')).toBeNull();
+      expect(within(screen.getByTestId('research-config-sites-blocked')).getByText('spam.net')).toBeInTheDocument();
     });
 
     describe('trusted sites and auto-admit', () => {
@@ -458,9 +632,7 @@ describe('DataLakeResearchPanel', () => {
 
       it('round-trips the trusted list, the switch and the cap on create', () => {
         const spies = openForm();
-        fireEvent.change(screen.getByTestId('datalake-research-trusted-input'), {
-          target: { value: 'example.com\ndocs.example.org' },
-        });
+        addSite('trusted', 'example.com', 'docs.example.org');
         fireEvent.click(toggle());
         fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '4' } });
         fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
@@ -482,16 +654,35 @@ describe('DataLakeResearchPanel', () => {
 
       it('never sends the switch on with an empty list', () => {
         const spies = openForm();
-        fireEvent.change(screen.getByTestId('datalake-research-trusted-input'), { target: { value: 'example.com' } });
+        addSite('trusted', 'example.com');
         fireEvent.click(toggle());
-        fireEvent.change(screen.getByTestId('datalake-research-trusted-input'), { target: { value: '' } });
+        removeSite('trusted', 'example.com');
         fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
         expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ autoAdmitTrusted: false }));
       });
 
+      it('does not block save on a cap error once the trusted list is emptied', () => {
+        openForm();
+        addSite('trusted', 'example.com');
+        fireEvent.click(toggle());
+        fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '0' } });
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeDisabled();
+        removeSite('trusted', 'example.com');
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+      });
+
+      it('does not open Advanced when the cap is edited', () => {
+        renderPanel();
+        fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+        addSite('trusted', 'example.com');
+        fireEvent.click(toggle());
+        fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '4' } });
+        expect(screen.getByTestId('datalake-research-advanced-toggle').getAttribute('aria-expanded')).toBe('false');
+      });
+
       it('shows the effective limit when the cap exceeds the proposal limit', () => {
         openForm();
-        fireEvent.change(screen.getByTestId('datalake-research-trusted-input'), { target: { value: 'example.com' } });
+        addSite('trusted', 'example.com');
         fireEvent.click(toggle());
         fireEvent.change(screen.getByTestId('datalake-research-max-proposals-input'), { target: { value: '2' } });
         fireEvent.change(screen.getByTestId('datalake-research-auto-admit-cap'), { target: { value: '9' } });
@@ -504,7 +695,7 @@ describe('DataLakeResearchPanel', () => {
         });
         expect(screen.getByTestId('datalake-research-config-auto-admit').textContent).toMatch(/up to 6 per run/);
         fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
-        expect(screen.getByTestId('datalake-research-trusted-input')).toHaveValue('example.com');
+        expect(siteChips('trusted')).toEqual(['example.com']);
         expect(screen.getByTestId('datalake-research-auto-admit-cap')).toHaveValue(6);
       });
 
@@ -546,52 +737,36 @@ describe('DataLakeResearchPanel', () => {
       describe('notice only when the save changes what a run does', () => {
         const saveWith = async (
           stored: Parameters<typeof config>[0],
-          field: string,
-          value: string,
+          change: () => void,
           onUpdate = vi.fn().mockResolvedValue(undefined)
         ) => {
           renderPanel({ configs: [config(stored)], onUpdate });
           fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
           fireEvent.click(screen.getByTestId('datalake-research-advanced-toggle'));
-          fireEvent.change(screen.getByTestId(field), { target: { value } });
+          change();
           fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
           await waitFor(() => expect(onUpdate).toHaveBeenCalled());
         };
         const noNotice = () =>
           expect(screen.queryByTestId('datalake-research-save-timing-notice')).not.toBeInTheDocument();
 
-        it('shows none when a site is retyped in another spelling', async () => {
-          await saveWith(
-            { trustedDomains: ['example.com'], autoAdmitTrusted: true },
-            'datalake-research-trusted-input',
-            'www.example.com'
-          );
-          noNotice();
-        });
-
         it('shows none when a site is removed while auto-admit is off', async () => {
-          await saveWith(
-            { trustedDomains: ['example.com', 'other.org'], autoAdmitTrusted: false },
-            'datalake-research-trusted-input',
-            'example.com'
+          await saveWith({ trustedDomains: ['example.com', 'other.org'], autoAdmitTrusted: false }, () =>
+            removeSite('trusted', 'other.org')
           );
           noNotice();
         });
 
         it('shows none when a site is added while auto-admit is off', async () => {
-          await saveWith(
-            { trustedDomains: ['example.com'], autoAdmitTrusted: false },
-            'datalake-research-trusted-input',
-            'example.com\nother.org'
+          await saveWith({ trustedDomains: ['example.com'], autoAdmitTrusted: false }, () =>
+            addSite('trusted', 'other.org')
           );
           noNotice();
         });
 
         it('says it stops now when a site is blocked while auto-admit stays on', async () => {
-          await saveWith(
-            { trustedDomains: ['example.com'], autoAdmitTrusted: true },
-            'datalake-research-blocked-input',
-            'example.com'
+          await saveWith({ trustedDomains: ['example.com'], autoAdmitTrusted: true }, () =>
+            addSite('blocked', 'example.com')
           );
           expect((await screen.findByTestId('datalake-research-save-timing-notice')).textContent).toMatch(/now\.$/);
         });
@@ -654,8 +829,8 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({ configs: [config()] });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
 
-      expect((screen.getByTestId('datalake-research-review-input') as HTMLTextAreaElement).value).toBe('example.com');
-      expect(screen.getByTestId('datalake-research-unlisted-select').textContent).toBe('Ignore');
+      expect(siteChips('review')).toEqual(['example.com']);
+      expect(screen.getByTestId('research-sites-unlisted-select').textContent).toBe('Skip');
     });
 
     it('prefills from a response that carries only allowedDomains (an older server)', () => {
@@ -668,10 +843,8 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({ configs: [legacy as IDataLakeResearchConfigResponse] });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
 
-      expect((screen.getByTestId('datalake-research-review-input') as HTMLTextAreaElement).value).toBe(
-        'example.com\ndocs.example.com'
-      );
-      expect(screen.getByTestId('datalake-research-unlisted-select').textContent).toBe('Ignore');
+      expect(siteChips('review')).toEqual(['example.com', 'docs.example.com']);
+      expect(screen.getByTestId('research-sites-unlisted-select').textContent).toBe('Skip');
     });
 
     it('prefills an older server response with no allow list as other sites to review', () => {
@@ -682,7 +855,7 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({ configs: [legacy as IDataLakeResearchConfigResponse] });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
 
-      expect(screen.getByTestId('datalake-research-unlisted-select').textContent).toBe('Send to review');
+      expect(screen.getByTestId('research-sites-unlisted-select').textContent).toBe('Ask me first');
     });
 
     it('loads the stored levers when editing, and routes the save to that configuration', () => {
@@ -696,7 +869,7 @@ describe('DataLakeResearchPanel', () => {
       expect((screen.getByTestId('datalake-research-recency-input') as HTMLInputElement).value).toBe('30');
       // Micro-USD on the wire, dollars in the field.
       expect((screen.getByTestId('datalake-research-cost-ceiling-input') as HTMLInputElement).value).toBe('0.05');
-      expect((screen.getByTestId('datalake-research-blocked-input') as HTMLTextAreaElement).value).toBe('spam.net');
+      expect(siteChips('blocked')).toEqual(['spam.net']);
 
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
       // `model` included: a stored judge model has to survive an edit that never touches the Select,
@@ -975,8 +1148,8 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       const summary = screen.getByTestId('datalake-research-run-totals').textContent ?? '';
-      expect(summary).toMatch(/2 on your Never these sites list/);
-      expect(summary).toMatch(/4 from sites not on your lists \(Other sites: Ignore\)/);
+      expect(summary).toMatch(/2 on your Never use list/);
+      expect(summary).toMatch(/4 from sites not on any list \(set to Skip\)/);
     });
 
     it('keeps the combined label for a run stored before the split', () => {
@@ -986,7 +1159,7 @@ describe('DataLakeResearchPanel', () => {
       });
       const summary = screen.getByTestId('datalake-research-run-totals').textContent ?? '';
       expect(summary).toMatch(/6 blocked by your site lists/);
-      expect(summary).not.toMatch(/Never these sites/);
+      expect(summary).not.toMatch(/Never use list/);
     });
 
     it('does not report a judge when a run only dropped hits by source', () => {
@@ -998,14 +1171,14 @@ describe('DataLakeResearchPanel', () => {
           }),
         ],
       });
-      expect(screen.queryByText(/judged by gpt-4\.1-mini/)).toBeNull();
+      expect(screen.queryByText(/judged by GPT-4\.1 mini/)).toBeNull();
     });
 
     it('names the model that judged a run', () => {
       renderPanel({
         runs: [run({ judgeModel: 'gpt-4.1-mini', totals: { ...emptyResearchRunTotals(), proposed: 1 } })],
       });
-      expect(screen.getByText(/judged by gpt-4\.1-mini/)).toBeTruthy();
+      expect(screen.getByText(/judged by GPT-4\.1 mini/)).toBeTruthy();
     });
 
     it('names the judge on a run still in flight when judgments are happening', () => {
@@ -1020,13 +1193,13 @@ describe('DataLakeResearchPanel', () => {
           }),
         ],
       });
-      expect(screen.getByText(/judged by gpt-4\.1-mini/)).toBeTruthy();
+      expect(screen.getByText(/judged by GPT-4\.1 mini/)).toBeTruthy();
     });
 
     it('does not show a judge label when nothing was judged and nothing was proposed', () => {
       renderPanel({ runs: [run({ status: 'failed', judgeModel: 'gpt-4.1-mini', totals: emptyResearchRunTotals() })] });
-      expect(screen.queryByText(/judged by gpt-4\.1-mini/)).toBeNull();
-      expect(screen.queryByText(/judge gpt-4\.1-mini unavailable/)).toBeNull();
+      expect(screen.queryByText(/judged by GPT-4\.1 mini/)).toBeNull();
+      expect(screen.queryByText(/judge GPT-4\.1 mini unavailable/)).toBeNull();
     });
 
     it('names the judge on a run the judge breaker stopped', () => {
@@ -1041,7 +1214,7 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judge gpt-4\.1-mini unavailable/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judge GPT-4\.1 mini unavailable/)
       ).toBeTruthy();
       expect(screen.queryByText(/judged by/)).toBeNull();
     });
@@ -1056,7 +1229,7 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by gpt-4\.1-mini/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by GPT-4\.1 mini/)
       ).toBeTruthy();
     });
 
@@ -1070,9 +1243,9 @@ describe('DataLakeResearchPanel', () => {
         ],
       });
       expect(
-        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by gpt-4\.1-mini/)
+        within(screen.getByTestId('datalake-research-run-when')).getByText(/judged by GPT-4\.1 mini/)
       ).toBeTruthy();
-      expect(screen.queryByText(/judge gpt-4\.1-mini unavailable/)).toBeNull();
+      expect(screen.queryByText(/judge GPT-4\.1 mini unavailable/)).toBeNull();
     });
 
     it('shows what a run spent, at a resolution a fraction of a cent survives', () => {
@@ -1200,8 +1373,9 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({ configs: [config({ model: 'o3-deep-research' })] });
       expect(screen.getByTestId('datalake-research-config-model').textContent).toBe('Model: o3-deep-research');
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
-      expect(screen.getByTestId('datalake-research-model-select').textContent).toBe(
-        'o3-deep-research (not offered for research)'
+      expect(screen.getByTestId('datalake-research-model-select').textContent).toBe('o3-deep-research');
+      expect(screen.getByTestId('datalake-research-model-orphan').textContent).toBe(
+        '"o3-deep-research" is no longer offered for research. Pick another model or use the default.'
       );
     });
 
@@ -1556,6 +1730,32 @@ describe('DataLakeResearchPanel', () => {
       expect(advanced()).toBeVisible();
     });
 
+    it('leaves Advanced folded for a preset-matching configuration that only sets site lists', () => {
+      renderPanel({
+        modelOptions: offered,
+        configs: [
+          config({
+            model: ChatModels.GPT4_1_MINI,
+            maxResults: 10,
+            maxProposals: 5,
+            costCeilingMicroUsd: 50_000,
+            recencyDays: undefined,
+            trustedDomains: ['example.com'],
+            reviewDomains: ['news.org'],
+            unlistedSources: 'drop',
+            allowedDomains: [],
+            blockedDomains: ['spam.net'],
+            proposedTags: [],
+            minRelevance: RESEARCH_MIN_RELEVANCE_DEFAULT,
+          }),
+        ],
+      });
+      fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+
+      expect(pressed('quick')).toBe('true');
+      expect(advanced()).not.toBeVisible();
+    });
+
     it('does not report unsaved edits after returning to the preset a saved config already uses', () => {
       renderPanel({
         modelOptions: offered,
@@ -1662,6 +1862,16 @@ describe('DataLakeResearchPanel', () => {
       expect(toggle).not.toBeDisabled();
       fireEvent.click(toggle);
       expect(advanced()).toBeVisible();
+    });
+
+    it('leaves the advanced toggle live when only the Skip rule is in error', () => {
+      renderPanel({ modelOptions: offered });
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      fireEvent.click(screen.getByTestId('research-sites-unlisted-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Skip' }));
+
+      expect(screen.getByTestId('datalake-research-unlisted-error')).toBeInTheDocument();
+      expect(screen.getByTestId('datalake-research-advanced-toggle').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('keeps an invalid advanced field in view even when folded', () => {
@@ -1850,10 +2060,22 @@ describe('DataLakeResearchPanel run fix hints', () => {
     expect((screen.getByTestId('datalake-research-name-input') as HTMLInputElement).value).toBe('B');
   });
 
+  it('keeps Advanced folded when Adjust settings lands on a site list', () => {
+    renderPanel({
+      configs: [quickConfig({ id: 'config-b', name: 'B' })],
+      runs: [
+        run({ id: 'run-9', configId: 'config-b', totals: totalsWith({ filteredBySource: 1, unlistedDropped: 6 }) }),
+      ],
+    });
+    fireEvent.click(screen.getByTestId('datalake-research-run-adjust-run-9'));
+    expect(screen.getByTestId('datalake-research-advanced')).not.toBeVisible();
+    expect(document.activeElement).toBe(screen.getByTestId('research-sites-unlisted-select'));
+  });
+
   it.each([
     ['belowRelevance', {}, 'datalake-research-min-relevance-input'],
-    ['filteredBySource', { blockedDomains: ['spam.net'] }, 'datalake-research-blocked-input'],
-    ['unlistedDropped', {}, 'datalake-research-unlisted-select'],
+    ['filteredBySource', { blockedDomains: ['spam.net'] }, 'research-sites-blocked-input'],
+    ['unlistedDropped', {}, 'research-sites-unlisted-select'],
     ['blockedByRule', {}, 'datalake-research-rule-add'],
   ] as const)('focuses the field the %s hint names from Adjust settings', (bucket, levers, testId) => {
     renderPanel({
@@ -1926,12 +2148,12 @@ describe('DataLakeResearchPanel run fix hints', () => {
     [
       'filteredBySource',
       { blockedDomains: ['spam.net'] },
-      'The largest group came from sites on the never list, or had no usable web address. Check Never these sites in Advanced settings.',
+      'The largest group came from sites on the never list, or had no usable web address. Check Never use under Which sites to use.',
     ],
     [
       'unlistedDropped',
       { unlistedSources: 'drop' },
-      'The largest group came from sites on none of your lists, which are ignored. Check Other sites (Ignore) in Advanced settings.',
+      'The largest group came from sites on none of your lists, which are ignored. Check Sites not on any list (Skip) under Which sites to use.',
     ],
     ['blockedByRule', {}, 'The largest group was blocked by an item rule. Check Item rules in Advanced settings.'],
   ] as const)('renders a hint for the %s bucket from the run levers', (bucket, levers, expected) => {
@@ -2149,12 +2371,48 @@ describe('DataLakeResearchPanel usability copy', () => {
   describe('run status chip', () => {
     it.each([
       ['a run that covered everything', { stopReason: 'exhausted' as const }, 'Finished'],
-      ['a run that hit its cost ceiling', { stopReason: 'cost_ceiling' as const }, 'Stopped early'],
+      ['a run that hit its cost ceiling', { stopReason: 'cost_ceiling' as const }, 'Reached limit'],
+      ['a run that hit its time budget', { stopReason: 'time_budget' as const }, 'Reached limit'],
+      ['a run that hit its proposal limit', { stopReason: 'proposal_limit' as const }, 'Reached limit'],
       ['a run that failed', { status: 'failed' as const }, 'Failed'],
       ['a queued run', { status: 'queued' as const, startedAt: undefined, createdAt: new Date() }, 'Queued'],
     ])('says %s in words', (_label, overrides, expected) => {
       renderPanel({ runs: [run(overrides)] });
       expect(screen.getByTestId('datalake-research-run-status').textContent).toBe(expected);
+    });
+  });
+
+  describe('run status colour and word per stop reason', () => {
+    it.each([
+      ['exhausted', 'Finished', 'success'],
+      ['proposal_limit', 'Reached limit', 'neutral'],
+      ['cost_ceiling', 'Reached limit', 'neutral'],
+      ['time_budget', 'Reached limit', 'neutral'],
+    ] as const)('%s -> %s in %s', (stopReason, word, color) => {
+      const r = run({ stopReason });
+      expect(runStatusWord(r)).toBe(word);
+      expect(runStatusColor(r)).toBe(color);
+    });
+
+    it('keeps failed in danger and a run with no stop reason in success', () => {
+      expect(runStatusColor(run({ status: 'failed' }))).toBe('danger');
+      expect(runStatusColor(run({ stopReason: undefined }))).toBe('success');
+    });
+  });
+
+  describe('dropHintWorthShowing', () => {
+    it.each([
+      ['one dropped item on a healthy run', { proposed: 5, filteredBySource: 1, fetchFailed: 1 }, 1, false],
+      ['a run that proposed nothing', { proposed: 0, belowRelevance: 1 }, 1, true],
+      ['a proposal_limit run where the bucket dominates', { proposed: 2, belowRelevance: 4 }, 4, true],
+      ['a bucket under half of what was counted', { proposed: 4, belowRelevance: 2 }, 2, false],
+      ['auto-admitted items are already inside proposed', { proposed: 4, autoAdmitted: 4, belowRelevance: 6 }, 6, true],
+      ['a half-rule bucket under the 3-item floor', { proposed: 1, belowRelevance: 2 }, 2, false],
+      ['a bucket of 3 that is under half', { proposed: 10, belowRelevance: 3 }, 3, false],
+    ])('%s', (_label, overrides, topCount, expected) => {
+      expect(dropHintWorthShowing({ ...emptyResearchRunTotals(), searchHits: 10, ...overrides }, topCount)).toBe(
+        expected
+      );
     });
   });
 
@@ -2164,13 +2422,13 @@ describe('DataLakeResearchPanel usability copy', () => {
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
     };
 
-    it('names who pays and that approving a proposal also costs indexing', () => {
+    it('names who pays and that indexing is not counted against the ceiling', () => {
       openNew();
       const text = screen
         .getByTestId('datalake-research-cost-ceiling-input')
         .closest('.MuiFormControl-root')?.textContent;
       expect(text).toContain("paid from the lake owner's credits (their organization's pool if they belong to one)");
-      expect(text).toContain('Approving a proposal also costs indexing.');
+      expect(text).toContain('Indexing an approved page is not counted against this ceiling.');
     });
 
     it('shows no monthly figure without a schedule', () => {
@@ -2194,17 +2452,17 @@ describe('DataLakeResearchPanel usability copy', () => {
   });
 
   describe('site lists', () => {
-    it('orders trusted sites, the auto-add switch, sites to review, never, then other sites in one group', () => {
+    it('lays out the three lists, the auto-add switch under Always use, then the unlisted choice', () => {
       renderPanel();
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
       const group = screen.getByTestId('datalake-research-sites-group');
       expect(within(group).getByText('Which sites to use')).toBeTruthy();
       const order = [
-        'datalake-research-trusted-input',
+        'research-sites-trusted-input',
         'datalake-research-auto-admit-toggle',
-        'datalake-research-review-input',
-        'datalake-research-blocked-input',
-        'datalake-research-unlisted-select',
+        'research-sites-review-input',
+        'research-sites-blocked-input',
+        'research-sites-unlisted-select',
       ].map(id => within(group).getByTestId(id));
       order.slice(1).forEach((el, i) => {
         expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -2216,9 +2474,9 @@ describe('DataLakeResearchPanel usability copy', () => {
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
       expect(screen.getByTestId('datalake-research-auto-admit-toggle')).toBeDisabled();
       expect(screen.getByTestId('datalake-research-auto-admit-disabled-reason').textContent).toBe(
-        'Add a trusted site above to turn this on.'
+        'Add a site to Always use to turn this on.'
       );
-      fireEvent.change(screen.getByTestId('datalake-research-trusted-input'), { target: { value: 'example.com' } });
+      addSite('trusted', 'example.com');
       expect(screen.queryByTestId('datalake-research-auto-admit-disabled-reason')).toBeNull();
     });
   });
@@ -2238,5 +2496,99 @@ describe('DataLakeResearchPanel usability copy', () => {
         expect(screen.getByTestId(`datalake-research-${kind}-btn-b`)).toBeTruthy();
       }
     });
+  });
+});
+
+describe('DataLakeResearchPanel relevance model picker', () => {
+  const offered = [
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+    { id: 'gpt-4.1-mini-2025-04-14', label: 'GPT-4.1 mini (pinned)' },
+    { id: 'claude-x', label: 'Claude X' },
+  ];
+  const openNew = (props: Partial<React.ComponentProps<typeof DataLakeResearchPanel>> = {}) => {
+    const spies = renderPanel({ modelOptions: offered, defaultModelLabel: 'Default (GPT-4.1 mini)', ...props });
+    fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+    fireEvent.change(screen.getByTestId('datalake-research-name-input'), { target: { value: 'Weekly' } });
+    fireEvent.change(screen.getByTestId('datalake-research-query-input'), { target: { value: 'erosion' } });
+    return spies;
+  };
+  const trigger = () => screen.getByTestId('datalake-research-model-select');
+
+  it('shows the default label and mounts no picker until opened', () => {
+    openNew();
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+  });
+
+  it('sets the picked model, closes the picker and saves it', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('stub-pick-claude-x'));
+
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+    expect(trigger().textContent).toBe('Claude X');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-x' }));
+  });
+
+  it('hides the admin Manage models button in the embedded picker', () => {
+    openNew();
+    fireEvent.click(trigger());
+    expect(screen.getByTestId('model-selection-stub').getAttribute('data-hide-manage-models')).toBe('true');
+  });
+
+  it('keeps following the default when the default model is picked while unset', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId(`stub-pick-${RESEARCH_RELEVANCE_MODEL_DEFAULT}`));
+
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: null }));
+  });
+
+  it('clears the model with Use default', () => {
+    const spies = openNew();
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('stub-pick-claude-x'));
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByTestId('datalake-research-model-use-default'));
+
+    expect(screen.queryByTestId('model-selection-stub')).toBeNull();
+    expect(trigger().textContent).toBe('Default (GPT-4.1 mini)');
+    fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+    expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: null }));
+  });
+
+  it('only lets the picker select models research offers', () => {
+    openNew();
+    fireEvent.click(trigger());
+    expect(screen.getByTestId('stub-pick-claude-x')).toBeInTheDocument();
+    expect(screen.queryByTestId('stub-pick-o3-deep-research')).toBeNull();
+  });
+
+  it('flags a saved model that is no longer offered and leaves the notice off otherwise', () => {
+    renderPanel({ modelOptions: offered, configs: [config({ model: 'o3-deep-research' })] });
+    fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+    expect(screen.getByTestId('datalake-research-model-orphan')).toBeInTheDocument();
+  });
+
+  it('shows no orphan notice for an offered model', () => {
+    renderPanel({ modelOptions: offered, configs: [config({ model: 'claude-x' })] });
+    fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+    expect(screen.queryByTestId('datalake-research-model-orphan')).toBeNull();
+  });
+
+  it('names a run judge by its label, or by its raw id when unknown', () => {
+    const totals = { ...emptyResearchRunTotals(), proposed: 1 };
+    renderPanel({
+      modelOptions: offered,
+      runs: [
+        run({ id: 'run-a', judgeModel: 'claude-x', totals }),
+        run({ id: 'run-b', judgeModel: 'mystery-model', totals }),
+      ],
+    });
+    expect(screen.getByText(/judged by Claude X/)).toBeTruthy();
+    expect(screen.getByText(/judged by mystery-model/)).toBeTruthy();
   });
 });

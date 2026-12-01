@@ -2710,6 +2710,10 @@
                     },
                     "id": {
                       "type": "string"
+                    },
+                    "thought_signature": {
+                      "type": "string",
+                      "description": "Gemini only, and only when the model returned one. A client that runs the tool itself sends it back unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later never see that call or its result."
                     }
                   },
                   "required": [
@@ -3286,6 +3290,11 @@
                               "input": {
                                 "type": "object",
                                 "additionalProperties": {}
+                              },
+                              "thought_signature": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 65536
                               }
                             },
                             "required": [
@@ -19851,6 +19860,24 @@
                     "ts": {
                       "type": "number",
                       "description": "When the approval was requested, in Unix milliseconds. It lapses after 15 minutes."
+                    },
+                    "customConnector": {
+                      "type": "object",
+                      "properties": {
+                        "displayName": {
+                          "type": "string",
+                          "description": "The connection the call goes to, as named in the product."
+                        },
+                        "urlHost": {
+                          "type": "string",
+                          "description": "The host the connection sends the call to."
+                        }
+                      },
+                      "required": [
+                        "displayName",
+                        "urlHost"
+                      ],
+                      "description": "Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval."
                     }
                   },
                   "required": [
@@ -36062,6 +36089,32 @@
           "version"
         ]
       },
+      "submitSkillMarketListingVersionResponse409": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "stale_base",
+              "pending_by_other"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "submitSkillMarketListingVersionRequest": {
         "type": "object",
         "properties": {
@@ -36071,6 +36124,15 @@
               "type": "string"
             },
             "description": "Replaces the listing tags once the version is accepted."
+          },
+          "from_skill_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Confirms replacing a live or waiting version that someone else submitted."
           }
         },
         "default": {},
@@ -45952,16 +46014,27 @@
         "responses": {
           "200": {
             "description": "Message accepted - NOT a completed turn. The default (async) path returns this queued ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` schema). With `wait: true` the body is instead the completed turn: the ACK fields plus the reply (`response`/`responses`), `toolPayloads`, `createdAt`, `performance` timings and, when requested, `promptDetails`/`promptText`. A turn that FAILS still resolves with `200`, never a 4xx, on both that `wait: true` body and the polled quest (`GET /api/v1/quests/{id}`) - the prose explaining why lands in `reply`/`response` like any other answer, so the reply text alone cannot tell a failure from an answer. `type` is the field that can: both surfaces carry it unconditionally, so match on `type: \"error\"` first - it covers credit exhaustion, a provider timeout or overload, and an in-process aborted turn; a real answer carries the turn's actual completion type instead (`\"message\"` for an ordinary reply). Two related states do NOT set `type: \"error\"`: a user-cancelled turn resolves as `status: \"stopped\"` with `type` left at `\"message\"`, and a recovered stuck quest that still has renderable content resolves as a success (`status: \"done\"`, no error) by design, to avoid destroying content to report a failure. The one exception is output-budget exhaustion: a `wait: true` request answers it with the 422 or 502 error envelope (plus `quest_id`) instead of this body. `errorCode` names a classified failure: `insufficient_credits` or `spend_frozen` (a spending pause that landed after the ACK). Other `type: \"error\"` turns may have no classifier, so never use its absence to infer success. On a real answer `errorCode` is absent from the `wait: true` body. The body also carries `sessionId`, the notebook the turn was recorded in - for an API-key caller that sent none (or any caller sending `newConversation: true`), that is the freshly created notebook's id; pass it back as the request's `sessionId` to continue. Contrast the tts/music/soundEffects contracts, which reject synchronously with a 422 carrying the same `errorCode` vocabulary.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/sendChatMessageResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
@@ -46000,6 +46073,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sendChatMessageResponse200"
                 }
               }
             },
@@ -46322,17 +46402,28 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
+            "description": "Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
@@ -46371,6 +46462,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -50813,18 +50911,36 @@
         "responses": {
           "200": {
             "description": "SSE stream of completion events (see the CompletionStreamEvent shape).",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/createCompletionResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/createCompletionResponse200"
                 }
               }
             }
@@ -51011,6 +51127,24 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "content": {
@@ -51110,18 +51244,36 @@
         "responses": {
           "200": {
             "description": "SSE stream of turn events (see the SessionTurnStreamEvent shape).",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/createSessionTurnResponse200"
-                }
-              }
-            },
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/createSessionTurnResponse200"
                 }
               }
             }
@@ -51287,6 +51439,24 @@
               },
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Limit": {
+                "description": "Credits a Free-tier account may spend today, after the account-age ramp.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Remaining": {
+                "description": "Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Daily-Credits-Reset": {
+                "description": "Unix epoch (seconds) of the next UTC midnight, when the allowance resets.",
                 "schema": {
                   "type": "string"
                 }
@@ -80809,7 +80979,7 @@
       "post": {
         "operationId": "createDataLakeResearchConfig",
         "summary": "Create a research config",
-        "description": "Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules recurring runs.",
+        "description": "Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are rejected with 422. A `cadence` other than `off` schedules recurring runs.",
         "tags": [
           "Data Lake Research"
         ],
@@ -116242,7 +116412,7 @@
       "post": {
         "operationId": "submitSkillMarketListingVersion",
         "summary": "Submit a new version of a Skill Market listing",
-        "description": "Submits the source skill's current content as the listing's next version. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.",
+        "description": "Submits the source skill's current content as the listing's next version. With `from_skill_id`, an administrator of the listing's organization or Space submits their own imported copy instead. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.",
         "tags": [
           "Skills"
         ],
@@ -116403,7 +116573,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can submit, and only while still in the organization.",
+            "description": "The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -116535,11 +116705,11 @@
             }
           },
           "409": {
-            "description": "The listing is withdrawn or delisted.",
+            "description": "The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and is not the one this submission was based on. `pending_by_other`: another person's version is waiting for review. Retry either with `overwrite: true` once the caller has confirmed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/submitSkillMarketListingVersionResponse409"
                 }
               }
             },

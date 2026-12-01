@@ -401,9 +401,9 @@ function UnpaidAccountsToggle({
     <FormControl orientation="horizontal" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
       <Box>
         <FormLabel>{UNPAID_ACCOUNTS_LABEL}</FormLabel>
-        <FormHelperText sx={{ mt: 0 }}>
-          Under the paid-only API key switch, keys from this app&apos;s AI-token exchange work for accounts without a
-          paid plan. Off keeps this app paid-only.
+        <FormHelperText sx={{ mt: 0 }} data-testid={`${testid}-helper`}>
+          Keys from this app&apos;s AI-token exchange work for accounts without a paid plan. Off requires a paid plan or
+          purchased credits for this app&apos;s keys under the open and paid API key settings.
         </FormHelperText>
       </Box>
       <Switch

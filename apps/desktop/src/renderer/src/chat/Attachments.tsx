@@ -5,6 +5,7 @@ import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { ChatAttachment, ChatImageRef } from '@shared/chat';
+import { hostChat } from '../host/hostChat';
 import { DocumentIcon } from './icons';
 import { useImageMenu } from './ImageContextMenu';
 import { ImageViewer } from './ImageViewer';
@@ -12,7 +13,7 @@ import { ImageViewer } from './ImageViewer';
 /** Side of a thumbnail, in px. Big enough to recognise a screenshot, small enough to sit in a row. */
 const THUMBNAIL = 56;
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -30,13 +31,14 @@ function useAttachmentContent(sessionId: string | null, attachment: ChatAttachme
   useEffect(() => {
     if (!sessionId) return;
     let current = true;
-    void window.b4m.chat
-      .readAttachment(sessionId, attachment.id, attachment.mediaType)
-      .then(value => current && setContent(value));
+    hostChat.readAttachment(sessionId, attachment.id).then(
+      value => current && setContent(value),
+      error => console.warn('Could not read the attachment', error)
+    );
     return () => {
       current = false;
     };
-  }, [sessionId, attachment.id, attachment.mediaType]);
+  }, [sessionId, attachment.id]);
 
   return content;
 }

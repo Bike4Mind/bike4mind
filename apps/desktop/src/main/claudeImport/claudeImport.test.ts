@@ -1418,6 +1418,9 @@ describe('web session sync', () => {
       const MINUTE = 60_000;
       const listReads = (web: ReturnType<typeof fakeWeb>) =>
         web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
+      // The next poll is armed only once the previous one's sync finishes, so advancing before then moves no timer.
+      const pollArmed = (service: ClaudeImportService) =>
+        (service as unknown as { webPollTimer: unknown }).webPollTimer !== null;
 
       async function focusedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -1432,7 +1435,7 @@ describe('web session sync', () => {
 
       it('picks up the web every three minutes', async () => {
         const web = fakeWeb(oneNotebook());
-        await focusedService(web);
+        const service = await focusedService(web);
         const base = listReads(web);
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE - 1000);
@@ -1440,7 +1443,7 @@ describe('web session sync', () => {
         expect(listReads(web)).toBe(base);
         await vi.advanceTimersByTimeAsync(1000);
         await until(() => listReads(web) === base + 1);
-        await realSleep(30);
+        await until(() => pollArmed(service));
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 2);
       });
@@ -1472,14 +1475,14 @@ describe('web session sync', () => {
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 1);
-        await until(() => (service as unknown as { webPollTimer: unknown }).webPollTimer !== null);
+        await until(() => pollArmed(service));
         failing = false;
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await realSleep(30);
         expect(listReads(web)).toBe(base + 1);
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 2);
-        await until(() => (service as unknown as { webPollTimer: unknown }).webPollTimer !== null);
+        await until(() => pollArmed(service));
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 3);
       });

@@ -32,6 +32,8 @@ import {
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -559,11 +561,11 @@ export async function shellApproval(
   const parts = scan.commands.map(entry => partAsk(entry));
   const gitUnlisted = [...new Set(scan.commands.flatMap(entry => entry.gitUnlisted ?? []))];
   const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
-  const opaque =
-    gitUnlisted.length > 0 ||
+  const unfollowable =
     scan.unreadScript === true ||
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
+  const opaque = gitUnlisted.length > 0 || unfollowable;
   const unchecked =
     scan.unread === true ||
     scan.unreadScript === true ||
@@ -571,80 +573,170 @@ export async function shellApproval(
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
   const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesRuleFile(command);
   const runsSessionCode = !!script || scriptCheckFailed;
-  const scriptAsks =
-    signingRisk ||
-    opaque ||
-    envScript ||
-    !!gitProgram ||
-    scan.gitPathUnplaced === true ||
-    scan.remoteTree === true ||
-    unreachable.length > 0 ||
-    writesProtected ||
-    secret ||
-    uncheckedSettingsWrite ||
-    writesWhileUnresolved;
-  const scriptAsksInFull =
-    signingRisk ||
-    opaque ||
-    (writesProtected && !scan.readOnly) ||
-    uncheckedSettingsWrite ||
-    secret ||
-    writesWhileUnresolved ||
-    unreachable.length > 0;
+  const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  // Every condition that stops a mode is a reason here, so the card, the log and the decision share
+  // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
+  // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
+  const reasonList: ShellReason[] = [
+    ...(scriptCheckFailed
+      ? [
+          shellReason(
+            'script-unchecked',
+            'Could not check whether it runs code written in this session, so it can only be allowed once.'
+          ),
+        ]
+      : []),
+    ...(scan.envFiles.length > 0
+      ? [
+          shellReason('env-file-read', `Reads ${scan.envFiles.join(', ')}, which usually holds secrets.`, {
+            auto: envScript,
+            autoByPart: partsAsk,
+          }),
+        ]
+      : []),
+    ...(scan.outbound.length > 0
+      ? [shellReason('outbound', `Can send data off this computer (${scan.outbound.join(', ')}).`)]
+      : []),
+    ...(scan.commands.some(entry => entry.deletes)
+      ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
+      : []),
+    ...(script && script.names.length > 0
+      ? [
+          shellReason(
+            'session-code',
+            `Runs code from ${script.names.join(', ')}, which ${script.untracked ? 'may have been' : 'was'} written in this session.`
+          ),
+        ]
+      : []),
+    ...(script && script.hooks.length > 0
+      ? [
+          shellReason(
+            'git-hooks-changed',
+            'Runs git in a repository whose .git or .husky folder was changed in this session.'
+          ),
+        ]
+      : []),
+    ...(signingRisk
+      ? [
+          shellReason(
+            'git-signing',
+            'Runs git in a form that signs or verifies, which needs fresh consent each time.',
+            {
+              auto: true,
+              full: true,
+            }
+          ),
+        ]
+      : []),
+    ...(gitProgram
+      ? [shellReason('git-program', `Sets ${gitProgram}, which makes git run a program.`, { auto: true })]
+      : []),
+    ...(scan.gitPathUnplaced
+      ? [
+          shellReason(
+            'git-path-unplaced',
+            'Puts a folder on PATH that Desktop cannot place, where git may find a program to run for a git command.',
+            { auto: true }
+          ),
+        ]
+      : []),
+    ...(scan.remoteTree
+      ? [
+          shellReason(
+            'remote-clone',
+            'Clones a repository from another computer, whose files cannot be checked first.',
+            { auto: true }
+          ),
+        ]
+      : []),
+    ...(touchesProtected || secret
+      ? [
+          shellReason(
+            'protected-location',
+            'Reaches a location Desktop protects, such as its own data or permission and hook settings.',
+            { auto: writesProtected || secret, full: (writesProtected && !scan.readOnly) || secret }
+          ),
+        ]
+      : []),
+    ...(scan.unread || unfollowable
+      ? [
+          shellReason(
+            'unfollowable',
+            'Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.',
+            { auto: unfollowable, full: unfollowable }
+          ),
+        ]
+      : []),
+    ...(gitUnlisted.length > 0
+      ? [
+          shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
+            auto: true,
+            full: true,
+          }),
+        ]
+      : []),
+    ...(uncheckedSettingsWrite
+      ? [
+          shellReason(
+            'settings-write-unfollowable',
+            'Names a permission or hook settings file in a command Desktop cannot follow, so it may write there.',
+            { auto: true, full: true }
+          ),
+        ]
+      : []),
+    ...(writesWhileUnresolved
+      ? [
+          shellReason(
+            'protected-unresolved',
+            'May write while Desktop cannot resolve a protected folder, so where it writes cannot be checked.',
+            { auto: true, full: true }
+          ),
+        ]
+      : []),
+    ...(named.length > 0
+      ? [
+          shellReason(
+            'wsl-distro-outside-project',
+            `Reaches ${named.map(shownPath).join(', ')}, in a WSL distro this project has no folder in.`,
+            { auto: true, full: true }
+          ),
+        ]
+      : []),
+    ...(unreachable.includes(UNNAMED_DISTRO)
+      ? [
+          shellReason(
+            'wsl-unnamed-distro',
+            'Runs wsl in a distro it does not name, which may be one this project has no folder in.',
+            { auto: true, full: true }
+          ),
+        ]
+      : []),
+    ...(unreachable.includes(SYSTEM_DISTRO)
+      ? [
+          shellReason('wsl-system-distro', 'Runs wsl in the WSL system distro, which no project folder is in.', {
+            auto: true,
+            full: true,
+          }),
+        ]
+      : []),
+    ...(unreachable.includes(WSL_MANAGEMENT)
+      ? [
+          shellReason(
+            'wsl-management',
+            'Runs wsl with an option that manages WSL itself, such as --shutdown or --unregister.',
+            { auto: true, full: true }
+          ),
+        ]
+      : []),
+  ];
+  const scriptAsks = reasonList.some(reason => reason.stopsAuto);
+  const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
   // A part that sets the environment changes what every later part runs, so none is decided alone.
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
   const byPart =
     !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
-  const reasons = [
-    ...(scriptCheckFailed
-      ? ['Could not check whether it runs code written in this session, so it can only be allowed once.']
-      : []),
-    ...(scan.envFiles.length > 0 ? [`Reads ${scan.envFiles.join(', ')}, which usually holds secrets.`] : []),
-    ...(scan.outbound.length > 0 ? [`Can send data off this computer (${scan.outbound.join(', ')}).`] : []),
-    ...(scan.commands.some(entry => entry.deletes)
-      ? ['Deletes files recursively or forcefully, which cannot be undone.']
-      : []),
-    ...(script && script.names.length > 0
-      ? [
-          `Runs code from ${script.names.join(', ')}, which ${script.untracked ? 'may have been' : 'was'} written in this session.`,
-        ]
-      : []),
-    ...(script && script.hooks.length > 0
-      ? ['Runs git in a repository whose .git or .husky folder was changed in this session.']
-      : []),
-    ...(gitProgram ? [`Sets ${gitProgram}, which makes git run a program.`] : []),
-    ...(scan.gitPathUnplaced
-      ? ['Puts a folder on PATH that Desktop cannot place, where git may find a program to run for a git command.']
-      : []),
-    ...(scan.remoteTree ? ['Clones a repository from another computer, whose files cannot be checked first.'] : []),
-    ...(touchesProtected || secret
-      ? ['Reaches a location Desktop protects, such as its own data or permission and hook settings.']
-      : []),
-    ...(scan.unread
-      ? ['Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.']
-      : []),
-    ...(gitUnlisted.length > 0
-      ? [`Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`]
-      : []),
-    ...(uncheckedSettingsWrite
-      ? ['Names a permission or hook settings file in a command Desktop cannot follow, so it may write there.']
-      : []),
-    ...(writesWhileUnresolved
-      ? ['May write while Desktop cannot resolve a protected folder, so where it writes cannot be checked.']
-      : []),
-    ...(named.length > 0
-      ? [`Reaches ${named.map(shownPath).join(', ')}, in a WSL distro this project has no folder in.`]
-      : []),
-    ...(unreachable.includes(UNNAMED_DISTRO)
-      ? ['Runs wsl in a distro it does not name, which may be one this project has no folder in.']
-      : []),
-    ...(unreachable.includes(SYSTEM_DISTRO)
-      ? ['Runs wsl in the WSL system distro, which no project folder is in.']
-      : []),
-    ...(unreachable.includes(WSL_MANAGEMENT)
-      ? ['Runs wsl with an option that manages WSL itself, such as --shutdown or --unregister.']
-      : []),
-  ];
+  const reasons = reasonList.map(reason => reason.sentence);
+  const codes = reasonList.map(reason => reason.code);
   // A worktree session reading its own main checkout (`git -C <main> status`, `ls <main>/x`) is
   // not reaching outside the project, so it does not need that folder granted first.
   const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
@@ -653,15 +745,44 @@ export async function shellApproval(
     written.some(place => isWithin(directory, place) || isWithin(place, directory))
   );
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
+  const shapeText =
+    opaque &&
+    !runsSessionCode &&
+    !signingRisk &&
+    scan.envFiles.length === 0 &&
+    !gitProgram &&
+    !scan.gitPathUnplaced &&
+    !scan.remoteTree &&
+    unreachable.length === 0 &&
+    !touchesProtected &&
+    !secret &&
+    !uncheckedSettingsWrite &&
+    !writesWhileUnresolved &&
+    !scan.commands.some(entry => entry.deletes)
+      ? commandShape(command)
+      : null;
+  // Only worth keeping when it reads a run-time word, and only in the folder it was allowed in.
+  const shape = shapeText?.includes(SHAPE_PLACEHOLDER) ? `${cwd}\x00${shapeText}` : undefined;
   // An exact "always" for the run lapses when the script is written again.
   const runKey = script ? `${key}\x00${script.generation}` : scriptCheckFailed ? `${key}\x00unchecked` : key;
   if (script && context.sessionId) expectShellRun(runKey, context.sessionId, script.hooks);
   return {
     detail: [detail, ...reasons].join('\n\n'),
     ...summary,
-    ...(reasons.length > 0 ? { reasons } : {}),
+    ...(reasons.length > 0
+      ? {
+          reasons,
+          reasonCodes: codes,
+          stopCodes: {
+            auto: reasonList.filter(reason => reason.stopsAuto || reason.stopsAutoByPart).map(reason => reason.code),
+            full: reasonList.filter(reason => reason.stopsFull).map(reason => reason.code),
+          },
+        }
+      : {}),
     key: runKey,
     ...(asks ? { askInAuto: true as const } : {}),
+    ...(scan.readOnly ? { repeatSafe: true as const } : {}),
     // The file tools refuse these writes, and reads of secrets, in every mode, so 'full' stops for them too.
     ...(scriptAsksInFull ? { askInFull: true as const } : {}),
     ...(unchecked ? { unchecked: true as const } : {}),
@@ -685,6 +806,7 @@ export async function shellApproval(
         };
       }),
       directories: [...new Set([...directories, ...outside])],
+      ...(shape ? { shape } : {}),
       // Data sent off this computer may come from any folder, so every one counts as reached.
       writtenDirectories: [...new Set([...directories, ...(scan.outbound.length > 0 ? outside : writtenOutside)])],
       paths: scan.paths ?? [],
@@ -694,6 +816,30 @@ export async function shellApproval(
       writtenTrees: scan.writtenTrees,
       ungranted: unreachable,
     },
+  };
+}
+
+/** One reason a shell command asks, with the modes it stops; context-only reasons stop neither. */
+type ShellReason = {
+  code: ApprovalReasonCode;
+  sentence: string;
+  stopsAuto: boolean;
+  stopsFull: boolean;
+  /** Stops 'auto' only through a part's own ask, which is decided part by part rather than for the script. */
+  stopsAutoByPart: boolean;
+};
+
+function shellReason(
+  code: ApprovalReasonCode,
+  sentence: string,
+  stops: { auto?: boolean; autoByPart?: boolean; full?: boolean } = {}
+): ShellReason {
+  return {
+    code,
+    sentence,
+    stopsAuto: stops.auto ?? false,
+    stopsFull: stops.full ?? false,
+    stopsAutoByPart: stops.autoByPart ?? false,
   };
 }
 
@@ -723,6 +869,7 @@ function unreadApproval(
       askInAuto: true,
       askInFull: true,
       reasons: ['Could not read this command, so where it acts cannot be checked.'],
+      reasonCodes: ['unreadable'],
       unchecked: true,
     };
   }
@@ -731,6 +878,7 @@ function unreadApproval(
   return {
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],
+    reasonCodes: ['unreadable-wsl'],
     key,
     askInAuto: true,
     askInFull: true,

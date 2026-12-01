@@ -25,6 +25,7 @@ import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatQueuedMessage, ChatSessionMode, ChatSessionSummary } from '@shared/chat';
 import { AttachmentRow } from './Attachments';
+import { UploadChips } from './UploadChips';
 import { QuoteChip } from './QuoteChip';
 import { findCommand, matchCommands, type ComposerCommand } from './commands';
 import { ComposerHighlight, type HighlightToken } from './ComposerHighlight';
@@ -97,6 +98,7 @@ export function Composer({
   disabled,
   streaming,
   attachments,
+  canAttach = true,
   blockedReason,
   blockedAction,
   blockedNotice,
@@ -135,6 +137,11 @@ export function Composer({
   disabled: boolean;
   streaming: boolean;
   attachments: AttachmentDraft;
+  /**
+   * False hides attaching (the button, the menu item, Cmd/Ctrl+U and pasting files) for a host
+   * that takes no uploads. Files already staged and uploads in flight stay.
+   */
+  canAttach?: boolean;
   /** Prompt for an empty composer. A Code session asks for a task, a Chat session for a message. */
   placeholder?: string;
   /**
@@ -663,7 +670,7 @@ export function Composer({
   };
 
   // Read inside the window listener so it is bound once, not rebuilt on every draft keystroke.
-  const attachBlocked = disabled || attachments.busy;
+  const attachBlocked = disabled || attachments.busy || !canAttach;
   const attach = useRef({ blocked: attachBlocked, pick: attachments.pick });
   attach.current = { blocked: attachBlocked, pick: attachments.pick };
 
@@ -696,7 +703,7 @@ export function Composer({
    */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData?.files ?? []);
-    if (files.length === 0) return;
+    if (files.length === 0 || !canAttach) return;
     event.preventDefault();
     void toAttachmentInputs(files).then(inputs => attachments.add(inputs));
   };
@@ -807,10 +814,17 @@ export function Composer({
         </Box>
       )}
 
-      {attachments.attachments.length > 0 && (
-        <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
+      {(attachments.attachments.length > 0 || attachments.uploads.length > 0 || attachments.failed.length > 0) && (
+        <Stack spacing={1} sx={{ ...contentColumnSx, pt: 1.5 }}>
           <AttachmentRow sessionId={sessionId} attachments={attachments.attachments} onRemove={attachments.remove} />
-        </Box>
+          <UploadChips
+            uploads={attachments.uploads}
+            failed={attachments.failed}
+            onCancel={attachments.cancel}
+            onRetry={key => void attachments.retry(key)}
+            onDismiss={attachments.dismissFailed}
+          />
+        </Stack>
       )}
 
       {/* Above the input, where an autocomplete belongs: the list has to sit between what was
@@ -963,7 +977,7 @@ export function Composer({
         {/* No correction of its own: its box goes on the content edge like every other control
             in the column, and the '+' rides inside it. Pulling the box left so the glyph alone
             sat on the line is what used to send its hover surface outside the column. */}
-        {addFolder ? (
+        {!canAttach && !addFolder ? null : addFolder ? (
           <Dropdown>
             <MenuButton
               slots={{ root: IconButton }}
@@ -976,22 +990,24 @@ export function Composer({
               <Typography level="body-lg">+</Typography>
             </MenuButton>
             <Menu size="sm" placement="top-start" data-testid="composer-plus-menu">
-              <MenuItem
-                disabled={attachBlocked}
-                onClick={() => void attachments.pick()}
-                aria-keyshortcuts={ATTACH_SHORTCUT.aria}
-                data-testid="composer-attach-item"
-              >
-                <ListItemDecorator>
-                  <PaperclipIcon />
-                </ListItemDecorator>
-                <Typography level="body-sm" textColor="inherit" sx={{ flex: 1 }}>
-                  Attach a file
-                </Typography>
-                <Typography level="body-xs" textColor="text.tertiary" sx={{ pl: 2 }}>
-                  {ATTACH_SHORTCUT.label}
-                </Typography>
-              </MenuItem>
+              {canAttach && (
+                <MenuItem
+                  disabled={attachBlocked}
+                  onClick={() => void attachments.pick()}
+                  aria-keyshortcuts={ATTACH_SHORTCUT.aria}
+                  data-testid="composer-attach-item"
+                >
+                  <ListItemDecorator>
+                    <PaperclipIcon />
+                  </ListItemDecorator>
+                  <Typography level="body-sm" textColor="inherit" sx={{ flex: 1 }}>
+                    Attach a file
+                  </Typography>
+                  <Typography level="body-xs" textColor="text.tertiary" sx={{ pl: 2 }}>
+                    {ATTACH_SHORTCUT.label}
+                  </Typography>
+                </MenuItem>
+              )}
               <MenuItem
                 disabled={addFolder.disabled}
                 onClick={addFolder.onClick}

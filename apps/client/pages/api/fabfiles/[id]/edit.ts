@@ -106,7 +106,7 @@ const handler = baseApi()
         }
         // Default to Claude Sonnet if no model specified
         if (!modelToUse) {
-          modelToUse = ChatModels.CLAUDE_4_6_SONNET_BEDROCK;
+          modelToUse = ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
         }
 
         // Check if user has access to this file

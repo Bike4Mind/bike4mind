@@ -1,10 +1,17 @@
 import type { HostAccount, HostConnectionState, HostInfo, HostKind, HostOfflineReason } from '@shared/hostConnection';
-import { HostConnectError, type HostTransport } from '@shared/hostProtocol';
+import { HostConnectError, type HostRequestHandler, type HostTransport } from '@shared/hostProtocol';
 import { backoffDelay, DEFAULT_BACKOFF, type BackoffPolicy } from './backoff';
 import { initializeHost, measureHost, outcomeForError, type ClientIdentity, type ConnectOutcome } from './handshake';
 
 /** How to open one connection to a host. Rejects with HostConnectError when it cannot. */
-export type HostConnector = { connect(): Promise<HostTransport> };
+export type HostConnector = {
+  /**
+   * Work that must finish before a connection can be opened, such as installing the host program;
+   * not bounded by connectTimeoutMs, so it needs bounds of its own. Rejects as connect does.
+   */
+  prepare?(): Promise<void>;
+  connect(): Promise<HostTransport>;
+};
 
 export type HostLinkTuning = {
   backoff: BackoffPolicy;
@@ -16,7 +23,7 @@ export type HostLinkTuning = {
   heartbeatMs: number;
   /** How long `host/initialize` and `host/info` may take before the link counts as lost, in ms. */
   requestTimeoutMs: number;
-  /** How long the connector may take to open a connection before the attempt counts as failed, in ms. */
+  /** How long the connector may take to open a connection, after `prepare`, before the attempt counts as failed, in ms. */
   connectTimeoutMs: number;
 };
 
@@ -29,6 +36,17 @@ export const DEFAULT_HOST_LINK_TUNING: HostLinkTuning = {
   connectTimeoutMs: 60_000,
 };
 
+/**
+ * How this link's connections serve the requests a host sends its clients (since 1.6). Every
+ * connection gets `handler` before its handshake; only a window's lists `capabilities()` in it,
+ * and null leaves the field out.
+ */
+export type HostLinkClientRequests = {
+  capabilities(): readonly string[] | null;
+  /** `windowId` is null for the link's own control connection. */
+  handler(windowId: number | null): HostRequestHandler;
+};
+
 export type HostLinkOptions = {
   hostId: string;
   kind: HostKind;
@@ -36,6 +54,7 @@ export type HostLinkOptions = {
   lastSeenAt?: number | null;
   connector: HostConnector;
   client: ClientIdentity;
+  clientRequests?: HostLinkClientRequests;
   /** Desktop's own account; a remote host must be signed in to the same one. */
   desktopAccount(): HostAccount;
   isOnline(): boolean;
@@ -176,10 +195,18 @@ export class HostLink {
     return this.control.request(method, params);
   }
 
-  /** Opens a further connection for a window and checks its protocol; rejects with HostConnectError. */
-  async openClient(): Promise<HostTransport> {
-    const transport = await this.openTransport();
-    const handshake = await initializeHost(transport, this.options.client, this.options.tuning.requestTimeoutMs);
+  /**
+   * Opens a further connection for a window and checks its protocol; rejects with HostConnectError,
+   * or HostNeedsUserError when the connector finds the host needs an install or update first.
+   */
+  async openClient(windowId: number): Promise<HostTransport> {
+    const transport = await this.openTransport(windowId);
+    const handshake = await initializeHost(
+      transport,
+      this.options.client,
+      this.options.tuning.requestTimeoutMs,
+      this.options.clientRequests?.capabilities() ?? null
+    );
     if (handshake.ok) return transport;
     transport.close();
     const detail =
@@ -197,7 +224,7 @@ export class HostLink {
     this.attempting = true;
     let transport: HostTransport;
     try {
-      transport = await this.openTransport();
+      transport = await this.openTransport(null);
     } catch (error) {
       if (stale()) return;
       this.attempting = false;
@@ -224,8 +251,12 @@ export class HostLink {
     this.scheduleHeartbeat();
   }
 
-  /** The connector's connect, bounded by connectTimeoutMs; a connection that opens after that is closed. */
-  private openTransport(): Promise<HostTransport> {
+  /**
+   * The connector's prepare, then its connect bounded by connectTimeoutMs; a connection that opens
+   * after that is closed.
+   */
+  private async openTransport(windowId: number | null): Promise<HostTransport> {
+    await this.options.connector.prepare?.();
     const { connectTimeoutMs } = this.options.tuning;
     return new Promise((resolve, reject) => {
       let timedOut = false;
@@ -237,8 +268,13 @@ export class HostLink {
       this.options.connector.connect().then(
         transport => {
           clearTimeout(timer);
-          if (timedOut) transport.close();
-          else resolve(transport);
+          if (timedOut) {
+            transport.close();
+            return;
+          }
+          const serve = this.options.clientRequests?.handler(windowId);
+          if (serve) transport.onRequest(serve);
+          resolve(transport);
         },
         (error: unknown) => {
           clearTimeout(timer);

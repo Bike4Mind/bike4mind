@@ -86,6 +86,16 @@ describe('DataLakeDiscoverPanel', () => {
     fetchNextPage.mockReset();
   });
 
+  it('explains what a public lake is, without subscribe or sidebar copy', () => {
+    mockHook();
+    render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+    const panel = screen.getByTestId('datalake-discover-panel');
+    expect(panel).toHaveTextContent('Public lakes are readable by everyone and can ground your answers.');
+    expect(panel).not.toHaveTextContent('subscribe');
+    expect(panel).not.toHaveTextContent('sidebar');
+  });
+
   it('renders a public-lake card with owner, file count, and size', () => {
     mockHook();
     render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });

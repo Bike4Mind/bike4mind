@@ -60,7 +60,7 @@ describe('whatsNewHighlights configured model validation', () => {
   });
 
   it.each([
-    ['gpt-5.4-mini-2026-03-17', 'gpt-4o-mini'],
+    ['gpt-5.4-mini-2026-03-17', 'gpt-6-luna'],
     ['gpt-5.4-mini', 'gpt-5.4-mini'],
   ])('configured model %s resolves to %s', async (configured, expected) => {
     (AdminSettings.findOne as any).mockResolvedValue({ settingValue: { llmModel: configured } });
@@ -76,7 +76,7 @@ describe('whatsNewHighlights configured model validation', () => {
     (apiKeyService.getEffectiveLLMApiKeys as any).mockResolvedValue({});
     // Both ids are listed, so only the servable-model check can send the snapshot to the default.
     (getAvailableModels as any).mockResolvedValue(
-      [configured, 'gpt-4o-mini'].map(id => ({ id, name: id, backend: 'test', type: 'text' }))
+      [configured, 'gpt-6-luna'].map(id => ({ id, name: id, backend: 'test', type: 'text' }))
     );
     const complete = vi.fn().mockImplementation(async (_id, _messages, _options, callback) => {
       await callback(['highlights']);

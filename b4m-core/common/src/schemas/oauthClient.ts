@@ -226,7 +226,7 @@ export interface OAuthClientView {
   federatedIdp?: OAuthFederatedIdpConfig;
   rateLimit?: IUserApiKeyRateLimit;
   unpaidAccountLimits?: OAuthClientUnpaidAccountLimits;
-  /** Unset means allowed. False keeps the app's exchange keys paid-only under the paid API key switch. */
+  /** Unset means allowed. False keeps the app's exchange keys paid-only. */
   unpaidAccountsAllowed?: boolean;
   overwatchProductId?: string;
   roles: OAuthClientRole[];

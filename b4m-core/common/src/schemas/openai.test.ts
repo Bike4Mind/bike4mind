@@ -1,14 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { ImageModels } from '../models';
 import {
   ChatCompletionCreateInputSchema,
   OpenAIImageGenerationInput,
   LEGACY_IMAGE_MODEL_MAP,
   resolveLegacyImageModel,
+  SCHEDULED_IMAGE_MODEL_SUNSETS,
   toNonWebpOutputFormat,
 } from './openai';
 
+// Before every scheduled image sunset, so the plain legacy cases hold whatever today is.
+const pinBeforeSunsets = () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+};
+
 describe('OpenAIImageGenerationInput legacy model remapping', () => {
+  pinBeforeSunsets();
+
   it('remaps removed flux-dev to flux-pro-1.1 instead of throwing (regression: #8853)', () => {
     const result = OpenAIImageGenerationInput.parse({ prompt: 'a red apple', model: 'flux-dev' });
     expect(result.model).toBe(ImageModels.FLUX_PRO_1_1);
@@ -53,12 +65,14 @@ describe('OpenAIImageGenerationInput legacy model remapping', () => {
   // A target that is itself a key would need two hops, and every caller applies the map once.
   it('no legacy remap target is itself remapped', () => {
     for (const target of Object.values(LEGACY_IMAGE_MODEL_MAP)) {
-      expect(resolveLegacyImageModel(target)).toBe(target);
+      expect(Object.keys(LEGACY_IMAGE_MODEL_MAP)).not.toContain(target);
     }
   });
 });
 
 describe('resolveLegacyImageModel', () => {
+  pinBeforeSunsets();
+
   it('returns the successor for a legacy id', () => {
     expect(resolveLegacyImageModel('dall-e-3')).toBe(ImageModels.GPT_IMAGE_2);
     expect(resolveLegacyImageModel(ImageModels.GPT_IMAGE_1)).toBe(ImageModels.GPT_IMAGE_2);
@@ -70,6 +84,47 @@ describe('resolveLegacyImageModel', () => {
     expect(resolveLegacyImageModel('constructor')).toBe('constructor');
     expect(resolveLegacyImageModel(undefined)).toBeUndefined();
     expect(resolveLegacyImageModel(42)).toBe(42);
+  });
+});
+
+describe('scheduled image sunsets', () => {
+  afterEach(() => vi.useRealTimers());
+  const at = (iso: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(iso));
+  };
+
+  it('keeps gpt-image-2 until its shutdown date, then redirects it to gpt-image-2.5-sunburst', () => {
+    at('2027-02-09T23:59:59Z');
+    expect(resolveLegacyImageModel(ImageModels.GPT_IMAGE_2)).toBe(ImageModels.GPT_IMAGE_2);
+    at('2027-02-10T00:00:00Z');
+    expect(resolveLegacyImageModel(ImageModels.GPT_IMAGE_2)).toBe(ImageModels.GPT_IMAGE_2_5_SUNBURST);
+    expect(OpenAIImageGenerationInput.parse({ prompt: 'x', model: ImageModels.GPT_IMAGE_2 }).model).toBe(
+      ImageModels.GPT_IMAGE_2_5_SUNBURST
+    );
+  });
+
+  it('chains a legacy id through gpt-image-2 once that is sunset', () => {
+    at('2027-02-09T23:59:59Z');
+    expect(resolveLegacyImageModel('dall-e-3')).toBe(ImageModels.GPT_IMAGE_2);
+    at('2027-02-10T00:00:00Z');
+    expect(resolveLegacyImageModel('dall-e-3')).toBe(ImageModels.GPT_IMAGE_2_5_SUNBURST);
+    expect(resolveLegacyImageModel(ImageModels.GPT_IMAGE_1)).toBe(ImageModels.GPT_IMAGE_2_5_SUNBURST);
+  });
+
+  it('keeps gemini-2.5-flash-image until its shutdown date, then redirects it to gemini-3.1-flash-image', () => {
+    at('2027-03-14T23:59:59Z');
+    expect(resolveLegacyImageModel(ImageModels.GEMINI_2_5_FLASH_IMAGE)).toBe(ImageModels.GEMINI_2_5_FLASH_IMAGE);
+    at('2027-03-15T00:00:00Z');
+    expect(resolveLegacyImageModel(ImageModels.GEMINI_2_5_FLASH_IMAGE)).toBe(ImageModels.GEMINI_3_1_FLASH_IMAGE);
+  });
+
+  it('points every sunset at a valid model that is neither legacy nor itself scheduled', () => {
+    for (const { successor } of Object.values(SCHEDULED_IMAGE_MODEL_SUNSETS)) {
+      expect(() => OpenAIImageGenerationInput.parse({ prompt: 'x', model: successor })).not.toThrow();
+      expect(Object.keys(LEGACY_IMAGE_MODEL_MAP)).not.toContain(successor);
+      expect(Object.keys(SCHEDULED_IMAGE_MODEL_SUNSETS)).not.toContain(successor);
+    }
   });
 });
 

@@ -102,9 +102,19 @@ describe('proposeDataLakeContent', () => {
 
     await proposeDataLakeContent(LAKE, candidate({ text: long }), deps);
 
-    expect(createProposal.mock.calls[0][0].excerpt).toHaveLength(DATA_LAKE_PROPOSAL_EXCERPT_MAX_CHARS);
+    expect(createProposal.mock.calls[0][0].excerpt.length).toBeLessThan(DATA_LAKE_PROPOSAL_EXCERPT_MAX_CHARS);
     // The hash still covers the FULL text, so dedup is not weakened by the display truncation.
     expect(createProposal.mock.calls[0][0].textHash).toBe(computeServerTextHash(long));
+  });
+
+  it('stores the readable lead, not the navigation chrome ahead of it', async () => {
+    const { deps, createProposal } = adapters();
+    const body =
+      'Coastal erosion rates along the northern shore doubled over the last decade. Storms are the main cause.';
+
+    await proposeDataLakeContent(LAKE, candidate({ text: `Skip to content\nMenu\nHome | News\n${body}` }), deps);
+
+    expect(createProposal.mock.calls[0][0].excerpt).toBe(body);
   });
 
   it('refuses a source it cannot key, and proposes nothing', async () => {

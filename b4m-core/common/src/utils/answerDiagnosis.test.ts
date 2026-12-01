@@ -221,14 +221,14 @@ describe("scope abstain (the chat's lake was never searched)", () => {
     detail:
       "This chat's data lake is a draft, so it was not searched as a data lake. Your own and shared files were searched, and nothing matched.",
     remedy:
-      'Publish the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
+      'Use Go live on the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
   };
   const draftNothingSearchedWarn = {
     id: 'retrieval',
     label: 'Retrieval',
     status: 'warn',
     detail: "This chat's data lake is a draft, so it was not searched - drafts do not ground answers.",
-    remedy: 'Publish the lake to ground answers in it.',
+    remedy: 'Use Go live on the lake to ground answers in it.',
   };
   const accessWarn = {
     id: 'retrieval',
