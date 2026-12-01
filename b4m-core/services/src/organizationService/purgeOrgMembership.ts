@@ -35,6 +35,8 @@ export interface PurgedOrgMembershipFields {
   billingManagerUserIds: string[];
   /** Keys billed to this org that the purge disabled; the member's personal keys are never touched. */
   revokedOrgBilledApiKeyIds: string[];
+  /** Pages in the org's namespace that passed to the successor. */
+  transferredPageCount: number;
 }
 
 export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
@@ -51,8 +53,9 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  *     created so it does not fall back to them (a real DB write),
  *   - disable the member's API keys billed to this org, which would otherwise keep spending the
  *     org's credits after the membership ended (a real DB write; not undoable),
- *   - pass the pages they published into the org's namespace to the billing owner, since page
- *     management is authorized by `ownerId` alone (a real DB write), AND
+ *   - pass the pages they published into the org's namespace to `pageSuccessorUserId` (the billing
+ *     owner unless the caller names a current member), since page management is authorized by
+ *     `ownerId` alone (a real DB write), AND
  *   - compute `adminUserIds` and `billingManagerUserIds` with the member removed and RETURN them.
  *
  * Neither `user.groups[]` nor `adminUserIds` carries an org qualifier, so a member who keeps them
@@ -91,7 +94,8 @@ export async function purgeOrgMembershipArtifacts(
   targetUserId: string,
   organization: LapsingOrganization & { adminUserIds?: string[]; billingManagerUserIds?: string[] },
   triggeredBy: LakeAccessLapseTrigger,
-  adapters: PurgeOrgMembershipAdapters
+  adapters: PurgeOrgMembershipAdapters,
+  pageSuccessorUserId: string = organization.userId
 ): Promise<PurgedOrgMembershipFields> {
   const orgGroups = await adapters.db.groups.findByOrganization(organization.id);
   await adapters.db.users.removeGroupsFromUser(
@@ -109,10 +113,15 @@ export async function purgeOrgMembershipArtifacts(
     organization.id,
     { revokedBy: triggeredBy.userId, revokedReason: ORG_MEMBERSHIP_ENDED_REVOKE_REASON }
   );
-  await adapters.db.publishedArtifacts.transferOrgTierOwnership(organization.id, targetUserId, organization.userId);
+  const transferredPageCount = await adapters.db.publishedArtifacts.transferOrgTierOwnership(
+    organization.id,
+    targetUserId,
+    pageSuccessorUserId
+  );
   return {
     adminUserIds: (organization.adminUserIds ?? []).filter(id => id !== targetUserId),
     billingManagerUserIds: (organization.billingManagerUserIds ?? []).filter(id => id !== targetUserId),
     revokedOrgBilledApiKeyIds,
+    transferredPageCount,
   };
 }

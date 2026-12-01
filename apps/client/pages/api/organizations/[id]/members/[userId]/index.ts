@@ -71,7 +71,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
       : null;
     const result = await organizationService.revokeAccess(
       req.user,
-      { ...(req.query as any) },
+      // The offboarding dialog's transfer target also takes the pages, so one removal hands the
+      // member's org content to one person.
+      { ...(req.query as any), pageSuccessorUserId: reassignTo },
       {
         db: {
           organizations: organizationRepository,
@@ -102,6 +104,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
       details: {
         organizationName: result.organization.name,
         revokedOrgBilledKeys: result.revokedOrgBilledApiKeyIds.length,
+        transferredPages: result.transferredPageCount,
       },
     });
     if (reassignTo && reassigned && Object.values(reassigned).some(count => count > 0)) {

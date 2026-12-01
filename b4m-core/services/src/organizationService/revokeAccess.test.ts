@@ -420,6 +420,32 @@ describe('organizationService - revokeAccess', () => {
     expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
   });
 
+  it('passes the pages to a named successor who is a current member, and reports how many moved', async () => {
+    mockAdapters.db.publishedArtifacts.transferOrgTierOwnership.mockResolvedValue(3);
+
+    const result = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'user2');
+    expect(result.transferredPageCount).toBe(3);
+  });
+
+  it.each([
+    ['a non-member', 'stranger'],
+    ['the removed member', 'user1'],
+  ])('falls back to the billing owner when the named successor is %s', async (_label, successor) => {
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: successor },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
   it('should validate and secure parameters', async () => {
     const revokeParams = {
       id: 'org1',
