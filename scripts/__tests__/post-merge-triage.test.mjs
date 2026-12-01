@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { validateRun, fingerprint, marker, planFailure, evidenceBody, triage } from '../post-merge-triage.mjs';
+import { validateRun, fingerprint, marker, planFailure, evidenceBody, triage, actionableFailures } from '../post-merge-triage.mjs';
 
 const head = 'a'.repeat(40);
 const parent = 'b'.repeat(40);
@@ -123,7 +123,9 @@ describe('mocked API orchestration', () => {
     const h = harness({ rollout: { tracking: 'true' } });
     await h.execute();
     expect(h.github.rest.issues.create).toHaveBeenCalledOnce();
-    expect(h.github.rest.pulls.create).not.toHaveBeenCalled();
+    for (const method of [h.github.rest.pulls.create, h.github.rest.git.createCommit, h.github.rest.git.createRef]) {
+      expect(method).not.toHaveBeenCalled();
+    }
   });
   it('keeps disabled-rollout dry runs read-only for confirmed and ordinary plans', async () => {
     for (const inputs of [{ run_id: '100' }, { ...confirmedInputs, dry_run: 'true' }]) {
@@ -141,6 +143,26 @@ describe('mocked API orchestration', () => {
     const h = harness({ target: run({ conclusion: 'success' }) });
     expect(await h.execute()).toEqual([]);
     expect(h.github.rest.issues.create).not.toHaveBeenCalled();
+  });
+  it('files each new failure with exactly one priority label', async () => {
+    const h = harness({ rollout: { tracking: 'true' } });
+    await h.execute();
+    expect(h.github.rest.issues.create).toHaveBeenCalledWith(expect.objectContaining({
+      labels: ['P2'], title: expect.stringContaining('Run Tests (client 1/3)') }));
+    expect(planFailure({ run: run(), job: job(), confirmed: true }).priority).toBe('P1');
+    for (const options of [{}, { recovered: true }, { job: job('Install dependencies') }]) {
+      expect(planFailure({ run: run(), job: job(), ...options }).priority).toBe('P2');
+    }
+  });
+  it('tracks the failing job, not the CI gates that fail because of it', async () => {
+    const gate = (name, step) => ({ id: 201, name, conclusion: 'failure', steps: [{ name: step, conclusion: 'failure' }] });
+    const gates = [gate('Run Tests', 'Verify all test shards passed'), gate('CI Complete', 'Report CI result')];
+    const h = harness({ failedJobs: [gates[0], job(), gates[1]], rollout: { tracking: 'true' } });
+    expect((await h.execute()).map(plan => plan.key)).toEqual([fingerprint(run(), job())]);
+    expect(h.github.rest.issues.create).toHaveBeenCalledOnce();
+    expect(actionableFailures(run(), gates)).toEqual(gates);
+    const e2e = run({ path: '.github/workflows/e2e-manual.yml', name: 'E2E Tests (Manual)', event: 'schedule' });
+    expect(actionableFailures(e2e, [gates[0], job()])).toHaveLength(2);
   });
   it('tracks unknown job metadata as a blocker', async () => {
     const h = harness({ failedJobs: [] });
@@ -191,6 +213,14 @@ describe('mocked API orchestration', () => {
     expect(h.github.rest.pulls.create).toHaveBeenCalledWith(expect.objectContaining({ draft: true, base: 'main', body: expect.stringContaining('Refs #300') }));
     expect(h.github.rest.pulls.create.mock.calls[0][0].body).toContain('/actions/runs/101');
     expect(h.github.rest.pulls.create.mock.calls[0][0].body).toContain('/actions/runs/99');
+  });
+  it('compares reproduction signatures with the CI gates removed on both sides', async () => {
+    const gate = { id: 201, name: 'CI Complete', conclusion: 'failure', steps: [{ name: 'Report CI result', conclusion: 'failure' }] };
+    const h = harness({ inputs: confirmedInputs, app: true, failedJobs: [job(), gate] });
+    const plans = await h.execute();
+    expect(plans.map(plan => plan.classification)).toEqual(['confirmed-regression']);
+    expect(h.github.rest.issues.create).toHaveBeenCalledWith(expect.objectContaining({ labels: ['P1'] }));
+    expect(h.github.rest.pulls.create).toHaveBeenCalledOnce();
   });
   it('does not recreate an existing or closed remediation PR', async () => {
     const h = harness({ inputs: confirmedInputs, app: true, existingPr: [{ number: 1 }] });
