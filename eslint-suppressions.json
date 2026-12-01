@@ -3337,7 +3337,7 @@
       "count": 7
     }
   },
-  "apps/client/server/services/publish/reactArtifact.dom.test.ts": {
+  "packages/server-utils/src/services/publish/reactArtifact.dom.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 22
     }

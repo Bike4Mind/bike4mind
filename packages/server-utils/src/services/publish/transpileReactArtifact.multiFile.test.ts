@@ -7,7 +7,7 @@ import {
   UnsupportedReactDependencyError,
   ReactArtifactTranspileError,
 } from './transpileReactArtifact';
-import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
+import { validateBundle } from './validateBundle';
 
 const ENTRY = `import Stopwatch from './Stopwatch';
 export default function App() { return <main><Stopwatch /></main>; }`;

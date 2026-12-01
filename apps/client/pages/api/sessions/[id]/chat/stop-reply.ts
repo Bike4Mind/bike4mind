@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { stopReply } from '@bike4mind/server-utils/managers/sessionManager';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -28,6 +29,7 @@ const handler = baseApi().post(
     // dispatchQuestCallback); a no-op for a quest with no armed callback.
     if (result?.status === 'stopped') {
       await dispatchQuestCallback(result.id, req.logger);
+      await settleFeatureOperationFromQuest(result.id, req.logger);
     }
 
     return res.json({
