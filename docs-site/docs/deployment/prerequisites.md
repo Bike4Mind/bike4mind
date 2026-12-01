@@ -137,29 +137,14 @@ You cannot use the default public VPCs. B4M requires a VPC with NAT gateway for 
 
 ## Database Setup
 
-Choose one of these options:
+Bike4Mind needs MongoDB 7 or later. For an AWS deployment, use MongoDB Atlas:
 
-### Option A: MongoDB Atlas (Recommended)
+### MongoDB Atlas
 
 1. Create MongoDB Atlas account at [mongodb.com/cloud/atlas](https://www.mongodb.com/cloud/atlas)
 2. Create a cluster (M10 or higher for production)
 3. Configure network access (IP allowlist or VPC peering)
 4. Get connection string: `mongodb+srv://...`
-
-### Option B: AWS DocumentDB (Deprecated)
-
-:::warning Deprecated
-AWS DocumentDB support is deprecated and will be removed in a future release. Use MongoDB Atlas or MongoDB Community 7 or later instead. While you still connect to DocumentDB, Bike4Mind logs a deprecation warning at startup.
-:::
-
-1. **Navigate to DocumentDB Console** → Clusters → Create
-2. **Configure**:
-   - Cluster type: Instance-based
-   - Size: Per organization needs
-   - Password: Specify manually (don't use Secrets Manager)
-3. **Note**: Set `MAIN_DB_TYPE=DocumentDB` in SST secrets
-
-See [DocumentDB Setup](/databases/documentdb-setup) for detailed configuration.
 
 ## SES Setup (Optional)
 

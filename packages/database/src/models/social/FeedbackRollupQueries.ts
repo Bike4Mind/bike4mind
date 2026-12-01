@@ -38,8 +38,8 @@ function countArm(field: string, prelude: PipelineStage.FacetPipelineStage[] = [
   ];
 }
 
-/** The prefix pipeline (match + lookup) and the per-dimension facet stages, kept separate so the
- * caller can run them through `executeFacetCompatible` rather than a raw `$facet` stage. */
+/** The prefix pipeline (match + lookup) and the per-dimension facet stages; the caller appends
+ * `{ $facet: facetStages }`. */
 export interface FeedbackRollupPipeline {
   pipeline: PipelineStage[];
   facetStages: Record<string, PipelineStage.FacetPipelineStage[]>;
