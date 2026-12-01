@@ -132,14 +132,8 @@ export const getFileContent = async (
       }
       break;
     case SupportedFabFileMimeTypes.PPTX: {
-      let zip: JSZip;
       try {
-        zip = await JSZip.loadAsync(Buffer.from(data, 'binary'));
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        throw new CorruptedFileError(fabFile.fileName, 'PPTX', errorMessage);
-      }
-      try {
+        const zip = await JSZip.loadAsync(Buffer.from(data, 'binary'));
         content = (await extractPptxSlideTexts(zip, logger)).join('\n\n');
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
