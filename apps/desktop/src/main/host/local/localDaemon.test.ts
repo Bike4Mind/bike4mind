@@ -211,9 +211,8 @@ describe('the local daemon host', () => {
       expect(await active()).toBe('1.0.0');
     });
 
-    it('checks only once per app run, and leaves an intact version and a working connection alone', async () => {
-      const logs: string[] = [];
-      const local = createLocalDaemonHost({
+    const logged = (logs: string[]) =>
+      createLocalDaemonHost({
         root: fixture.root,
         runtimeDirectory: fixture.runtimeDirectory,
         version: '1.0.0',
@@ -225,6 +224,11 @@ describe('the local daemon host', () => {
         installer: { spawnProcess: fakeRuntimeSpawn() },
         runningWork: async () => IDLE,
       });
+    const checks = (logs: string[]) => logs.filter(line => line.includes('installed host program check')).length;
+
+    it('checks once per failure, and leaves an intact version and a working connection alone', async () => {
+      const logs: string[] = [];
+      const local = logged(logs);
       await local.connector.prepare?.();
       local.observe([connected('1.0.0')]);
       local.observe([failing({ status: 'failed', failure: { kind: 'notInstalled', detail: '', stderrTail: '' } })]);
@@ -236,6 +240,42 @@ describe('the local daemon host', () => {
       local.observe([reconnecting]);
       await new Promise(resolve => setTimeout(resolve, 50));
       expect(reconnect).not.toHaveBeenCalled();
+      expect((await readFile(entry(), 'utf8')).length).toBe(10);
+    });
+
+    it('checks again after the host connected since, as after the planned drop of an update', async () => {
+      const logs: string[] = [];
+      const local = logged(logs);
+      await local.connector.prepare?.();
+      local.observe([connected('1.0.0')]);
+      local.observe([reconnecting]);
+      await vi.waitFor(() => expect(checks(logs)).toBe(1));
+      expect(reconnect).not.toHaveBeenCalled();
+
+      local.observe([connected('1.0.0')]);
+      const intact = await readFile(entry(), 'utf8');
+      await truncate(entry(), 10);
+      const done = reconnected();
+      local.observe([reconnecting]);
+      await done;
+      expect(await readFile(entry(), 'utf8')).toBe(intact);
+    });
+
+    it('installs again only once per app run', async () => {
+      const logs: string[] = [];
+      const local = logged(logs);
+      await local.connector.prepare?.();
+      await truncate(entry(), 10);
+      const done = reconnected();
+      local.observe([reconnecting]);
+      await done;
+
+      local.observe([connected('1.0.0')]);
+      await truncate(entry(), 10);
+      local.observe([reconnecting]);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      expect(checks(logs)).toBe(1);
       expect((await readFile(entry(), 'utf8')).length).toBe(10);
     });
   });

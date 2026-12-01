@@ -119,8 +119,8 @@ export type LocalDaemonHost = {
   /**
    * Called with every host list: once this computer is connected to an older daemon, tries the
    * update once for that version. It activates only when the daemon is idle; with work running it
-   * stays staged and waits for the user's `update(force)` (`confirmationRequired`). The first time
-   * this computer fails to connect in this app run, also runs the repair.
+   * stays staged and waits for the user's `update(force)` (`confirmationRequired`). When this
+   * computer fails to connect, also runs the repair: one check per failure, one reinstall per app run.
    */
   observe(hosts: readonly HostEntry[]): void;
 };
@@ -130,9 +130,9 @@ export type LocalDaemonHost = {
  * provisioner checks the install (LocalInstaller): a missing one is installed without asking, an
  * older one with no daemon running is replaced quietly, and an older daemon that is running is
  * connected to as it is until an update may stop it. Nothing here ever falls back to the
- * in-process host: a failure is a state the UI shows. The one retry is a repair: the first
- * failed connection in this app run checks the active version against its manifest and, if it is
- * damaged, installs it again and connects once more. A connection that works never re-reads it.
+ * in-process host: a failure is a state the UI shows. The one retry is a repair: a failed
+ * connection checks the active version against its manifest and, if it is damaged, installs it
+ * again and connects once more, at most once per app run. A connection that works never re-reads it.
  */
 export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDaemonHost {
   const { root, log, version } = options;
@@ -156,17 +156,23 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
     log,
   });
   const tried = new Set<string>();
-  let repairTried = false;
-  /** Checks the active version against its manifest once per app run, and reconnects if it was installed again. */
+  // A check per failure, cleared once the host connects again, so the planned drop after an
+  // update stops the daemon cannot use up the check a later real failure needs. The reinstall
+  // stays once per app run, and a check needs a working connection between failures: no loop.
+  let checkedThisFailure = false;
+  let reinstalled = false;
+  /** Checks the active version against its manifest, and reconnects if it was installed again. */
   const repairOnce = (state: HostConnectionState) => {
-    if (repairTried) return;
-    repairTried = true;
+    if (checkedThisFailure || reinstalled) return;
+    checkedThisFailure = true;
     log(`HOST local: connecting failed (${state.status}); checking the installed host program`);
     void (async () => {
       try {
         const result = await installer.repair(LOCAL_HOST_LABEL, await options.artifact());
         log(`HOST local: installed host program check: ${result}`);
-        if (result === 'repaired') options.reconnect();
+        if (result !== 'repaired') return;
+        reinstalled = true;
+        options.reconnect();
       } catch (error) {
         log(
           `HOST local: could not repair the installed host program: ${error instanceof Error ? error.message : String(error)}`
@@ -184,6 +190,7 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
       const local = hosts.find(host => host.hostId === LOCAL_HOST_ID);
       if (local && failedToConnect(local.state)) repairOnce(local.state);
       if (local?.state.status !== 'connected') return;
+      checkedThisFailure = false;
       const running = local.state.info.hostVersion;
       if (running === version || isNewerRelease(running, version) || tried.has(running)) return;
       tried.add(running);
