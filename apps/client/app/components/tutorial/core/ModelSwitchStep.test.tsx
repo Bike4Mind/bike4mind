@@ -25,7 +25,7 @@ const { llm, picker } = vi.hoisted(() => {
         listeners.clear();
       },
     },
-    picker: { open: false, closes: 0, listeners: new Set<() => void>() },
+    picker: { open: false, details: false, closes: 0, listeners: new Set<() => void>() },
   };
 });
 
@@ -45,6 +45,10 @@ vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', 
     setShowAdvancedSettings: (open: boolean) => {
       if (!open) picker.closes++;
       picker.open = open;
+    },
+    modelDetailsOpen: picker.details,
+    setModelDetailsOpen: (open: boolean) => {
+      picker.details = open;
     },
   });
   return { useAdvancedAISettings };
@@ -82,6 +86,7 @@ function setPicker(open: boolean) {
 afterEach(() => {
   llm.reset();
   picker.open = false;
+  picker.details = false;
   picker.closes = 0;
   picker.listeners.clear();
 });
@@ -165,14 +170,24 @@ describe('ModelSwitchStep', () => {
     expect(picker.closes).toBe(1);
   });
 
-  it('leaves the picker to close itself when the step ends on a pick', () => {
+  // A model card closes the picker itself, but "Use this model" on the details screen commits with both still open.
+  it('closes a picker the pick itself left open', () => {
     picker.open = true;
     const { complete, unmount } = renderStep();
     act(() => llm.setState({ model: 'model-b', hasExplicitSessionModelSelection: true }));
     expect(complete).toHaveBeenCalledTimes(1);
     unmount();
-    expect(picker.open).toBe(true);
-    expect(picker.closes).toBe(0);
+    expect(picker.open).toBe(false);
+    expect(picker.closes).toBe(1);
+  });
+
+  it('closes the per-model details dialog the step is left with open', () => {
+    picker.open = true;
+    picker.details = true;
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.details).toBe(false);
+    expect(picker.open).toBe(false);
   });
 
   it('still closes the picker after an image model pick, which does not complete the step', () => {

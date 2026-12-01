@@ -10,7 +10,14 @@ import { ModelSwitchStep } from './ModelSwitchStep';
 vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', () => ({
   useAdvancedAISettings: Object.assign(
     (selector: (state: { showAdvancedSettings: boolean }) => boolean) => selector({ showAdvancedSettings: false }),
-    { getState: () => ({ showAdvancedSettings: false, setShowAdvancedSettings: () => {} }) }
+    {
+      getState: () => ({
+        showAdvancedSettings: false,
+        setShowAdvancedSettings: () => {},
+        modelDetailsOpen: false,
+        setModelDetailsOpen: () => {},
+      }),
+    }
   ),
 }));
 

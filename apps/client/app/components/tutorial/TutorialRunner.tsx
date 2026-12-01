@@ -325,7 +325,8 @@ export function TutorialRunner({
     [stepId]
   );
 
-  // This walk's skipped steps, for the bridge heading. A walk resumed after a reload remembers none.
+  // This walk's skipped steps, for the bridge heading. They last only as long as the runner is mounted, so a reload,
+  // a pause, or leaving the notebook all clear them and a walk picked up again remembers none.
   const walk = active?.sessionId ?? null;
   const [skipped, setSkipped] = useState({ walk, ids: NONE_SKIPPED });
   if (skipped.walk !== walk) setSkipped({ walk, ids: NONE_SKIPPED });
