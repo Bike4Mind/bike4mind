@@ -6,6 +6,7 @@ import { useChatInput } from '@client/app/hooks/useChatInput';
 import { setOptimisticQueryData } from '@client/app/utils/react-query';
 import {
   carriesTutorialMarker,
+  markedTurn,
   samePrompt,
   type TutorialCardSide,
   type TutorialStatus,
@@ -136,9 +137,13 @@ export function TutorialRunner({
   const store = useTutorialStoreApi();
   const active = useTutorialStore(state => (state.active?.moduleId === script.id ? state.active : null));
   // A resume names the tour prompts that missed their recorded reply; they count neither as foreign nor as sent.
+  // Only while unmarked: a copy still in flight at the resume can yet land with its turn's marker.
   const settledQuestIds = active?.settledQuestIds;
   const quests = useMemo(
-    () => (settledQuestIds?.length ? sessionQuests?.filter(q => !settledQuestIds.includes(q.id)) : sessionQuests),
+    () =>
+      settledQuestIds?.length
+        ? sessionQuests?.filter(q => !settledQuestIds.includes(q.id) || markedTurn(q) !== undefined)
+        : sessionQuests,
     [sessionQuests, settledQuestIds]
   );
   const step = active ? script.steps.find(s => s.id === active.stepId) : undefined;

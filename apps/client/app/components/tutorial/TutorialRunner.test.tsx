@@ -411,6 +411,18 @@ describe('TutorialRunner', () => {
     expect(mockToast).toHaveBeenCalledWith(LEFT_NOTICE);
   });
 
+  it('counts a settled copy that lands with its turn marker after the resume as answered', async () => {
+    const t = transport();
+    const inFlight = { id: 'u1', prompt: 'What next?', status: 'running' };
+    const { rerenderWith } = renderRunner(t, [marked('q0'), inFlight]);
+    act(() =>
+      useTutorialStore.getState().begin({ moduleId: 'demo', sessionId: 's1', stepId: 'ask', settledQuestIds: ['u1'] })
+    );
+
+    rerenderWith([marked('q0'), { ...marked('u1', 1), prompt: 'What next?' }]);
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+  });
+
   it('ends without recording a position when the saved step no longer exists', () => {
     const t = transport();
     renderRunner(t);
