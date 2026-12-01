@@ -251,8 +251,10 @@ export class UnreachableScrapeTargetError extends UnprocessableEntityError {
   }
 }
 
-// firecrawl-js reports a request that got no response at all (network failure, provider down, axios
-// timeout) as a FirecrawlError with statusCode 0; every error that carries an HTTP status has a real one.
+// firecrawl-js reports a request that got no response (network failure, provider down, axios timeout)
+// as a FirecrawlError with statusCode 0. Its scrapeUrl also funnels anything thrown inside its try
+// block, such as a 200 body with success:false, through the same path (no `.response`), so status 0
+// means "no usable provider response", not proof the provider was down. All are upstream failures.
 function isNoResponseError(error: unknown): error is FirecrawlError {
   return error instanceof FirecrawlError && error.statusCode === 0;
 }
