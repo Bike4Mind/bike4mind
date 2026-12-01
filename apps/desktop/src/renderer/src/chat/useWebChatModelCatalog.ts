@@ -8,9 +8,9 @@ import { FOCUS_RELOAD_MIN_MS, type ModelCatalogController } from './useChat';
  * ModelCatalog.listWebChat). Nothing is read while `active` is false, so code sessions and local
  * chats never pay for it.
  *
- * No timer: it reads when the chat opens, when the account or environment changes, and when the
- * window comes back into focus (at most once per FOCUS_RELOAD_MIN_MS). Main caches the list briefly,
- * so a focus read is usually answered without a round trip.
+ * No timer: it reads when the chat opens, when the account, environment or billing payer changes,
+ * and when the window comes back into focus (at most once per FOCUS_RELOAD_MIN_MS). Main caches the
+ * list briefly, so a focus read is usually answered without a round trip.
  */
 export function useWebChatModelCatalog(active: boolean): ModelCatalogController {
   const [models, setModels] = useState<ChatModelOption[]>([]);
@@ -71,6 +71,12 @@ export function useWebChatModelCatalog(active: boolean): ModelCatalogController 
       // The opening read above already covers the state this subscription starts in.
       if (!first) void load(true);
     });
+  }, [active, load]);
+
+  useEffect(() => {
+    if (!active) return;
+    // The payer is part of main's cache key, so a normal read already fetches the new org's list.
+    return window.b4m.account.onSelectionChanged(() => void load(false));
   }, [active, load]);
 
   const reload = useCallback(() => load(true), [load]);

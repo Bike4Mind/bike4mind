@@ -12,6 +12,7 @@ import { useWebChatModelCatalog } from './useWebChatModelCatalog';
 const listWebChatModels = vi.fn<(force: boolean) => Promise<ChatModelCatalog>>();
 const listModels = vi.fn<() => Promise<ChatModelCatalog>>();
 let authListeners: Array<(state: unknown) => void> = [];
+let selectionListeners: Array<(selection: unknown) => void> = [];
 let root: Root;
 let host: HTMLElement;
 let catalog: ModelCatalogController;
@@ -42,6 +43,7 @@ beforeEach(() => {
   listWebChatModels.mockReset();
   listModels.mockReset();
   authListeners = [];
+  selectionListeners = [];
   listWebChatModels.mockResolvedValue({ models: [{ id: 'gpt-5', name: 'GPT-5' }] });
   Object.assign(window, {
     b4m: {
@@ -52,6 +54,12 @@ beforeEach(() => {
           authListeners.push(listener);
           listener({ status: 'signed-in', environment: { url: 'https://app.test' } });
           return () => (authListeners = authListeners.filter(item => item !== listener));
+        },
+      },
+      account: {
+        onSelectionChanged: (listener: (selection: unknown) => void) => {
+          selectionListeners.push(listener);
+          return () => (selectionListeners = selectionListeners.filter(item => item !== listener));
         },
       },
     },
@@ -102,6 +110,21 @@ describe('useWebChatModelCatalog', () => {
     await emitAuth('https://other.test');
     expect(listWebChatModels).toHaveBeenCalledTimes(2);
     expect(listWebChatModels).toHaveBeenLastCalledWith(true);
+  });
+
+  it('reads again when the billing payer changes', async () => {
+    await render(true);
+    await act(async () => {
+      for (const listener of selectionListeners) listener({ selectedOrganizationId: 'org-b' });
+    });
+    expect(listWebChatModels).toHaveBeenCalledTimes(2);
+    expect(listWebChatModels).toHaveBeenLastCalledWith(false);
+  });
+
+  it('stops listening for payer changes when the synced chat closes', async () => {
+    await render(true);
+    await render(false);
+    expect(selectionListeners).toHaveLength(0);
   });
 
   it("shows the list's own error", async () => {
