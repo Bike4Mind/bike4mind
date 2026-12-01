@@ -917,6 +917,9 @@ function heuristicSuccessor(modelId: string, input: PlanContext, sunsetting: Rea
   const target = input.resolvedInForce.get(modelId);
   if (!target) return undefined;
   const segments = familySegments(modelId);
+  // The vendor word alone ('gpt', 'grok', 'gemini') is not a family: matching on it alone named gpt-4.1 as the
+  // successor of every Codex model. A one-word family ('gpt-5' -> 'gpt') still matches on that word.
+  const minimumShared = Math.min(2, segments.length);
   const backend = backendOf(target);
   const type = target.record.type;
   const rank = numberOf(target.record.rank);
@@ -928,7 +931,7 @@ function heuristicSuccessor(modelId: string, input: PlanContext, sunsetting: Rea
     if (backendOf(candidate) !== backend || candidate.record.type !== type) continue;
 
     const shared = sharedSegments(segments, familySegments(candidateId));
-    if (shared === 0) continue;
+    if (shared === 0 || shared < minimumShared) continue;
     const candidateRank = numberOf(candidate.record.rank);
     const distance =
       rank !== undefined && candidateRank !== undefined ? Math.abs(candidateRank - rank) : Number.POSITIVE_INFINITY;
