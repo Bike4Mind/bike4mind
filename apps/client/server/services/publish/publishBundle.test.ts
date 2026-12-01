@@ -196,6 +196,8 @@ describe('createBundleUpload', () => {
       const err = await failure(createBundleUpload({ ...baseUpload, keep, baseSha256Index: sha('v1') }));
       expect(err?.statusCode).toBe(422);
       expect(codeOf(err)).toBe('keep_mismatch');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.quota).not.toHaveBeenCalled();
     });
 
     it('resolves file sources for size and MIME and mints no target for them', async () => {
@@ -409,6 +411,123 @@ describe('finalizeBundle', () => {
       expect(m.upload).not.toHaveBeenCalled();
     });
 
+    it('carries a kept non-index file over from the canonical prefix', async () => {
+      m.findOne.mockReturnValue(prev());
+      setStorage(
+        manifest({
+          files: [{ path: 'index.html', size: 1, mimeType: 'text/html' }],
+          keep: [{ path: 'style.css', sha256: sha('a{}') }],
+          baseSha256Index: sha(v1),
+        }),
+        {
+          [`drafts/${DRAFT_ID}/index.html`]: v1,
+          [`drafts/${DRAFT_ID}/style.css`]: 'wrong',
+          'user/owner1/art/style.css': 'a{}',
+        }
+      );
+      await run();
+      expect(m.download).toHaveBeenCalledWith('user/owner1/art/style.css');
+      const written = m.upload.mock.calls.map(c => [String(c[1]), String(c[0])]);
+      expect(written).toContainEqual(['user/owner1/art/style.css', 'a{}']);
+      expect(savedSet().manifest).toContainEqual({
+        path: 'style.css',
+        size: 3,
+        mimeType: 'text/css',
+        sha256: sha('a{}'),
+      });
+    });
+
+    it('rethrows a storage error on a kept file instead of answering keep_mismatch', async () => {
+      m.findOne.mockReturnValue(prev());
+      const throttled = Object.assign(new Error('SlowDown'), { name: 'SlowDown' });
+      m.download.mockImplementation((key: string) => {
+        if (key.endsWith('_manifest.json'))
+          return Promise.resolve(
+            Buffer.from(
+              JSON.stringify(manifest({ keep: [{ path: 'style.css', sha256: sha('a{}') }], baseSha256Index: sha(v1) }))
+            )
+          );
+        if (key === 'user/owner1/art/style.css') return Promise.reject(throttled);
+        return Promise.resolve(Buffer.from(v1));
+      });
+      const err = await failure(run());
+      expect(err).toBe(throttled);
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('answers keep_mismatch when a kept object no longer exists', async () => {
+      m.findOne.mockReturnValue(prev());
+      const gone = Object.assign(new Error('gone'), { name: 'NoSuchKey' });
+      m.download.mockImplementation((key: string) => {
+        if (key.endsWith('_manifest.json'))
+          return Promise.resolve(
+            Buffer.from(
+              JSON.stringify(manifest({ keep: [{ path: 'style.css', sha256: sha('a{}') }], baseSha256Index: sha(v1) }))
+            )
+          );
+        if (key === 'user/owner1/art/style.css') return Promise.reject(gone);
+        return Promise.resolve(Buffer.from(v1));
+      });
+      expect(codeOf(await failure(run()))).toBe('keep_mismatch');
+    });
+
+    it('answers base_version_mismatch, not slug_owned_by_other, when a based republish loses the write race', async () => {
+      m.findOne.mockReturnValue(prev());
+      m.findOneAndUpdate.mockReturnValue(null);
+      setStorage(manifest({ baseSha256Index: sha(v1) }), { [`drafts/${DRAFT_ID}/index.html`]: v1 });
+      const err = await failure(run());
+      expect(err?.statusCode).toBe(409);
+      expect(codeOf(err)).toBe('base_version_mismatch');
+
+      m.findOneAndUpdate.mockClear();
+      setStorage(manifest(), { [`drafts/${DRAFT_ID}/index.html`]: v1 });
+      const legacy = await failure(run());
+      expect(toLegacyPublishErrorResponse(legacy)?.body).toMatchObject({ code: 'slug_owned_by_other' });
+    });
+
+    it('refuses a file source whose MIME type became disallowed after the upload, before reading it', async () => {
+      const read = vi.fn().mockResolvedValue(Buffer.from('MZ'));
+      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'application/x-msdownload', size: 2, read });
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      const err = await failure(run({ resolveFileSource }));
+      expect(err?.statusCode).toBe(422);
+      expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({
+        violations: [{ type: 'invalid_mime_type', file: 'logo.png' }],
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file source whose size grew past the per-file limit, before reading it', async () => {
+      const read = vi.fn();
+      const resolveFileSource = vi
+        .fn()
+        .mockResolvedValue({ mimeType: 'image/png', size: PUBLISH_LIMITS.maxFileBytes + 1, read });
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      const err = await failure(run({ resolveFileSource }));
+      expect(err?.statusCode).toBe(422);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('reports a file source whose bytes cannot be read as validation_failed', async () => {
+      const read = vi.fn().mockRejectedValue(new Error('NoSuchKey'));
+      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read });
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      const err = await failure(run({ resolveFileSource }));
+      expect(err?.statusCode).toBe(422);
+      expect(codeOf(err)).toBe('validation_failed');
+      expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({
+        violations: [{ type: 'invalid_asset_url', file: 'logo.png' }],
+      });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
     it('answers 409 base_version_mismatch when the page moved on, before any write', async () => {
       m.findOne.mockReturnValue(prev({ sha256Index: sha('v2') }));
       setStorage(manifest({ baseSha256Index: sha(v1) }), { [`drafts/${DRAFT_ID}/index.html`]: v1 });
@@ -430,13 +549,15 @@ describe('finalizeBundle', () => {
 
     it('copies a file source from its read(), never a URL, and hashes those bytes', async () => {
       const read = vi.fn().mockResolvedValue(Buffer.from('PNG!'));
-      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read });
+      // Declared size differs from the bytes, so the manifest size must come from the bytes.
+      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 9, read });
       setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
         [`drafts/${DRAFT_ID}/index.html`]: v1,
       });
       await run({ resolveFileSource });
       expect(resolveFileSource).toHaveBeenCalledWith('f1');
-      expect(m.upload.mock.calls.some(c => String(c[1]) === 'user/owner1/art/logo.png')).toBe(true);
+      const promoted = m.upload.mock.calls.find(c => String(c[1]) === 'user/owner1/art/logo.png');
+      expect(String(promoted?.[0])).toBe('PNG!');
       expect(savedSet().manifest).toContainEqual({
         path: 'logo.png',
         size: 4,

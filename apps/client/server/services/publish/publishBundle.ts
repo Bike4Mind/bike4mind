@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
+import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
 import { enqueuePublishThumbnail } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
   BadRequestError,
@@ -560,6 +561,23 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   for (const src of manifest.fileSources ?? []) {
     // Re-resolved, not trusted from the draft: access or moderation may have changed since upload.
     const resolved = await resolveFileSource!(src.fileId);
+    // The stored file's type or size may have changed since upload, so re-check before reading it.
+    if (!isAllowedMime(resolved.mimeType)) {
+      violations.push({
+        type: 'invalid_mime_type',
+        message: `Disallowed MIME type for ${src.path}: ${resolved.mimeType}`,
+        file: src.path,
+      });
+      continue;
+    }
+    if (resolved.size > PUBLISH_LIMITS.maxFileBytes) {
+      violations.push({
+        type: 'size_exceeded',
+        message: `File ${src.path} (${resolved.size}B) exceeds per-file limit`,
+        file: src.path,
+      });
+      continue;
+    }
     const buf = await resolved.read().catch(() => null);
     if (!buf) {
       violations.push({ type: 'invalid_asset_url', message: `Stored file unreadable: ${src.path}`, file: src.path });
@@ -583,13 +601,19 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
   // Kept files are re-read from the canonical prefix and re-hashed, so the promote below rewrites
   // exactly the bytes the caller named. The base check alone cannot prove that: it pins index.html only.
+  // A missing object is a keep mismatch (422); any other storage error is rethrown so it stays retryable.
+  const readKept = async (path: string): Promise<Buffer | null> => {
+    try {
+      if (path !== 'index.html') return await storage.download(`${canonicalPrefix}${path}`);
+      return priorIndex ?? (await downloadPublishedIndex({ ...previous!, storageKeyPrefix: canonicalPrefix }, storage));
+    } catch (err) {
+      if (isNoSuchKeyError(err)) return null;
+      throw err;
+    }
+  };
   for (const k of manifest.keep ?? []) {
     const current = previous?.manifest?.find(f => f.path === k.path);
-    const buf = !current
-      ? null
-      : k.path === 'index.html'
-        ? priorIndex
-        : await storage.download(`${canonicalPrefix}${k.path}`).catch(() => null);
+    const buf = current ? await readKept(k.path) : null;
     if (!current || !buf || createHash('sha256').update(buf).digest('hex') !== k.sha256) throw keepMismatch(k.path);
     filesWithMeta.push({ path: k.path, size: buf.length, mimeType: current.mimeType, sha256: k.sha256 });
     bufferCache.set(k.path, buf);
@@ -776,6 +800,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     throw err;
   });
   if (!saved) {
+    // A based republish that loses the snapshot race lost to a newer version, not to another owner.
+    if (previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)) throw baseVersionMismatch();
     throw slugOwnedByOther('This slug was published by another request', ConflictError);
   }
 
