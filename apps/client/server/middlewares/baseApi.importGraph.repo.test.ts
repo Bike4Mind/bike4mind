@@ -40,6 +40,7 @@ const FORBIDDEN_ROOTS = [
   '@bike4mind/database',
   '@bike4mind/fab-pipeline',
   '@bike4mind/llm-adapters',
+  '@bike4mind/auth',
 ];
 
 // Sign-in strategies other than passport-jwt; they belong to the /api/auth routes alone.

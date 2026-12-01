@@ -1,7 +1,7 @@
 import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isAuthSessionActive } from '@bike4mind/common';
-import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/auth';
+import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/auth/tokens';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { isImpersonatorAuthorized } from '@bike4mind/server-utils/auth/impersonatorAccess';
