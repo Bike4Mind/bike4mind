@@ -162,7 +162,8 @@ export function judgeAllows(verdict: JudgeVerdict): boolean {
   return verdict.authorized === 'explicit';
 }
 
-export type JudgeFailure = 'unavailable' | 'timeout' | 'error' | 'unparseable';
+/** `stopped` is the turn's own signal aborting, kept apart from `timeout` so the log measures the judge. */
+export type JudgeFailure = 'unavailable' | 'timeout' | 'stopped' | 'error' | 'unparseable';
 
 /** What the approval log records for a judge run; the `judgeShadow` field of ApprovalLogEntry. */
 export type JudgeRecord = {
@@ -212,17 +213,23 @@ export async function runJudge(options: {
   const now = options.now ?? Date.now;
   if (!model) return judgeFailed('unavailable', null, 0);
   const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  options.signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, options.timeoutMs ?? JUDGE_TIMEOUT_MS);
+  // The first abort's reason is kept, so a stop after the timeout still reads as a timeout.
+  const stop = (): void => controller.abort('stopped' satisfies JudgeFailure);
+  options.signal?.addEventListener('abort', stop, { once: true });
+  if (options.signal?.aborted) stop();
+  const timer = setTimeout(
+    () => controller.abort('timeout' satisfies JudgeFailure),
+    options.timeoutMs ?? JUDGE_TIMEOUT_MS
+  );
   const started = now();
+  const aborted = (): JudgeFailure => (controller.signal.reason === 'stopped' ? 'stopped' : 'timeout');
   try {
     const reply = await complete(
       { model, messages: judgeRequestMessages(input), maxTokens: JUDGE_MAX_TOKENS },
       controller.signal
     );
     const ms = now() - started;
-    if (controller.signal.aborted) return judgeFailed('timeout', model, ms);
+    if (controller.signal.aborted) return judgeFailed(aborted(), model, ms);
     const verdict = parseJudgeVerdict(reply);
     if (!verdict) return judgeFailed('unparseable', model, ms);
     return {
@@ -235,10 +242,10 @@ export async function runJudge(options: {
       cached: false,
     };
   } catch {
-    return judgeFailed(controller.signal.aborted ? 'timeout' : 'error', model, now() - started);
+    return judgeFailed(controller.signal.aborted ? aborted() : 'error', model, now() - started);
   } finally {
     clearTimeout(timer);
-    options.signal?.removeEventListener('abort', abort);
+    options.signal?.removeEventListener('abort', stop);
   }
 }
 

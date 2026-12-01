@@ -192,7 +192,44 @@ describe('runJudge', () => {
         new Promise(resolve => signal.addEventListener('abort', () => resolve(''), { once: true })),
     });
     turn.abort();
-    expect(await pending).toMatchObject({ decision: 'ask', failure: 'timeout' });
+    expect(await pending).toMatchObject({ decision: 'ask', failure: 'stopped' });
+  });
+
+  it('records a stopped turn as stopped when the completion rejects', async () => {
+    const turn = new AbortController();
+    const pending = runJudge({
+      model: 'haiku',
+      input: input(),
+      signal: turn.signal,
+      complete: (_request, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        ),
+    });
+    turn.abort();
+    expect(await pending).toMatchObject({ decision: 'ask', failure: 'stopped' });
+  });
+
+  it('keeps a timeout a timeout when the turn is stopped after it', async () => {
+    const turn = new AbortController();
+    const record = await runJudge({
+      model: 'haiku',
+      input: input(),
+      signal: turn.signal,
+      timeoutMs: 10,
+      complete: (_request, signal) =>
+        new Promise(resolve =>
+          signal.addEventListener(
+            'abort',
+            () => {
+              turn.abort();
+              resolve('');
+            },
+            { once: true }
+          )
+        ),
+    });
+    expect(record).toMatchObject({ decision: 'ask', failure: 'timeout' });
   });
 });
 

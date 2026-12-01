@@ -9802,11 +9802,6 @@ export class ChatService {
   }
 
   /**
-   * Auxiliary generations honor the same device-local boundary as the main reply. A hosted one
-   * made for an orchestrated session is billed under that session's run with `purpose`, so the
-   * run's usage counts titles, summaries and suggestions beside its turns.
-   */
-  /**
    * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
    * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
    * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
@@ -9870,6 +9865,11 @@ export class ChatService {
     }
   }
 
+  /**
+   * Auxiliary generations honor the same device-local boundary as the main reply. A hosted one
+   * made for an orchestrated session is billed under that session's run with `purpose`, so the
+   * run's usage counts titles, summaries and suggestions beside its turns.
+   */
   private async streamAuxiliary(
     api: AuthenticatedApiClient | null,
     request: CompletionRequest,
