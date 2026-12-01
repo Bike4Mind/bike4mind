@@ -2666,20 +2666,12 @@ async function runExecution(
       sessionDeniedTools(session)
     );
 
-    // Durable opti plan ledger (#680): ONE state object, rehydrated from the persisted execution so
-    // the opti-loop guards survive a continuation Lambda -- a repeat decompose or a re-solve of a
-    // finished step cannot slip through after the boundary. Seeded only from the persisted ledger
-    // (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
+    // Durable plan ledger: ONE state object, rehydrated from the persisted execution so contributed
+    // tool-map guards keep their run state across a continuation Lambda. Seeded only from the persisted
+    // ledger (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
     const optiPlanState = rehydrateOptiPlanState(execution.optiPlanState);
-    // Three complementary opti-loop guards, all reading/writing the one ledger above:
-    // - #666 decompose-once: stops re-PLANNING (decompose at most once, now durable across a resume).
-    // - plan-completion: stops re-SOLVING (once every planned step has a result, formulate/solve
-    //   redirect to "write the final summary"); without it the agent -- which has no reliable memory
-    //   of which steps it finished -- re-does solved families until the iteration ceiling.
-    // - inject brief (outermost, #57): gives the loop the real active brief in-context so it passes
-    //   the exact problem to solve/edit instead of reconstructing it. Wraps last, so it augments real
-    //   tool observations and leaves guard redirects (non-envelope strings) untouched.
-    // Registered in agentExecutor.agentExtensions.ts in that order; a contributed guard wraps inside them.
+    // Tool-map guards come only from contributions registered in agentExecutor.agentExtensions.ts;
+    // they receive the one ledger above as runState.
     const guardedPremiumTools = executorAgentExtensions.applyToolMapGuards(premiumLlmTools, {
       executionId,
       logger,
@@ -3358,8 +3350,8 @@ async function runExecution(
       // Atomic write: persisting checkpoint + status separately could leave the
       // doc in `running` with a fresh checkpoint if Lambda is killed between
       // calls, which would fail the continuation Lambda's CAS and orphan the
-      // execution. The opti plan ledger (#680) rides the SAME write so the continuation Lambda
-      // rehydrates the latest plan state (decompose-once + solved steps), not a stale one.
+      // execution. The plan ledger rides the SAME write so the continuation Lambda
+      // rehydrates the latest plan state, not a stale one.
       await agentExecutionRepository.updateCheckpointAndStatus(
         executionId,
         checkpoint,

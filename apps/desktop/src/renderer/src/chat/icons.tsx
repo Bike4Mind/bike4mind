@@ -960,6 +960,16 @@ export function RailStudioIcon() {
   );
 }
 
+/** A window over a grid of tiles: the things replies made, kept. */
+export function RailArtifactsIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 6h11M6.5 6v7.5M6.5 9.75h7" />
+    </Glyph>
+  );
+}
+
 /** Stacked frames: everything made, kept. */
 export function RailLibraryIcon() {
   return (

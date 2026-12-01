@@ -23,6 +23,8 @@ export interface WebNotebook {
   updatedAt: string;
   /** Changes whenever the notebook does; compared with the cursor to decide whether to read it. */
   version: string;
+  /** The model the web last answered in it with; what a synced copy starts on. */
+  lastUsedModel?: string;
 }
 
 export interface MappedQuests {
@@ -64,7 +66,15 @@ export function readNotebook(raw: unknown): WebNotebook | null {
       .sort()
       .at(-1) ?? createdAt;
   const name = str(row.name)?.trim() || 'Untitled notebook';
-  return { id, name, createdAt, updatedAt, version: webNotebookVersion(lastUpdated ?? updated ?? '', name) };
+  const lastUsedModel = str(row.lastUsedModel)?.trim();
+  return {
+    id,
+    name,
+    createdAt,
+    updatedAt,
+    version: webNotebookVersion(lastUpdated ?? updated ?? '', name),
+    ...(lastUsedModel ? { lastUsedModel } : {}),
+  };
 }
 
 /**
@@ -97,6 +107,21 @@ function replyOf(quest: Json): string {
   return (replies.find(entry => typeof entry === 'string' && entry.trim()) as string | undefined)?.trim() ?? '';
 }
 
+/**
+ * A quest's reply as a Desktop message. Shared with the live updates (WebLiveUpdates), which
+ * write the reply so far from websocket frames under the same id and shape.
+ */
+export function webReplyMessage(questId: string, reply: string, createdAt: string): ChatMessage {
+  const content = capOutput(reply, MAX_IMPORTED_TEXT_CHARS);
+  return {
+    id: `${PREFIX}${questId}-r`,
+    role: 'assistant',
+    content,
+    createdAt,
+    rounds: [{ text: content, toolCallIds: [] }],
+  };
+}
+
 /** Quests in ascending order, as the chat route sorts them. */
 export function mapQuests(quests: readonly unknown[], fallbackAt: string): MappedQuests {
   const messages: ChatMessage[] = [];
@@ -121,16 +146,7 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
       });
     }
     const reply = replyOf(quest);
-    if (reply) {
-      const content = capOutput(reply, MAX_IMPORTED_TEXT_CHARS);
-      messages.push({
-        id: `${PREFIX}${id}-r`,
-        role: 'assistant',
-        content,
-        createdAt: iso(quest.updatedAt) ?? at,
-        rounds: [{ text: content, toolCallIds: [] }],
-      });
-    }
+    if (reply) messages.push(webReplyMessage(id, reply, iso(quest.updatedAt) ?? at));
   }
   return { messages, settled };
 }

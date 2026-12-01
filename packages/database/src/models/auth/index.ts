@@ -19,6 +19,7 @@ export * from './busyBlocks';
 export * from './signupFingerprintClusters';
 export * from './campaignScanAccounts';
 export * from './deviceLinkAccounts';
+export * from './caseBriefAccounts';
 export * from './SignupTraceModel';
 export * from './OAuthAuthorizationCodeModel';
 export * from './OAuthClientModel';

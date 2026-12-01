@@ -1373,9 +1373,17 @@ export function useConversation(
       }
     };
     const off = window.b4m.claudeImport?.onSessionsChanged(() => void refresh());
+    const offUpdated = window.b4m.claudeImport?.onSessionUpdated?.(updated => {
+      if (updated === sessionId) void refresh();
+    });
+    // Main follows a synced web chat live only while it is on screen (WebLiveUpdates).
+    const local = hostForSession(sessionId) === LOCAL_HOST_ID;
+    if (local) void window.b4m.claudeImport?.watchWebChat?.(sessionId);
     return () => {
       current = false;
       off?.();
+      offUpdated?.();
+      if (local) void window.b4m.claudeImport?.watchWebChat?.(null);
     };
   }, [sessionId, followsImport]);
 
