@@ -11,6 +11,11 @@ export const PENDING_ROUTES: Readonly<Record<string, string>> = {
     'The pending-action API that serves MCP confirmations has not landed; its path is provisional.',
 };
 
+/** Operations whose contract is `auth: 'public'`: called anonymously, so no key and no scope applies. */
+export const PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {
+  listWhatsNew: 'Public release notes; the tool sends no key, so it carries no authority to gate.',
+};
+
 /**
  * Operations whose route an MCP key is refused on by design: the route's scopes are outside MCP_API_KEY_SCOPES.
  * The tool that calls it must degrade on the 403.

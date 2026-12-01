@@ -12,7 +12,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
-import { existsSync } from 'fs';
+import { existsSync, readdirSync } from 'fs';
 import path from 'path';
 import { createMocks } from 'node-mocks-http';
 
@@ -58,7 +58,7 @@ vi.mock('@bike4mind/database', async orig => {
 import { ApiKeyScope, CONTRACTS, MCP_API_KEY_SCOPES, type ApiKeyScopeValue } from '@bike4mind/common';
 // Source import: apps/client does not depend on the package, and the map is plain data.
 import { OPERATIONS } from '../../../../b4m-core/mcp-server/src/transport/operations';
-import { MCP_KEY_REFUSED, PENDING_ROUTES } from './mcpOperationScopeGateLedger';
+import { MCP_KEY_REFUSED, PENDING_ROUTES, PUBLIC_OPERATIONS } from './mcpOperationScopeGateLedger';
 
 const PAGES_API = path.resolve(__dirname, '../../pages');
 const USER_ID = '65a000000000000000000001';
@@ -71,6 +71,25 @@ function routeFile(apiPath: string): string | undefined {
   const base = path.join(PAGES_API, apiPath.replace(/\{(\w+)\}/g, '[$1]'));
   return [`${base}.ts`, path.join(base, 'index.ts')].find(existsSync);
 }
+
+/** Every route file that serves apiPath under any `[param]` names, so a renamed parameter still matches. */
+function routeFilesAnyParam(apiPath: string): string[] {
+  const segments = apiPath.split('/').filter(Boolean);
+  const names = (dir: string, seg: string): string[] =>
+    !/^\{\w+\}$/.test(seg)
+      ? [seg]
+      : existsSync(dir)
+        ? [...new Set(readdirSync(dir).map(e => e.replace(/\.ts$/, '')))].filter(e => /^\[\w+\]$/.test(e))
+        : [];
+  let dirs = [PAGES_API];
+  for (const seg of segments.slice(0, -1)) dirs = dirs.flatMap(d => names(d, seg).map(n => path.join(d, n)));
+  const last = segments[segments.length - 1];
+  return dirs
+    .flatMap(d => names(d, last).flatMap(n => [path.join(d, `${n}.ts`), path.join(d, n, 'index.ts')]))
+    .filter(existsSync);
+}
+
+const pathShape = (p: string) => p.replace(/\{\w+\}/g, '{}');
 
 const contractFor = (op: Operation) => CONTRACTS.find(c => c.method.toUpperCase() === op.method && c.path === op.path);
 
@@ -112,7 +131,7 @@ async function fire(op: Operation) {
 }
 
 const reachable = operations.filter(op => !(op.name in PENDING_ROUTES));
-const keyed = reachable.filter(op => contractFor(op)?.auth !== 'public');
+const keyed = reachable.filter(op => !(op.name in PUBLIC_OPERATIONS));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -125,6 +144,10 @@ describe('MCP operation map: static', () => {
     const contract = contractFor(op);
     expect(contract, `no contract for ${op.method} ${op.path}`).toBeDefined();
     if (op.sdkOperationId) expect(contract!.operationId).toBe(op.sdkOperationId);
+    expect(
+      contract!.auth === 'public',
+      `${op.name}: a public contract must be in PUBLIC_OPERATIONS, and a listed one must be public`
+    ).toBe(op.name in PUBLIC_OPERATIONS);
   });
 
   it.each(keyed.map(op => [op.name, op] as const))('%s declares a scope and accepts an API key', (_, op) => {
@@ -134,7 +157,7 @@ describe('MCP operation map: static', () => {
   });
 
   it('ledgers are sorted, reasoned, name a real operation and are not stale', () => {
-    for (const ledger of [PENDING_ROUTES, MCP_KEY_REFUSED]) {
+    for (const ledger of [PENDING_ROUTES, PUBLIC_OPERATIONS, MCP_KEY_REFUSED]) {
       const names = Object.keys(ledger);
       expect(names).toEqual([...names].sort());
       for (const name of names) {
@@ -144,7 +167,15 @@ describe('MCP operation map: static', () => {
     }
     for (const name of Object.keys(PENDING_ROUTES)) {
       const op = operations.find(o => o.name === name)!;
-      expect(routeFile(op.path), `${name} has a route now: remove it from PENDING_ROUTES`).toBeUndefined();
+      const stale = `${name} has a route or contract now: remove it from PENDING_ROUTES`;
+      expect(routeFilesAnyParam(op.path), stale).toEqual([]);
+      const landed = CONTRACTS.filter(
+        c => c.method.toUpperCase() === op.method && pathShape(c.path) === pathShape(op.path)
+      );
+      expect(
+        landed.map(c => c.path),
+        stale
+      ).toEqual([]);
     }
     for (const name of Object.keys(MCP_KEY_REFUSED)) {
       const scopes = contractFor(operations.find(o => o.name === name)!)?.scopes ?? [];
@@ -183,9 +214,15 @@ describe('MCP operation map: the route chain', () => {
       expect(refused._getJSONData().required_scopes, op.name).toEqual(declared);
 
       // An ordinary key is refused too, so the gate is the route's declared scope and not only MCP confinement.
-      const unrelated = [ApiKeyScope.READ_FILES, ApiKeyScope.WRITE_FILES].find(s => !declared.includes(s))!;
-      withKey([unrelated], false);
-      expect((await fire(op))._getStatusCode(), `${op.name}: the route does not enforce its scope`).toBe(403);
+      // Picked by hand: some scopes open more than their name (admin:*, ai:generate, me:read on scope-less routes).
+      const unrelated = [ApiKeyScope.READ_FILES, ApiKeyScope.WRITE_FILES, ApiKeyScope.READ_NOTEBOOKS].find(
+        s => !declared.includes(s)
+      );
+      expect(unrelated, `${op.name} declares every candidate unrelated scope: add another`).toBeDefined();
+      withKey([unrelated!], false);
+      const ordinary = await fire(op);
+      expect(ordinary._getStatusCode(), `${op.name}: the route does not enforce its scope`).toBe(403);
+      expect(ordinary._getJSONData().required_scopes, op.name).toEqual(declared);
     }
   );
 });
