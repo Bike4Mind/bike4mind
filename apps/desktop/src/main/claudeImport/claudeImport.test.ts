@@ -25,6 +25,7 @@ import {
   CHANGE_OVERLAP_MS,
   describeWebError,
   fetchQuests,
+  importNotebook,
   listWebNotebookChanges,
   listWebNotebooks,
   needsWebImport,
@@ -2862,5 +2863,40 @@ describe('json streams and zip reading', () => {
         expect(isUnsafeMemberName(name)).toBe(false);
       }
     });
+  });
+});
+
+describe('importNotebook', () => {
+  it('writes nothing when a Desktop turn starts during the fetch', async () => {
+    let replying = false;
+    const putImported = vi.fn();
+    const api: WebApi = {
+      get: async <T>() => {
+        replying = true;
+        return { data: [{ id: 'q1', prompt: 'hi', reply: 'x', status: 'done' }], hasMore: false } as T;
+      },
+    };
+    const existing = { id: 's1', importOrigin: { kind: 'b4m-web', sourceId: 'nb1' }, messages: [] };
+    const cursor = await importNotebook(
+      {
+        id: 'nb1',
+        name: 'Trip',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        version: 'v1',
+      },
+      's1',
+      undefined,
+      {
+        api,
+        store: { getImported: async () => existing as unknown as ChatSession, putImported },
+        deleteImported: async () => 'removed',
+        scopeKey: 'scope',
+        pickModel: async () => 'm',
+        isReplying: () => replying,
+      }
+    );
+    expect(putImported).not.toHaveBeenCalled();
+    expect(cursor).toEqual({ sessionId: 's1', version: '', status: 'imported' });
   });
 });

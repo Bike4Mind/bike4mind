@@ -374,6 +374,7 @@ export async function importNotebook(
     },
     messages,
   };
+  if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
   const outcome = await deps.store.putImported(session, deps.scopeKey, { mustExist: !!existing });
   return { sessionId, version, status: outcome === 'written' ? 'imported' : outcome };
 }

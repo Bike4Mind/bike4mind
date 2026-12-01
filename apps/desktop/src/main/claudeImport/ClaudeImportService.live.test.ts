@@ -41,6 +41,14 @@ function fakeWeb(quests: Quest[]) {
   const touch = () => {
     updatedAt = new Date(Date.parse(updatedAt) + 1000).toISOString();
   };
+  let hold: Promise<void> | null = null;
+  const holdNextChat = () => {
+    let release = () => {};
+    hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    return release;
+  };
   const notebook = () => ({ id: 'nb1', name: 'Trip plan', lastUpdated: updatedAt });
   const get = vi.fn(async (url: string): Promise<unknown> => {
     const parsed = new URL(url, 'https://web.test');
@@ -48,7 +56,11 @@ function fakeWeb(quests: Quest[]) {
     if (parsed.pathname === '/api/v1/sessions') return { data: [notebook()], next_cursor: null };
     if (parsed.pathname === '/api/sessions/nb1') return notebook();
     if (parsed.pathname === '/api/sessions/nb1/chat') {
-      return { data: quests.map(quest => ({ type: 'message', timestamp: updatedAt, ...quest })), hasMore: false };
+      const data = quests.map(quest => ({ type: 'message', timestamp: updatedAt, ...quest }));
+      const gate = hold;
+      hold = null;
+      if (gate) await gate;
+      return { data, hasMore: false };
     }
     throw new Error(`unexpected ${url}`);
   });
@@ -56,7 +68,7 @@ function fakeWeb(quests: Quest[]) {
     if (url === '/api/websocket/ticket') return { ticket: `t${post.mock.calls.length}` };
     throw new Error(`unexpected ${url}`);
   });
-  return { quests, get, post, touch, api: { get, post } as unknown as LiveApi };
+  return { quests, get, post, touch, holdNextChat, api: { get, post } as unknown as LiveApi };
 }
 
 describe('ClaudeImportService live updates', () => {
@@ -108,7 +120,7 @@ describe('ClaudeImportService live updates', () => {
 
     await service.watchWebChat(SESSION_ID);
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    expect(sockets[0].url).toBe('wss://live.test/ws?ticket=t1&handoffPlatform=desktop');
+    expect(sockets[0].url).toBe('wss://live.test/ws?ticket=t1');
     sockets[0].open();
 
     // The web sends a turn: the first frame brings its prompt in, the next ones the reply so far.
@@ -177,5 +189,37 @@ describe('ClaudeImportService live updates', () => {
     replying.delete(SESSION_ID);
     await service.syncWeb();
     expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:Half a rep']);
+  });
+
+  it('applies a sync import and a live refresh of one notebook in order, so a stale read never lands last', async () => {
+    const web = fakeWeb([{ id: 'q1', prompt: 'Where to?', reply: 'Lisbon', status: 'done' }]);
+    const { store, service, sockets } = await setup(web);
+    await service.watchWebChat(SESSION_ID);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].open();
+    await vi.waitFor(() => expect(web.get.mock.calls.length).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    web.quests.push({ id: 'q2', prompt: 'And food?', reply: 'old', status: 'done' });
+    web.touch();
+    const chatReads = () => web.get.mock.calls.filter(([url]) => String(url).includes('/chat')).length;
+    const chatReadsBefore = chatReads();
+    const release = web.holdNextChat();
+    const sync = service.syncWeb();
+    await vi.waitFor(() => expect(chatReads()).toBeGreaterThan(chatReadsBefore));
+
+    Object.assign(web.quests[1], { reply: 'new' });
+    web.touch();
+    const notebookReads = () =>
+      web.get.mock.calls.filter(([url]) => /\/api\/sessions\/nb1(\?|$)/.test(String(url))).length;
+    const before = notebookReads();
+    sockets[0].push({ id: 'q2', prompt: 'And food?', status: 'running' });
+    await vi.waitFor(() => expect(notebookReads()).toBeGreaterThan(before));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    release();
+    await sync;
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:new']);
   });
 });

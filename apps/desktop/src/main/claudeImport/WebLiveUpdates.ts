@@ -99,13 +99,13 @@ export class WebLiveUpdates {
   }
 
   /** Signed out or account switched: forget everything and close. */
-  reset(): void {
+  reset(keepSettled = false): void {
     for (const entry of this.watched.values()) if (entry.lingerTimer) clearTimeout(entry.lingerTimer);
     for (const reply of this.replies.values()) if (reply.timer) clearTimeout(reply.timer);
     this.watched.clear();
     this.replies.clear();
     this.seenQuests.clear();
-    this.settledQuests.clear();
+    if (!keepSettled) this.settledQuests.clear();
     this.openSessionId = null;
     this.requestedSessionId = null;
     this.watchTicket++;
@@ -115,7 +115,7 @@ export class WebLiveUpdates {
   /** Web sync turned off: close like reset(), but remember the chat on screen for resume(). */
   suspend(): void {
     const requested = this.requestedSessionId;
-    this.reset();
+    this.reset(true);
     this.requestedSessionId = requested;
   }
 
@@ -143,7 +143,17 @@ export class WebLiveUpdates {
     const update = readLiveQuestFrame(data);
     if (!update) return;
     const entry = this.watched.get(update.notebookId);
-    if (!entry || this.deps.isReplying(entry.sessionId)) return;
+    if (!entry) return;
+    if (this.deps.isReplying(entry.sessionId)) {
+      // Desktop's own turn owns the copy, but a settle must still be remembered so a reordered running frame is ignored.
+      if (update.settled) {
+        const key = `${entry.notebookId}:${update.questId}`;
+        this.dropReply(key);
+        this.seenQuests.delete(key);
+        this.rememberSettled(key);
+      }
+      return;
+    }
     this.apply(entry, update);
   }
 

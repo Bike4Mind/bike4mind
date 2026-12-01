@@ -159,6 +159,7 @@ export class ClaudeImportService {
   private readonly webCountTriedAt = new Map<string, number>();
   /** Settings writes are read-modify-write; two quick clicks must not lose one of them. */
   private settingsChain: Promise<unknown> = Promise.resolve();
+  private readonly notebookImports = new Map<string, Promise<unknown>>();
   private readonly live: WebLiveUpdates | null;
 
   constructor(private readonly deps: ClaudeImportServiceDeps) {
@@ -199,8 +200,17 @@ export class ClaudeImportService {
     if (typeof minted?.ticket !== 'string' || !minted.ticket) throw new Error('no connect ticket');
     const url = new URL(config.websocketUrl);
     url.searchParams.set('ticket', minted.ticket);
-    url.searchParams.set('handoffPlatform', 'desktop');
     return url.toString();
+  }
+
+  private serializeNotebookImport<T>(notebookId: string, task: () => Promise<T>): Promise<T> {
+    const run = (this.notebookImports.get(notebookId) ?? Promise.resolve()).then(task, task);
+    const tail = run.catch(() => undefined);
+    this.notebookImports.set(notebookId, tail);
+    void tail.then(() => {
+      if (this.notebookImports.get(notebookId) === tail) this.notebookImports.delete(notebookId);
+    });
+    return run;
   }
 
   /** The renderer says which chat is on screen (null for none); a synced web chat is then followed live. */
@@ -227,14 +237,16 @@ export class ClaudeImportService {
     if (notebook === 'deleted' || this.deps.scopeKey() !== scopeKey) return;
     const scope = await this.states.scope(scopeKey);
     try {
-      scope.webNotebooks[notebookId] = await importNotebook(notebook, sessionId, scope.webNotebooks[notebookId], {
-        api,
-        store: this.deps.store,
-        deleteImported: this.deps.deleteImported,
-        scopeKey,
-        pickModel: this.deps.pickModel,
-        isReplying: this.deps.isReplying,
-      });
+      scope.webNotebooks[notebookId] = await this.serializeNotebookImport(notebookId, () =>
+        importNotebook(notebook, sessionId, scope.webNotebooks[notebookId], {
+          api,
+          store: this.deps.store,
+          deleteImported: this.deps.deleteImported,
+          scopeKey,
+          pickModel: this.deps.pickModel,
+          isReplying: this.deps.isReplying,
+        })
+      );
     } catch (error) {
       if (error instanceof ImportScopeChangedError) return;
       throw error;
@@ -637,14 +649,16 @@ export class ClaudeImportService {
       const previous = scope.webNotebooks[notebook.id];
       const sessionId = webSessionId(notebook.id, tag);
       try {
-        const cursor = await importNotebook(notebook, sessionId, previous, {
-          api,
-          store: this.deps.store,
-          deleteImported: this.deps.deleteImported,
-          scopeKey,
-          pickModel,
-          isReplying: this.deps.isReplying,
-        });
+        const cursor = await this.serializeNotebookImport(notebook.id, () =>
+          importNotebook(notebook, sessionId, scope.webNotebooks[notebook.id], {
+            api,
+            store: this.deps.store,
+            deleteImported: this.deps.deleteImported,
+            scopeKey,
+            pickModel,
+            isReplying: this.deps.isReplying,
+          })
+        );
         scope.webNotebooks[notebook.id] = cursor;
         if (
           cursor.status === 'imported' ||

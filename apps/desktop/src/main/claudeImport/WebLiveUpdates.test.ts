@@ -107,6 +107,18 @@ describe('WebLiveUpdates', () => {
     expect(deps.writeLiveReply).not.toHaveBeenCalled();
   });
 
+  it('still marks a quest settled when its done frame arrives during a Desktop turn', async () => {
+    const { live, deps, replying } = setup();
+    await live.watch('bw-nb1');
+    replying.add('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'final'));
+    replying.delete('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'partial'));
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 3);
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
+    expect(deps.refreshNotebook).not.toHaveBeenCalled();
+  });
+
   it('keeps one read in flight per notebook and runs one more for any asked during it', async () => {
     let release: () => void = () => undefined;
     const refreshNotebook = vi.fn(
@@ -224,6 +236,18 @@ describe('WebLiveUpdates', () => {
     await live.resume();
     expect(live.isWatching('nb1')).toBe(true);
     expect(deps.socket.start).toHaveBeenCalled();
+  });
+
+  it('remembers settled quests through suspend and resume', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'final'));
+    live.suspend();
+    await live.resume();
+    vi.mocked(deps.writeLiveReply).mockClear();
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'partial'));
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 3);
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
   });
 
   it('resume follows a chat opened while suspended', async () => {
