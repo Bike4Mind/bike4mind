@@ -51,6 +51,8 @@ async function migrateThenSync(logger: Logger, migrate: () => Promise<void>): Pr
   } catch (error) {
     migrationFailed = true;
     migrationError = error;
+    // Logged now: a sync that runs into the Lambda timeout would otherwise never surface it.
+    logger.error('Migration failed; building indexes before rethrowing', { error });
   }
   try {
     await syncIndexesAndSeed(logger);

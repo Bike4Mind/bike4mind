@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from 'aws-lambda';
+import { Logger } from '@bike4mind/observability';
 
 const { calls, odm, registryLoaded, state, step } = vi.hoisted(() => {
   const calls: string[] = [];
@@ -66,6 +67,9 @@ describe('DatabaseMigrator handlers', () => {
     state.migrationError = undefined;
     state.failed = [];
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it('loads the data-subject registry so models outside the database barrel are synced too', async () => {
     await import('./manageDatabase');
@@ -92,13 +96,20 @@ describe('DatabaseMigrator handlers', () => {
     expect(calls).toEqual(['connect', 'collections', 'seed', 'migrations', 'vectorSearch', 'indexes', 'catalogSeed']);
   });
 
-  it('builds indexes after a failed migration and still fails with the migration error', async () => {
+  it('logs a failed migration before building indexes, then still fails with the migration error', async () => {
     const { updateDatabase } = await import('./manageDatabase');
-    state.migrationError = new Error('lease held by another deploy');
+    const migrationError = new Error('lease held by another deploy');
+    state.migrationError = migrationError;
     state.failed = [failure('AnalyticsDaily')];
+    vi.spyOn(Logger.prototype, 'error').mockImplementation((message: unknown, meta: unknown) => {
+      if (message === 'Migration failed; building indexes before rethrowing') {
+        expect(meta).toEqual({ error: migrationError });
+        calls.push('migrationLogged');
+      }
+    });
 
-    await expect(updateDatabase({}, context)).rejects.toBe(state.migrationError);
-    expect(calls).toEqual(['connect', 'collections', 'migrations', 'indexes', 'catalogSeed']);
+    await expect(updateDatabase({}, context)).rejects.toBe(migrationError);
+    expect(calls).toEqual(['connect', 'collections', 'migrations', 'migrationLogged', 'indexes', 'catalogSeed']);
   });
 
   it('fails the deploy when an analytics rollup index fails to build, after building the rest', async () => {
