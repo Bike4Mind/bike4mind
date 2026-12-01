@@ -97,7 +97,11 @@ describe('model collection and index sync on test models', () => {
       expect.objectContaining({ model: 'SyncAccount', collection: 'syncaccounts', index: 'email_1', code: 86 }),
       expect.objectContaining({ model: 'SyncLedger', collection: 'syncledgers', index: 'ref_1', code: 11000 }),
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      'Model indexes synced with failures',
+      expect.objectContaining({ failed: ['SyncAccount.email_1', 'SyncLedger.ref_1'] })
+    );
     expect(result.created).toEqual(
       expect.arrayContaining(['syncaccounts.handle_ci', 'syncaccounts.status_1', 'syncaccounts.bio_text'])
     );
@@ -137,11 +141,22 @@ describe('model collection and index sync on the @bike4mind/database registry', 
 
     // mongod rejects these specs (sparse with partialFilterExpression, $ne in a partial filter), so
     // mongoose's on-connect build never created them either.
-    expect(failed.map(({ collection, index, code }) => ({ collection, index, code }))).toEqual([
-      { collection: 'modals', index: 'generation_date_environment_unique', code: 67 },
-      { collection: 'modals', index: 'source_modal_id_unique', code: 67 },
-      { collection: 'modals', index: 'sync_query_index', code: 67 },
-      { collection: 'orggithubconnections', index: 'org_github_connection_org_id', code: 67 },
-    ]);
+    const knownInvalid = [
+      'modals.generation_date_environment_unique',
+      'modals.source_modal_id_unique',
+      'modals.sync_query_index',
+      'orggithubconnections.org_github_connection_org_id',
+    ];
+    const rejected = failed.filter(({ collection, index }) => !knownInvalid.includes(`${collection}.${index}`));
+    expect(
+      rejected.map(
+        ({ model, collection, index, code, message }) => `${model} ${collection}.${index} (${code}): ${message}`
+      ),
+      'mongod rejected these schema indexes; fix the index spec'
+    ).toEqual([]);
+    expect(
+      knownInvalid.filter(name => !failed.some(({ collection, index }) => `${collection}.${index}` === name)),
+      'These indexes now build; remove them from knownInvalid'
+    ).toEqual([]);
   });
 });

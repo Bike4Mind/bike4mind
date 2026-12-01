@@ -68,9 +68,8 @@ export async function createModelCollections(odm: Mongoose, logger: SyncLogger):
 }
 
 /**
- * Builds the schema indexes the database lacks for every model registered on `odm`; never drops one.
- * An index the server rejects (an invalid spec, options that conflict with an existing index, duplicate
- * keys) is logged and skipped, as mongoose's on-connect build skipped it silently. A lost connection throws.
+ * Builds the schema indexes the database lacks for every model on `odm`, never dropping one. An index the server
+ * rejects is logged and skipped, as mongoose's on-connect build skipped it; a lost connection throws.
  */
 export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Promise<ModelIndexSyncResult> {
   const created: string[] = [];
@@ -107,6 +106,9 @@ export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Pro
     }
   }
 
-  logger.info('Model indexes synced', { models: odm.modelNames().length, created, failed: failed.length });
+  const summary = { models: odm.modelNames().length, created };
+  if (failed.length === 0) logger.info('Model indexes synced', { ...summary, failed: [] });
+  else
+    logger.warn('Model indexes synced with failures', { ...summary, failed: failed.map(f => `${f.model}.${f.index}`) });
   return { created, failed };
 }
