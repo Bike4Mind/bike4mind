@@ -4,13 +4,30 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Every API route loads baseApi.ts, so its static import graph is the floor of every cold start.
- * Walks value imports from it through local files, the client aliases, @bike4mind/server-utils and
- * the b4m-core packages (source), and pins what must stay out. @bike4mind/database is not followed.
+ * Walks value imports from it and from two common routes through local files, the client aliases,
+ * @bike4mind/server-utils, @bike4mind/database and the b4m-core packages (source), and pins what
+ * must stay out.
  */
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 const CLIENT = path.join(REPO_ROOT, 'apps/client');
 const CORE = path.join(REPO_ROOT, 'b4m-core');
+const DATABASE_MODELS = path.join(REPO_ROOT, 'packages/database/src/models');
+
+const ENTRIES = [
+  'apps/client/server/middlewares/baseApi.ts',
+  'apps/client/pages/api/identify.ts',
+  'apps/client/pages/api/sessions/index.ts',
+];
+
+// Root imports an entry may still make itself, until the subpath it needs exists. The test fails once
+// an allowance goes unused, so it cannot outlive the import it covers.
+const ALLOWED_ROOT_IMPORTS: Record<string, string[]> = {
+  'apps/client/pages/api/sessions/index.ts': ['@bike4mind/services'],
+};
+
+// A route that imports models one file at a time compiles a couple dozen; a barrel compiles hundreds.
+const MAX_MODEL_FILES = 50;
 
 // Mirrors the `paths` in apps/client/tsconfig.json.
 const CLIENT_ALIASES: Array<[string, string]> = [
@@ -20,8 +37,8 @@ const CLIENT_ALIASES: Array<[string, string]> = [
   ['@/', ''],
 ];
 
-// Roots whose barrels are the cost being kept off the shared path; a subpath of either is fine.
-const FORBIDDEN_ROOTS = ['@bike4mind/services', '@bike4mind/utils'];
+// Roots whose barrels are the cost being kept off the shared path; a subpath of any is fine.
+const FORBIDDEN_ROOTS = ['@bike4mind/services', '@bike4mind/utils', '@bike4mind/database', '@bike4mind/fab-pipeline'];
 
 // Sign-in strategies other than passport-jwt; they belong to the /api/auth routes alone.
 const FORBIDDEN_PACKAGES = [
@@ -56,12 +73,22 @@ function exportTargetPath(target: ExportTarget | undefined): string | undefined 
   return exportTargetPath(target.import) ?? exportTargetPath(target.default);
 }
 
-/** Source file behind a b4m-core subpath export, via its dist target (tsdown keeps the layout). */
+function exportFor(exports: Record<string, ExportTarget> | undefined, subpath: string): string | undefined {
+  const exact = exportTargetPath(exports?.[`./${subpath}`]);
+  if (exact) return exact;
+  for (const [key, target] of Object.entries(exports ?? {})) {
+    if (!key.endsWith('/*') || !subpath.startsWith(key.slice(2, -1))) continue;
+    return exportTargetPath(target)?.replace('*', subpath.slice(key.length - 3));
+  }
+  return undefined;
+}
+
+/** Source file behind a workspace package's subpath export, via its dist target (tsdown keeps the layout). */
 function resolveCoreSubpath(pkgDir: string, subpath: string): string {
   const manifest = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
     exports?: Record<string, ExportTarget>;
   };
-  const target = exportTargetPath(manifest.exports?.[`./${subpath}`]);
+  const target = exportFor(manifest.exports, subpath);
   const fromDist = target?.replace(/^\.\/dist\//, 'src/').replace(/\.(mjs|cjs|js)$/, '');
   const resolved =
     (fromDist && resolveFile(path.join(pkgDir, fromDist))) ?? resolveFile(path.join(pkgDir, 'src', subpath));
@@ -91,10 +118,14 @@ function resolveSpecifier(spec: string, fromFile: string): Resolution {
     return { file };
   }
   const core = spec.match(/^@bike4mind\/([^/]+)(?:\/(.+))?$/);
-  if (core && fs.existsSync(path.join(CORE, core[1], 'package.json'))) {
+  const pkgDir =
+    core &&
+    [path.join(CORE, core[1]), path.join(REPO_ROOT, 'packages', core[1])].find(dir =>
+      fs.existsSync(path.join(dir, 'package.json'))
+    );
+  if (core && pkgDir) {
     const root = `@bike4mind/${core[1]}`;
     if (!core[2] && FORBIDDEN_ROOTS.includes(root)) return { pkg: root };
-    const pkgDir = path.join(CORE, core[1]);
     return { file: core[2] ? resolveCoreSubpath(pkgDir, core[2]) : path.join(pkgDir, 'src/index.ts') };
   }
   const parts = spec.split('/');
@@ -128,12 +159,14 @@ function specifiersOf(file: string): string[] {
   return specs;
 }
 
-type Closure = { files: Map<string, string[]>; packages: Map<string, string[]> };
+type Closure = { files: Map<string, string[]>; packages: Map<string, string[]>; allowedUsed: Set<string> };
 
 function walk(entry: string): Closure {
   const start = path.join(REPO_ROOT, entry);
+  const allowed = ALLOWED_ROOT_IMPORTS[entry] ?? [];
   const files = new Map<string, string[]>([[start, [entry]]]);
   const packages = new Map<string, string[]>();
+  const allowedUsed = new Set<string>();
   const queue = [start];
   while (queue.length) {
     const file = queue.shift() as string;
@@ -142,7 +175,8 @@ function walk(entry: string): Closure {
       const resolved = resolveSpecifier(spec, file);
       if (!resolved) continue;
       if ('pkg' in resolved) {
-        if (!packages.has(resolved.pkg)) packages.set(resolved.pkg, chain);
+        if (file === start && allowed.includes(resolved.pkg)) allowedUsed.add(resolved.pkg);
+        else if (!packages.has(resolved.pkg)) packages.set(resolved.pkg, chain);
         continue;
       }
       if (files.has(resolved.file)) continue;
@@ -150,23 +184,44 @@ function walk(entry: string): Closure {
       queue.push(resolved.file);
     }
   }
-  return { files, packages };
+  return { files, packages, allowedUsed };
 }
 
 const describeChain = (chain: string[] | undefined) => (chain ? `\n  ${chain.join('\n  -> ')}` : '');
 
-describe('baseApi cold-start import graph', () => {
-  const closure = walk('apps/client/server/middlewares/baseApi.ts');
+describe.each(ENTRIES)('%s cold-start import graph', entry => {
+  const closure = walk(entry);
+  const reached = (dir: string, pattern: RegExp) =>
+    [...closure.files.keys()].filter(file => file.startsWith(dir + path.sep) && pattern.test(path.relative(dir, file)));
 
-  it('still sees the JWT strategy, so the walk itself is intact', () => {
+  it('still sees the JWT strategy and a model file, so the walk itself is intact', () => {
     expect(closure.files.has(path.join(CLIENT, 'server/auth/auth.ts'))).toBe(true);
     expect(closure.packages.has('passport-jwt')).toBe(true);
-    expect(closure.packages.has('@bike4mind/database')).toBe(true);
+    expect(closure.files.has(path.join(DATABASE_MODELS, 'auth/UserModel.ts'))).toBe(true);
   });
 
   it.each(FORBIDDEN_ROOTS)('does not import the %s root barrel', root => {
     const chain = closure.packages.get(root);
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  for (const root of ALLOWED_ROOT_IMPORTS[entry] ?? []) {
+    it(`still imports ${root} itself; drop the allowance once it does not`, () => {
+      expect(closure.allowedUsed.has(root)).toBe(true);
+    });
+  }
+
+  it('reaches no models barrel or domain index', () => {
+    const barrels = reached(path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
+    const chains = barrels.map(file => describeChain(closure.files.get(file))).join('\n');
+    expect(barrels, `import models from @bike4mind/database/models/<domain>/<Name>Model:${chains}`).toEqual([]);
+  });
+
+  it(`compiles at most ${MAX_MODEL_FILES} model files`, () => {
+    const models = reached(DATABASE_MODELS, /Model\.ts$/);
+    expect(models.length, models.map(file => path.relative(DATABASE_MODELS, file)).join('\n')).toBeLessThanOrEqual(
+      MAX_MODEL_FILES
+    );
   });
 
   it.each(FORBIDDEN_PACKAGES)('does not load %s', pkg => {
@@ -178,11 +233,19 @@ describe('baseApi cold-start import graph', () => {
     const chain = closure.files.get(path.join(REPO_ROOT, file));
     expect(chain, `only the /api/auth routes may load it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
+});
 
+describe('cold-start import graph walker', () => {
   it('sees the strategies and verifyCallback from passportProviders.ts', () => {
     const providers = walk('apps/client/server/auth/passportProviders.ts');
     expect(providers.packages.has('passport-google-oauth20')).toBe(true);
     expect(providers.packages.has('@node-saml/passport-saml')).toBe(true);
     expect(providers.files.has(path.join(CLIENT, 'server/utils/auth/verifyCallback.ts'))).toBe(true);
+  });
+
+  it('follows @bike4mind/database subpaths, including the per-model wildcard', () => {
+    const ability = walk('packages/server-utils/src/auth/ability.ts');
+    expect(ability.files.has(path.join(REPO_ROOT, 'packages/database/src/utils/ability.ts'))).toBe(true);
+    expect(ability.files.has(path.join(DATABASE_MODELS, 'content/ProjectModel.ts'))).toBe(true);
   });
 });
