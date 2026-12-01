@@ -8,6 +8,7 @@
  * Source-agnostic: handles both CloudWatch and GitHub issue origins.
  */
 
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { SreMetrics } from '@bike4mind/common';

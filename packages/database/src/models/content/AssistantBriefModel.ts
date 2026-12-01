@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import {
   BRIEF_FOLLOW_UP_KINDS,

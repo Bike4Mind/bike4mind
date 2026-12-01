@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { randomUUID } from 'crypto';
 import BaseRepository from '@bike4mind/db-core';

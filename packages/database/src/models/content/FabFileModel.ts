@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   type AttachmentLakeAccess,
   CHUNK_STALL_REASONS,

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { randomUUID } from 'crypto';
 import { MAX_MAP_DIM } from './TavernMapModel';

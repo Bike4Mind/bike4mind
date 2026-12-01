@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import {
   OBLIGATION_DOCUMENT_KINDS,

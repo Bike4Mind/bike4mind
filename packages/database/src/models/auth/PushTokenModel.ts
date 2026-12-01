@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Types, type Document, type Model } from 'mongoose';
 
 export const PUSH_TOKEN_KINDS = ['device', 'liveActivity'] as const;

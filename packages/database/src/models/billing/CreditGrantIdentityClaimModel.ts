@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model } from 'mongoose';
 
 export interface ICreditGrantIdentityClaim {

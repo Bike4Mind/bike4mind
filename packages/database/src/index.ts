@@ -1,9 +1,5 @@
+import './registerMongoosePlugins';
 import mongoose from 'mongoose';
-import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
-
-// Register mongoose-lean-virtuals globally for all schemas
-// This enables .lean({ virtuals: true }) to include the default 'id' virtual getter
-mongoose.plugin(mongooseLeanVirtuals);
 
 export * from './models';
 export * from './seeds/seedModelPrices';

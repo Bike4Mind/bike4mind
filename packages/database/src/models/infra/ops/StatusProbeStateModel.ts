@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { DISPLAY_STATES, type DisplayState } from '@bike4mind/common/status';
 
