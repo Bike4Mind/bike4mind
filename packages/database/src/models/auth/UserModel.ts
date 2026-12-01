@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   THROTTLE_SOURCES,
   SUSPENSION_REASON_CATEGORIES,
@@ -2798,9 +2799,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
 
 // The permissions the user's admin roles carry, resolved per request into $locals by
 // packages/server-utils/src/auth/adminRoles.ts. A virtual so toJSON() carries it to the self view
-// while save() never persists it; undefined when roles were not resolved for this read.
+// while save() never persists it; undefined when roles were not resolved for this read. A
+// lean({ virtuals: true }) read runs this getter on a plain object, which has no $locals.
 UserSchema.virtual('roleAdminPermissions').get(function () {
-  return this.$locals.roleAdminPermissions;
+  return this.$locals?.roleAdminPermissions;
 });
 
 // Dedupe key for an authProviders entry: strategy and id joined by a U+0000 delimiter, a

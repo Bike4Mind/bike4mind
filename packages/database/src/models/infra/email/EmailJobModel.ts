@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   IEmailJobDocument,

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IVoice } from '@bike4mind/common';
 import { obfuscateApiKey } from '@bike4mind/utils';
 import BaseRepository from '@bike4mind/db-core';

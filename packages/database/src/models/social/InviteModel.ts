@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, PipelineStage, Schema } from 'mongoose';
 import {
   IInviteDocument,

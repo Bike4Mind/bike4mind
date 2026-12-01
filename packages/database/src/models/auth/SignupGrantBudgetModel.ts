@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import type { SignupGrantBudgetRepository } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
