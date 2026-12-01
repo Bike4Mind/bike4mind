@@ -8,7 +8,9 @@ import {
   OAuthClientModel,
   OAuthClientSignInModel,
   OAuthAuthorizationCodeModel,
+  OAuthClientRoleAssignmentModel,
   OAuthGrantModel,
+  OAuthRefreshTokenModel,
   User,
   oauthClientSignInRepository,
 } from '@bike4mind/database';
@@ -42,7 +44,7 @@ vi.mock('./oauthServer', async importOriginal => ({
 
 import { ForbiddenError } from '@bike4mind/common';
 import handler from '../../pages/api/oauth/token';
-import { generateAuthCode } from './oauthServer';
+import { generateAuthCode, generateIdToken } from './oauthServer';
 import { withAccountNotPurging } from './withAccountNotPurging';
 import { recordSignupNetwork, type NetworkRequest } from './networkMeta';
 
@@ -68,6 +70,8 @@ afterEach(async () => {
     OAuthClientSignInModel.deleteMany({}),
     OAuthAuthorizationCodeModel.deleteMany({}),
     OAuthGrantModel.deleteMany({}),
+    OAuthClientRoleAssignmentModel.deleteMany({}),
+    OAuthRefreshTokenModel.deleteMany({}),
   ]);
 });
 
@@ -87,7 +91,7 @@ const seedUser = (name: string, signupClientId: string | null) =>
     signupClientId,
   });
 
-const seedClient = (clientId: string, clientType?: 'relying-party') =>
+const seedClient = (clientId: string, clientType?: 'relying-party', roles: string[] = []) =>
   OAuthClientModel.create({
     ...(clientType ? { clientType } : {}),
     clientId,
@@ -96,6 +100,7 @@ const seedClient = (clientId: string, clientType?: 'relying-party') =>
     redirectUris: [REDIRECT],
     isActive: true,
     tokenEndpointAuthMethod: 'none',
+    roles: roles.map(key => ({ key, label: key })),
   });
 
 const signupClientIdOf = async (id: unknown) => (await User.findById(id).lean())?.signupClientId;
@@ -283,5 +288,129 @@ describe('POST /api/oauth/token redemption against a real database', () => {
     await expect(redeem(code)).rejects.toBeInstanceOf(ForbiddenError);
 
     expect(await OAuthClientSignInModel.countDocuments({ userId })).toBe(0);
+  });
+});
+
+describe('roles claim in the id_token against a real database', () => {
+  const VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+  const CHALLENGE = crypto.createHash('sha256').update(VERIFIER).digest('base64url');
+  const SCOPES = ['openid', 'roles', 'offline_access'];
+
+  beforeAll(async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    const actual = await vi.importActual<typeof import('./oauthServer')>('./oauthServer');
+    vi.mocked(generateIdToken).mockImplementation(actual.generateIdToken);
+  });
+  afterAll(() => {
+    vi.mocked(generateIdToken).mockImplementation(async () => 'id.jwt');
+    vi.unstubAllEnvs();
+  });
+
+  const post = async (body: Record<string, unknown>) => {
+    const { req, res } = createMocks({ method: 'POST', body });
+    (req as unknown as { logger: unknown }).logger = { log: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() };
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+    return res;
+  };
+  const rolesIn = (res: { _getJSONData: () => { id_token: string } }) =>
+    (JSON.parse(Buffer.from(res._getJSONData().id_token.split('.')[1], 'base64url').toString()) as { roles?: string[] })
+      .roles;
+
+  const signIn = async (userId: string, scopes = SCOPES) => {
+    await OAuthGrantModel.updateOne({ userId, clientId: CLIENT_A }, { $set: { scopes } }, { upsert: true });
+    const code = await generateAuthCode({
+      clientId: CLIENT_A,
+      userId,
+      redirectUri: REDIRECT,
+      scopes,
+      codeChallenge: CHALLENGE,
+    });
+    const res = await post({
+      grant_type: 'authorization_code',
+      code,
+      client_id: CLIENT_A,
+      redirect_uri: REDIRECT,
+      code_verifier: VERIFIER,
+    });
+    expect(res._getStatusCode()).toBe(200);
+    return res;
+  };
+  const refresh = (refreshToken: string) =>
+    post({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: CLIENT_A });
+  const assign = (userId: string, clientId: string, role: string) =>
+    OAuthClientRoleAssignmentModel.create({ userId, clientId, role, assignedBy: 'admin' });
+
+  const seedRoleUser = async (name: string) => {
+    await seedClient(CLIENT_A, 'relying-party', ['editor', 'viewer']);
+    await seedClient(CLIENT_B, 'relying-party', ['owner']);
+    const userId = String((await seedUser(name, CLIENT_A))._id);
+    await assign(userId, CLIENT_A, 'viewer');
+    await assign(userId, CLIENT_A, 'editor');
+    await assign(userId, CLIENT_B, 'owner');
+    return userId;
+  };
+
+  it('releases only the requesting client roles on an authorization-code exchange', async () => {
+    const userId = await seedRoleUser('roles-code');
+
+    expect(rolesIn(await signIn(userId))).toEqual(['editor', 'viewer']);
+  });
+
+  it('omits the claim when the roles scope was not granted', async () => {
+    const userId = await seedRoleUser('roles-noscope');
+
+    expect(rolesIn(await signIn(userId, ['openid']))).toBeUndefined();
+  });
+
+  it('reads roles live on refresh, so a removed assignment drops out of the next id_token', async () => {
+    const userId = await seedRoleUser('roles-refresh');
+    const first = await signIn(userId);
+    await OAuthClientRoleAssignmentModel.deleteOne({ userId, clientId: CLIENT_A, role: 'editor' });
+
+    const refreshed = await refresh(first._getJSONData().refresh_token);
+
+    expect(refreshed._getStatusCode()).toBe(200);
+    expect(rolesIn(refreshed)).toEqual(['viewer']);
+  });
+
+  it('does not release a role the client no longer defines', async () => {
+    const userId = await seedRoleUser('roles-undefined');
+    await OAuthClientModel.updateOne({ clientId: CLIENT_A }, { $set: { roles: [{ key: 'viewer', label: 'viewer' }] } });
+
+    expect(rolesIn(await signIn(userId))).toEqual(['viewer']);
+  });
+
+  it('releases an empty list for a user with no assignments', async () => {
+    await seedClient(CLIENT_A, 'relying-party', ['editor']);
+    const userId = String((await seedUser('roles-none', CLIENT_A))._id);
+
+    expect(rolesIn(await signIn(userId))).toEqual([]);
+  });
+
+  it.each([
+    ['revoked grant', (userId: string) => OAuthGrantModel.deleteOne({ userId, clientId: CLIENT_A })],
+    [
+      'suspended user',
+      (userId: string) => User.updateOne({ _id: userId }, { $set: { 'moderation.status': 'suspended' } }),
+    ],
+  ])('refuses a refresh with invalid_grant after a %s', async (_label, breakIt) => {
+    const userId = await seedRoleUser('roles-refused');
+    const first = await signIn(userId);
+    await breakIt(userId);
+
+    const res = await refresh(first._getJSONData().refresh_token);
+
+    expect(res._getStatusCode()).toBe(400);
+    expect(res._getJSONData()).toMatchObject({ error: 'invalid_grant' });
+    expect(res._getJSONData().id_token).toBeUndefined();
+  });
+
+  it('releases no roles on a refresh for a soft-deleted user', async () => {
+    const userId = await seedRoleUser('roles-deleted');
+    const first = await signIn(userId);
+    // deletedAt is not in the User schema, so a strict update would drop it.
+    await User.updateOne({ _id: userId }, { $set: { deletedAt: new Date() } }, { strict: false });
+
+    expect(rolesIn(await refresh(first._getJSONData().refresh_token))).toEqual([]);
   });
 });
