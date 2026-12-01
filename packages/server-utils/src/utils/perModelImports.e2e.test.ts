@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
-import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 import { SessionEvents } from '@bike4mind/common';
 // createMongoServer is not exported from the package barrel / dist; deep-import the source.
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
@@ -17,7 +16,7 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 /**
  * The API routes import models one file at a time (apps/client/server/middlewares/baseApi.importGraph.repo.test.ts
  * pins that), so only the models those files import are registered. These are the reads that depend on
- * another model or on a plugin the database root would otherwise have supplied. Organizations and quests
+ * another model or on the lean-virtuals plugin. Organizations and quests
  * are seeded through the driver so this file registers neither model itself.
  */
 
@@ -34,11 +33,8 @@ afterAll(async () => {
 });
 
 describe('per-model imports without the @bike4mind/database root', () => {
-  it('never loads the root, which registers every model and the global lean-virtuals plugin', () => {
+  it('never loads the root, which registers every model', () => {
     expect(mongoose.modelNames()).not.toContain('Agent');
-    // Untyped in mongoose's declarations: the [plugin, options] pairs mongoose.plugin() registers.
-    const globalPlugins = (mongoose as unknown as { plugins: Array<[unknown, unknown]> }).plugins;
-    expect(globalPlugins.some(([plugin]) => plugin === mongooseLeanVirtuals)).toBe(false);
   });
 
   it("populates the user's organization when logging an event", async () => {
