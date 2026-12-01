@@ -2020,8 +2020,8 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
   it('names the valid range for a slide past the end', async () => {
     const out = await run(ctxFor(deckRows), { start_slide: 65 });
 
-    expect(out).toContain('Slide 65 is out of range');
-    expect(out).toContain('it has 64 slides');
+    expect(out).toContain('Slide 65 is past the last slide with text');
+    expect(out).toContain('(slide 64)');
   });
 
   it('names the length for an offset past the end', async () => {
@@ -2142,6 +2142,42 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     expect(
       (ctx.db.fabfilechunks as { findTextsByFabFileId: ReturnType<typeof vi.fn> }).findTextsByFabFileId
     ).not.toHaveBeenCalled();
+  });
+
+  it('offers an offset that a second read honours', async () => {
+    const rows = [{ id: 'c1', text: 'abcdefghij'.repeat(3000) }];
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const first = await run(ctxFor(rows, pdf), { max_chars: 1000 });
+    const next = Number(/More follows: call again with file_id and offset=(\d+)/.exec(first)?.[1]);
+    expect(next).toBe(1000);
+
+    const second = await run(ctxFor(rows, pdf), { offset: next, max_chars: 1000 });
+    expect(second).toContain(`Range: characters ${next}-2000`);
+  });
+
+  it('stops offering offsets once the next one is past the cap', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, text: 'x'.repeat(300_000) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const out = await run(ctxFor(rows, pdf), { offset: 999_500, max_chars: 1000 });
+
+    expect(out).toContain('Range: characters 999500-1000500');
+    expect(out).toContain('as far as this tool reads');
+    expect(out).not.toMatch(/offset=\d/);
+  });
+
+  it('says the cap was hit when the requested slide is not within it', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'x'.repeat(600_000)}` },
+      { id: 'c2', text: 'y'.repeat(600_000) },
+      { id: 'c3', text: 'Slide 5: late' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 5 });
+
+    expect(out).toContain('Slide 5 was not found in the first 1000000 characters');
+    expect(out).toContain('as far as this tool reads');
   });
 
   it('treats an empty page after an exactly full one as the end of the file', async () => {

@@ -588,7 +588,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 searchCapped
                   ? `Slide ${startSlide} was not found in the first ${MAX_RANGE_OFFSET} characters of ${rangeLabel}, which is as far as this tool reads.`
                   : slideCount > 0
-                    ? `Slide ${startSlide} is out of range for ${rangeLabel}: it has ${slideCount} slides. Retry with start_slide between 1 and ${slideCount}.`
+                    ? `Slide ${startSlide} is past the last slide with text in ${rangeLabel} (slide ${slideCount}). Retry with start_slide between 1 and ${slideCount}.`
                     : `Slide ${startSlide} was not found in ${rangeLabel}. Use offset instead.`
               );
             }
@@ -643,7 +643,10 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 // Only a slide that began inside this window: restarting the one it began in would re-read it.
                 const resume =
                   span && span.lastAt > start ? `start_slide=${span.last} or offset=${end}` : `offset=${end}`;
-                rangeLines += `. More follows: call again with file_id and ${resume}`;
+                rangeLines +=
+                  end > MAX_RANGE_OFFSET
+                    ? `. Reading stops here: ${MAX_RANGE_OFFSET} characters is as far as this tool reads`
+                    : `. More follows: call again with file_id and ${resume}`;
               }
               rangeLines += '\n';
             }
