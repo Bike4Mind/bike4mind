@@ -554,20 +554,43 @@ describe('ChatService deferred tools', () => {
       expect(JSON.stringify(changes(next))).not.toContain('mcp__echo_echo');
     });
 
-    it('sends a tool change between turns without repeating unchanged guidance', async () => {
-      const { id } = await service.createSession();
-      const first = await turn(id, 'hello');
+    it('does not repeat guidance for the record that drops a server removed mid-turn', async () => {
+      // State follows the bindings, as in the app, so the server list in the guidance changes with them.
+      service = createService({
+        ensureConnected: async () => {},
+        tools: () => bindings,
+        state: async () => ({
+          servers: bindings.map(binding => ({ name: binding.serverName, status: 'connected', tools: [binding] })),
+        }),
+        findTool: (name: string) => bindings.find(binding => binding.definition.schema.name === name),
+      } as unknown as McpManager);
       bindings = [echo];
-      const added = await turn(id, 'again');
-      const next = await turn(id, 'once more');
+      const { id } = await service.createSession();
+      const before = post.mock.calls.length;
+      await service.send(id, 'read it');
+      await vi.waitUntil(() => streams.length === before + 1, { timeout: 3000, interval: 5 });
+      bindings = [];
+      streams[before].write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id: 'call_1', name: 'file_read', arguments: JSON.stringify({ path: join(root, 'tiny.txt') }) }],
+        })
+      );
+      streams[before].write(frame('[DONE]'));
+      await vi.waitUntil(() => streams.length === before + 2, { timeout: 3000, interval: 5 });
+      streams[before + 1].write(frame({ type: 'content', text: 'It says z.' }));
+      streams[before + 1].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 3000, interval: 5 });
 
-      const guidance = (request: Body) =>
-        JSON.stringify(request.messages).match(/Your tools and access from this turn on:/g) ?? [];
-      expect(guidance(first)).toHaveLength(1);
-      expect(JSON.stringify(changes(added))).toContain('tool_addition');
-      expect(guidance(added)).toHaveLength(1);
-      const unmarked = ({ cache: _cache, ...rest }: WireMessage) => rest;
-      expect(next.messages.slice(0, added.messages.length).map(unmarked)).toEqual(added.messages.map(unmarked));
+      const next = await turn(id, 'continue');
+      const records = (await store.get(id))?.messages.flatMap(message => message.toolState ?? []) ?? [];
+      // The mid-turn change is stored on the turn it happened in; the next turn's record only drops the tool.
+      expect(records).toHaveLength(2);
+      expect(records[0].tools).toContain('mcp__echo_echo');
+      expect(records[1].tools).not.toContain('mcp__echo_echo');
+      expect(records[1].text).toBe(records[0].text);
+      expect(records[0].text).toContain('none configured');
+      expect(JSON.stringify(next.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(1);
       expectChangesDeclared(next);
     });
   });
