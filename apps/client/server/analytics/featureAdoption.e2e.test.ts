@@ -33,6 +33,7 @@ import {
   outcomesPipeline,
   summarizeAdoption,
 } from './featureAdoption';
+import { recordRequestFeatureAttempt } from './featureOperationAttempt';
 
 vi.mock('@bike4mind/server-utils/analytics/signupCohort', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/server-utils/analytics/signupCohort')>();
@@ -407,5 +408,29 @@ describe('feature operation telemetry', () => {
     expect(outcomesPipeline({ ...query, client: 'desktop' }, window)[0]).toMatchObject({
       $match: { client: 'desktop' },
     });
+  });
+
+  it('groups outcomes per user, feature and period so mixed outcomes do not outnumber the ledger groups', async () => {
+    await operation('ok', '2026-06-10', { outcome: 'succeeded' });
+    await operation('stopped', '2026-06-10', { outcome: 'stopped' });
+    await operation('failed', '2026-06-10', { outcome: 'failed', outcomeReason: 'timeout' });
+    await operation('pending', '2026-06-11');
+    expect(await FeatureOperation.aggregate(outcomesPipeline(query, window))).toHaveLength(1);
+  });
+
+  it('settles a jobs-backed request attempt whose job finished before the attempt row existed', async () => {
+    const early = imageJob('succeeded');
+    await settleFeatureOperationFromJob(early, logger);
+    const findById = vi
+      .spyOn(generationJobRepository, 'findById')
+      .mockImplementation(async id => (id === early.id ? early : null));
+    await recordRequestFeatureAttempt(
+      { user: { id: String(ids.external) }, headers: {}, logger } as unknown as Parameters<
+        typeof recordRequestFeatureAttempt
+      >[0],
+      { feature: 'image_generation', operationId: 'image-quest', outcomeSource: 'jobs', jobIds: [early.id] }
+    );
+    findById.mockRestore();
+    expect(await FeatureOperation.findOne().lean()).toMatchObject({ operationId: 'image-quest', outcome: 'succeeded' });
   });
 });

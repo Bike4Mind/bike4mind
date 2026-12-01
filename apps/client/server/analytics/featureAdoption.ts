@@ -91,14 +91,8 @@ export function adoptionPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
 }
 
 export type OutcomeGroup = {
-  _id: {
-    userId: string;
-    feature: FeatureOperationFeature;
-    previous: boolean;
-    outcome: FeatureOperationOutcome | null;
-    reason: string | null;
-  };
-  operations: number;
+  _id: { userId: string; feature: FeatureOperationFeature; previous: boolean };
+  outcomes: { outcome: FeatureOperationOutcome | null; reason: string | null; operations: number }[];
 };
 
 /** Recorded attempts and outcomes, assigned to the period of the operation's first attempt. */
@@ -126,6 +120,13 @@ export function outcomesPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
         operations: { $sum: 1 },
       },
     },
+    // One group per user, feature and period, like the ledger, so both share ADOPTION_GROUP_LIMIT fairly.
+    {
+      $group: {
+        _id: { userId: '$_id.userId', feature: '$_id.feature', previous: '$_id.previous' },
+        outcomes: { $push: { outcome: '$_id.outcome', reason: '$_id.reason', operations: '$operations' } },
+      },
+    },
     { $limit: ADOPTION_GROUP_LIMIT + 1 },
   ];
 }
@@ -133,14 +134,11 @@ export function outcomesPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
 function outcomeCounts(groups: OutcomeGroup[]): AdoptionOutcomeCounts {
   const reasons = new Map<string, number>();
   const counts = { attempted: 0, succeeded: 0, failed: 0, stopped: 0, unresolved: 0 };
-  for (const group of groups) {
-    counts.attempted += group.operations;
-    if (group._id.outcome === null) counts.unresolved += group.operations;
-    else counts[group._id.outcome] += group.operations;
-    if (group._id.outcome === 'failed') {
-      const reason = group._id.reason ?? 'unknown';
-      reasons.set(reason, (reasons.get(reason) ?? 0) + group.operations);
-    }
+  for (const { outcome, reason, operations } of groups.flatMap(group => group.outcomes)) {
+    counts.attempted += operations;
+    if (outcome === null) counts.unresolved += operations;
+    else counts[outcome] += operations;
+    if (outcome === 'failed') reasons.set(reason ?? 'unknown', (reasons.get(reason ?? 'unknown') ?? 0) + operations);
   }
   return {
     ...counts,
@@ -205,8 +203,10 @@ export function summarizeAdoption(
     }
     for (const group of currentRecorded ?? []) {
       const row = contribution(group._id.userId);
-      row.attempts += group.operations;
-      if (group._id.outcome === 'succeeded') row.attemptSuccesses += group.operations;
+      for (const { outcome, operations } of group.outcomes) {
+        row.attempts += operations;
+        if (outcome === 'succeeded') row.attemptSuccesses += operations;
+      }
     }
     const rows = [...contributions.values()].sort((a, b) => a.userId.localeCompare(b.userId));
     const successfulUsers = rows.filter(row => row.operations > 0).length;
