@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { createModelCollections, createModelIndexes, Migration } from '@bike4mind/database';
 import { configureSecretsAtRest } from '@bike4mind/utils/security';
-import { createMongoServer } from '../../database/src/__test__/createMongoServer';
+import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../database/src/__test__/createMongoServer';
 // The models the DatabaseMigrator registers beyond the @bike4mind/database barrel.
 import '@bike4mind/server-utils/dataSubject/registry/index';
 import { AvailableMigrations } from './migrations';
@@ -18,7 +18,9 @@ vi.mock('./legacyQuestPlanArchiveStorage', () => {
   return { filesArchiveStorage: () => ({ upload: unexpected, generateSignedUrl: unexpected, overwrite: unexpected }) };
 });
 
-vi.setConfig({ testTimeout: 600_000, hookTimeout: 120_000 });
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+// The whole chain runs in one test.
+const EVERY_MIGRATION = { timeout: MONGO_TEST_TIMEOUT_MS * 5 };
 
 const logger = { info: vi.fn(), warn: vi.fn() };
 let server: Awaited<ReturnType<typeof createMongoServer>>;
@@ -38,7 +40,7 @@ afterAll(async () => {
 
 // The DatabaseMigrator order on a new database: collections, then every migration, then the schema indexes. Runs each
 // migration itself, not through MigrationManager.up(), so one failure does not hide the rest.
-it('runs every migration on an empty database before any schema index exists', async () => {
+it('runs every migration on an empty database before any schema index exists', EVERY_MIGRATION, async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   await createModelCollections(mongoose, logger);
 
