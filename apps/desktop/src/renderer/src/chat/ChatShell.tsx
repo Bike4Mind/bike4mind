@@ -1,4 +1,4 @@
-import { isLinkedChatBusy } from '@shared/webLinkedChat';
+import { isLinkedChatBusy, isLinkedWebSession } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -160,6 +160,7 @@ import { useVideoJobs, VideoJobsContext } from './useVideoJobs';
 import { ArtifactBrowserContext, openArtifactInSessionBrowser } from './ArtifactCard';
 import { WebLinkContext } from './WebResults';
 import { useConversation, useModelCatalog, useSessionStatusFeed, useSessions, type SessionPlacement } from './useChat';
+import { useWebChatModelCatalog } from './useWebChatModelCatalog';
 import { useSidebarSections } from './useSidebarSections';
 import { usePromptSuggestion } from './usePromptSuggestion';
 import { useFileDrop } from './useFileDrop';
@@ -467,11 +468,13 @@ export function ChatShell({
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
   // hosted models; this machine's local engine is not one it can run.
-  const pickerCatalog = useMemo(
-    () =>
-      capabilities.models ? catalog : { ...catalog, models: catalog.models.filter(model => !isLocalBackend(model)) },
-    [capabilities.models, catalog]
-  );
+  // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
+  const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
+  const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  const pickerCatalog = useMemo(() => {
+    const base = linkedWebChat ? webChatCatalog : catalog;
+    return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
+  }, [capabilities.models, catalog, linkedWebChat, webChatCatalog]);
   const modelServers = useModelServers();
   const savedServers = useMemo(() => modelServers?.filter(server => !server.local), [modelServers]);
   const {
@@ -2754,7 +2757,7 @@ export function ChatShell({
                             modelId={conversation.session?.model ?? null}
                             disabled={chatSettingsLocked}
                             onSelect={model => void conversation.setModel(model)}
-                            noLocal={capabilities.models ? noLocal : null}
+                            noLocal={capabilities.models && !linkedWebChat ? noLocal : null}
                             local={capabilities.models && localMode}
                             onOpenModels={() => setScreen('models')}
                             switchCredits={model =>

@@ -353,7 +353,8 @@ export async function importNotebook(
   const session: ChatSession = {
     id: sessionId,
     title: deriveTitle(notebook.name),
-    model: existing?.model ?? (await deps.pickModel()) ?? '',
+    // A copy keeps whatever model it has; a new one continues on the web's, which the server can run.
+    model: existing?.model || notebook.lastUsedModel || (await deps.pickModel()) || '',
     createdAt: notebook.createdAt,
     updatedAt: notebook.updatedAt,
     mode: 'chat',

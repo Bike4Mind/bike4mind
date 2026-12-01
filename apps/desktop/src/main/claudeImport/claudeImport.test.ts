@@ -642,6 +642,7 @@ describe('web session sync', () => {
     updatedAt: string;
     /** A soft delete: gone from the plain list and the detail route, a tombstone in the change feed. */
     deletedAt?: string;
+    lastUsedModel?: string;
     quests: { id: string; prompt: string; reply?: string; status?: string }[];
   }
 
@@ -767,6 +768,34 @@ describe('web session sync', () => {
       const state = await service.state();
       expect(state.web.counts).toEqual({ found: 1, imported: 1, skipped: 0, failed: 0 });
       expect(state.web.lastSyncAt).not.toBeNull();
+    });
+
+    it("starts a new synced chat on the notebook's last used model, and keeps a copy's own pick", async () => {
+      const notebooks = oneNotebook();
+      notebooks.nb1.lastUsedModel = 'gpt-5';
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      expect((await store.get(id))?.model).toBe('gpt-5');
+
+      await store.setModel(id, 'claude-sonnet-4-5');
+      notebooks.nb1.lastUsedModel = 'gemini-2.5-pro';
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const session = await store.get(id);
+      expect(session?.messages).toHaveLength(4);
+      expect(session?.model).toBe('claude-sonnet-4-5');
+    });
+
+    it('falls back to the default pick when the notebook names no model', async () => {
+      const web = fakeWeb(oneNotebook());
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.model).toBe('picked-model');
     });
 
     it.each([
@@ -2562,6 +2591,12 @@ describe('webSessionMapper', () => {
         updatedAt: '2026-01-03T00:00:00.000Z',
         version: expect.stringMatching(/^v2\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
       });
+    });
+
+    it('reads the last used model, when the row names one', () => {
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: ' gpt-5 ' })?.lastUsedModel).toBe('gpt-5');
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: '' })).not.toHaveProperty('lastUsedModel');
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: 42 })).not.toHaveProperty('lastUsedModel');
     });
 
     it('rejects rows without a safe id', () => {

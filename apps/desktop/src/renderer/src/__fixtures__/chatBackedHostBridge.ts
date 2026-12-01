@@ -141,6 +141,13 @@ const routeFor = (
     case 'queue/sendNow':
       return route('sendQueuedMessageNow', p => [p.sessionId, p.queuedId]);
     case 'model/list':
+      if (params.scope === 'webChat') {
+        return route(
+          'listWebChatModels',
+          p => [p.force === true],
+          r => ({ models: r })
+        );
+      }
       return route(
         'listModels',
         p => (p.force === undefined ? [] : [p.force]),

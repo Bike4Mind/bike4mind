@@ -10,6 +10,7 @@ import type { ModelListOptions } from '../modelServers/ModelServerRegistry';
 import { parseVideoModels } from './media/videoModels';
 import { hostedControls, withOllamaContext } from './modelControls';
 import { supportsReasoningEffort } from './reasoningEffort';
+import { localModelsForWebChat, readPublicModelPage, selectWebChatModels } from './webChatModels';
 import { currentLocalContext, OllamaLocal } from './OllamaLocal';
 
 /**
@@ -36,6 +37,12 @@ const CACHE_TTL_MS = 5 * 60_000;
  * for the full TTL.
  */
 const VIDEO_EMPTY_TTL_MS = 60_000;
+
+/**
+ * The synced web chat list is read again on window focus (see useWebChatModelCatalog), so this only
+ * bounds how often focus costs a round trip; short, so a model the web stops offering drops quickly.
+ */
+const WEB_CHAT_TTL_MS = 60_000;
 
 /** Bounds what that read can add to a turn's start. */
 const VIDEO_MODELS_TIMEOUT_MS = 5_000;
@@ -125,6 +132,10 @@ export class ModelCatalog {
   private imageCache: { environmentUrl: string; models: string[]; expiresAt: number } | null = null;
 
   private videoCache: { environmentUrl: string; models: VideoModel[]; expiresAt: number } | null = null;
+
+  private publicRowsRead: { environmentUrl: string; rows: Promise<unknown[] | null> } | null = null;
+
+  private webChatCache: { environmentUrl: string; models: ChatModelOption[]; expiresAt: number } | null = null;
 
   constructor(
     private readonly deps: ModelCatalogDeps,
@@ -220,7 +231,29 @@ export class ModelCatalog {
    * always offered.
    */
   private async readReasoning(api: AuthenticatedApiClient): Promise<HostedReasoningById | null> {
-    const reasoning = new Map<string, HostedReasoning>();
+    const rows = await this.publicModelRows(api, 'effort levels');
+    const page = rows && parseReasoningPage({ data: rows });
+    return page ? new Map(page.rows) : null;
+  }
+
+  /**
+   * Every `/api/v1/models` row for this caller, or null when the read failed or the server does not
+   * publish the list. Shared by the effort-level read and the synced web chat list: a window focus
+   * starts both, so a read already on its way for this environment is joined rather than repeated.
+   */
+  private publicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
+    const environmentUrl = this.deps.getEnvironmentUrl();
+    const inFlight = this.publicRowsRead;
+    if (inFlight?.environmentUrl === environmentUrl) return inFlight.rows;
+    const rows = this.readPublicModelRows(api, purpose).finally(() => {
+      if (this.publicRowsRead?.rows === rows) this.publicRowsRead = null;
+    });
+    this.publicRowsRead = { environmentUrl, rows };
+    return rows;
+  }
+
+  private async readPublicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
+    const rows: unknown[] = [];
     let cursor: string | null = null;
     try {
       for (let page = 0; page < PUBLIC_MODELS_MAX_PAGES; page++) {
@@ -228,22 +261,61 @@ export class ModelCatalog {
           params: { limit: PUBLIC_MODELS_PAGE, ...(cursor ? { cursor } : {}) },
           timeout: PUBLIC_MODELS_TIMEOUT_MS,
         });
-        const read = parseReasoningPage(response);
+        const read = readPublicModelPage(response);
         if (!read) return null;
-        for (const [id, row] of read.rows) reasoning.set(id, row);
+        rows.push(...read.rows);
         cursor = read.nextCursor;
         if (!cursor) break;
       }
       if (cursor) {
         this.deps.logger.warn(
-          `CHAT: effort levels read stopped at ${PUBLIC_MODELS_MAX_PAGES} pages; later models keep the fallback levels`
+          `CHAT: ${purpose} read stopped at ${PUBLIC_MODELS_MAX_PAGES} pages; later models are left out`
         );
       }
     } catch (err) {
-      this.deps.logger.debug(`CHAT: effort levels unavailable: ${err instanceof Error ? err.message : 'unknown'}`);
+      this.deps.logger.debug(`CHAT: ${purpose} unavailable: ${err instanceof Error ? err.message : 'unknown'}`);
       return null;
     }
-    return reasoning;
+    return rows;
+  }
+
+  /**
+   * What the picker offers in a chat synced with the web: the server's own list for this caller (see
+   * selectWebChatModels), with this device's models listed after it as unavailable. Cached per
+   * environment like `list`; a failed or empty read is not cached, for the same reason.
+   */
+  async listWebChat(force = false): Promise<ChatModelCatalog> {
+    const api = this.deps.getApiClient();
+    const environmentUrl = this.deps.getEnvironmentUrl();
+    const entry = this.webChatCache;
+    const hit =
+      !force && entry?.environmentUrl === environmentUrl && Date.now() < entry.expiresAt ? entry.models : null;
+    const [local, rows] = await Promise.all([
+      this.listLocal(),
+      api && !hit ? this.publicModelRows(api, 'web chat models') : null,
+    ]);
+    const unavailable = localModelsForWebChat(local);
+    if (hit) return { models: [...hit, ...unavailable] };
+    if (!api) return { models: unavailable, error: 'Sign in to see the models this chat can use.' };
+    const models = rows ? selectWebChatModels(rows) : [];
+    if (models.length === 0) {
+      this.webChatCache = null;
+      if (rows) this.deps.logger.warn('CHAT: server listed no text models for web chats');
+      return {
+        models: unavailable,
+        error: rows ? 'This server offers no models for this chat.' : 'Could not load the model list from this server.',
+      };
+    }
+    // Only a read for the environment still selected is kept; one that changed meanwhile is answered but not cached.
+    if (environmentUrl === this.deps.getEnvironmentUrl()) {
+      this.webChatCache = { environmentUrl, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
+    }
+    return { models: [...models, ...unavailable] };
+  }
+
+  /** After the server refused a model in a synced chat, so the next picker read asks it again. */
+  forgetWebChat(): void {
+    this.webChatCache = null;
   }
 
   /** Device discovery never depends on the configured server or account. */

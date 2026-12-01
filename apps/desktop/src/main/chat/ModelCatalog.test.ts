@@ -603,9 +603,13 @@ describe('ModelCatalog', () => {
       .mockResolvedValueOnce({ data: [{ id: 'second', reasoning_efforts: ['xhigh'] }], next_cursor: null });
 
     await catalog.list();
-    await waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
-    const levels = (await catalog.list()).models.map(model => model.controls?.effort?.levels);
-    expect(levels).toEqual([['none', 'high'], ['xhigh']]);
+    await waitFor(async () =>
+      expect((await catalog.list()).models.map(model => model.controls?.effort?.levels)).toEqual([
+        ['none', 'high'],
+        ['xhigh'],
+      ])
+    );
+    expect(effortsPage).toHaveBeenCalledTimes(2);
     expect(effortsPage.mock.calls[1]?.[0]).toMatchObject({
       params: { limit: 100, cursor: 'page-2' },
       timeout: 5_000,
@@ -763,5 +767,129 @@ describe('ModelCatalog.listVideoModels', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ModelCatalog.listWebChat', () => {
+  const textRow = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, type: 'text', ...extra });
+  let environmentUrl: string;
+  let signedIn: boolean;
+  let get: Mock<(path: string, config?: { params?: { cursor?: string } }) => Promise<unknown>>;
+  let local: { models: Mock<() => Promise<{ id: string; name: string }[]>> };
+  let catalog: ModelCatalog;
+
+  beforeEach(() => {
+    environmentUrl = 'http://localhost:3000';
+    signedIn = true;
+    get = vi.fn().mockResolvedValue({
+      data: [textRow('gpt-5'), textRow('o3-mini', { supports_tools: false })],
+      next_cursor: null,
+    });
+    local = { models: vi.fn().mockResolvedValue([{ id: 'local:ollama:qwen', name: 'qwen' }]) };
+    catalog = new ModelCatalog(
+      {
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        getApiClient: () => (signedIn ? ({ get } as unknown as AuthenticatedApiClient) : null),
+        getEnvironmentUrl: () => environmentUrl,
+      },
+      local as never
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("lists the server's text models, then this device's as unavailable", async () => {
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBeUndefined();
+    expect(models.map(model => [model.id, model.unavailable])).toEqual([
+      ['gpt-5', undefined],
+      ['o3-mini', undefined],
+      ['local:ollama:qwen', 'Runs on this device. Synced chats reply from Bike4Mind.'],
+    ]);
+    expect(get).toHaveBeenCalledWith('/api/v1/models', expect.objectContaining({ params: { limit: 100 } }));
+  });
+
+  it('reads every page', async () => {
+    get.mockImplementation(async (_path, config) =>
+      config?.params?.cursor
+        ? { data: [textRow('b')], next_cursor: null }
+        : { data: [textRow('a')], next_cursor: 'page-2' }
+    );
+    expect((await catalog.listWebChat()).models.map(model => model.id)).toEqual(['a', 'b', 'local:ollama:qwen']);
+  });
+
+  it('serves a read within a minute from cache, and reads again after it or when forced', async () => {
+    await catalog.listWebChat();
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(1);
+    await catalog.listWebChat(true);
+    expect(get).toHaveBeenCalledTimes(2);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 60_001);
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not serve another environment its list', async () => {
+    await catalog.listWebChat();
+    environmentUrl = 'https://other.test';
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets the cached list on request', async () => {
+    await catalog.listWebChat();
+    catalog.forgetWebChat();
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['fails', () => get.mockRejectedValue(new Error('offline')), 'Could not load the model list from this server.'],
+    ['is not a page', () => get.mockResolvedValue({ models: [] }), 'Could not load the model list from this server.'],
+    [
+      'lists no text model',
+      () => get.mockResolvedValue({ data: [], next_cursor: null }),
+      'This server offers no models for this chat.',
+    ],
+  ])('says so, keeps the device rows and caches nothing when the read %s', async (_, arrange, message) => {
+    arrange();
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBe(message);
+    expect(models.map(model => model.id)).toEqual(['local:ollama:qwen']);
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks to sign in when signed out, without a request', async () => {
+    signedIn = false;
+    const { error } = await catalog.listWebChat();
+    expect(error).toBe('Sign in to see the models this chat can use.');
+    expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe('ModelCatalog public list reads', () => {
+  it('joins one /api/v1/models read when the catalog and the synced chat list ask at once', async () => {
+    const effortsPage = vi
+      .fn()
+      .mockResolvedValue({ data: [{ id: 'gpt-5', name: 'GPT-5', type: 'text' }], next_cursor: null });
+    const get = vi.fn((path: string) => (path === '/api/v1/models' ? effortsPage() : Promise.resolve({ models: [] })));
+    const catalog = new ModelCatalog(
+      {
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        getApiClient: () => ({ get }) as unknown as AuthenticatedApiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+      },
+      { models: async () => [] } as never
+    );
+    const [, web] = await Promise.all([catalog.list(), catalog.listWebChat()]);
+    expect(web.models.map(model => model.id)).toEqual(['gpt-5']);
+    expect(effortsPage).toHaveBeenCalledTimes(1);
+
+    await catalog.listWebChat(true);
+    expect(effortsPage).toHaveBeenCalledTimes(2);
   });
 });
