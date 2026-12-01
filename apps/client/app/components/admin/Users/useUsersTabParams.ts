@@ -1,9 +1,15 @@
-import { ADMIN_TAB_PARAM, ADMIN_USERS_TAB_SLUG } from '@bike4mind/common';
+import {
+  ADMIN_TAB_PARAM,
+  ADMIN_USERS_TAB_SLUG,
+  CREDITS_PAGE_READ,
+  meetsAdminPermissionRequirement,
+} from '@bike4mind/common';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
+import { useUser } from '@client/app/contexts/UserContext';
 import {
   DEFAULT_USERS_PARAMS,
   USERS_FILTER_KEYS,
@@ -61,7 +67,15 @@ export const useUsersParams = (): readonly [UsersListParams, (patch: Partial<Use
   const navigate = useNavigate();
   const urlView = useMemo(() => usersViewFromSearch(search), [search]);
 
-  const params = useMemo(() => (urlView ? { ...storedParams, ...urlView } : storedParams), [storedParams, urlView]);
+  const currentUser = useUser(state => state.currentUser);
+  // The server refuses the Plan filter without the subscription read, so a plan from a link or a
+  // shared saved view is dropped rather than failing the whole list with a 403.
+  const dropsPlan = !!currentUser && !meetsAdminPermissionRequirement(currentUser, CREDITS_PAGE_READ);
+
+  const params = useMemo(() => {
+    const merged = urlView ? { ...storedParams, ...urlView } : storedParams;
+    return dropsPlan && merged.plan !== undefined ? { ...merged, plan: undefined } : merged;
+  }, [storedParams, urlView, dropsPlan]);
 
   const setParams = useCallback(
     (patch: Partial<UsersListParams>) => {

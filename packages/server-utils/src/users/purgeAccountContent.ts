@@ -261,6 +261,7 @@ async function purgePersonalSkills(
       const listingId = String(listing._id);
       await collectionFor('SkillListingVersion').deleteMany({ listingId });
       await collectionFor('SkillListingImport').deleteMany({ listingId });
+      await collectionFor('SkillListingProposal').deleteMany({ listingId });
       await collectionFor('SkillListingReport').deleteMany({ listingId });
       await collectionFor('SkillBundle').updateMany({ listingIds: listingId }, { $pull: { listingIds: listingId } });
       await listings.deleteOne({ _id: listing._id, ...ownedListings });

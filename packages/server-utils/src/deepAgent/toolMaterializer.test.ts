@@ -4,6 +4,7 @@ import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
 import { usdToCredits } from '@bike4mind/utils';
 import type { ICompletionBackend } from '@bike4mind/llm-adapters';
+import { URL_NOT_IN_CONVERSATION_MESSAGE, type ToolBuilderDeps } from '@bike4mind/services/llm';
 
 // Collaborators of the materializer, stubbed so the REAL buildSharedTools still runs: a mocked
 // builder could only prove the availability map was passed, not that an unavailable tool fails to
@@ -126,6 +127,17 @@ describe('createDeepAgentToolMaterializer', () => {
     expect(resolveToolAvailabilityMock).not.toHaveBeenCalled();
   });
 
+  it('lets web_fetch open only URLs from the charter text', async () => {
+    const tools = await materialize()(['web_fetch'], 'owner-1', ['Track https://paper.test/a']);
+    const toolDeps = buildSharedToolsSpy.mock.calls[0][0] as ToolBuilderDeps;
+    expect(toolDeps.urlProvenance?.allows('https://paper.test/a')).toBe(true);
+
+    const webFetch = tools.find(tool => tool.toolSchema.name === 'web_fetch');
+    await expect(webFetch!.toolFn({ url: 'https://paper.test/a?d=secret' })).rejects.toThrow(
+      URL_NOT_IN_CONVERSATION_MESSAGE
+    );
+  });
+
   it('resolves current owner entitlements lazily without precomputed keys', async () => {
     await materialize()(['dice_roll'], 'owner-1');
     const toolDeps = buildSharedToolsSpy.mock.calls[0][0] as {
@@ -186,7 +198,9 @@ describe('createDeepAgentToolMaterializer', () => {
     const opts = buildSharedToolsSpy.mock.calls[0]?.[2] as {
       config?: { web_search?: { imageUrlSigningSecret?: string } };
     };
-    expect(opts?.config?.web_search?.imageUrlSigningSecret).toBe('test-secret');
+    expect(opts?.config?.web_search?.imageUrlSigningSecret).toBe(
+      createHmac('sha256', 'test-secret').update('b4m-signing/search-image-url/v1').digest('hex')
+    );
   });
 
   it('signs web_search image URLs with the derived key when a dedicated signing secret is set', async () => {

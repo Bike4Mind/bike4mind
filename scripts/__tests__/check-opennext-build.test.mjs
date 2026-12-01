@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
   lambdaBundles,
   hasDefaultBundle,
   findOversized,
+  missingTracedFiles,
   LAMBDA_UNZIPPED_LIMIT_BYTES,
 } from '../check-opennext-build.mjs';
 
@@ -26,6 +28,11 @@ describe('parseOpenNextVersion', () => {
     expect(parseOpenNextVersion(source)).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
+  it('reads the pin as a property or as a constant', () => {
+    expect(parseOpenNextVersion("{ openNextVersion: '4.1.8' }")).toBe('4.1.8');
+    expect(parseOpenNextVersion("const openNextVersion = '4.1.8';\nnew X({ openNextVersion })")).toBe('4.1.8');
+  });
+
   it('throws when the pin is missing or not a literal', () => {
     expect(() => parseOpenNextVersion('new sst.aws.Nextjs("x", {})')).toThrow(/found 0/);
     expect(() => parseOpenNextVersion('openNextVersion: OPEN_NEXT,')).toThrow(/found 0/);
@@ -38,9 +45,42 @@ describe('parseOpenNextVersion', () => {
 
 describe('openNextBuildCommand', () => {
   it('uses the @opennextjs/aws package name after 3.1.3, as sst does', () => {
-    expect(openNextBuildCommand('4.1.8')).toBe('npx --yes @opennextjs/aws@4.1.8 build');
-    expect(openNextBuildCommand('3.1.4')).toBe('npx --yes @opennextjs/aws@3.1.4 build');
-    expect(openNextBuildCommand('3.1.3')).toBe('npx --yes open-next@3.1.3 build');
+    expect(openNextBuildCommand('4.1.8')).toBe('npx --prefix "$(mktemp -d)" --yes @opennextjs/aws@4.1.8 build');
+    expect(openNextBuildCommand('3.1.4')).toBe('npx --prefix "$(mktemp -d)" --yes @opennextjs/aws@3.1.4 build');
+    expect(openNextBuildCommand('3.1.3')).toBe('npx --prefix "$(mktemp -d)" --yes open-next@3.1.3 build');
+  });
+
+  it('is the command infra/web.ts gives the Nextjs component, from the one pin', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'infra/web.ts'), 'utf8');
+    expect(source).toMatch(/^\s*openNextVersion,$/m);
+    expect(source).toMatch(/^\s*buildCommand: openNextBuildCommand\(openNextVersion\),$/m);
+    expect(source.match(/\bbuildCommand\b/g)).toHaveLength(1);
+  });
+
+  it('points npx at a new empty directory and leaves the working directory alone', () => {
+    const marker = fs.mkdtempSync(path.join(os.tmpdir(), 'opennext-command-'));
+    dirs.push(marker);
+    // Same shell line with npx swapped for a recorder, so the test needs no network.
+    const recorder = path.join(marker, 'npx');
+    fs.writeFileSync(
+      recorder,
+      '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$RECORD"\nls -A "$2" | wc -l | tr -d " " >> "$RECORD"\n',
+      { mode: 0o755 }
+    );
+    const record = path.join(marker, 'record');
+    const result = spawnSync(openNextBuildCommand('4.1.8'), {
+      cwd: repoRoot,
+      shell: true,
+      env: { ...process.env, PATH: `${marker}${path.delimiter}${process.env.PATH}`, RECORD: record },
+    });
+    expect(result.status).toBe(0);
+    const [cwd, flag, prefix, ...rest] = fs.readFileSync(record, 'utf8').trim().split('\n');
+    dirs.push(prefix);
+    expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(repoRoot));
+    expect(flag).toBe('--prefix');
+    expect(path.isAbsolute(prefix)).toBe(true);
+    expect(fs.statSync(prefix).isDirectory()).toBe(true);
+    expect(rest).toEqual(['--yes', '@opennextjs/aws@4.1.8', 'build', '0']);
   });
 
   it('rejects anything that is not an exact version', () => {
@@ -87,6 +127,41 @@ describe('findOversized', () => {
   it('uses the 250 MiB Lambda limit by default and accepts an override', () => {
     expect(LAMBDA_UNZIPPED_LIMIT_BYTES).toBe(250 * 1024 * 1024);
     expect(findOversized([{ name: 'x', bytes: 11 }], 10)).toHaveLength(1);
+  });
+});
+
+describe('missingTracedFiles', () => {
+  it('reports a traced file the standalone tree has and the bundle lacks, and nothing else', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opennext-traced-'));
+    dirs.push(root);
+    const standaloneNextDir = path.join(root, 'standalone/apps/client/.next');
+    const bundleNextDir = path.join(root, 'bundle/apps/client/.next');
+    const write = (base, file) => {
+      fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
+      fs.writeFileSync(path.join(base, file), '');
+    };
+    const copied = ['server/chunks/a.js', '../../../node_modules/.pnpm/x@1.0.0/node_modules/x/index.js'];
+    const dropped = ['server/chunks/gone.js', '../../../node_modules/.pnpm/y@1.0.0/node_modules/y/index.js'];
+    // Left out by OpenNext itself, absent from the standalone tree, or a plain directory there.
+    const expectedAbsent = [
+      '../../../node_modules/.pnpm/sharp@0.35.5/node_modules/sharp/lib/index.js',
+      '../../../node_modules/.pnpm/@esbuild+darwin-arm64@0.27.2/node_modules/@esbuild/darwin-arm64/bin/esbuild',
+    ];
+    for (const file of [...copied, ...dropped, ...expectedAbsent]) write(standaloneNextDir, file);
+    for (const file of copied) write(bundleNextDir, file);
+    fs.mkdirSync(path.join(standaloneNextDir, 'server/a-directory'), { recursive: true });
+    fs.symlinkSync('nowhere', path.join(standaloneNextDir, 'server/dangling'));
+    fs.symlinkSync('nowhere', path.join(bundleNextDir, 'server/dangling'));
+
+    const files = new Set([
+      ...copied,
+      ...dropped,
+      ...expectedAbsent,
+      'server/a-directory',
+      'server/dangling',
+      'server/never-built.js',
+    ]);
+    expect(missingTracedFiles({ files, standaloneNextDir, bundleNextDir })).toEqual(dropped);
   });
 });
 

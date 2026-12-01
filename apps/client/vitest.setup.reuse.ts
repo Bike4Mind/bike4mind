@@ -173,13 +173,38 @@ if (typeof window !== 'undefined') {
     }
   };
   resetDocument();
+  // A frame requested under an earlier file's fake setInterval stalls jsdom's frame timer. Draining only
+  // when stalled avoids cancelling a live frame that some library is still waiting on.
+  const DRAINED_FRAMES = Symbol.for('b4m.test.drainedFrames');
+  const timerAlive = await new Promise<boolean>(resolve => {
+    const timeout = setTimeout(() => resolve(false), 100);
+    requestAnimationFrame(() => {
+      clearTimeout(timeout);
+      resolve(true);
+    });
+  });
+  const latestFrame = requestAnimationFrame(() => {});
+  if (!timerAlive) {
+    for (let handle = latestFrame; handle > ((scope[DRAINED_FRAMES] as number | undefined) ?? 0); handle--) {
+      cancelAnimationFrame(handle);
+    }
+  }
+  scope[DRAINED_FRAMES] = latestFrame;
   afterEach(() => {
     cleanup();
   });
 }
 
+// Recharts keeps measured text sizes in a module-level cache that outlives the file (node holds the
+// module), so a file that stubs getBoundingClientRect would make later charts wrap their labels. Not
+// exported from the package entry; required so it is the same CJS copy the charts load.
+const { clearStringCache } = createRequire(import.meta.url)('recharts/lib/util/DOMUtils') as {
+  clearStringCache(): void;
+};
+
 // One hook, in this order: clearing cookies goes through URL, which a test may have stubbed.
 afterAll(() => {
   restoreGlobals();
   resetDocument?.();
+  clearStringCache();
 });

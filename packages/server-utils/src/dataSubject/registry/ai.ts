@@ -401,6 +401,13 @@ export const aiHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
+  SkillListingProposal: {
+    kind: 'holder',
+    references: [
+      { path: 'proposerUserId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'decidedByUserId', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   SkillListingReport: {
     kind: 'holder',
     references: [
@@ -416,6 +423,7 @@ export const aiHolders = {
     attribution: [
       { path: 'reviewerUserId', matchBy: 'userId', action: 'anonymize' },
       { path: 'auditedByUserId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'submittedByUserId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
   ToolDefinitionOverride: {

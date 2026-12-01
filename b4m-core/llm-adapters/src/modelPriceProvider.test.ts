@@ -4,13 +4,13 @@ import { getAvailableModels, setModelPriceRowsProvider } from './index';
 
 // apiKeys=null assembles only the keyless backends (Bedrock/AWS/BFL), all
 // static - no network. Pick a Bedrock text model as the overlay target.
-const TARGET = ChatModels.CLAUDE_4_6_SONNET_BEDROCK;
+const TARGET = ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
 
 const row: IModelPrice = {
   id: 'catalog-row-42',
   modelId: TARGET,
   unit: 'per_token',
-  pricing: { '200000': { input: 42 / 1_000_000, output: 84 / 1_000_000 } },
+  pricing: { '1000000': { input: 42 / 1_000_000, output: 84 / 1_000_000 } },
   effectiveFrom: new Date('2026-01-01T00:00:00Z'),
   createdAt: new Date('2026-01-01T00:00:00Z'),
   updatedAt: new Date('2026-01-01T00:00:00Z'),
@@ -27,7 +27,7 @@ describe('getAvailableModels price catalog provider', () => {
 
     const models = await getAvailableModels(null);
     const target = models.find(m => m.id === TARGET);
-    expect(target?.pricing[200_000]).toEqual({ input: 42 / 1_000_000, output: 84 / 1_000_000 });
+    expect(target?.pricing[1_000_000]).toEqual({ input: 42 / 1_000_000, output: 84 / 1_000_000 });
     expect(target).toMatchObject({ priceSource: 'catalog', priceRowId: row.id });
   });
 
@@ -39,7 +39,7 @@ describe('getAvailableModels price catalog provider', () => {
     const models = await getAvailableModels(null);
     const target = models.find(m => m.id === TARGET);
     expect(target).toBeDefined();
-    expect(target!.pricing[200_000].input).not.toBe(42 / 1_000_000);
+    expect(target!.pricing[1_000_000].input).not.toBe(42 / 1_000_000);
     expect(target).not.toHaveProperty('priceSource');
     expect(target).not.toHaveProperty('priceRowId');
   });
@@ -48,7 +48,7 @@ describe('getAvailableModels price catalog provider', () => {
     const models = await getAvailableModels(null);
     const target = models.find(m => m.id === TARGET);
     expect(target).toBeDefined();
-    expect(target!.pricing[200_000].input).not.toBe(42 / 1_000_000);
+    expect(target!.pricing[1_000_000].input).not.toBe(42 / 1_000_000);
     expect(target).not.toHaveProperty('priceSource');
     expect(target).not.toHaveProperty('priceRowId');
   });
@@ -77,7 +77,7 @@ describe('getAvailableModels price catalog provider', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       const models = await pending;
 
-      expect(models.find(m => m.id === TARGET)!.pricing[200_000].input).not.toBe(42 / 1_000_000);
+      expect(models.find(m => m.id === TARGET)!.pricing[1_000_000].input).not.toBe(42 / 1_000_000);
     } finally {
       vi.useRealTimers();
     }
@@ -95,7 +95,7 @@ describe('getAvailableModels price catalog provider', () => {
 
       const literal = await getAvailableModels(null);
       const literalTarget = literal.find(model => model.id === TARGET);
-      expect(literalTarget!.pricing[200_000].input).not.toBe(42 / 1_000_000);
+      expect(literalTarget!.pricing[1_000_000].input).not.toBe(42 / 1_000_000);
       expect(literalTarget).not.toHaveProperty('priceSource');
       expect(literalTarget).not.toHaveProperty('priceRowId');
 
@@ -110,7 +110,7 @@ describe('getAvailableModels price catalog provider', () => {
       vi.advanceTimersByTime(25_000);
       const recovered = await getAvailableModels(null);
       expect(calls).toBe(2);
-      expect(recovered.find(m => m.id === TARGET)!.pricing[200_000].input).toBe(42 / 1_000_000);
+      expect(recovered.find(m => m.id === TARGET)!.pricing[1_000_000].input).toBe(42 / 1_000_000);
       expect(recovered.find(model => model.id === TARGET)).toMatchObject({
         priceSource: 'catalog',
         priceRowId: row.id,

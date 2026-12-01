@@ -427,7 +427,7 @@ export async function generateChangelog(
 
     // Use existing AnthropicBedrockBackend from @bike4mind/utils
     const backend = new AnthropicBedrockBackend({ region: 'us-east-2' });
-    const modelId = ChatModels.CLAUDE_4_6_SONNET_BEDROCK;
+    const modelId = ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
 
     let result = '';
     await backend.complete(

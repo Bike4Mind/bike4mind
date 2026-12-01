@@ -40,7 +40,10 @@ import type {
 } from 'openai/resources/responses/responses';
 import { Stream } from 'openai/streaming';
 import { Logger } from '@bike4mind/observability';
-import { recordProviderCredentialUse } from './providerCredentialMetrics';
+import { WorkloadIdentityAuth } from 'openai/auth/workload-identity-auth';
+import { normalizeProviderCredential, type ProviderCredentialSpec } from './providerAuth';
+import { resolveCredentialBeforeSend } from './providerCredentialResolution';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { executeToolsBatch, shouldEndTurnAfterTools, toolFailureLogLevel } from './executeToolsBatch';
 import { attachPreToolText } from './replayPreToolText';
 import { logToolRound, summarizeToolOutcomes } from './toolRoundTiming';
@@ -76,7 +79,7 @@ import {
 } from '@bike4mind/common';
 import { normalizeOpenAIFinishReason, normalizeOpenAIResponsesStopReason } from './stopReason';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from './identityReminder';
-import { selectedWifTokenSource, subjectTokenSource } from './wifTokenSource';
+import { exchangeFetch, selectedWifTokenSource, subjectTokenSource } from './wifTokenSource';
 
 // Type for the reasoning_effort parameter that can be added to ChatCompletionCreateParams
 // OpenAI API expects reasoning_effort as a top-level string, not a nested object
@@ -93,15 +96,9 @@ const O1_MODELS: string[] = [
   ChatModels.O4_MINI,
 ];
 
-const GPT5_MODELS: string[] = [
-  ChatModels.GPT5,
-  ChatModels.GPT5_2025_08_07,
-  ChatModels.GPT5_MINI,
-  ChatModels.GPT5_NANO,
-  ChatModels.GPT5_CHAT_LATEST,
-];
+const GPT5_MODELS: string[] = [ChatModels.GPT5, ChatModels.GPT5_2025_08_07, ChatModels.GPT5_MINI, ChatModels.GPT5_NANO];
 
-const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1, ChatModels.GPT5_1_CHAT_LATEST];
+const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1];
 
 const GPT5_2_MODELS: string[] = [ChatModels.GPT5_2, ChatModels.GPT5_2_CHAT_LATEST];
 
@@ -115,6 +112,13 @@ const GPT5_4_MODELS: string[] = [
 const GPT5_5_MODELS: string[] = [ChatModels.GPT5_5];
 
 const GPT5_6_MODELS: string[] = [ChatModels.GPT5_6_SOL, ChatModels.GPT5_6_LUNA, ChatModels.GPT5_6_TERRA];
+
+const GPT6_MODELS: string[] = [
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
+  ChatModels.GPT6_LUNA,
+];
 
 // Map complexity to reasoning effort.
 // Supported values: 'none', 'low', 'medium', 'high', 'xhigh'
@@ -138,10 +142,92 @@ const effortMap_GPT5_1_2 = {
  */
 export const OPENAI_FEDERATED_KEY = Symbol('OPENAI_FEDERATED_KEY');
 
-// One client per config so its exchanged-token cache outlives the per-request backend.
-const federatedOpenAIClients = new Map<string, OpenAI>();
+/** A token is exchanged again up front, before the call is sent, once less than this is left. */
+export const MIN_FEDERATED_TOKEN_LIFETIME_MS = 120_000;
 
-function federatedOpenAIClient(): OpenAI {
+/**
+ * A retry inside one call reuses the call's token while at least this is left. Past it (a long
+ * call that is then retried) the retry exchanges again inside the request, as the SDK's own
+ * lazy exchange did; a failure there fails that attempt, never switches credential.
+ */
+const RETRY_TOKEN_MARGIN_MS = 30_000;
+
+type IssuedToken = { value: string; expiresAt: number };
+
+/** Exchanged OpenAI access tokens, with their expiry tracked from each exchange response. */
+class FederatedOpenAIToken {
+  private readonly auth: WorkloadIdentityAuth;
+  private expiresAt = 0;
+  private refreshing?: Promise<string>;
+
+  constructor(config: ConstructorParameters<typeof WorkloadIdentityAuth>[0]) {
+    this.auth = new WorkloadIdentityAuth(config, this.trackingFetch);
+  }
+
+  /** A token with at least MIN_FEDERATED_TOKEN_LIFETIME_MS left, exchanging again when below. */
+  async fresh(): Promise<IssuedToken> {
+    const value = await this.freshValue();
+    return { value, expiresAt: this.expiresAt };
+  }
+
+  private freshValue(): Promise<string> {
+    if (this.expiresAt - Date.now() >= MIN_FEDERATED_TOKEN_LIFETIME_MS) return this.auth.getToken();
+    this.refreshing ??= (async () => {
+      try {
+        this.auth.invalidateToken();
+        return await this.auth.getToken();
+      } finally {
+        this.refreshing = undefined;
+      }
+    })();
+    return this.refreshing;
+  }
+
+  invalidate(): void {
+    this.expiresAt = 0;
+    this.auth.invalidateToken();
+  }
+
+  // Reads `expires_in` the way WorkloadIdentityAuth does (default 3600 s), timed slightly earlier.
+  private readonly trackingFetch: typeof fetch = async (input, init) => {
+    const issuedAt = Date.now();
+    const response = await exchangeFetch(input, init);
+    if (response.ok) {
+      const body: unknown = await response
+        .clone()
+        .json()
+        .catch(() => undefined);
+      const expiresIn =
+        typeof body === 'object' && body !== null && 'expires_in' in body && typeof body.expires_in === 'number'
+          ? body.expires_in
+          : 3600;
+      this.expiresAt = issuedAt + expiresIn * 1000;
+    }
+    return response;
+  };
+}
+
+type FederatedOpenAI = { client: OpenAI; token: FederatedOpenAIToken };
+
+// One client per config so its exchanged-token cache outlives the per-request backend.
+const federatedOpenAIClients = new Map<string, FederatedOpenAI>();
+
+// The token the in-flight complete() call resolved before sending; see federatedOpenAIClient.
+const callToken = new AsyncLocalStorage<IssuedToken>();
+
+/**
+ * The client authenticates through a function `apiKey` rather than the SDK's `workloadIdentity`
+ * option, whose exchange runs lazily inside the request. The backend exchanges before a request
+ * is sent (OpenAIBackend.clientForNextRequest) and runs the call with that token in `callToken`;
+ * the SDK reads it on every attempt, exchanging again only for a retry the call's token would
+ * not outlive (RETRY_TOKEN_MARGIN_MS). A 401 is not retried (the request was sent); the backend
+ * drops the token so the next call exchanges again.
+ *
+ * The SDK stores the key on the shared client before building headers, so two concurrent calls
+ * can send each other's token. Both are live tokens of this one identity, so only which of them
+ * is sent can differ, never the credential kind.
+ */
+function federatedOpenAIClient(): FederatedOpenAI {
   const identityProviderId = process.env.OPENAI_IDENTITY_PROVIDER_ID;
   const serviceAccountId = process.env.OPENAI_SERVICE_ACCOUNT_ID;
   const audience = process.env.OPENAI_WIF_AUDIENCE;
@@ -152,22 +238,32 @@ function federatedOpenAIClient(): OpenAI {
   }
   const source = selectedWifTokenSource();
   const cacheKey = JSON.stringify([identityProviderId, serviceAccountId, audience, source]);
-  let client = federatedOpenAIClients.get(cacheKey);
-  if (!client) {
+  let federated = federatedOpenAIClients.get(cacheKey);
+  if (!federated) {
     const getSubjectToken = subjectTokenSource(source);
-    // apiKey: null keeps an OPENAI_API_KEY in the environment from colliding with workloadIdentity.
-    client = new OpenAI({
-      apiKey: null,
-      workloadIdentity: {
-        identityProviderId,
-        serviceAccountId,
-        provider: { tokenType: 'jwt', getToken: () => getSubjectToken(audience) },
+    const token = new FederatedOpenAIToken({
+      identityProviderId,
+      serviceAccountId,
+      provider: { tokenType: 'jwt', getToken: () => getSubjectToken(audience) },
+      // No background refresh: its failure is an unawaited rejection. FederatedOpenAIToken
+      // exchanges again, on the awaited path before sending, once the token runs low.
+      refreshBufferSeconds: 0,
+    });
+    // A function apiKey never falls back to an OPENAI_API_KEY in the environment.
+    const client = new OpenAI({
+      apiKey: async () => {
+        const resolved = callToken.getStore();
+        if (resolved === undefined)
+          throw new Error('Federated OpenAI request sent without a token resolved before send');
+        if (resolved.expiresAt - Date.now() >= RETRY_TOKEN_MARGIN_MS) return resolved.value;
+        return (await token.fresh()).value;
       },
       fetchOptions: providerFetchOptions(),
     });
-    federatedOpenAIClients.set(cacheKey, client);
+    federated = { client, token };
+    federatedOpenAIClients.set(cacheKey, federated);
   }
-  return client;
+  return federated;
 }
 
 /** Silently raises a tiny budget to OpenAI's minimum on purpose; an unset (or 0) budget stays unset. */
@@ -242,18 +338,81 @@ export class OpenAIBackend implements ICompletionBackend {
   // OpenAI can attribute abuse to an individual user and scope enforcement to
   // them rather than the whole shared platform key. See `toProviderEndUserId`.
   private readonly _endUserId?: string;
-  private readonly usesFederatedCredentials: boolean;
+  private readonly credential: ProviderCredentialSpec;
+  // The federated client, or why it could not be built (then each request falls back).
+  private federated?: FederatedOpenAI;
+  private federationSetupError: unknown;
+  private staticApi?: OpenAI;
+  // The client the in-flight complete() call resolved; see clientForNextRequest.
+  private readonly requestClient = new AsyncLocalStorage<OpenAI>();
+
+  /** The client to send on: the current call's resolved client, else the constructor's. */
+  private get api(): OpenAI {
+    return this.requestClient.getStore() ?? this._api;
+  }
   /** Catalog view of the model being completed; see DispatchModel. */
   private readonly _dispatch = new DispatchModel();
 
-  constructor(apiKey: string | typeof OPENAI_FEDERATED_KEY, logger?: Logger, endUserId?: string) {
-    this.usesFederatedCredentials = apiKey === OPENAI_FEDERATED_KEY;
-    this._api =
-      apiKey === OPENAI_FEDERATED_KEY
-        ? federatedOpenAIClient()
-        : new OpenAI({ apiKey, fetchOptions: providerFetchOptions() });
+  constructor(
+    apiKey: string | typeof OPENAI_FEDERATED_KEY | ProviderCredentialSpec,
+    logger?: Logger,
+    endUserId?: string
+  ) {
+    this.credential = normalizeProviderCredential(apiKey, OPENAI_FEDERATED_KEY);
+    this._api = this.initialClient(this.credential);
     this.logger = logger ?? new Logger();
     this._endUserId = endUserId;
+  }
+
+  private initialClient(credential: ProviderCredentialSpec): OpenAI {
+    if (credential.kind !== 'federated') return this.staticClient(credential.key);
+    try {
+      this.federated = federatedOpenAIClient();
+      return this.federated.client;
+    } catch (err) {
+      // Without a fallback key a misconfigured federation is a hard error, as before.
+      if (credential.fallbackKey === null) throw err;
+      this.federationSetupError = err;
+      return this.staticClient(credential.fallbackKey);
+    }
+  }
+
+  private staticClient(apiKey: string): OpenAI {
+    this.staticApi ??= new OpenAI({ apiKey, fetchOptions: providerFetchOptions() });
+    return this.staticApi;
+  }
+
+  /** True when this backend was told to authenticate through workload identity federation. */
+  private get usesFederatedCredentials(): boolean {
+    return this.credential.kind === 'federated';
+  }
+
+  /**
+   * Fix the credential for the next request and return the client that matches it. Runs
+   * before anything is sent; see ResolvedProviderCredential for why a later failure never
+   * falls back. The exchange itself is forced here via the shared WorkloadIdentityAuth.
+   */
+  private async clientForNextRequest(signal?: AbortSignal): Promise<{ client: OpenAI; token?: IssuedToken }> {
+    const federated = this.federated;
+    let token: IssuedToken | undefined;
+    const resolved = await resolveCredentialBeforeSend({
+      provider: 'openai',
+      spec: this.credential,
+      setupError: this.federationSetupError,
+      exchange: async () => {
+        token = await federated?.token.fresh();
+      },
+      logger: this.logger,
+      signal,
+    });
+    // A static or user key keeps the constructor's client; `_api` itself is never reassigned, so
+    // concurrent calls on this instance each send on the client their own credential resolved.
+    if (resolved.kind === 'static_fallback') return { client: this.staticClient(resolved.key) };
+    if (resolved.kind !== 'federated') return { client: this._api };
+    if (!federated || token === undefined) {
+      throw new Error('Federated OpenAI credential resolved without a federated client');
+    }
+    return { client: federated.client, token };
   }
 
   setDispatchModel(info: ModelInfo): void {
@@ -523,6 +682,97 @@ export class OpenAIBackend implements ICompletionBackend {
         isSlowModel: true,
       },
 
+      // GPT 6 (Astra / Sol / Luna). Tiered like 5.6: the higher rate applies past 272k prompt tokens.
+      {
+        id: ChatModels.GPT6_2_ASTRA,
+        type: 'text' as const,
+        name: 'GPT-6.2 Astra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cache_read: 0.4 / 1_000_000 },
+          1_050_000: { input: 16.0 / 1_000_000, output: 60.0 / 1_000_000, cache_read: 0.8 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 0,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Astra - flagship of the GPT-6 family for the hardest reasoning, coding, and vision work, with a 1M+ context window and native tool use.",
+      },
+      {
+        id: ChatModels.GPT6_2_SOL,
+        type: 'text' as const,
+        name: 'GPT-6.2 Sol',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 2.0 / 1_000_000, output: 10.0 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+          1_050_000: { input: 4.0 / 1_000_000, output: 15.0 / 1_000_000, cache_read: 0.2 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 1,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Sol - the everyday GPT-6 model, balancing reasoning depth, speed, and cost across a 1M+ context window with vision and tool use.",
+      },
+      {
+        id: ChatModels.GPT6_1_TERRA,
+        type: 'text' as const,
+        name: 'GPT-6.1 Terra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://developers.openai.com/api/docs/pricing (long-context rate above 272K input tokens)
+          272_000: { input: 1.0 / 1_000_000, output: 5.0 / 1_000_000, cache_read: 0.05 / 1_000_000 },
+          1_050_000: { input: 2.0 / 1_000_000, output: 7.5 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-10-26',
+        description:
+          "OpenAI's GPT-6.1 Terra - the mid-priced GPT-6 model, between Sol and Luna, with reasoning, vision, and tool use across a 1M+ context window.",
+      },
+      {
+        id: ChatModels.GPT6_LUNA,
+        type: 'text' as const,
+        name: 'GPT-6 Luna',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 0.1 / 1_000_000, output: 0.5 / 1_000_000, cache_read: 0.01 / 1_000_000 },
+          1_050_000: { input: 0.2 / 1_000_000, output: 0.75 / 1_000_000, cache_read: 0.02 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-09-22',
+        description:
+          "OpenAI's GPT-6 Luna - the small, fast GPT-6 model for high-volume and latency-sensitive work, with reasoning, vision, and tool use.",
+      },
+
       // GPT 5.6 (Sol / Luna / Terra) - reasoning flagships. Tiered pricing: the higher
       // rate applies once the prompt exceeds 272k input tokens (long context).
       {
@@ -771,29 +1021,6 @@ export class OpenAIBackend implements ICompletionBackend {
           'Early GPT-5 series model with solid reasoning and vision support. Reliable for general-purpose tasks at competitive pricing.',
         isSlowModel: true,
       },
-      {
-        id: ChatModels.GPT5_1_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5.1 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        max_tokens: 128_000,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 1,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-11-13',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5.1 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
-      },
 
       // GPT-5 Family
       {
@@ -816,6 +1043,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-10-01',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's advanced language model with exceptional reasoning, creativity, and multimodal capabilities. Ideal for complex tasks requiring deep understanding.",
         isSlowModel: true,
@@ -840,6 +1068,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Efficient multimodal model with vision and tool support, suitable for cost-sensitive tasks requiring image analysis and extended context.',
       },
@@ -863,32 +1092,9 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 3,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Ultra-efficient GPT-5 variant designed for lightweight tasks and edge deployment. Exceptional value for routine operations.',
-      },
-      {
-        id: ChatModels.GPT5_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        // chat-latest snapshot caps completion at 16384 tokens (matches gpt-5.2-chat-latest)
-        max_tokens: 16_384,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 3,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-08-07',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
       },
       {
         id: ChatModels.GPT4o,
@@ -908,6 +1114,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's multimodal model with strong vision capabilities and reasoning. Good for tasks requiring image understanding and complex tool use.",
       },
@@ -929,6 +1136,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's cost-effective multimodal model with vision capabilities. Good for routine tasks requiring image understanding at lower cost.",
       },
@@ -1027,6 +1235,7 @@ export class OpenAIBackend implements ICompletionBackend {
         pricing: {
           1: { input: 8 / 1000000, output: 30 / 1000000 },
         },
+        deprecationDate: '2027-02-10', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'OpenAI GPT-Image-2 - State-of-the-art image generation with flexible resolutions up to 4K, improved quality, and fast generation. Supports editing and multi-image reference inputs.',
         rank: 8,
@@ -1119,12 +1328,36 @@ export class OpenAIBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const priorToolFailure = toolsUsed.some(t => t.success === false);
     const retrySignal = getAbortAwareRetrySignal(options, true);
     if (retrySignal && this.usesFederatedCredentials) {
       throw new Error('Abort-aware completion retries do not support federated credentials');
     }
-    recordProviderCredentialUse('openai', this.usesFederatedCredentials ? 'federated' : 'static');
+    const { client, token } = await this.clientForNextRequest(options.abortSignal);
+    const run = () =>
+      this.requestClient.run(client, () =>
+        this.completeWithResolvedCredential(model, messages, options, callback, toolsUsed)
+      );
+    try {
+      return await (token === undefined ? run() : callToken.run(token, run));
+    } catch (err) {
+      // The provider rejected an issued token (e.g. revoked early): never resend, but stop
+      // serving that token from the cache.
+      if (err instanceof OpenAI.AuthenticationError && this.federated?.client === client) {
+        this.federated.token.invalidate();
+      }
+      throw err;
+    }
+  }
+
+  private async completeWithResolvedCredential(
+    model: string,
+    messages: IMessage[],
+    options: Partial<ICompletionOptions>,
+    callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
+    toolsUsed: Array<RecordableToolUse> = []
+  ): Promise<void> {
+    const priorToolFailure = toolsUsed.some(t => t.success === false);
+    const retrySignal = getAbortAwareRetrySignal(options, true);
     this.currentModel = model;
     options = {
       temperature: 0.9,
@@ -1208,7 +1441,8 @@ export class OpenAIBackend implements ICompletionBackend {
           GPT5_2_MODELS.includes(model) ||
           GPT5_4_MODELS.includes(model) ||
           GPT5_5_MODELS.includes(model) ||
-          GPT5_6_MODELS.includes(model);
+          GPT5_6_MODELS.includes(model) ||
+          GPT6_MODELS.includes(model);
     // GPT-5.1/5.2/5.4 share the same complexity->reasoning-effort mapping (effortMap_GPT5_1_2).
     const usesGPT5EffortMap = this.usesGPT5EffortMap(model);
 
@@ -1362,7 +1596,7 @@ export class OpenAIBackend implements ICompletionBackend {
     const response = retrySignal
       ? await retryAbortAware(
           () =>
-            this._api.chat.completions.create(parameters as ChatCompletionCreateParams, {
+            this.api.chat.completions.create(parameters as ChatCompletionCreateParams, {
               signal: retrySignal,
               maxRetries: 0,
             }),
@@ -1377,7 +1611,7 @@ export class OpenAIBackend implements ICompletionBackend {
         )
       : await withRetry(
           () =>
-            this._api.chat.completions.create(parameters as ChatCompletionCreateParams, {
+            this.api.chat.completions.create(parameters as ChatCompletionCreateParams, {
               signal: options.abortSignal,
               ...(evaluation ? { maxRetries: 0 } : {}),
             }),
@@ -2469,7 +2703,7 @@ export class OpenAIBackend implements ICompletionBackend {
     }
     const stream = await withRetry(
       () =>
-        this._api.responses.create(params, { signal: options.abortSignal, ...(evaluation ? { maxRetries: 0 } : {}) }),
+        this.api.responses.create(params, { signal: options.abortSignal, ...(evaluation ? { maxRetries: 0 } : {}) }),
       {
         maxRetries: evaluation ? 0 : 3,
         initialDelayMs: 500,

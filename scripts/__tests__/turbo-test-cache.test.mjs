@@ -542,6 +542,22 @@ describe('ci.yml test-shards turbo commands', () => {
     expect(contextCalls).toHaveLength(2);
   });
 
+  // Shard legs run the same package task with different `--shard` args. Each leg restores and saves
+  // only its own cache, and turbo hashes the args, so one shard's pass never replays for another.
+  it('keeps every shard of a package task on its own cache entry', () => {
+    for (const line of turboLines) expect(line).toMatch(/ -- "\$\{script_args\[@\]\}" \|\| status=\$\?$/);
+    const keys = ci.split('\n').filter(line => line.includes('turbo-test-v1-'));
+    expect(keys, 'restore key, restore-keys prefix and save key').toHaveLength(3);
+    for (const key of keys) expect(key).toContain('-${{ matrix.shard.name }}-');
+    const dryRun = 'exec turbo run test:integration --filter @bike4mind/client --only --dry=json'.split(' ');
+    const options = { cwd: repoRoot, encoding: 'utf8', maxBuffer: 2 ** 26, stdio: ['ignore', 'pipe', 'ignore'] };
+    const hash = shard => {
+      const { tasks } = JSON.parse(execFileSync('pnpm', [...dryRun, '--', shard], options));
+      return tasks.find(task => task.taskId === '@bike4mind/client#test:integration').hash;
+    };
+    expect(hash('--shard=1/2')).not.toBe(hash('--shard=2/2'));
+  });
+
   it('saves the cache only from trusted events', () => {
     const save = ci.slice(ci.indexOf('- name: Prune turbo test cache'), ci.indexOf('- name: Save turbo test cache'));
     expect(save).toMatch(/if: \$\{\{ !cancelled\(\) && github\.event_name == 'push' && /);

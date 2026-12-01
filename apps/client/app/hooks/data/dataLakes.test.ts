@@ -87,6 +87,7 @@ import {
   useSetLakeVisibility,
   useUpdateDataLake,
   useUpdateFallbackLakeSettings,
+  useUndoLakeConfigChange,
   useArchiveDataLake,
   usePromoteDataLake,
   useGetTransitionalDataLakes,
@@ -694,6 +695,26 @@ describe('useReviewDataLakeProposal cache invalidation', () => {
     const keys = await run('restore');
     expect(keys).toContain(JSON.stringify(['data-lakes']));
     expect(keys).not.toContain(JSON.stringify(['dataLakeTagCounts']));
+  });
+});
+
+describe('useUndoLakeConfigChange cache invalidation', () => {
+  it('refreshes the proposal queue and research configs once the undo settles', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    apiPost.mockResolvedValueOnce({ data: { data: { ok: true } } });
+
+    const { result } = renderHook(() => useUndoLakeConfigChange('lake1'), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('evt1');
+    });
+
+    const keys = invalidate.mock.calls.map(call => JSON.stringify(call[0]?.queryKey));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.proposalsOf('lake1')));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.researchConfigs('lake1')));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.configHistoryOf('lake1')));
   });
 });
 

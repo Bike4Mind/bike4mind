@@ -2,7 +2,17 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { a11yAttr } from './a11y';
-import { CoachMark, dockCard, dockPhoneCard, placeCard, type Rect } from './CoachMark';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import {
+  CoachMark,
+  LATEST_ANSWER_SELECTOR,
+  dockCard,
+  dockPhoneCard,
+  phoneCardTop,
+  placeCard,
+  type Rect,
+} from './CoachMark';
 import { coachCover, coachTopBar } from './coachCover';
 
 const viewport = { width: 1728, height: 936 };
@@ -70,6 +80,46 @@ describe('placeCard', () => {
     const placed = placeCard({ target: tall, obstacles: [], card, viewport });
     expect(placed).toEqual({ side: 'below', left: 16, top: viewport.height - 16 - card.height });
     expect(onScreen(cardAt(placed))).toBe(true);
+  });
+
+  describe('beside a tall answer', () => {
+    // Measured on a 1440x740 window: the composer and the answer above it, which runs past the screen's top.
+    const laptop = { width: 1440, height: 740 };
+    const tallCard = { width: 340, height: 221 };
+    const composer = rect(418, 617, 1368, 724);
+    const answer = rect(436, -141, 1346, 509);
+    const at = ({ left, top }: { left: number; top: number }) =>
+      rect(left, top, left + tallCard.width, top + tallCard.height);
+
+    it('sits beside the composer rather than over the answer above it', () => {
+      const placed = placeCard({
+        target: composer,
+        obstacles: [answer],
+        card: tallCard,
+        viewport: laptop,
+        prefer: 'above',
+      });
+      expect(placed).toEqual({ side: 'left', left: 418 - 12 - 340, top: 740 - 16 - 221 });
+      expect(overlaps(at(placed), answer)).toBe(false);
+      expect(overlaps(at(placed), composer)).toBe(false);
+    });
+
+    it('slides sideways off an answer it cannot rise past, when neither side of the target has room', () => {
+      const wide = rect(200, 600, 1240, 700);
+      const narrowAnswer = rect(300, -200, 1000, 560);
+      const placed = placeCard({ target: wide, obstacles: [narrowAnswer], card: tallCard, viewport: laptop });
+      expect(placed).toEqual({ side: 'above', left: 1000 + 12, top: 600 - 12 - 221 });
+      expect(overlaps(at(placed), narrowAnswer)).toBe(false);
+      expect(overlaps(at(placed), wide)).toBe(false);
+    });
+
+    it('keeps off a ring inside the answer, covering as little of the answer as it can', () => {
+      const expand = rect(1200, 300, 1240, 340);
+      const placed = placeCard({ target: expand, obstacles: [answer], card: tallCard, viewport: laptop });
+      expect(overlaps(at(placed), expand)).toBe(false);
+      const { left, top } = placed;
+      expect(left >= 16 && top >= 16 && left + 340 <= 1424 && top + 221 <= 724).toBe(true);
+    });
   });
 });
 
@@ -147,6 +197,34 @@ describe('dockPhoneCard', () => {
     expect(dockPhoneCard({ ...input, target: rect(16, 0, 374, 844), current: 'top' })).toBe('top');
     expect(dockPhoneCard({ ...input, target: rect(16, 0, 374, 844), current: 'bottom' })).toBe('bottom');
     expect(dockPhoneCard({ ...input, target: rect(16, -400, 374, 700) })).toBe('bottom');
+  });
+
+  describe('over a short conversation', () => {
+    // Measured on a 480x900 phone: the ringed files button over the composer, and an answer that fits on screen.
+    const wide = { width: 480, height: 900 };
+    const phoneCard = { width: 448, height: 200 };
+    const files = rect(0, 749, 56, 801);
+    const answer = rect(16, 238, 464, 458);
+    const input = { target: files, card: phoneCard, viewport: wide, topInset: 56 };
+
+    it('docks just above the target when each clear edge would cover the answer', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [answer] })).toBe('beside');
+      expect(phoneCardTop('beside', input)).toBe(749 - 12 - 200);
+    });
+
+    it('docks just below a target in the top half', () => {
+      expect(phoneCardTop('beside', { ...input, target: rect(16, 100, 200, 140) })).toBe(140 + 12);
+    });
+
+    it('keeps to the top edge when beside the target would cover the answer too', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [rect(16, 238, 464, 640)] })).toBe('top');
+    });
+
+    it('holds beside the target while it fits there, and leaves once the card grows too tall to', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [], current: 'beside' })).toBe('beside');
+      const grown = { ...input, card: { width: 448, height: 700 }, obstacles: [], current: 'beside' as const };
+      expect(dockPhoneCard(grown)).toBe('top');
+    });
   });
 });
 
@@ -428,6 +506,70 @@ describe('CoachMark', () => {
     expect(cardEl).toHaveStyle({ width: 'calc(100vw - 32px)' });
   });
 
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const LatestAnswer = ({ scroller }: { scroller?: React.Ref<HTMLDivElement> }) => (
+    <div ref={scroller} data-testid="chat-scroller" style={{ overflowY: 'auto' }}>
+      <div data-testid="virtuoso-item-list">
+        <div>
+          <div data-testid="ai-response-root-container">The answer</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  it('finds the newest answer with the selector it keeps clear of', () => {
+    render(<LatestAnswer />);
+    expect(document.querySelector(LATEST_ANSWER_SELECTOR)).toBe(screen.getByTestId('ai-response-root-container'));
+  });
+
+  it('keeps off the newest answer on a desktop, sitting beside its anchor instead', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 740 });
+    boxes.set('send', rect(1300, 660, 1340, 700));
+    boxes.set('ai-response-root-container', rect(436, -141, 1346, 509));
+    boxes.set('tutorial-coach-card', rect(0, 0, 340, 150));
+    stubRects();
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey="s" body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ left: `${1294 - 12 - 340}px`, top: '574px' })
+    );
+  });
+
+  it('scrolls the start of an answer out from under a top-docked phone card, once per step', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('send', rect(330, 780, 374, 820));
+    boxes.set('ai-response-root-container', rect(16, 100, 374, 700));
+    boxes.set('tutorial-coach-card', rect(16, 16, 374, 216));
+    stubRects();
+    const scrollBy = vi.fn();
+    const scroller = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 700 });
+      el.scrollBy = scrollBy;
+    };
+    const step = (stepKey: string) => (
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer scroller={scroller} />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey={stepKey} body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(step('s'));
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ top: 100 - 216 - 12 }));
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: '16px' });
+    rerender(step('s'));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+  });
+
   it('docks below the top bar on a phone, leaving its menu button pressable', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
@@ -577,6 +719,30 @@ describe('CoachMark', () => {
     });
     expect(await screen.findByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${640 - 6}px` });
     expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: '16px' });
+  });
+
+  it('docks by where an anchor lands, not where it passed through while its sheet slid up', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('file-row', rect(16, 700, 374, 830));
+    boxes.set('tutorial-coach-card', rect(0, 0, 358, 200));
+    stubRects();
+    render(
+      <>
+        <div data-testid="sheet">
+          <button data-testid="file-row">monthly-spending.csv</button>
+        </div>
+        <CoachMark stepKey="s" body="Select the file." anchor="file-row" onLeave={() => undefined} />
+      </>
+    );
+    expect(await screen.findByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${700 - 6}px` });
+    boxes.set('file-row', rect(16, 355, 374, 485));
+    act(() => {
+      screen.getByTestId('sheet').dispatchEvent(new Event('transitionend', { bubbles: true }));
+    });
+    await waitFor(() => expect(screen.getByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${355 - 6}px` }));
+    // The bottom is the phone card's home edge; the top would cover the sheet's header, search and tabs.
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ bottom: '16px' });
   });
 
   it('shows the step count, or the heading on a card without one', () => {
@@ -754,6 +920,18 @@ describe('CoachMark', () => {
     // Once done, the card can still be tucked away again.
     fireEvent.click(screen.getByTestId('tutorial-coach-hide'));
     expect(screen.getByTestId('tutorial-coach-pill')).toBeVisible();
+  });
+
+  it('offers no Leave on a card that ends the module, keeping its own action and the hide button', () => {
+    render(
+      <CoachMark stepKey="finale" body="b" title="Where next" offerLeave={false} onLeave={vi.fn()}>
+        <button data-testid="finale-done">Done</button>
+      </CoachMark>
+    );
+    expect(screen.queryByTestId('tutorial-coach-leave')).toBeNull();
+    expect(screen.queryByText('Leave tutorial')).toBeNull();
+    expect(screen.getByTestId('finale-done')).toBeInTheDocument();
+    expect(screen.getByTestId('tutorial-coach-hide')).toBeInTheDocument();
   });
 
   it('closes a panel card from its X, with no pill and no separate Leave', () => {

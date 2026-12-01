@@ -136,7 +136,7 @@ describe('whatsNewHighlights queue handler', () => {
     vi.mocked(slackDevWorkspaceRepository.findBySlackTeamIdWithToken).mockResolvedValue({
       slackBotToken: 'enc-token',
     } as never);
-    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI }] as never);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT6_LUNA }] as never);
     complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
       await onChunk(['## Highlights\n', '- Faster uploads']);
     });
@@ -155,7 +155,7 @@ describe('whatsNewHighlights queue handler', () => {
     await dispatch(eventFor(basePayload), context);
 
     expect(complete).toHaveBeenCalledOnce();
-    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT4o_MINI);
+    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT6_LUNA);
     const prompt = complete.mock.calls[0][1][0].content;
     expect(prompt).toContain('Faster uploads');
     expect(prompt).toContain('v2026.10.01');
@@ -199,7 +199,7 @@ describe('whatsNewHighlights queue handler', () => {
 
     await dispatch(eventFor(basePayload), context);
 
-    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT4o_MINI);
+    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT6_LUNA);
   });
 
   it('records no_modals and posts a release-notes warning without calling the LLM when none were published', async () => {

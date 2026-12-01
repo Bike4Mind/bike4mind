@@ -1,5 +1,6 @@
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
+import { FREE_TIER_DAILY_CREDIT_HEADERS } from '../../freeTierDailyCreditHeaders';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts
 // (the barrel drags in @bike4mind/hearth, unbuilt in the CI openapi job).
 import { CompletionRequestSchema, CompletionStreamEventSchema } from '../../schemas/cliCompletions';
@@ -96,6 +97,7 @@ export const createCompletionContract = defineEndpoint({
     200: {
       description: 'SSE stream of completion events (see the CompletionStreamEvent shape).',
       contentType: 'text/event-stream',
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
       schema: CompletionStreamEventSchema,
       example: {
         type: 'content',
@@ -150,7 +152,7 @@ export const createCompletionContract = defineEndpoint({
     429: {
       description: 'Rate limit exceeded.',
       schema: ApiErrorSchema,
-      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+      headers: { 'Retry-After': 'Seconds to wait before retrying.', ...FREE_TIER_DAILY_CREDIT_HEADERS },
     },
     500: { description: 'Internal error before the stream opened.', schema: ApiErrorSchema },
     503: {

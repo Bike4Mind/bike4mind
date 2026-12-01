@@ -1,9 +1,14 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
+import Dropdown from '@mui/joy/Dropdown';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
+import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
@@ -139,6 +144,11 @@ export interface OrchestratorStageProps {
   onFocusAgentConsumed?(): void;
   /** An example quest picked on the empty stage: put its prompt in the composer. */
   onExampleQuest?(prompt: string): void;
+  /**
+   * Whether this session could start an agent (ChatShell's orchestrateCapable). False when only the
+   * orchestratorLabel override offers Agent View, so the empty stage says why none can start.
+   */
+  canStartAgents?: boolean;
   /** The panes and the view in each (orchestratorLayout.ts); one pane is the stage as a single view. */
   layout: OrchestratorLayout;
   onLayoutChange(layout: OrchestratorLayout): void;
@@ -190,6 +200,7 @@ const pulse = keyframes`
 export function OrchestratorStage({
   agents: rosterAgents,
   archivedAgents = NO_ARCHIVED,
+  canStartAgents = true,
   selection,
   parent: rosterParent = NO_PARENT,
   onParentFocus,
@@ -653,6 +664,7 @@ export function OrchestratorStage({
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
               prompt={archivedAgents.length > 0 ? stageCopy.emptyArchived : stageCopy.empty}
               archived={archivedAgents}
+              canStart={canStartAgents}
               presenting={presenting}
               onOpen={actions.open}
             />
@@ -711,9 +723,13 @@ interface EmptyStageProps {
   /** The scene's own line under it (its copy.stage.empty, or emptyArchived once agents were archived). */
   prompt: string;
   archived: readonly ArchivedAgent[];
+  canStart: boolean;
   presenting: boolean;
   onOpen(id: string): void;
 }
+
+const CANNOT_START_HINT =
+  'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
 
 /** The wording for a stage with no scene, which has no host to name. */
 function plainEmptyHint(archivedCount: number): string {
@@ -722,7 +738,7 @@ function plainEmptyHint(archivedCount: number): string {
     : 'No agents yet. Describe the work and it will be split across agents.';
 }
 
-function EmptyStage({ scene, prompt, archived, presenting, onOpen }: EmptyStageProps) {
+function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
   const archivedList = archived.length > 0 && (
     <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
   );
@@ -735,7 +751,7 @@ function EmptyStage({ scene, prompt, archived, presenting, onOpen }: EmptyStageP
         {scene}
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
           <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-            {prompt}
+            {canStart ? prompt : CANNOT_START_HINT}
           </Typography>
           {archivedList}
         </Box>
@@ -756,14 +772,17 @@ function EmptyStage({ scene, prompt, archived, presenting, onOpen }: EmptyStageP
       }}
     >
       <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
-        {plainEmptyHint(archived.length)}
+        {canStart ? plainEmptyHint(archived.length) : CANNOT_START_HINT}
       </Typography>
       {archivedList}
     </Box>
   );
 }
 
-/** Presenter mode hides titles, so it shows the count alone. */
+/**
+ * One line whatever the count, so the stage above keeps its height; the titles live in a menu.
+ * Presenter mode hides titles, so it shows the count alone.
+ */
 function ArchivedAgentList({
   archived,
   presenting,
@@ -778,29 +797,38 @@ function ArchivedAgentList({
     );
   }
   return (
-    <Box
-      data-testid="orchestrator-archived-agents"
-      sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 0.75 }}
-    >
-      <Typography level="body-xs" textColor="text.tertiary">
-        {label}:
-      </Typography>
-      {archived.map(agent => (
-        <Button
-          key={agent.id}
-          size="sm"
-          variant="soft"
-          color="neutral"
-          data-testid="orchestrator-archived-agent-open-btn"
-          title={`Open ${agent.title}`}
-          onClick={() => onOpen(agent.id)}
-          sx={{ maxWidth: 240, minWidth: 0 }}
-        >
-          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {agent.title}
-          </Box>
-        </Button>
-      ))}
-    </Box>
+    <Dropdown>
+      <MenuButton
+        size="sm"
+        variant="plain"
+        color="neutral"
+        endDecorator={<CaretDownIcon />}
+        aria-label={`${label}. Show them`}
+        data-testid="orchestrator-archived-agents"
+        sx={{ minHeight: 28, px: 1, fontSize: 'xs', fontWeight: 'md', color: 'text.tertiary' }}
+      >
+        {label}
+      </MenuButton>
+      <Menu
+        size="sm"
+        placement="top"
+        data-testid="orchestrator-archived-agents-menu"
+        sx={{ width: 320, maxWidth: 'calc(100vw - 32px)', maxHeight: 280, overflowY: 'auto', zIndex: 'popup' }}
+      >
+        {archived.map(agent => (
+          <MenuItem
+            key={agent.id}
+            data-testid="orchestrator-archived-agent-open-btn"
+            title={`Open ${agent.title}`}
+            onClick={() => onOpen(agent.id)}
+            sx={{ minWidth: 0 }}
+          >
+            <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {agent.title}
+            </Box>
+          </MenuItem>
+        ))}
+      </Menu>
+    </Dropdown>
   );
 }

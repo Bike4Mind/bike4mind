@@ -34,6 +34,7 @@ import { allSecrets, contributedSecretEnvironment, secrets } from './secrets';
 import { cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
+import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 
 /**
  * Quest Processor Service
@@ -94,6 +95,7 @@ const ecsSecretNames = [
   'HMAC_SIGNING_SECRET',
   'HMAC_SIGNING_SECRET_PREVIOUS',
   'MEMORY_KEY_SECRET',
+  'MEMORY_KEY_SECRET_PREVIOUS',
   'OAUTH_RSA_PRIVATE_KEY',
   'APNS_KEY',
   'FCM_SERVICE_ACCOUNT',
@@ -429,6 +431,7 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
       resources: ['*'],
     },
     ...providerFederation.permissions,
+    ...callableFunctionRuntimeForCallers.permissions,
   ],
   environment: {
     // First, so a core variable of the same name always wins.
@@ -450,6 +453,7 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     // inside the VPC.
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...providerFederation.environment,
+    ...callableFunctionRuntimeForCallers.environment,
   },
   logging: {
     // Long enough to investigate a model-fallback or billing report after the fact; these
@@ -601,6 +605,10 @@ if (!$dev) {
   // its own per-origin CORS), and the SSE stream is not cached. Only the chat
   // path is on this origin; /api/embed/session is a normal Next app route.
   router.route(`${routePrefix}/api/embed/chat`, originUrl);
+
+  // Public session turns endpoint (sessionTurns.contract.ts): an SSE stream of a turn run in this
+  // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
+  router.route(`${routePrefix}/api/v1/turns`, originUrl);
 
   // The shared preview load balancer's equivalent rule is owned with that load balancer.
   if (!sharedListenerTarget) {
