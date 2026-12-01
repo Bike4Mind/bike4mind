@@ -1,0 +1,129 @@
+import { chargedBytes, storageOwnerOf, TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
+import {
+  FabFile,
+  Quest,
+  Session,
+  dataLakeRepository,
+  fabFileChunkRepository,
+  fabFileRepository,
+  organizationRepository,
+  projectRepository,
+  sessionAgentConfigRepository,
+  sessionRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
+import { fabFilesService, sessionService } from '@bike4mind/services';
+import { FabFileChunkSearchIndex } from '@bike4mind/fab-pipeline';
+import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
+import { Logger } from '@bike4mind/observability';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
+import { getGeneratedCopyStore } from '@bike4mind/server-utils/files/generatedCopyStore';
+import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { runGeneratedMediaPurge } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
+
+const DAY_MS = 86_400_000;
+export const TEMPORARY_SESSION_CLEANUP_BATCH = 50;
+
+type CleanupOptions = { now?: Date; deadline?: number; logger?: Logger };
+
+/**
+ * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) created more than
+ * TEMPORARY_SESSION_RETENTION_DAYS ago, with their messages, uploaded attachments and generated media.
+ * Expiry runs from creation, not last activity, so a chat is never kept past 30 days by being reused.
+ * AdminAuditLog rows are a separate collection and are kept. Runs inside the organization retention
+ * cron (organizationRetention.ts), which carries its dead-letter queue.
+ */
+export async function cleanupExpiredTemporarySessions({
+  now = new Date(),
+  deadline = Date.now() + 60_000,
+  logger = Logger.globalInstance,
+}: CleanupOptions = {}): Promise<{ deleted: number; failed: number }> {
+  const cutoff = new Date(now.getTime() - TEMPORARY_SESSION_RETENTION_DAYS * DAY_MS);
+  const ids = await sessionRepository.findExpiredTemporarySessionIds(cutoff, TEMPORARY_SESSION_CLEANUP_BATCH);
+  let deleted = 0;
+  let failed = 0;
+  for (const id of ids) {
+    if (Date.now() >= deadline) break;
+    try {
+      if (await deleteTemporarySession(id, { deadline, logger })) deleted++;
+    } catch (error) {
+      failed++;
+      logger.error('Temporary session cleanup failed', { sessionId: id, error });
+    }
+  }
+  return { deleted, failed };
+}
+
+/** Returns false when generated media is left for the next run; the session row stays as its index. */
+async function deleteTemporarySession(id: string, { deadline, logger }: { deadline: number; logger: Logger }) {
+  const session = await Session.findOne({ _id: id, retentionMode: 'temporary' }).setOptions({ includeDeleted: true });
+  if (!session) return false;
+
+  const attachments = await FabFile.find({ sessionId: id, userId: session.userId });
+  for (const file of attachments) await deleteAttachment(file, logger);
+
+  if (!session.deletedAt) {
+    await withTransaction(() =>
+      sessionService.deleteSession(
+        session.userId,
+        { id },
+        {
+          db: {
+            sessions: sessionRepository,
+            projects: projectRepository,
+            fabFiles: fabFileRepository,
+            users: userRepository,
+            organizations: organizationRepository,
+            sessionAgentConfigs: sessionAgentConfigRepository,
+          },
+          logger,
+        }
+      )
+    );
+  }
+
+  // Media lookups read the session's messages, so they must run before the messages are removed.
+  const leftovers = await runGeneratedMediaPurge(
+    { sessionIds: [id] },
+    { deadline, deletedSessionIds: new Set([id]), logger }
+  );
+  if (leftovers.leftoverKeys.length > 0 || leftovers.leftoverSessionIds.length > 0) return false;
+
+  await Quest.deleteMany({ sessionId: id }, { hardDelete: true });
+  await Session.deleteOne({ _id: id }, { hardDelete: true });
+  return true;
+}
+
+async function deleteAttachment(file: InstanceType<typeof FabFile>, logger: Logger) {
+  const result = await withTransaction(async transaction => {
+    const deleted = await fabFilesService.deleteAuthorizedFabFile(file, {
+      db: {
+        fabFiles: fabFileRepository,
+        sessions: sessionRepository,
+        fabFileChunks: fabFileChunkRepository,
+        dataLakes: dataLakeRepository,
+        ...lakeMembershipAuditDb,
+      },
+      storage: getFilesStorage(),
+      session: transaction,
+      generatedCopies: getGeneratedCopyStore(),
+      searchIndex: selfHostOpenSearchEnabled() ? FabFileChunkSearchIndex : undefined,
+      logger,
+    });
+    if (deleted.action !== 'deleted') throw new Error('Temporary session attachment delete did not complete');
+    await fabFilesService.adjustOwnerStorage(
+      { users: userRepository, organizations: organizationRepository },
+      storageOwnerOf(file),
+      -chargedBytes(file)
+    );
+    return deleted;
+  });
+  if (result.references) {
+    await fabFilesService.cleanUpDeletedFileReferences(
+      result.references,
+      { users: userRepository, projects: projectRepository },
+      logger
+    );
+  }
+}

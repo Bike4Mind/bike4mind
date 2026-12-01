@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   update: vi.fn(),
   cleanup: vi.fn(),
   fileCleanup: vi.fn(),
+  temporaryCleanup: vi.fn(),
   logError: vi.fn(),
   logInfo: vi.fn(),
   PolicyChanged: class extends Error {},
@@ -17,12 +18,14 @@ vi.mock('@workers/organizations/retentionCleanup', () => ({
   RetentionPolicyChangedError: h.PolicyChanged,
 }));
 vi.mock('@bike4mind/server-utils/utils/generatedFileCleanup', () => ({ retryGeneratedFileCleanup: h.fileCleanup }));
+vi.mock('@workers/cron/temporarySessionCleanup', () => ({ cleanupExpiredTemporarySessions: h.temporaryCleanup }));
 import { runOrganizationRetention, organizationRetentionFilter } from './organizationRetention';
 import { registerOrganizationRetention } from '../selfhost/organizationRetention';
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.fileCleanup.mockReset().mockResolvedValue(0);
+  h.temporaryCleanup.mockReset().mockResolvedValue({ deleted: 0, failed: 0 });
   const query = {
     sort: vi.fn(),
     limit: vi.fn(),
@@ -87,6 +90,25 @@ describe('organization retention schedule', () => {
     expect(h.cleanup).toHaveBeenCalledTimes(2);
     expect(h.logError).toHaveBeenCalledWith('Generated Files retention cleanup batch failed', {
       error: expect.objectContaining({ message: 'storage unavailable' }),
+    });
+  });
+
+  it('sweeps expired temporary sessions on every run', async () => {
+    await runOrganizationRetention();
+    expect(h.temporaryCleanup).toHaveBeenCalledExactlyOnceWith({ deadline: expect.any(Number) });
+  });
+
+  it('reports failed temporary sessions for the dead-letter path while still visiting organizations', async () => {
+    h.temporaryCleanup.mockResolvedValueOnce({ deleted: 3, failed: 2 });
+    await expect(runOrganizationRetention()).rejects.toThrow('2 temporary session(s)');
+    expect(h.cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a temporary session sweep that could not start', async () => {
+    h.temporaryCleanup.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(runOrganizationRetention()).rejects.toThrow('1 temporary session(s)');
+    expect(h.logError).toHaveBeenCalledWith('Temporary session cleanup batch failed', {
+      error: expect.objectContaining({ message: 'database unavailable' }),
     });
   });
 });
