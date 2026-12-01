@@ -113,9 +113,23 @@ const WRAPPERS = new Set(['command', 'env', 'exec', 'nice', 'nohup', 'time']);
 /** Programs whose bare form installs: `yarn` alone is `yarn install`. */
 const BARE_INSTALLS = new Set(['yarn']);
 
+/** Programs the scan names as sending data that the tables above leave to their arguments. */
+const SENDING_PROGRAMS = new Set(['rsync', 'socat']);
+
+/**
+ * Whether one of the scan's outbound reasons names a program that talks to another computer. The rest
+ * (`eval`, `bash -c`, `python -c`, a script read from stdin) are code the scan cannot read, which the
+ * sandbox contains rather than trusts.
+ */
+function sendsOverNetwork(reason: string): boolean {
+  const program = basename(reason.split(/\s+/)[0] ?? '');
+  return NETWORK_PROGRAMS.has(program) || NETWORK_SUBCOMMANDS.has(program) || SENDING_PROGRAMS.has(program);
+}
+
 /** Why `scan` needs the network, or null when nothing in it plainly does. */
 export function networkReason(scan: ShellScan): string | null {
-  if (scan.outbound.length > 0) return scan.outbound[0] ?? null;
+  const sending = scan.outbound.find(sendsOverNetwork);
+  if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
   for (const entry of scan.commands) {
     const reason = commandNetworkReason(entry.text);

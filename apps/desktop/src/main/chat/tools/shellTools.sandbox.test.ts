@@ -41,6 +41,12 @@ describe.skipIf(!sandboxAvailable())('shell approval with the sandbox on', () =>
     }
   );
 
+  it('contains code the scan cannot read, rather than sending it outside the sandbox', async () => {
+    const command = 'F=/elsewhere/x.txt; eval "echo x > $F"';
+    const prompt = await shellApproval('bash_execute', { command }, sandboxOn);
+    expect(prompt.sandboxed).toBe(true);
+  });
+
   it('leaves a command that needs the network to the rules it had', async () => {
     const command = 'git clone https://example.com/repo.git';
     const off = await shellApproval('bash_execute', { command }, sandboxOff);

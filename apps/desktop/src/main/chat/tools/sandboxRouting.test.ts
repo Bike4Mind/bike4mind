@@ -58,7 +58,17 @@ describe('networkReason', () => {
   it('routes an outbound send or a remote clone outside, whatever the program', () => {
     expect(networkReason(scanOf(['mytool'], { outbound: ['curl --data'] }))).toBe('curl --data');
     expect(networkReason(scanOf(['mytool'], { remoteTree: true }))).toBe('a clone from another computer');
+    expect(networkReason(scanOf(['rsync -a x host:y'], { outbound: ['rsync to a remote host'] }))).toBe(
+      'rsync to a remote host'
+    );
   });
+
+  it.each(['eval', 'bash -c', 'python3 -c', 'node reading a script from stdin', 'env -S'])(
+    'keeps code the scan cannot read (%s) inside, where the sandbox contains it',
+    reason => {
+      expect(networkReason(scanOf(['mytool'], { outbound: [reason] }))).toBeNull();
+    }
+  );
 
   it('routes a script outside when any part needs the network', () => {
     expect(networkReason(scanOf(['git status', 'git pull']))).toBe('git pull');
