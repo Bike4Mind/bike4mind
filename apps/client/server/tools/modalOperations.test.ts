@@ -140,6 +140,12 @@ describe('updateModal search-term regex escaping', () => {
     expect(titleRe.test('Summer Launch Event')).toBe(true);
     expect(titleRe.flags).toContain('i');
   });
+
+  it('fetches only the first match', async () => {
+    await updateModal(undefined, { title: 'Launch' }, 'actor-1');
+
+    expect(model.find.mock.calls[0][2]).toEqual({ limit: 1 });
+  });
 });
 
 describe('updateModal image handling', () => {
@@ -229,6 +235,18 @@ describe('deleteModal title resolution', () => {
 
     expect(result).toMatchObject({ success: false });
     expect((result as { data: { candidates: unknown[] } }).data.candidates).toHaveLength(2);
+    expect(model.findByIdAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('deletes nothing when more modals match than the candidate cap', async () => {
+    const docs = Array.from({ length: 11 }, (_, i) => ({ _id: `id-${i}`, title: i === 0 ? 'Launch' : `Launch ${i}` }));
+    model.find.mockResolvedValue(docs);
+
+    const result = await deleteModal(undefined, { title: 'Launch' });
+
+    expect(model.find.mock.calls[0][2]).toEqual({ limit: 11 });
+    expect(result).toMatchObject({ success: false });
+    expect((result as { data: { candidates: unknown[] } }).data.candidates).toHaveLength(10);
     expect(model.findByIdAndDelete).not.toHaveBeenCalled();
   });
 

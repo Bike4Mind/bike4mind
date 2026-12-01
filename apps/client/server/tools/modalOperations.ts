@@ -197,7 +197,9 @@ export async function listModals(filter?: any) {
 
 const isModalId = (v: string | undefined): v is string => !!v && /^[0-9a-fA-F]{24}$/.test(v);
 
-async function findModalCandidates(modalId: string | undefined, title: unknown) {
+const MAX_DELETE_CANDIDATES = 10;
+
+async function findModalCandidates(modalId: string | undefined, title: unknown, limit: number) {
   if (isModalId(modalId)) {
     const modal = await ModalModel.findById(modalId);
     return modal ? [modal] : [];
@@ -209,12 +211,12 @@ async function findModalCandidates(modalId: string | undefined, title: unknown) 
   // Escape: the term is tool/LLM-supplied, and raw metacharacters can cause catastrophic backtracking.
   const re = new RegExp(escapeRegex(searchTerm), 'i');
   // Title or textMessage (for banners)
-  return ModalModel.find({ $or: [{ title: re }, { textMessage: re }] });
+  return ModalModel.find({ $or: [{ title: re }, { textMessage: re }] }, null, { limit });
 }
 
 export async function updateModal(modalId: string | undefined, params: any, actorUserId: string) {
   try {
-    const modal = (await findModalCandidates(modalId, params.title))[0];
+    const modal = (await findModalCandidates(modalId, params.title, 1))[0];
 
     if (!modal) {
       return {
@@ -327,21 +329,26 @@ export async function deleteModal(modalId: string | undefined, params?: { title?
   }
 
   try {
-    let candidates = await findModalCandidates(modalId, params?.title);
+    // One past the cap, so a truncated list is detected rather than tiebroken.
+    let candidates = await findModalCandidates(modalId, params?.title, MAX_DELETE_CANDIDATES + 1);
     const term = String(params?.title || modalId);
 
     // A title-based delete needs exactly one exact match; a contains-match alone is too loose to delete.
     if (!isModalId(modalId) && candidates.length > 0) {
       const norm = (v?: string | null) => (v ?? '').trim().toLowerCase();
       const exact = candidates.filter(m => norm(m.title) === norm(term) || norm(m.textMessage) === norm(term));
-      if (exact.length !== 1) {
+      if (exact.length !== 1 || candidates.length > MAX_DELETE_CANDIDATES) {
         return {
           success: false,
           error:
             candidates.length > 1
               ? `Multiple modals match "${term}"; specify one by ID`
               : `No modal matches "${term}" exactly; specify one by ID`,
-          data: { candidates: candidates.map(m => ({ id: m._id, title: m.title || m.textMessage })) },
+          data: {
+            candidates: candidates
+              .slice(0, MAX_DELETE_CANDIDATES)
+              .map(m => ({ id: m._id, title: m.title || m.textMessage })),
+          },
         };
       }
       candidates = exact;
