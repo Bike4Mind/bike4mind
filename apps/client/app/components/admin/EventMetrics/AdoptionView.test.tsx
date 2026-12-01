@@ -60,6 +60,7 @@ const data: FeatureAdoption = {
         ? {
             launchedOn: '2026-05-01',
             maturity: 'mature',
+            latestEligibility: { available: true, clients: [], plans: 'everyone' },
             current: {
               eligibility: { available: true, clients: [], plans: 'everyone' },
               changedWithin: false,
@@ -85,6 +86,7 @@ const data: FeatureAdoption = {
         : {
             launchedOn: null,
             maturity: 'unknown',
+            latestEligibility: null,
             current: { eligibility: null, changedWithin: false, eligiblePopulation: null },
             previous: { eligibility: null, changedWithin: false, eligiblePopulation: null },
             history: [],
@@ -304,5 +306,26 @@ describe('feature adoption view', () => {
     await renderView('/admin?tab=event-metrics&eventsView=adoption&adoptionDays=999');
     expect(await screen.findByTestId('admin-error-state')).toHaveTextContent('Invalid adoption filters');
     expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it('reads a feature withdrawn during the current period as not available', async () => {
+    const withdrawn: FeatureAdoption = {
+      ...data,
+      features: data.features.map(row =>
+        row.feature === 'chat'
+          ? {
+              ...row,
+              release: {
+                ...row.release,
+                maturity: 'eligibility_changed',
+                latestEligibility: { available: false, clients: [], plans: 'everyone' },
+                current: { ...row.release.current, changedWithin: true, eligiblePopulation: null },
+              },
+            }
+          : row
+      ),
+    };
+    mocks.get.mockResolvedValue({ data: withdrawn });
+    await renderView();
+    expect(await screen.findByTestId('adoption-row-chat')).toHaveTextContent('Not available');
   });
 });

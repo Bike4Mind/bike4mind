@@ -84,6 +84,7 @@ export function summarizeRelease(
   return {
     launchedOn,
     maturity,
+    latestEligibility: stateOn(entries, window.to),
     current: { ...current, eligiblePopulation: populationCountable(current, query) ? populations.current : null },
     previous: { ...previous, eligiblePopulation: populationCountable(previous, query) ? populations.previous : null },
     history: entries,
@@ -94,17 +95,28 @@ export const POPULATION_USER_LIMIT = 20_000;
 
 export type PopulationGroup = { _id: { userId: string; previous: boolean } };
 
-/** Distinct users with any rolled-up activity in each period; capped so the audience check stays bounded. */
+/**
+ * Distinct users with any rolled-up activity in each period, or null when either period has more than
+ * POPULATION_USER_LIMIT of them, so the audience check stays bounded.
+ */
 export async function loadActiveUsers(
   window: FeatureAdoption['window'],
   deadlineMs: number
 ): Promise<PopulationGroup[] | null> {
-  const groups = await AnalyticsUserDay.aggregate<PopulationGroup>([
+  const groups = await AnalyticsUserDay.aggregate<{ current: PopulationGroup[]; previous: PopulationGroup[] }>([
     { $match: { day: { $gte: window.previousFrom, $lte: window.to }, requests: { $gt: 0 } } },
     { $group: { _id: { userId: '$userId', previous: { $lt: ['$day', window.from] } } } },
-    { $limit: POPULATION_USER_LIMIT * 2 + 1 },
+    {
+      $facet: {
+        current: [{ $match: { '_id.previous': false } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+        previous: [{ $match: { '_id.previous': true } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+      },
+    },
   ])
     .allowDiskUse(true)
     .option({ maxTimeMS: deadlineMs });
-  return groups.length > POPULATION_USER_LIMIT * 2 ? null : groups;
+  const { current = [], previous = [] } = groups[0] ?? {};
+  return current.length > POPULATION_USER_LIMIT || previous.length > POPULATION_USER_LIMIT
+    ? null
+    : [...current, ...previous];
 }

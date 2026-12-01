@@ -270,7 +270,7 @@ export function AdoptionView() {
                   id: 'maturity',
                   label: 'Comparison',
                   render: row =>
-                    row.release.current.eligibility && !row.release.current.eligibility.available
+                    row.release.latestEligibility && !row.release.latestEligibility.available
                       ? 'Not available'
                       : MATURITY_LABELS[row.release.maturity],
                 },

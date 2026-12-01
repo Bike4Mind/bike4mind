@@ -419,6 +419,7 @@ describe('feature release history', () => {
     expect(result.features[0].release).toEqual({
       launchedOn: null,
       maturity: 'unknown',
+      latestEligibility: null,
       current: { eligibility: null, changedWithin: false, eligiblePopulation: null },
       previous: { eligibility: null, changedWithin: false, eligiblePopulation: null },
       history: [],
@@ -481,6 +482,14 @@ describe('feature release history', () => {
     const withdrawn = (await getFeatureAdoption(query, now)).features[0].release;
     expect(withdrawn.current.eligibility).toEqual({ available: false, clients: [], plans: 'everyone' });
     expect(withdrawn.current.eligiblePopulation).toBeNull();
+    expect(withdrawn.latestEligibility).toMatchObject({ available: false });
+
+    await FeatureRelease.deleteMany({});
+    await release('2026-04-01');
+    await release('2026-06-13', { kind: 'withdrawn' });
+    const midPeriod = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(midPeriod.current).toMatchObject({ eligibility: { available: true }, changedWithin: true });
+    expect(midPeriod.latestEligibility).toMatchObject({ available: false });
   });
 
   it('bounds the population read and reports an over-budget population as unavailable', async () => {
@@ -488,9 +497,27 @@ describe('feature release history', () => {
     await release('2026-05-01');
     await getFeatureAdoption(query, now);
     const stages = spy.mock.calls.at(-1)?.[0] as Array<Record<string, unknown>>;
-    expect(stages.at(-1)).toEqual({ $limit: POPULATION_USER_LIMIT * 2 + 1 });
+    expect(stages.at(-1)).toMatchObject({
+      $facet: {
+        current: [{ $match: { '_id.previous': false } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+        previous: [{ $match: { '_id.previous': true } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+      },
+    });
     spy.mockRestore();
     expect(await loadActiveUsers(window, 1000)).toEqual([]);
+    await activeDay('previous-user', '2026-06-03');
+    await AnalyticsUserDay.collection.insertMany(
+      Array.from({ length: POPULATION_USER_LIMIT }, (_, i) => ({
+        day: '2026-06-10',
+        userId: `current-${i}`,
+        requests: 1,
+        ownerType: 'User',
+        active: true,
+      }))
+    );
+    expect(await loadActiveUsers(window, 30_000)).toHaveLength(POPULATION_USER_LIMIT + 1);
+    await activeDay('one-too-many', '2026-06-11');
+    expect(await loadActiveUsers(window, 30_000)).toBeNull();
     const result = summarizeAdoption(
       query,
       window,

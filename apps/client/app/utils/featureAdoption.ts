@@ -87,6 +87,8 @@ export const ADOPTION_MATURITY = ['unknown', 'immature', 'eligibility_changed', 
 const releaseSchema = z.object({
   launchedOn: z.string().nullable(),
   maturity: z.enum(ADOPTION_MATURITY),
+  /** State on the last day of the current period; null when no history entry precedes it. */
+  latestEligibility: eligibilitySchema.nullable(),
   current: releasePeriodSchema,
   previous: releasePeriodSchema,
   history: z.array(releaseEntrySchema),

@@ -88,8 +88,10 @@ has not processed yet is missing from it. It is counted only
 when one known state covered the whole period and opened the feature to every
 client and plan, and the query is not narrowed to one client. Ledger client
 attribution and plan history are not reliable enough to count anything narrower.
-The active-user read is capped at 20,000 users per period. Above that, every
-population is unavailable and `populationOverBudget` is set.
+The active-user read is capped at 20,000 users in each period. When either period
+is over, every population is unavailable and `populationOverBudget` is set.
+The Comparison column reads Not available when the feature is withdrawn as of
+the last day of the current period (`latestEligibility`).
 
 Comparison maturity is one of:
 
