@@ -510,11 +510,25 @@ export async function shellApproval(
   const offered = sandboxOffered(context, startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
-    const sandboxed = offered && !requestsUnsandboxed(input);
+    const escape = offered && requestsUnsandboxed(input);
+    const sandboxed = offered && !escape;
     rememberSandboxPlan(planKey, sandboxed);
+    const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
+      startDirectory,
+      ...context.roots,
+    ]);
+    const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
     return {
-      ...unreadApproval(tool, command, detail, key, ungranted, [startDirectory, ...context.roots]),
+      ...unread,
       ...summary,
+      ...(escapeSentence
+        ? {
+            detail: [unread.detail, escapeSentence].join('\n\n'),
+            reasons: [escapeSentence, ...(unread.reasons ?? [])],
+            reasonCodes: ['sandbox-escape' as const, ...(unread.reasonCodes ?? [])],
+            allowOnce: true as const,
+          }
+        : {}),
       ...(offered ? { sandboxed } : {}),
     };
   }
@@ -525,8 +539,6 @@ export async function shellApproval(
   rememberSandboxPlan(planKey, sandboxed);
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
-  const escapeReason =
-    typeof input[UNSANDBOXED_REASON_INPUT] === 'string' ? (input[UNSANDBOXED_REASON_INPUT] as string).trim() : '';
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -582,15 +594,8 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
-    ...(escape
-      ? [
-          shellReason(
-            'sandbox-escape',
-            `Asks to run outside the macOS sandbox, with network access and writes anywhere you can write${escapeReason ? `: ${escapeReason}` : '.'}`,
-            { auto: true }
-          ),
-        ]
-      : []),
+    // Full access stops too: the user turned the sandbox on, and leaving it is the one thing it cannot bound.
+    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true, full: true })] : []),
     ...(scriptCheckFailed
       ? [
           shellReason(
@@ -798,7 +803,7 @@ export async function shellApproval(
   // Only worth keeping when it reads a run-time word, and only in the folder it was allowed in.
   const shape = shapeText?.includes(SHAPE_PLACEHOLDER) ? `${cwd}\x00${shapeText}` : undefined;
   // An exact "always" for the run lapses when the script is written again.
-  const baseKey = escape ? `${key}\x00unsandboxed` : key;
+  const baseKey = escape ? escapeKey(key) : key;
   const runKey = script
     ? `${baseKey}\x00${script.generation}`
     : scriptCheckFailed
@@ -868,6 +873,17 @@ type ShellReason = {
   /** Stops 'auto' only through a part's own ask, which is decided part by part rather than for the script. */
   stopsAutoByPart: boolean;
 };
+
+/** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
+function escapeKey(key: string): string {
+  return `${key}\x00unsandboxed`;
+}
+
+function sandboxEscapeSentence(input: Record<string, unknown>): string {
+  const given = input[UNSANDBOXED_REASON_INPUT];
+  const why = typeof given === 'string' ? given.trim() : '';
+  return `Asks to run outside the macOS sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
+}
 
 function shellReason(
   code: ApprovalReasonCode,

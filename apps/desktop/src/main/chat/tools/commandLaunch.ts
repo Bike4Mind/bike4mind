@@ -107,6 +107,9 @@ export function withExplicitBareRepositories(env: NodeJS.ProcessEnv): { env: Nod
 }
 
 /** `env` without the variable `name` in any letter case, which a Windows environment treats as one. */
+/** The ssh agent and tmux server a sandboxed command must not reach (see buildProfile in sandbox.ts). */
+const SANDBOX_DROPPED_ENV = /^(SSH_AUTH_SOCK|TMUX(_.*)?)$/i;
+
 function withoutName(env: NodeJS.ProcessEnv, name: string): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== name));
 }
@@ -131,8 +134,13 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
   }
   const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
   const base: NodeJS.ProcessEnv = { ...login, ...process.env, PATH: path, ...extra, ...launch.env };
-  const env = withExplicitBareRepositories(base).env;
-  if (launch.sandboxed) env.B4M_DESKTOP_SANDBOX = '1';
+  let env = withExplicitBareRepositories(base).env;
+  if (launch.sandboxed) {
+    // Their sockets are outside what the profile lets a command connect to; a tool that would try one is
+    // told up front that there is none, rather than failing on the connect.
+    env = Object.fromEntries(Object.entries(env).filter(([name]) => !SANDBOX_DROPPED_ENV.test(name)));
+    env.B4M_DESKTOP_SANDBOX = '1';
+  }
   if (launch.processTag) env[COMMAND_TAG_ENV] = launch.processTag;
   return env;
 }

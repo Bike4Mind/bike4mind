@@ -2,10 +2,24 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { sandboxAvailable } from './sandbox';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
+
+// The approval decision never runs sandbox-exec, so it is tested on every platform with the check faked.
+const host = vi.hoisted(() => ({ sandboxAvailable: true, scanFails: false }));
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => host.sandboxAvailable,
+}));
+vi.mock('./shellScan', async importOriginal => {
+  const actual = await importOriginal<typeof import('./shellScan')>();
+  return {
+    ...actual,
+    scanShell: (...args: Parameters<typeof actual.scanShell>) =>
+      host.scanFails ? Promise.reject(new Error('scan failed')) : actual.scanShell(...args),
+  };
+});
 
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -26,8 +40,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
+afterEach(() => {
+  host.sandboxAvailable = true;
+  host.scanFails = false;
+});
 
-describe.skipIf(!sandboxAvailable())('shell approval with the sandbox on', () => {
+describe('shell approval with the sandbox on', () => {
   it('runs a command it cannot follow without asking, since the sandbox bounds it', async () => {
     const off = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOff);
     const on = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOn);
@@ -36,6 +54,21 @@ describe.skipIf(!sandboxAvailable())('shell approval with the sandbox on', () =>
     expect(on.askInAuto).toBeUndefined();
     expect(on.askInFull).toBeUndefined();
     expect(on.sandboxed).toBe(true);
+  });
+
+  it('keeps asking for a command it cannot follow when the sandbox is unavailable', async () => {
+    host.sandboxAvailable = false;
+    const prompt = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOn);
+
+    expect(prompt.sandboxed).toBeUndefined();
+    expect(prompt.askInAuto).toBe(true);
+  });
+
+  it('keeps asking for a command it cannot follow that also needs the network, which runs outside', async () => {
+    const prompt = await shellApproval('bash_execute', { command: 'eval "$X"; curl https://example.com' }, sandboxOn);
+
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.askInAuto).toBe(true);
   });
 
   it('still asks when the part it cannot follow is git, which can discard work inside the folder', async () => {
@@ -75,11 +108,24 @@ describe.skipIf(!sandboxAvailable())('shell approval with the sandbox on', () =>
 
     expect(prompt.sandboxed).toBe(false);
     expect(prompt.askInAuto).toBe(true);
-    expect(prompt.askInFull).toBeUndefined();
+    expect(prompt.askInFull).toBe(true);
     expect(prompt.allowOnce).toBe(true);
     expect(prompt.reasonCodes).toContain('sandbox-escape');
     expect(prompt.detail).toContain('needs the keychain');
     const sandboxedKey = (await shellApproval('bash_execute', { command: 'ls' }, sandboxOn)).key;
+    expect(prompt.key).not.toBe(sandboxedKey);
+  });
+
+  it('asks once for a run outside the sandbox when the scan fails, filed apart from the sandboxed run', async () => {
+    host.scanFails = true;
+    const sandboxedKey = (await shellApproval('bash_execute', { command: 'ls' }, sandboxOn)).key;
+    const prompt = await shellApproval('bash_execute', { command: 'ls', unsandboxed: true }, sandboxOn);
+
+    expect(prompt.sandboxed).toBe(false);
+    expect(prompt.askInAuto).toBe(true);
+    expect(prompt.askInFull).toBe(true);
+    expect(prompt.allowOnce).toBe(true);
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
     expect(prompt.key).not.toBe(sandboxedKey);
   });
 

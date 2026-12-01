@@ -9074,8 +9074,10 @@ export class ChatService {
     const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
     // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
-    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !floorHeld) {
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
+    // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
+    const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
