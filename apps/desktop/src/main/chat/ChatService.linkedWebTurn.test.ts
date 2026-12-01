@@ -107,6 +107,18 @@ describe('ChatService linked web turns', () => {
     return sent;
   };
 
+  it('leaves no turn marker: the web session owns the turn, so the startup sweep must not settle it', async () => {
+    const writeTurnMarker = vi.spyOn(store, 'writeTurnMarker');
+
+    await sendLinked();
+    streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hello' }));
+    streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
+    streamFor(0).write(frame('[DONE]'));
+    await waitForEvent('done');
+
+    expect(writeTurnMarker).not.toHaveBeenCalled();
+  });
+
   it('sends the turn to the web session and stores it under the importer ids, unforked', async () => {
     const result = await sendLinked();
     expect(result).toEqual({ ok: true, messageId: 'bw-q1-r' });

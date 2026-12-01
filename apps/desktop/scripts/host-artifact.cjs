@@ -3,8 +3,12 @@
 // app's resources as `host/` (see electron-builder.yml). The manifest is read back by
 // src/main/host/remote/install/hostArtifact.ts; its shape must stay in sync with that schema.
 //
-// electron-builder runs this file as its beforePack hook, so the host is built with the exact
-// version electron-builder stamps into the app. An unpackaged Desktop runs `build` on demand.
+// before-pack.cjs runs buildHostArtifact as electron-builder's beforePack hook, so the host is built
+// with the exact version electron-builder stamps into the app, and the manifest names the Node
+// runtime packed beside it (node-runtime.cjs). An unpackaged Desktop runs `build` on demand, with
+// no runtime and so no `node` entry, unless its local host daemon is on: then it passes
+// `--node-runtime`, which prepares the pinned runtime for this machine (cached, checked against
+// node-runtime.json) where a source run looks for it, and names it in the manifest.
 
 const { Buffer } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
@@ -104,12 +108,31 @@ function packTarball(root, files) {
   return gzipSync(Buffer.concat(parts), { level: 9 });
 }
 
+/** The manifest's `node` entry: the pinned Node build the app ships for its local host. */
+function requireNodeRuntime(node) {
+  const { version, platform, archiveSha256, binarySha256 } = node ?? {};
+  const isSha256 = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  if (
+    typeof version !== 'string' ||
+    !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
+    typeof platform !== 'string' ||
+    !/^[a-z0-9]+-[a-z0-9]+$/.test(platform) ||
+    !isSha256(archiveSha256) ||
+    !isSha256(binarySha256)
+  ) {
+    throw new Error(`Not a Node runtime entry: ${JSON.stringify(node)}`);
+  }
+  return { version, platform, archiveSha256, binarySha256 };
+}
+
 /**
  * Packs a built host directory into `outDir` as `b4m-host.tar.gz` and `manifest.json`, replacing
- * whatever was there. Returns the manifest.
+ * whatever was there. Returns the manifest. `node`, when given, is recorded as the manifest's `node`
+ * entry; installs on remote hosts ignore it, since those run their own Node.
  */
-function packHostArtifact({ sourceDir, version, outDir }) {
+function packHostArtifact({ sourceDir, version, outDir, node }) {
   requireVersion(version);
+  const nodeRuntime = node === undefined ? undefined : requireNodeRuntime(node);
   const files = listFiles(sourceDir);
   if (!files.includes(ENTRY_FILE)) throw new Error(`${sourceDir} has no ${ENTRY_FILE}; build the host first`);
   const tarball = packTarball(sourceDir, files);
@@ -123,6 +146,7 @@ function packHostArtifact({ sourceDir, version, outDir }) {
       sha256: createHash('sha256').update(tarball).digest('hex'),
     },
     files: files.map(path => ({ path, size: statSync(join(sourceDir, path)).size })),
+    ...(nodeRuntime === undefined ? {} : { node: nodeRuntime }),
   };
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -135,46 +159,72 @@ function packHostArtifact({ sourceDir, version, outDir }) {
 function buildHost(version) {
   const vitePackage = require.resolve('vite/package.json', { paths: [APP_DIR] });
   const viteBin = join(dirname(vitePackage), require(vitePackage).bin.vite);
-  const result = spawnSync(process.execPath, [viteBin, 'build', '--config', 'vite.host.config.ts', '--logLevel', 'warn'], {
-    cwd: APP_DIR,
-    env: { ...process.env, B4M_HOST_VERSION: requireVersion(version) },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
+  const result = spawnSync(
+    process.execPath,
+    [viteBin, 'build', '--config', 'vite.host.config.ts', '--logLevel', 'warn'],
+    {
+      cwd: APP_DIR,
+      env: { ...process.env, B4M_HOST_VERSION: requireVersion(version) },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    }
+  );
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Building the host program failed (vite exited ${result.status})`);
 }
 
-/** Builds the host at `version` and packs it into `out/host-artifact`. */
-function buildHostArtifact(version, { build = buildHost, pack = packHostArtifact } = {}) {
+/** Builds the host at `version` and packs it into `out/host-artifact`, naming `node` if given. */
+function buildHostArtifact(version, { node, build = buildHost, pack = packHostArtifact } = {}) {
   build(version);
-  return pack({ sourceDir: HOST_BUILD_DIR, version, outDir: ARTIFACT_DIR });
+  return pack({ sourceDir: HOST_BUILD_DIR, version, outDir: ARTIFACT_DIR, node });
 }
 
-/** electron-builder's beforePack: the host always carries the version being packaged. */
-async function beforePack(context, build = buildHostArtifact) {
-  const { version } = context.packager.appInfo;
-  const manifest = build(version);
-  console.log(`  - host program ${manifest.version} packed (${manifest.tarball.size} bytes)`);
+const USAGE = 'Usage: host-artifact.cjs build --version <version> [--node-runtime]';
+/** The exit code `build --node-runtime` uses when the runtime cannot be prepared (hostArtifact.ts reads it). */
+const RUNTIME_MISSING_EXIT = 3;
+
+class RuntimeMissingError extends Error {}
+
+/** The pinned runtime for this machine, where a source run's local host looks for it. */
+function prepareSourceNodeRuntime() {
+  const { prepareNodeRuntime } = require('./node-runtime.cjs');
+  return prepareNodeRuntime({ electronPlatformName: process.platform }, { archName: process.arch });
+}
+
+/** `build --version <v>`, as before, or with `--node-runtime` also the runtime and its `node` entry. */
+async function runCli(argv, { build = buildHostArtifact, prepare = prepareSourceNodeRuntime } = {}) {
+  const [command, flag, version, ...rest] = argv;
+  const withRuntime = rest.length === 1 && rest[0] === '--node-runtime';
+  if (command !== 'build' || flag !== '--version' || version === undefined || (rest.length > 0 && !withRuntime)) {
+    throw new Error(USAGE);
+  }
+  if (!withRuntime) return build(version);
+  let node;
+  try {
+    node = await prepare();
+  } catch (error) {
+    throw new RuntimeMissingError(
+      `No Node runtime for the local host (${error instanceof Error ? error.message : String(error)}). ` +
+        `Once online, run: node scripts/host-artifact.cjs build --version ${version} --node-runtime`
+    );
+  }
+  return build(version, { node });
 }
 
 if (require.main === module) {
-  try {
-    const [command, flag, version] = process.argv.slice(2);
-    if (command !== 'build' || flag !== '--version' || version === undefined) {
-      throw new Error('Usage: host-artifact.cjs build --version <version>');
+  runCli(process.argv.slice(2)).then(
+    manifest => console.log(`Host program ${manifest.version} packed into ${ARTIFACT_DIR}`),
+    error => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = error instanceof RuntimeMissingError ? RUNTIME_MISSING_EXIT : 1;
     }
-    const manifest = buildHostArtifact(version);
-    console.log(`Host program ${manifest.version} packed into ${ARTIFACT_DIR}`);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
+  );
 }
 
 module.exports = {
-  default: beforePack,
-  beforePack,
+  RUNTIME_MISSING_EXIT,
+  RuntimeMissingError,
   buildHostArtifact,
+  runCli,
   packHostArtifact,
   requireVersion,
   ARTIFACT_DIR,

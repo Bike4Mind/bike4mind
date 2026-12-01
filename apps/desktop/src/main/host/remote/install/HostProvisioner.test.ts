@@ -3,7 +3,7 @@ import type { HostInstallProgressEvent, HostRunningWork } from '@shared/hostConn
 import { HostConnectError, type HostTransport } from '@shared/hostProtocol';
 import { hostInfo } from '../../__fixtures__/fakeHost';
 import { HostNeedsUserError } from '../../handshake';
-import type { HostArtifact } from './hostArtifact';
+import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import { HostInstallError } from './HostInstaller';
 import type { HostProbe } from './hostProbe';
 import { HostProvisioner, queryRunningWork, type HostProvisionerOptions } from './HostProvisioner';
@@ -32,7 +32,7 @@ const BUSY: HostRunningWork = {
   sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }],
 };
 
-function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunningWork } = {}) {
+function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunningWork; version?: string } = {}) {
   const installer = {
     probe: vi.fn(async () => probe),
     install: vi.fn(async () => undefined),
@@ -46,7 +46,7 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
   const settings: HostProvisionerOptions = {
     installer,
     artifact: async () => ARTIFACT,
-    version: VERSION,
+    version: options.version ?? VERSION,
     hosts: {
       installTarget: hostId => (hostId === 'h1' ? { alias: 'box', installConsent: consent.value } : null),
       setInstallConsent: async (_hostId, value) => {
@@ -228,14 +228,74 @@ describe('HostProvisioner.install and update', () => {
     expect(reconnect).toHaveBeenCalledWith('h1');
   });
 
-  it('returns the running work and changes nothing without confirmation', async () => {
-    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }), {
-      work: BUSY,
+  it('never installs this older build over a newer host program', async () => {
+    const { provisioner, installer, runningWork } = setup(
+      machine({ launcher: { state: 'works', version: '3.0.0' }, daemon: { state: 'running', version: '3.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: true })).resolves.toEqual({ status: 'upToDate', version: '3.0.0' });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+    expect(runningWork).not.toHaveBeenCalled();
+  });
+
+  it('restarts an older daemon under a newer launcher instead of reporting up to date', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '3.0.0' }, daemon: { state: 'running', version: '1.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: '3.0.0',
+      restarted: true,
     });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.activate).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).toHaveBeenCalledWith('box');
+  });
+
+  it('installs this build under a newer daemon without stopping it', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '1.0.0' }, daemon: { state: 'running', version: '3.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: VERSION,
+      restarted: false,
+    });
+    expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
+      activate: true,
+    });
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it('compares release cores, so a local build does not see its own release as newer', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '1.0.0' }, daemon: { state: 'running', version: '1.0.0' } }),
+      { version: '1.0.0-local.abc1234' }
+    );
+    await expect(provisioner.update('h1', { force: true })).resolves.toMatchObject({ status: 'installed' });
+    expect(installer.install).toHaveBeenCalled();
+  });
+
+  it('connects to a newer host program without a quiet downgrade', async () => {
+    const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: '3.0.0' } }), {
+      consent: true,
+    });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).not.toHaveBeenCalled();
+  });
+
+  it('returns the running work and changes nothing without confirmation', async () => {
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } }),
+      {
+        work: BUSY,
+      }
+    );
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).not.toHaveBeenCalled();
     expect(installer.stopDaemon).not.toHaveBeenCalled();
     expect(reconnect).not.toHaveBeenCalled();
@@ -243,13 +303,14 @@ describe('HostProvisioner.install and update', () => {
 
   it('keeps a version staged when work starts during the upload, and the host connectable', async () => {
     const daemon = { state: 'running', version: '1.0.0' } as const;
-    const { provisioner, installer, runningWork } = setup(machine({ daemon }));
+    const { provisioner, installer, runningWork, phases } = setup(machine({ daemon }));
     await provisioner.beforeConnect('h1', 'box');
     runningWork.mockResolvedValueOnce({ kind: 'sessions', sessions: [] }).mockResolvedValueOnce(BUSY);
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
       activate: false,
     });
@@ -413,6 +474,29 @@ describe('HostProvisioner.install and update', () => {
     });
   });
 
+  it('reports a source build that could not prepare the local runtime as runtimeMissing', async () => {
+    const { installer } = setup(machine());
+    const provisioner = new HostProvisioner({
+      installer,
+      artifact: async () => {
+        throw new HostArtifactRuntimeMissingError('No Node runtime for the local host');
+      },
+      version: VERSION,
+      hosts: {
+        installTarget: () => ({ alias: 'box', installConsent: true }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect: () => undefined,
+      runningWork: async () => ({ kind: 'unknown' }),
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
+      status: 'failed',
+      failure: { kind: 'runtimeMissing', detail: 'No Node runtime for the local host' },
+    });
+  });
+
   it('rejects for a host it has no alias for, recording no consent', async () => {
     const { provisioner, consent } = setup(machine());
     await expect(provisioner.update('other', { force: false })).rejects.toThrow('no SSH alias');
@@ -454,6 +538,7 @@ describe('queryRunningWork', () => {
         return answer();
       },
       onNotification: () => () => undefined,
+      onRequest: () => () => undefined,
       onClose: () => () => undefined,
       close,
     };

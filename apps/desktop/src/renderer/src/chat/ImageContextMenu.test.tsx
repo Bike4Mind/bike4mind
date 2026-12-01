@@ -54,6 +54,14 @@ const attachImage = vi.fn(async (..._args: unknown[]): Promise<AddAttachmentsRes
   rejected: [],
 }));
 
+vi.mock('../host/hostChat', () => ({
+  hostChat: {
+    readAttachment: async () => 'data:image/png;base64,AAAA',
+    attachStoredImage: (...args: unknown[]) => attachImage(...args),
+    discardAttachment: async () => undefined,
+  },
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -81,12 +89,10 @@ beforeEach(() => {
   attachImage.mockClear();
   vi.stubGlobal('b4m', {
     chat: {
-      readAttachment: async () => 'data:image/png;base64,AAAA',
       imageAction,
-      attachImage,
       addAttachments: vi.fn(),
       pickAttachments: vi.fn(),
-      discardAttachment: vi.fn(),
+      onAttachmentUploadProgress: () => () => undefined,
     },
     shell: { openExternal: vi.fn() },
   });
@@ -336,7 +342,7 @@ describe('the image context menu', () => {
 
   it('attaches a thread image to the composer draft', async () => {
     function Shell() {
-      const draft = useAttachmentDraft('s1');
+      const draft = useAttachmentDraft('s1', 'local');
       return (
         <>
           <ImageMenuProvider onAttach={draft.attachImage}>

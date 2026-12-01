@@ -93,19 +93,22 @@ export type Handshake = { ok: true; info: HostInfo } | { ok: false; outcome: Con
 /**
  * Runs `host/initialize` on a fresh connection and checks the answer. A host that refuses this
  * client's major, or answers with another one, ends in an outcome that names which side must update.
+ * `clientCapabilities`, when given, lists the client requests this connection serves (since 1.6).
  */
 export async function initializeHost(
   transport: HostTransport,
   client: ClientIdentity,
-  timeoutMs: number
+  timeoutMs: number,
+  clientCapabilities: readonly string[] | null = null
 ): Promise<Handshake> {
+  const params = {
+    ...client,
+    protocol: HOST_PROTOCOL_VERSION,
+    ...(clientCapabilities === null ? {} : { clientCapabilities: [...clientCapabilities] }),
+  };
   let raw: unknown;
   try {
-    raw = await withTimeout(
-      transport.request('host/initialize', { ...client, protocol: HOST_PROTOCOL_VERSION }),
-      timeoutMs,
-      'host/initialize'
-    );
+    raw = await withTimeout(transport.request('host/initialize', params), timeoutMs, 'host/initialize');
   } catch (error) {
     return { ok: false, outcome: outcomeForError(error) };
   }

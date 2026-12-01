@@ -150,6 +150,15 @@ export const infraHolders = {
         ...AUDIT_LOG,
         where: { 'target.kind': 'user' },
       },
+      // Written by apps/client/pages/api/admin/oauth-clients/[id]/roles/[key].ts, capped at 100 ids
+      // (`removedUserIdsTruncated` flags the rest).
+      {
+        path: 'details.removedUserIds',
+        matchBy: 'userId',
+        action: 'retain',
+        ...AUDIT_LOG,
+        where: { action: 'oauth_client.role_removed' },
+      },
     ],
     secretPaths: ['related.impersonationSessionId'],
     // Written by `approvalAuditDetails` (server/admin/approvals/auditWriter.ts) and the team grant in
@@ -453,6 +462,11 @@ export const infraHolders = {
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   Migration: { kind: 'noUserData', note: 'Database migration bookkeeping.' },
+  MigrationLock: {
+    kind: 'noUserData',
+    note: 'Migration runner lease; `owner` is a random id for one runner process, not a person.',
+    unrelatedPaths: ['owner'],
+  },
   OrgGitHubConnection: {
     kind: 'holder',
     references: [

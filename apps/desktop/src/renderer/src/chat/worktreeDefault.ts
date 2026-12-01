@@ -5,8 +5,8 @@ import type { ProjectInspection } from '@shared/chat';
  * Whether a Code session that is given a folder starts with the worktree toggle on.
  *
  * Per-machine UI state, so localStorage, the same as the prompt-suggestion switch (see
- * promptSuggestions.ts). It is only ever read at the two moments a session gets a folder - the
- * chip row's folder pick and a project group's "+" - and becomes that session's own toggle
+ * promptSuggestions.ts). It is only ever read at the moments a session gets a folder - the
+ * chip row's folder pick, a project group's "+" and Add project on a host - and becomes that session's own toggle
  * there, so changing it never touches a session that already exists.
  *
  * A store with subscribers rather than a hook's own state, because the Settings switch and those

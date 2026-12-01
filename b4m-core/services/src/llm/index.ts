@@ -67,6 +67,7 @@ export {
   resolveWebSearchProvider,
   resolveWebSearchProviders,
   searchWithHedge,
+  searchResearchPages,
   safeHostname,
 } from './tools/implementation/websearch';
 export type { WebSearchOptions, WebSearchProvider, WebSearchProviderResult } from './tools/implementation/websearch';
@@ -83,5 +84,6 @@ export type {
 export * from './toolEchoSources';
 export { DecisionToolRequestSchema } from './tools/implementation/decide';
 export type { DecideToolFn, DecisionToolRequest } from './tools/base/types';
+export { UrlProvenance, URL_NOT_IN_CONVERSATION_MESSAGE } from './tools/base/urlProvenance';
 
 export * from './embeddingProviders';

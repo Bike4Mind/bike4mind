@@ -73,6 +73,7 @@ describe('secret-scan job in ci.yml', () => {
 
   it('is not duplicated inside repo-guards, which skips non-deployable changes', () => {
     expect(jobBody(ci, 'repo-guards')).not.toMatch(/gitleaks detect/);
+    expect(fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'repo-guards.sh'), 'utf8')).not.toMatch(/gitleaks/);
   });
 
   it('is aggregated into the required ci-complete check', () => {

@@ -9,6 +9,7 @@ import type {
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
+import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
 import type { LoopResult, LoopStart, LoopState } from '@shared/loop';
@@ -23,6 +24,7 @@ import type {
   ChatSpawnSuggestion,
   ChatToolNotice,
   ChatUsage,
+  OrchestratorLabel,
   RelayRefusal,
   SpawnRefusal,
 } from '@shared/chat';
@@ -37,6 +39,7 @@ import type { BranchReservation } from '../project/workspace';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
@@ -368,6 +371,13 @@ export interface ModelContext {
   keepScreenshot(bytes: Buffer, caption: string): Promise<ChatMedia | undefined>;
 }
 
+export type OrchestratorLabelOutcome = { ok: true } | { ok: false; reason: 'gone' | 'live-agents' };
+
+/** Sets the calling session's orchestrator label override. */
+export interface OrchestratorLabelContext {
+  set(label: OrchestratorLabel): Promise<OrchestratorLabelOutcome>;
+}
+
 /**
  * Everything a tool may use. Narrow by default: no api client and no token, except for the
  * server-backed generation tools, which get exactly {@link MediaContext}, and the web tools,
@@ -454,6 +464,11 @@ export interface ToolContext {
   mcp?: McpToolContext;
   /** The calling session's PR binding. Absent in tests; set_session_pull_request then refuses. */
   pullRequests?: PullRequestContext;
+  /**
+   * The calling session's sidebar orchestrator label, bound to that session alone. Absent in tests
+   * and in a turn the user did not type; orchestrator_label then refuses.
+   */
+  orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
   /** Absent outside the chat loop; every tool treats it as optional. */
@@ -751,6 +766,13 @@ export interface ApprovalPrompt {
    * carries a reason it would otherwise drop.
    */
   reasons?: readonly string[];
+  /** One code per entry of `reasons`, in the same order, for the approval log. */
+  reasonCodes?: readonly ApprovalReasonCode[];
+  /**
+   * The subset of `reasonCodes` that stops each mode; the rest is context the card shows without
+   * stopping the call. For the approval log only. Unset means every code in `reasonCodes` stops.
+   */
+  stopCodes?: { auto: readonly ApprovalReasonCode[]; full: readonly ApprovalReasonCode[] };
   /** Identity for "always allow": two calls share a key only if they would do the same thing. */
   key: string;
   /**
@@ -911,6 +933,8 @@ export interface ToolSchema {
 
 export interface ToolDefinition {
   schema: ToolSchema;
+  /** An MCP server tool's own annotations: facts for the approval log, never a reason to run unasked. */
+  mcpHints?: McpToolHints;
   /**
    * Waits on the user for an answer rather than for permission. ChatService validates the call,
    * shows the card, and hands `run` the outcome as `input.outcome`. Never approval-gated and

@@ -108,6 +108,16 @@ export class ModelPriceRepository extends BaseRepository<IModelPriceDocument> im
     return docs.map(doc => ({ ...doc, id: String(doc._id), pricing: doc.pricing }) as IModelPrice);
   }
 
+  async newestRowsWithNote(note: string): Promise<IModelPrice[]> {
+    const docs = await this.model.aggregate<IModelPriceDocument & { _id: unknown }>([
+      { $match: { note } },
+      { $sort: { effectiveFrom: -1 } },
+      { $group: { _id: { modelId: '$modelId', unit: '$unit' }, doc: { $first: '$$ROOT' } } },
+      { $replaceRoot: { newRoot: '$doc' } },
+    ]);
+    return docs.map(doc => ({ ...doc, id: String(doc._id), pricing: doc.pricing }) as IModelPrice);
+  }
+
   async historyForModel(modelId: string): Promise<IModelPrice[]> {
     const docs = await this.model.find({ modelId }).sort({ effectiveFrom: -1 }).lean();
     return docs as unknown as IModelPrice[];

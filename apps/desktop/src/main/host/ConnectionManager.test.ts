@@ -12,6 +12,7 @@ import {
 import { ACCOUNT, FakeHost, sessionEvent } from './__fixtures__/fakeHost';
 import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint } from './ConnectionManager';
 import type { HostLinkTuning } from './HostLink';
+import { hostEntryServes } from '@shared/hostServes';
 
 const CLIENT = { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' };
 const TUNING: HostLinkTuning = {
@@ -196,6 +197,22 @@ describe('ConnectionManager: connection states', () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(host.connections).toHaveLength(0);
+  });
+
+  it('connects a 1.5 client to a 1.4 host, serving uploads but not truncated ones', async () => {
+    const { state, host, manager } = setUp();
+    host.protocol = { major: 1, minor: 4 };
+    host.capabilities = ['attachments'];
+    await settle();
+
+    expect(state()).toMatchObject({ status: 'connected', info: { protocol: { major: 1, minor: 4 } } });
+    expect(hostEntryServes('devbox', 'attachment/uploadBegin', manager.list())).toBe(true);
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(false);
+    host.protocol = { major: 1, minor: 5 };
+    manager.disconnect('devbox');
+    manager.connect('devbox');
+    await settle();
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(true);
   });
 
   it('asks for a host update when the host speaks an older protocol major', async () => {
@@ -676,6 +693,77 @@ describe('ConnectionManager: resuming across a cut', () => {
     host.emit('s1');
     expect(window.seqs('s1')).toEqual([1, 2, 3, 4, 5, 6]);
     expect([...manager.subscriptions(1, 'devbox')]).toEqual(['s1']);
+  });
+
+  it('resumes from the epoch an event carried, not the one the subscribe answered with', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 3,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 3 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 3]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 3 } },
+    });
+  });
+
+  // A restarted host numbers from 1 under a new epoch: the event must still reach the renderer,
+  // which reads the session again on the epoch change.
+  it('delivers an event under a new epoch even when its seq is not past the old cursor', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 1,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 1 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 1]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 1 } },
+    });
+  });
+
+  it('moves every window watching a session to the epoch an edit in one of them rotated', async () => {
+    const { manager, host } = setUp();
+    await settle();
+    const first = fakeWindow(1);
+    const second = fakeWindow(2);
+    await manager.request(first.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    await manager.request(second.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    host.emit('s1');
+    const rotated = (seq: number) =>
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq },
+      });
+    // The host fans the rotated event out to each window's own connection.
+    host.open[1].push(rotated(2));
+    host.open[2].push(rotated(2));
+    expect(first.seqs('s1')).toEqual([1, 2]);
+    expect(second.seqs('s1')).toEqual([1, 2]);
+
+    host.open[2].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.open[2].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 2 } },
+    });
   });
 
   it('loses and repeats no event when the resubscribe answer overtakes the replay', async () => {

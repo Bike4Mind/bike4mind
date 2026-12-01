@@ -36,6 +36,7 @@ const handler = adminApi({
       await assertCanRunUsersBulkAction(req, request.action.type, {
         blocks: blocksEmailDomains(request.action),
         tags: tagsAddedBy(request.action),
+        target: request.target,
       });
       const gate = await requestUsersBulkApprovalIfNeeded(req as unknown as Request, request);
       if (gate.pending) return res.status(202).json(gate.pending);

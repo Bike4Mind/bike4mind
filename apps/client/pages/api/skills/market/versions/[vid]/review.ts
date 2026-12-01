@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { SkillListing, SkillListingVersion } from '@bike4mind/database';
 import { ConflictError, ForbiddenError, NotFoundError, type ISkillListing } from '@bike4mind/common';
-import { adminAudienceIdsFor, canReviewListing } from '@bike4mind/server-utils/skillMarket/market';
+import { adminAudienceIdsFor, canReviewListing, versionSubmitterId } from '@bike4mind/server-utils/skillMarket/market';
 import { decideVersion } from '@server/skillMarket/submitVersion';
 
 const bodySchema = z.discriminatedUnion('action', [
@@ -39,6 +39,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     throw new ForbiddenError("You don't have permission to review this listing");
   }
   if (listing.authorUserId === actor.id) throw new ForbiddenError("You can't audit your own listing");
+  if (versionSubmitterId(version, listing.authorUserId) === actor.id) {
+    throw new ForbiddenError("You can't audit a version you submitted");
+  }
   const marked = await SkillListingVersion.updateOne(
     { _id: versionId, auditSample: true, auditedAt: null },
     { $set: { auditedAt: new Date(), auditedByUserId: actor.id } }

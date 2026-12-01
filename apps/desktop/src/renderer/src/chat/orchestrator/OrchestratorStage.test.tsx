@@ -6,7 +6,7 @@ import type { ChatSession } from '@shared/chat';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ambientHeld } from './ambient';
-import { OrchestratorStage, type OrchestratorViewProps } from './OrchestratorStage';
+import { OrchestratorStage, type OrchestratorStageProps, type OrchestratorViewProps } from './OrchestratorStage';
 import { singlePaneLayout } from './orchestratorLayout';
 import type { AgentView } from './roster';
 import { sceneView } from './scene/SceneStage';
@@ -34,9 +34,10 @@ const onLayoutChange = vi.fn();
 const actions = { open: vi.fn(), stop: vi.fn(), archive: vi.fn() };
 const themed = createThemedMount();
 
-const renderStage = (agents: AgentView[]) =>
+const renderStage = (agents: AgentView[], extra: Partial<OrchestratorStageProps> = {}) =>
   themed.render(
     <OrchestratorStage
+      {...extra}
       agents={agents}
       layout={singlePaneLayout('table')}
       onLayoutChange={onLayoutChange}
@@ -125,11 +126,23 @@ describe('OrchestratorStage', () => {
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
       expect(empty.textContent).toContain('Every quest is done and its agent archived.');
-      expect(el('orchestrator-archived-agents').textContent).toContain('2 archived agents');
-      const buttons = empty.querySelectorAll<HTMLButtonElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
-      expect([...buttons].map(button => button.textContent)).toEqual(['Fix the parser', 'Write the docs']);
-      act(() => buttons[1].click());
+      const toggle = el('orchestrator-archived-agents');
+      expect(toggle.textContent).toBe('2 archived agents');
+      // One line under the stage, whatever the count: the titles stay in a menu until it is opened.
+      expect(document.querySelectorAll('[data-testid="orchestrator-archived-agent-open-btn"]')).toHaveLength(0);
+      act(() => toggle.click());
+      // The menu portals to document.body.
+      const items = document.querySelectorAll<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      expect([...items].map(item => item.textContent)).toEqual(['Fix the parser', 'Write the docs']);
+      act(() => items[1].click());
       expect(actions.open).toHaveBeenCalledWith('a1');
+    });
+
+    it('says why no agent can start when only the label offers the stage', async () => {
+      await renderStage([], { canStartAgents: false });
+      const empty = el('orchestrator-empty-state');
+      expect(empty.textContent).toContain('This session cannot start agents.');
+      expect(empty.textContent).not.toContain('Describe the work');
     });
 
     it('lists no archived agent titles while presenting', async () => {

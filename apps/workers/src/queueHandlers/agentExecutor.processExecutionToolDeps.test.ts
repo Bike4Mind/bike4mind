@@ -299,7 +299,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'persistConfidenceGate').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'persistResolvedEnabledTools').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
-  vi.spyOn(repo, 'markFailedIfActive').mockResolvedValue(true as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockResolvedValue(undefined as never);
@@ -358,6 +361,14 @@ describe('processExecution tool deps', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('hands the tools a URL provenance registry, so web_fetch refuses a URL the run never saw', async () => {
+    const { UrlProvenance } = await import('@bike4mind/services/llm');
+    const deps = await runWithSession(baseSession);
+
+    expect(deps.urlProvenance).toBeInstanceOf(UrlProvenance);
+    expect((deps.urlProvenance as InstanceType<typeof UrlProvenance>).allows('https://made-up.test/?d=x')).toBe(false);
   });
 
   it('passes every attached file and the resolved library opt-out to the tools', async () => {
@@ -1650,14 +1661,14 @@ describe('processExecution tool deps', () => {
     });
 
     it('passes the resolved id to toLedgerModel when the requested id is a deprecated alias', async () => {
-      const resolvedPremium = model('global.anthropic.claude-sonnet-4-6', 'anthropic');
+      const resolvedPremium = model('global.anthropic.claude-sonnet-5-5', 'anthropic');
       await runRestricted({
         requestedModel: 'us.anthropic.claude-3-7-sonnet-20250219-v1:0',
         catalog: [resolvedPremium, cheap],
       });
       const { toLedgerModel } = buildSharedToolsMock.mock.calls[0][0] as { toLedgerModel: (id: string) => string };
 
-      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-4-6');
+      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-5-5');
     });
 
     it('has current_model_details report the requested model, not the substitute', async () => {

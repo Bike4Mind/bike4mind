@@ -34,6 +34,11 @@ No Node.js, pnpm, or source checkout is required.
    `gh repo set-default` marked, else `upstream`, else `origin`), so it needs no git on Windows.
    The rest of the local tool layer (file access, sandboxing) is not yet verified on Windows.
 
+On every platform, a Code project needs git 2.26 or newer: app-run git calls that reach a remote
+read the repository's config with `--show-scope` to tell the user's own settings from the
+repository's, and refuse to contact the remote when they cannot. Disabling a repository's
+config-defined hooks needs git 2.54 or newer, which is when git began running them.
+
 New distribution releases require Developer ID signing and notarization. Legacy unsigned
 builds in the source repository do not gain an updater retroactively: install the first signed
 feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification.
@@ -621,6 +626,14 @@ are inert while unsigned and are what notarization will require, and the entitle
 the ones this app actually needs (JIT, and spawning unsigned child processes for shell
 commands and MCP servers).
 
+The app also ships the Node.js runtime for its local host (`resources/node-runtime/`), one
+official nodejs.org build per platform/arch, pinned with its SHA-256 in `node-runtime.json`.
+Packaging downloads the build for the target it packs into a cache keyed by that hash
+(`B4M_NODE_RUNTIME_CACHE`, default `~/.cache/b4m-desktop/node-runtime`), checks the hash on
+every use, and fails for a target with no pin: `pnpm package:mac` with no arch also packs x64,
+which is not pinned, so pass `--arm64` (linux-arm64 is not pinned either). On macOS that binary is signed with
+`build/entitlements.node.plist` (JIT only) rather than the app's entitlements.
+
 Notarization is the one thing not enabled by default, because `notarize: true` without
 credentials is a hard build failure rather than a warning. Turn it on per invocation:
 
@@ -756,6 +769,15 @@ Cases it handles rather than failing:
   `origin/HEAD` points at, then `origin/main`, then `origin/master`, then `HEAD`. Always
   `--no-track`, so a later `git push` does not aim at the base. A repository without an
   `origin` remote uses its local `main`.
+
+**The repository's own git config cannot name a program the app runs.** The fetch replays the
+user's system or global `credential.helper`, `core.sshCommand`, `core.askPass` and
+`core.alternateRefsCommand`, but drops the same settings and a `remote-<name>` alias when only
+the repository sets them; config-defined hooks are disabled on the fetch and on the branch,
+switch and worktree calls that would fire them. A repository that relies on one of those behaves
+differently here than in a terminal, by design. If the app cannot read those settings, or a hook
+or alias is named so that it cannot be overridden, the fetch is refused rather than run
+unprotected, and the session says so.
 
 **An occupied path is refused, never adopted or cleared.** If the target folder is already a
 git worktree holding something else, or exists but is not a worktree, the session fails to

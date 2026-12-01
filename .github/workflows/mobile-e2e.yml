@@ -150,9 +150,27 @@ jobs:
         working-directory: apps/ios
         run: make build DESTINATION="platform=iOS Simulator,id=$SIMULATOR_UDID"
 
-      - name: Install app
+      - name: Locate simulator app
         working-directory: apps/ios
-        run: xcrun simctl install "$SIMULATOR_UDID" "$(find build/DerivedData/Build/Products -name 'Bike4Mind.app' -path '*Debug-iphonesimulator*' | head -n 1)"
+        run: |
+          app="$(find "$PWD/build/DerivedData/Build/Products" -name 'Bike4Mind.app' -path '*Debug-iphonesimulator*' | head -n 1)"
+          test -n "$app"
+          echo "IOS_APP_PATH=$app" >> "$GITHUB_ENV"
+
+      - name: Zip simulator app
+        # ditto keeps the bundle's symlinks and metadata intact; upload-artifact would flatten a bare .app directory
+        run: ditto -c -k --keepParent "$IOS_APP_PATH" "$RUNNER_TEMP/Bike4Mind-simulator.app.zip"
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios-simulator-app
+          path: ${{ runner.temp }}/Bike4Mind-simulator.app.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Install app
+        run: xcrun simctl install "$SIMULATOR_UDID" "$IOS_APP_PATH"
 
       - name: Install Maestro
         run: .github/scripts/install-maestro.sh

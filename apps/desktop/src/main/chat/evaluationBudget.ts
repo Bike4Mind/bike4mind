@@ -290,7 +290,7 @@ export class EvaluationBudget {
       tiers.some(
         ([key, rates]) =>
           !Number.isFinite(Number(key)) ||
-          Number(key) <= 0 ||
+          Number(key) < 0 ||
           Object.values(rates).some(rate => !Number.isFinite(rate) || rate <= 0)
       )
     ) {

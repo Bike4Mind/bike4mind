@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { newSessionDefaultsSchema, type NewSessionDefaults } from '@shared/sessionDefaults';
 import type { ChatAttachment, ChatSession, ChatSessionMode, CreateCodeSessionRequest } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
-import { hostChat } from '../host/hostChat';
+import { hostChat, type SessionSettingsChange } from '../host/hostChat';
+import { hostRegistry, hostServes } from '../host/hostRegistry';
 import { sessionDirectory } from '../host/sessionDirectory';
 import type { ConversationController, SessionPlacement } from './useChat';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -11,12 +12,31 @@ export const isSessionDraft = (id: string | null): boolean => !!id?.startsWith('
 
 const DEFAULT_FIELDS = ['model', 'approvalMode', 'reasoningEffort', 'promptCacheTtl'] as const;
 
-async function retireDraftAttachments(id: string): Promise<void> {
+/** A draft's staged attachments live on the draft's host, which serves them from 1.4 on. */
+const holdsAttachments = (hostId: string) => hostServes(hostId, 'attachment/discardDraft', hostRegistry.entries());
+
+async function retireDraftAttachments(hostId: string, draftId: string): Promise<void> {
+  if (!holdsAttachments(hostId)) return;
   try {
-    await window.b4m.chat.discardDraftAttachments(id);
+    await hostChat.discardDraftAttachments(hostId, draftId);
   } catch (cause) {
     console.warn('Could not discard draft attachments', cause);
   }
+}
+
+/** What a draft's own pickers set, as one session/configure patch; null when it set nothing. */
+function draftSettings(
+  draft: ChatSession,
+  deliberate: ReadonlySet<keyof NewSessionDefaults>
+): SessionSettingsChange | null {
+  const patch: SessionSettingsChange = {
+    ...(deliberate.has('model') && draft.model ? { model: draft.model } : {}),
+    ...(deliberate.has('approvalMode') ? { approvalMode: draft.approvalMode } : {}),
+    ...(deliberate.has('reasoningEffort') ? { reasoningEffort: draft.reasoningEffort } : {}),
+    ...(deliberate.has('promptCacheTtl') && draft.promptCacheTtl ? { promptCacheTtl: draft.promptCacheTtl } : {}),
+    ...(draft.generation ? { generation: draft.generation } : {}),
+  };
+  return Object.keys(patch).length > 0 ? patch : null;
 }
 
 export function useSessionDraft(onCreated: (id: string) => void, onListChanged: () => Promise<void>) {
@@ -36,10 +56,11 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
   const [error, setError] = useState<string | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
 
-  /** Attachments are staged by Desktop's own main process, so only a local draft has any. */
   const retire = useCallback((draftId: string) => {
-    if (draftHost.current === LOCAL_HOST_ID) void retireDraftAttachments(draftId);
-    else sessionDirectory.forget([draftId]);
+    const hostId = draftHost.current;
+    void retireDraftAttachments(hostId, draftId).finally(() => {
+      if (hostId !== LOCAL_HOST_ID) sessionDirectory.forget([draftId]);
+    });
   }, []);
 
   const discard = useCallback(() => {
@@ -230,21 +251,28 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
         if (!('session' in created)) throw new Error(created.error);
         id = created.session.id;
         if (hostId !== LOCAL_HOST_ID) sessionDirectory.record(hostId, [id]);
-        // The draft's settings, folders and staged attachments are applied through Desktop's own
-        // main process, so only a local draft carries any; a remote draft's pickers are hidden.
+        // Settings go to the host in one patch, staged attachments are copied there; a 1.3 host
+        // serves neither and hides the pickers that would set them.
+        const settings = draftSettings(draft, deliberate);
+        if (settings && hostServes(hostId, 'session/configure', hostRegistry.entries())) {
+          await hostChat.configureSession(id, settings).catch((error: unknown) => {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`Could not apply the draft settings. ${reason}`);
+          });
+        }
+        if (attachments.length > 0 && holdsAttachments(hostId)) {
+          await hostChat.copyDraftAttachments(
+            draft.id,
+            id,
+            attachments.map(attachment => attachment.id)
+          );
+        }
+        // History, delegation and shared folders are still Desktop's own, so only a local draft
+        // carries them.
         if (hostId === LOCAL_HOST_ID) {
           const requireSaved = (value: unknown) => {
             if (!value) throw new Error('Could not apply the draft settings.');
           };
-          if (deliberate.has('model') && draft.model)
-            requireSaved(await window.b4m.chat.setSessionModel(id, draft.model));
-          if (deliberate.has('approvalMode'))
-            requireSaved(await window.b4m.chat.setApprovalMode(id, draft.approvalMode));
-          if (deliberate.has('reasoningEffort'))
-            requireSaved(await window.b4m.chat.setSessionReasoningEffort(id, draft.reasoningEffort));
-          if (deliberate.has('promptCacheTtl') && draft.promptCacheTtl)
-            requireSaved(await window.b4m.chat.setSessionPromptCacheTtl(id, draft.promptCacheTtl));
-          if (draft.generation) requireSaved(await window.b4m.chat.setSessionGeneration(id, draft.generation));
           if (draft.historyEnabled !== undefined)
             requireSaved(await window.b4m.chat.setSessionHistory(id, draft.historyEnabled));
           if (draft.orchestrate) {
@@ -259,11 +287,6 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             const result = await window.b4m.chat.addContextDirectory(id, path);
             if (result.status === 'refused') throw new Error(result.error);
           }
-          await window.b4m.chat.copyDraftAttachments(
-            draft.id,
-            id,
-            attachments.map(attachment => attachment.id)
-          );
         }
         const result = await hostChat.sendMessage({ sessionId: id, text, attachments: [...attachments] });
         if (!result.ok) throw new Error(result.error);
@@ -280,8 +303,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             onCreated(id);
           }
         }
-        if (hostId === LOCAL_HOST_ID) await window.b4m.chat.discardDraftAttachments(draft.id);
-        else sessionDirectory.forget([draft.id]);
+        if (holdsAttachments(hostId)) await hostChat.discardDraftAttachments(hostId, draft.id);
+        if (hostId !== LOCAL_HOST_ID) sessionDirectory.forget([draft.id]);
         return true;
       } catch (cause) {
         if (id && !accepted) {
@@ -297,8 +320,9 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
         return accepted;
       } finally {
         if (current.current?.id !== draftId) {
-          if (hostId === LOCAL_HOST_ID) void retireDraftAttachments(draftId);
-          else sessionDirectory.forget([draftId]);
+          void retireDraftAttachments(hostId, draftId).finally(() => {
+            if (hostId !== LOCAL_HOST_ID) sessionDirectory.forget([draftId]);
+          });
         }
         sending.current = false;
         setBusy(false);

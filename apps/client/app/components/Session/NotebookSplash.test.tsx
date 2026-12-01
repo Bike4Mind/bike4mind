@@ -1,0 +1,118 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import type { SkyGreetingResponse } from '@client/pages/api/sky-greeting/index';
+import NotebookSplash from './NotebookSplash';
+
+const apiGet = vi.fn();
+const isMobile = vi.fn(() => false);
+
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: (url: string) => apiGet(url) } }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { name: 'Ada' } }) }));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({
+  useUserSettings: () => ({ settings: { showSplashCards: false } }),
+}));
+vi.mock('@client/app/hooks/data/modals', () => ({ useGetModals: () => [] }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => isMobile() }));
+vi.mock('@client/app/hooks/useGetLogo', () => ({ default: () => null }));
+vi.mock('@client/app/hooks/useChatInput', () => ({
+  useChatInput: (selector: (s: { setChatInputValue: () => void }) => unknown) =>
+    selector({ setChatInputValue: () => undefined }),
+}));
+vi.mock('./NewUserWelcome', () => ({ default: () => <div data-testid="new-user-welcome" /> }));
+vi.mock('next/image', () => ({ default: () => null }));
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+
+const SKY: SkyGreetingResponse = {
+  moon: {
+    emoji: 'moon',
+    phase: 'Waxing Gibbous',
+    illumination: 82,
+    daysToFullMoon: 2,
+    nextFullMoonName: 'Cold Moon',
+  },
+  planet: 'Jupiter and Saturn evening show',
+  onThisDay: null,
+  timestamp: '2026-12-01T00:00:00.000Z',
+};
+
+function renderSplash() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CssVarsProvider theme={appTheme}>
+        <NotebookSplash />
+      </CssVarsProvider>
+    </QueryClientProvider>
+  );
+  return queryClient;
+}
+
+const skyBox = () => screen.getByTestId('notebook-splash-sky-greeting');
+
+describe('NotebookSplash sky greeting', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    isMobile.mockReturnValue(false);
+  });
+
+  it('reserves the two-line box, empty and hidden, while the greeting is pending', async () => {
+    apiGet.mockReturnValue(new Promise(() => undefined));
+    renderSplash();
+
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/sky-greeting'));
+    const box = skyBox();
+    expect(box.textContent).toBe('');
+    expect(box.getAttribute('aria-hidden')).toBe('true');
+    expect(getComputedStyle(box).minHeight).toMatch(/^calc\(2 \* 13px/);
+    // The box sits above the welcome card, so reserving it is what keeps the card still.
+    expect(box.compareDocumentPosition(screen.getByTestId('new-user-welcome'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('fills the same box with the moon and planet lines once the greeting lands', async () => {
+    let resolve: (value: { data: SkyGreetingResponse }) => void = () => undefined;
+    apiGet.mockReturnValue(new Promise(r => (resolve = r)));
+    renderSplash();
+
+    await waitFor(() => expect(apiGet).toHaveBeenCalled());
+    const pendingBox = skyBox();
+    resolve({ data: SKY });
+
+    await waitFor(() => expect(skyBox()).toHaveTextContent('Waxing Gibbous (82% illuminated)'));
+    expect(skyBox()).toBe(pendingBox);
+    expect(skyBox()).toHaveTextContent('Cold Moon in 2 days');
+    expect(skyBox()).toHaveTextContent('Jupiter and Saturn evening show');
+    expect(skyBox().hasAttribute('aria-hidden')).toBe(false);
+    expect(getComputedStyle(skyBox()).minHeight).toMatch(/^calc\(2 \* 13px/);
+    // The reserve above is computed from these: two 13px lines, 4px apart.
+    const planetLine = screen.getByText('Jupiter and Saturn evening show');
+    const moonLine = planetLine.previousElementSibling as HTMLElement;
+    expect(getComputedStyle(moonLine).fontSize).toBe('13px');
+    expect(getComputedStyle(planetLine).fontSize).toBe('13px');
+    expect(getComputedStyle(planetLine).marginTop).toBe('4px');
+  });
+
+  it('keeps the reserved box, empty, when the greeting request fails', async () => {
+    apiGet.mockRejectedValue(new Error('boom'));
+    const queryClient = renderSplash();
+
+    await waitFor(() => expect(queryClient.getQueryState(['sky-greeting'])?.status).toBe('error'));
+    const box = skyBox();
+    expect(box.textContent).toBe('');
+    expect(box.getAttribute('aria-hidden')).toBe('true');
+    expect(getComputedStyle(box).minHeight).toMatch(/^calc\(2 \* 13px/);
+  });
+
+  it('reserves a third line on mobile, where the full-moon suffix wraps', async () => {
+    isMobile.mockReturnValue(true);
+    apiGet.mockReturnValue(new Promise(() => undefined));
+    renderSplash();
+
+    await waitFor(() => expect(apiGet).toHaveBeenCalled());
+    expect(getComputedStyle(skyBox()).minHeight).toMatch(/^calc\(3 \* 13px/);
+  });
+});

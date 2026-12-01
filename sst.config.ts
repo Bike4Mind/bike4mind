@@ -87,6 +87,9 @@ export default $config({
         args.tags = $output(args.tags).apply(tags => secretsAtRestRoleTags(tags ?? undefined, $app.stage));
       });
     }
+    const { resolveDeployCommit } = await import('./infra/deployCommit');
+    const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
+    const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);
     $transform(sst.aws.Function, args => {
       if (secretsAtRestKey) {
         const grant = secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage);
@@ -99,12 +102,20 @@ export default $config({
           if (!external.includes(dep)) external.push(dep);
         }
         const banner = nodejs?.banner ? `${CONSOLE_REDACTION_BANNER}\n${nodejs.banner}` : CONSOLE_REDACTION_BANNER;
-        return { ...nodejs, banner, esbuild: { ...esbuild, external } };
+        // No function runs with source maps enabled, so skip generating one per function.
+        // This has to be the esbuild option: `nodejs.sourcemap: false` packs the map into the code zip instead.
+        const sourcemap = esbuild.sourcemap ?? false;
+        return { ...nodejs, banner, esbuild: { ...esbuild, external, sourcemap } };
       });
       // Default log retention where a Function sets none (SST's own default is "1 month").
       // dev and every other non-production stage deliberately get 1 week, so this is a
       // `production` check rather than PRODUCTION_STAGES.
       args.logging = $output(args.logging).apply(logging => resolveDefaultLogging(logging, $app.stage));
+      // Dead-letter failure records store this so a fix can be checked against the running code.
+      args.environment = $output(args.environment).apply(environment => ({
+        ...environment,
+        [DEPLOY_COMMIT_ENV]: DEPLOY_COMMIT,
+      }));
     });
 
     // Fail fast when an ACM certificate cannot validate (today only the Router's; usually a DNS
