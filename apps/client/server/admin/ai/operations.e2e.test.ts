@@ -7,6 +7,7 @@ import {
   AdminAiSuggestionModel,
   AdminAuditLogModel,
   AdminSettings,
+  User,
   adminAiSuggestionRepository,
 } from '@bike4mind/database';
 import {
@@ -52,6 +53,82 @@ async function suggestion(status: 'accepted' | 'overridden', date: Date, id: str
   return row;
 }
 describe('durable AI operations', () => {
+  it('shows platform-paid admin assistant spend per admin and counts it against the monthly cap', async () => {
+    const adminA = new mongoose.Types.ObjectId();
+    const adminB = new mongoose.Types.ObjectId();
+    await User.collection.insertMany([
+      { _id: adminA, name: 'Admin A', email: 'a@example.test' },
+      { _id: adminB, name: '', email: 'b@example.test' },
+    ]);
+    const turn = (actor: mongoose.Types.ObjectId, costUsd: number, startedAt: Date) => ({
+      feature: 'adminAssistant' as const,
+      policyVersion: 'admin-assistant-v1',
+      outcome: 'turn' as const,
+      calls: 1,
+      knownCostUsd: costUsd,
+      costUnknown: false,
+      startedAt,
+      finishedAt: startedAt,
+      actorUserId: actor.toString(),
+      model: 'cheap-model',
+      inputTokens: 1000,
+      outputTokens: 100,
+      sessionId: 'session-1',
+      questId: 'quest-1',
+    });
+    const earlierThisMonth = new Date('2026-06-03T12:00:00Z');
+    await AdminAiAttemptModel.create([
+      turn(adminA, 0.02, now),
+      turn(adminA, 0.03, earlierThisMonth),
+      turn(adminB, 0.01, now),
+      {
+        feature: 'adminAssistant',
+        policyVersion: 'admin-assistant-v1',
+        outcome: 'skip',
+        skipReason: 'budget',
+        calls: 0,
+        knownCostUsd: 0,
+        costUnknown: false,
+        startedAt: now,
+        finishedAt: now,
+        actorUserId: adminB.toString(),
+      },
+    ]);
+    await AdminSettings.create({ settingName: 'adminAiConfig', settingValue: { monthlyCapUsd: 0.07 } });
+    const data = await getAdminAiOperations(now);
+    expect(data.assistant).toMatchObject({
+      todayUsd: expect.closeTo(0.03, 6),
+      monthUsd: expect.closeTo(0.06, 6),
+      turnsToday: 2,
+    });
+    expect(data.assistant.skips).toEqual([{ reason: 'budget', count: 1 }]);
+    expect(data.assistant.byAdmin).toEqual([
+      {
+        adminId: adminA.toString(),
+        adminLabel: 'Admin A',
+        todayUsd: 0.02,
+        monthUsd: expect.closeTo(0.05, 6),
+        turnsToday: 1,
+        refusalsToday: 0,
+        inputTokens: 2000,
+        outputTokens: 200,
+      },
+      {
+        adminId: adminB.toString(),
+        adminLabel: 'b@example.test',
+        todayUsd: 0.01,
+        monthUsd: 0.01,
+        turnsToday: 1,
+        refusalsToday: 1,
+        inputTokens: 1000,
+        outputTokens: 100,
+      },
+    ]);
+    // The assistant shares the monthly cap, so its spend moves the cap state.
+    expect(data.monthUsd).toBeCloseTo(0.06, 6);
+    expect(data.budgetState).toBe('warning');
+    expect(data.features.map(f => f.feature)).not.toContain('adminAssistant');
+  });
   it('derives spend from suggestions and failed attempts without counting cached historical records twice', async () => {
     const legacy = await suggestion('accepted', now, 'old');
     await AdminAiSuggestionModel.collection.updateOne(

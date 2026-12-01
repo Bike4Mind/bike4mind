@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ADMIN_ASSISTANT_SURFACE,
+  CREDITS_PER_USD_COST,
   CreditHolderType,
   getMemberCreditPeriodStart,
   type ICreditHolder,
@@ -11,7 +13,15 @@ import {
 } from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
 import type { NewAccountSpendCapAdapters } from '../creditService';
-import { resolveChatPayer, type ChatPayerDeps } from './chatPayer';
+import {
+  PLATFORM_HOLD_ROUNDS,
+  buildAdminAiBudgetRefusalMessage,
+  openAdminAssistantBudget,
+  resolveChatPayer,
+  type AdminAssistantBudget,
+  type AdminAssistantBudgetPlan,
+  type ChatPayerDeps,
+} from './chatPayer';
 
 const creditServiceMocks = vi.hoisted(() => ({
   deductCreditsWithOrgSupport: vi.fn(),
@@ -132,7 +142,7 @@ describe('user payer', () => {
       { requiredCredits: 30, capCheckCredits: 999 },
       onLimitRefusal
     );
-    expect(refusal).toBe('Spend cap reached');
+    expect(refusal).toEqual({ message: 'Spend cap reached', code: 'insufficient_credits' });
     expect(creditServiceMocks.checkNewAccountSpendCap).toHaveBeenCalledWith(
       { user: value.user, requestedCredits: 30, billedToOrganization: false, logger },
       newAccountSpendCap
@@ -218,7 +228,8 @@ describe('organization payer', () => {
       { requiredCredits: 10, capCheckCredits: 61 },
       onLimitRefusal
     );
-    expect(refusal).toContain('Test Org');
+    expect(refusal?.code).toBe('insufficient_credits');
+    expect(refusal?.message).toContain('Test Org');
     expect(onLimitRefusal).toHaveBeenCalledWith({ reason: 'member_cap', requiredCredits: 61 });
     expect(notifyOrgEvent).toHaveBeenCalledWith({
       type: 'member_cap_check',
@@ -261,5 +272,119 @@ describe('ledger rows without a credit store', () => {
     const payer = resolveChatPayer({ ...value, db: { ...value.db, creditTransactions: undefined } });
     await expect(payer.recordTextUsage(textEntry, null)).rejects.toThrow(/Credit transactions are not available/);
     await expect(payer.recordToolUsage(toolEntry, null)).rejects.toThrow(/Credit transactions are not available/);
+  });
+});
+
+describe('admin assistant platform payer', () => {
+  const ownSession = { surface: ADMIN_ASSISTANT_SURFACE, userId: 'user1' };
+  const admin = { id: 'user1', isAdmin: true };
+  const budget = (plan: AdminAssistantBudgetPlan | null = null) =>
+    ({ open: vi.fn().mockResolvedValue(plan) }) satisfies AdminAssistantBudget;
+  const hold = () => ({
+    refused: false as const,
+    holdUsd: 0.06,
+    settle: vi.fn().mockResolvedValue(undefined),
+    release: vi.fn().mockResolvedValue(undefined),
+  });
+  const plan = (reserved: Awaited<ReturnType<AdminAssistantBudgetPlan['reserve']>>) =>
+    ({ model: 'cheap-model', reserve: vi.fn().mockResolvedValue(reserved) }) satisfies AdminAssistantBudgetPlan;
+  const credits = (usd: number) => usd * CREDITS_PER_USD_COST;
+
+  it('opens the budget only for an admin on their own admin assistant session', async () => {
+    const open = plan(hold());
+    const host = budget(open);
+    await expect(openAdminAssistantBudget({ session: ownSession, user: admin, budget: host })).resolves.toBe(open);
+    expect(host.open).toHaveBeenCalledWith({ userId: 'user1' });
+  });
+
+  it.each([
+    ['a non-admin forging the surface', ownSession, { id: 'user1', isAdmin: false }],
+    ['an admin on another surface', { surface: 'chat', userId: 'user1' }, admin],
+    ["an admin on someone else's assistant session", { surface: ADMIN_ASSISTANT_SURFACE, userId: 'user2' }, admin],
+  ])('bills %s normally and never asks the budget', async (_case, session, requester) => {
+    const host = budget(plan(hold()));
+    const opened = await openAdminAssistantBudget({ session, user: requester, budget: host });
+    expect(opened).toBeNull();
+    expect(host.open).not.toHaveBeenCalled();
+    // No plan means the ordinary payer: personal credits, refused at 0 like any other user.
+    const { value } = deps(null);
+    value.user.currentCredits = 0;
+    const payer = resolveChatPayer({ ...value, adminAssistantBudget: opened });
+    expect(payer.kind).toBe('user');
+    expect(payer.balance()).toBe(0);
+  });
+
+  it('bills the admin as usual when the host has no budget or the platform does not pay', async () => {
+    await expect(openAdminAssistantBudget({ session: ownSession, user: admin, budget: undefined })).resolves.toBeNull();
+    await expect(
+      openAdminAssistantBudget({ session: ownSession, user: admin, budget: budget(null) })
+    ).resolves.toBeNull();
+  });
+
+  it("holds the budget, never the admin's credits, and refuses on a refused budget", async () => {
+    const { value, users } = deps(null);
+    const refused = plan({ refused: true, limit: 'actor_daily', resetsAt: new Date('2026-12-02T10:30:00Z') });
+    const payer = resolveChatPayer({ ...value, adminAssistantBudget: refused });
+    expect(payer.kind).toBe('platform');
+    const refusal = await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
+    expect(refusal).toEqual({
+      code: 'admin_ai_budget_exhausted',
+      message: 'Your daily admin assistant budget is used up. It resets at 2026-12-02 10:30 UTC.',
+    });
+    expect(refused.reserve).toHaveBeenCalledWith({
+      minimumUsd: 20 / CREDITS_PER_USD_COST,
+      preferredUsd: (40 / CREDITS_PER_USD_COST) * PLATFORM_HOLD_ROUNDS,
+    });
+    expect(users.incrementCredits).not.toHaveBeenCalled();
+  });
+
+  it('runs the turn on a virtual balance of the hold and settles the actual cost once', async () => {
+    const { value, users } = deps(null);
+    const held = hold();
+    const payer = resolveChatPayer({ ...value, adminAssistantBudget: plan(held) });
+    await expect(payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn())).resolves.toBeNull();
+    expect(payer.balance()).toBe(credits(0.06));
+    await expect(payer.incrementCredits(-20)).resolves.toEqual({ currentCredits: credits(0.06) - 20 });
+    await payer.recordTextUsage({ ...textEntry, credits: 30 }, null);
+    await payer.releaseHold();
+    expect(held.settle).toHaveBeenCalledTimes(1);
+    expect(held.settle).toHaveBeenCalledWith({
+      costUsd: 30 / CREDITS_PER_USD_COST,
+      model: 'model-a',
+      inputTokens: 100,
+      outputTokens: 50,
+      sessionId: 'session1',
+      questId: 'quest1',
+    });
+    expect(held.release).not.toHaveBeenCalled();
+    expect(users.incrementCredits).not.toHaveBeenCalled();
+    expect(creditServiceMocks.deductCreditsWithOrgSupport).not.toHaveBeenCalled();
+    expect(creditServiceMocks.subtractCredits).not.toHaveBeenCalled();
+  });
+
+  it('releases the hold on a refund and then has nothing to settle', async () => {
+    const { value } = deps(null);
+    const held = hold();
+    const payer = resolveChatPayer({ ...value, adminAssistantBudget: plan(held) });
+    await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
+    await payer.incrementCredits(-20);
+    await payer.incrementCredits(20);
+    await Promise.all([payer.releaseHold(), payer.releaseHold()]);
+    expect(held.release).toHaveBeenCalledTimes(1);
+    const warn = vi.fn();
+    const late = resolveChatPayer({
+      ...value,
+      logger: { warn } as unknown as ILogger,
+      adminAssistantBudget: plan(held),
+    });
+    await late.recordTextUsage(textEntry, null);
+    expect(warn).toHaveBeenCalled();
+    expect(held.settle).not.toHaveBeenCalled();
+  });
+
+  it('names a limit configured to 0 instead of a reset time', () => {
+    expect(buildAdminAiBudgetRefusalMessage({ limit: 'monthly', resetsAt: null })).toBe(
+      'The monthly admin AI budget is used up: it is set to 0 in the admin AI settings (adminAiConfig). Raise it there to use the assistant.'
+    );
   });
 });

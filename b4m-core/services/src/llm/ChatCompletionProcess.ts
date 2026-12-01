@@ -329,7 +329,7 @@ import {
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
-import { resolveChatPayer, type ChatPayer } from './chatPayer';
+import { openAdminAssistantBudget, resolveChatPayer, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
@@ -1151,6 +1151,7 @@ export class ChatCompletionProcess {
   public db: IChatCompletionServiceOptions['db'];
   public invokeCreateMemento: IChatCompletionServiceOptions['invokeCreateMemento'];
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
+  private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1414,6 +1415,7 @@ export class ChatCompletionProcess {
     this.db = options.db;
     this.invokeCreateMemento = options.invokeCreateMemento;
     this.recallMementosV2 = options.recallMementosV2;
+    this.adminAssistantBudget = options.adminAssistantBudget;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -2213,6 +2215,9 @@ export class ChatCompletionProcess {
         rollbackError
       );
     }
+    await payer.releaseHold().catch((releaseError: unknown) => {
+      logger.error(`Failed to release the payer hold for quest ${questId}`, releaseError);
+    });
   }
 
   /** The recent-images note's job outputs; a lookup failure only drops them from the note. */
@@ -2641,7 +2646,18 @@ export class ChatCompletionProcess {
       // the rule; the one site that cannot is the navigate_view auto-add, which runs in
       // initializeProcessContext before this exists and so calls the same helper directly.
       const skipAutoOffers = resolveSkipAutoOffers(parsedBody);
-      const isResearchMode = !!researchMode?.enabled && researchMode.configurations?.length > 0;
+      // Decided here, before the model is resolved: the platform pays only for an admin's own admin
+      // assistant session (re-checked from the loaded session and user, never the request), and a
+      // platform-paid turn runs the configured model whatever the client sent. Research mode would run
+      // client-chosen models, so it is off for these turns.
+      const adminAssistantBudget = await openAdminAssistantBudget({
+        session,
+        user: this.user,
+        budget: this.adminAssistantBudget,
+      });
+      if (adminAssistantBudget) params.model = adminAssistantBudget.model;
+      const isResearchMode =
+        !adminAssistantBudget && !!researchMode?.enabled && researchMode.configurations?.length > 0;
       // Whether REPLY_CHOICES_GUIDANCE ships this turn. Decided here, ahead of the history fetch,
       // because history re-attaches stored choices only when the guidance is offered (see
       // fetchAndProcessPreviousMessages `includeReplyChoices`); voice reads the raw stream aloud.
@@ -3174,7 +3190,7 @@ export class ChatCompletionProcess {
         }
       }
 
-      const payer = resolveChatPayer({ user: this.user, organization, db: this.db, logger });
+      const payer = resolveChatPayer({ user: this.user, organization, db: this.db, logger, adminAssistantBudget });
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
       // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
@@ -5181,10 +5197,11 @@ export class ChatCompletionProcess {
           },
           details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
         );
-        if (refusal) throw new InsufficientCreditsError(refusal, 'insufficient_credits');
+        if (refusal) throw new InsufficientCreditsError(refusal.message, refusal.code);
 
-        // Preserve low-credits notification (checks current balance before reservation)
-        if (reservationUserCredits < LOW_CREDIT_ALERT_THRESHOLD) {
+        // Preserve low-credits notification (checks current balance before reservation). A platform
+        // balance is the budget hold, not credits anyone can top up.
+        if (payer.kind !== 'platform' && reservationUserCredits < LOW_CREDIT_ALERT_THRESHOLD) {
           const { getNotificationDeduplicator } = await import('@bike4mind/utils');
           getNotificationDeduplicator()
             .handleLowCreditNotification(
@@ -5215,6 +5232,7 @@ export class ChatCompletionProcess {
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
           await payer.incrementCredits(requiredCredits);
+          await payer.releaseHold();
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
             // Only a balance that was already negative before this hold is debt; otherwise a
@@ -5237,6 +5255,7 @@ export class ChatCompletionProcess {
           );
         } catch (interventionRefusal) {
           await payer.incrementCredits(requiredCredits);
+          await payer.releaseHold();
           throw interventionRefusal;
         }
 
@@ -5244,7 +5263,7 @@ export class ChatCompletionProcess {
         payer.syncBalance(holderAfterReservation.currentCredits);
 
         // Notify if balance will drop below the alert threshold after reservation
-        if (holderAfterReservation.currentCredits < LOW_CREDIT_ALERT_THRESHOLD) {
+        if (payer.kind !== 'platform' && holderAfterReservation.currentCredits < LOW_CREDIT_ALERT_THRESHOLD) {
           const { getNotificationDeduplicator } = await import('@bike4mind/utils');
           getNotificationDeduplicator()
             .handleLowCreditNotification(
@@ -7425,7 +7444,8 @@ export class ChatCompletionProcess {
               providerInputTokens: actualTokenUsage?.inputTokens,
               providerOutputTokens: actualTokenUsage?.outputTokens,
               costUsd: estimatedCost,
-              creditsCharged: textCreditsUsed,
+              // A platform-paid turn debits no credits; its cost is the admin AI budget's (chatPayer.ts).
+              creditsCharged: payer.kind === 'platform' ? 0 : textCreditsUsed,
               ...priceStamp,
               // Quest-level write-off (uncollected part of the settlement; text only on a
               // credit-capped personal turn), recorded on the chat settlement event so
@@ -8378,7 +8398,7 @@ export class ChatCompletionProcess {
           cachedInputTokens: usage.cacheReadInputTokens ?? 0,
           cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
           costUsd: usage.costUsd,
-          creditsCharged: usage.credits,
+          creditsCharged: payer.kind === 'platform' ? 0 : usage.credits,
           // getTextModelCost above tiered on inputTokens (its default basis).
           ...buildUsagePriceStamp(usage.modelInfo, {
             tierBasisTokens: usage.inputTokens,

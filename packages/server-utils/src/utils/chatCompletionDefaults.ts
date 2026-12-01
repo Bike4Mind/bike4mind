@@ -69,6 +69,7 @@ import { premiumWorkspaceSessionSettings } from '../premium-generated/premiumWor
 import { buildMcpEnvVariables } from './mcpEnv';
 import { LLMEvents, ModerationEvents, TelemetryEvents } from './eventBus';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
+import { createAdminAssistantBudget } from '../admin/ai/adminAssistantBudget';
 
 /**
  * Publish telemetry alert events to EventBridge for async processing.
@@ -240,6 +241,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       });
     },
     recallMementosV2,
+    adminAssistantBudget: createAdminAssistantBudget(new Logger({ metadata: { component: 'adminAssistantBudget' } })),
     recallLakeMemory: recallLakeMemoryForSession,
     // Shared with the queue processors - see sessionSystemPromptResolver for why this must not be
     // an inline lambda per factory.

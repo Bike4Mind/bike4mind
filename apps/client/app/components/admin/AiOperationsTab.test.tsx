@@ -33,6 +33,24 @@ const data = {
     accepted30: 0,
     overridden30: 0,
   })),
+  assistant: {
+    todayUsd: 0.25,
+    monthUsd: 1.5,
+    turnsToday: 4,
+    skips: [],
+    byAdmin: [
+      {
+        adminId: 'admin-1',
+        adminLabel: 'Ada Admin',
+        todayUsd: 0.25,
+        monthUsd: 1.5,
+        turnsToday: 4,
+        refusalsToday: 1,
+        inputTokens: 12000,
+        outputTokens: 3000,
+      },
+    ],
+  },
 };
 const theme = extendTheme({ ...getThemeConfig() });
 function mount() {
@@ -81,6 +99,18 @@ function stageClass() {
   });
 }
 describe('AI operations page', () => {
+  it('shows admin assistant spend per admin and saves its per-admin cap', async () => {
+    const adapter = vi.fn(async (request: InternalAxiosRequestConfig) => response(request));
+    api.defaults.adapter = adapter;
+    mount();
+    expect(await screen.findByText('Ada Admin')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-operations-assistant-totals')).toHaveTextContent('4 of 0 turns');
+    fireEvent.change(screen.getByTestId('ai-operations-assistant-admin-budget'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
+    await waitFor(() => expect(adapter).toHaveBeenCalledTimes(2));
+    const saved = JSON.parse(adapter.mock.calls[1][0].data as string) as typeof config;
+    expect(saved.features.adminAssistant.perAdminDailyBudgetUsd).toBe(2);
+  });
   it('loads and saves through the authenticated transport', async () => {
     const adapter = vi.fn(async (request: InternalAxiosRequestConfig) => response(request));
     api.defaults.adapter = adapter;
