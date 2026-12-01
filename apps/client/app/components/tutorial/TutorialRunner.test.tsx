@@ -60,7 +60,7 @@ import type {
 } from './types';
 import { TutorialHostProvider } from './TutorialHostContext';
 import { tutorialStoreFor } from './useTutorialStore';
-import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
+import { getThemeConfig } from '@client/app/utils/themes';
 
 const BASE = '/api/test-tutorials';
 const useTutorialStore = { getState: () => tutorialStoreFor(BASE).getState() };
