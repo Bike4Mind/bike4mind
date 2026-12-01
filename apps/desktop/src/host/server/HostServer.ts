@@ -1,5 +1,6 @@
 import type { ChatStreamEvent } from '@shared/chat';
 import {
+  CLIENT_REQUESTS_SINCE_MINOR,
   HOST_ERROR_CODES,
   hostFailure,
   hostMethods,
@@ -20,6 +21,7 @@ import { taskDecisionReplySchema } from '@shared/orchestration';
 import { sessionForRenderer } from '../../main/chat/ChatService';
 import { isValidSessionId } from '../../main/chat/SessionStore';
 import type { HostRuntime } from '../HostRuntime';
+import { ClientRequestRouter, type ClientPeer } from './ClientRequestRouter';
 import type { HostEventSink } from '../ports';
 import type { HostEventSource } from './HostEventRelay';
 import type { HostControl } from './hostControl';
@@ -82,16 +84,28 @@ export type HostServerRuntime = Pick<
 
 export type HostServerLogger = { warn(message: string): void };
 
-/** One client's side of the server: what it is subscribed to and where its notifications go. */
+/**
+ * One client's side of the server: what it is subscribed to, where its notifications go, and
+ * its place among the clients this host may send a client request.
+ */
 type Connection = {
   readonly subscriptions: Set<string>;
   notify(notification: HostNotification): void;
+  readonly peer: ClientPeer;
 };
+
+/** What the server sends a client: notifications, and since 1.6 the requests of ClientRequestRouter. */
+export type HostServerOutgoing = HostNotification | HostRequest;
 
 export type HostServerConnection = {
   /** Never rejects: every failure, a handler's included, comes back as a JSON-RPC error response. */
   handle(request: HostRequest): Promise<HostResponse>;
-  /** Drops the connection's subscriptions; nothing more is sent to it. */
+  /** A client's response to a request the host sent it; false when it answers none. */
+  receive(response: HostResponse): boolean;
+  /**
+   * Drops the connection's subscriptions and fails every client request still waiting on it;
+   * nothing more is sent to it.
+   */
   close(): void;
 };
 
@@ -127,6 +141,8 @@ function notification<N extends HostNotificationName>(name: N, params: HostNotif
  * it, while list-level changes go to all of them.
  */
 export class HostServer {
+  /** Where the host's tools send the requests only a client app can serve. */
+  readonly clientRequests = new ClientRequestRouter();
   private readonly connections = new Set<Connection>();
   private readonly handlers: Handlers;
   private readonly unsubscribe: () => void;
@@ -146,14 +162,20 @@ export class HostServer {
       : () => undefined;
   }
 
-  connect(notify: (notification: HostNotification) => void): HostServerConnection {
-    const connection: Connection = { subscriptions: new Set(), notify };
+  connect(send: (message: HostServerOutgoing) => void): HostServerConnection {
+    const connection: Connection = {
+      subscriptions: new Set(),
+      notify: send,
+      peer: this.clientRequests.attach(send),
+    };
     this.connections.add(connection);
     return {
       handle: request => this.handle(request, connection),
+      receive: response => connection.peer.receive(response),
       close: () => {
         connection.subscriptions.clear();
         this.connections.delete(connection);
+        connection.peer.detach();
         void this.runtime.uploads?.abortOwner(connection);
       },
     };
@@ -163,6 +185,7 @@ export class HostServer {
   dispose(): void {
     this.unsubscribe();
     this.unwatchAccount();
+    for (const connection of this.connections) connection.peer.detach();
     this.connections.clear();
   }
 
@@ -199,8 +222,20 @@ export class HostServer {
 
   private createHandlers(): Handlers {
     const runtime = this.runtime;
+    const control = hostControlHandlers(this.control);
     return {
-      ...hostControlHandlers(this.control),
+      ...control,
+      // A client below 1.6 lists nothing, and one that agreed to a lower minor gets nothing sent.
+      'host/initialize': async (params, connection) => {
+        const info = await control['host/initialize'](params);
+        const offered = info.protocol.minor >= CLIENT_REQUESTS_SINCE_MINOR ? (params.clientCapabilities ?? []) : [];
+        connection.peer.declare(offered);
+        return info;
+      },
+      'client/focus': (_params, connection) => {
+        connection.peer.focus();
+        return {};
+      },
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {

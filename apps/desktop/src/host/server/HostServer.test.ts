@@ -183,6 +183,7 @@ describe('HostServer', () => {
     ['turn/continue', {}],
     ['turn/edit', { sessionId: 's1', messageId: 'm1' }],
     ['turn/regenerate', { sessionId: 's1', messageId: 3 }],
+    ['client/focus', { extra: 1 }],
     ['attachment/uploadBegin', { sessionId: 's1', name: 'a.txt' }],
     ['attachment/uploadBeginTruncated', { sessionId: 's1', name: 'a.txt', byteSize: 1 }],
     ['attachment/uploadChunk', { uploadId: 'u1', index: -1, data: 'aGk=' }],

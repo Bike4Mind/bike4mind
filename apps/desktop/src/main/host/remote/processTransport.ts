@@ -2,15 +2,20 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   HostConnectError,
   HostRequestError,
+  PendingRequestTable,
+  answerHostRequest,
   createHostFrameDecoder,
   encodeHostFrame,
   hostRequest,
   isHostNotification,
+  isHostRequest,
   isHostResponse,
   type HostCloseReason,
   type HostConnectFailure,
   type HostConnectFailureKind,
   type HostNotification,
+  type HostRequest,
+  type HostRequestHandler,
   type HostTransport,
 } from '@shared/hostProtocol';
 import { HOST_EXIT_CODES } from '../../../host/headless/exitCodes';
@@ -100,8 +105,6 @@ export function failureForExit(
   return { kind, detail, stderrTail };
 }
 
-type Pending = { method: string; resolve(result: unknown): void; reject(error: unknown): void };
-
 /**
  * A host transport over a child process's stdio, one ndjson frame per line. Resolves once the
  * child has started; rejects with HostConnectError when it cannot be started (the program is
@@ -130,12 +133,13 @@ export function createProcessTransport(
       return;
     }
 
-    const pending = new Map<number, Pending>();
+    let nextId = 1;
+    const pending = new PendingRequestTable(() => nextId++);
     const listeners = new Set<(notification: HostNotification) => void>();
     const closeListeners = new Set<(reason: HostCloseReason) => void>();
     const decoder = createHostFrameDecoder();
     let stderr = '';
-    let nextId = 1;
+    let requestHandler: HostRequestHandler | null = null;
     let started = false;
     let ended = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -143,13 +147,18 @@ export function createProcessTransport(
     const finish = (reason: HostCloseReason, error: HostConnectError) => {
       if (ended) return;
       ended = true;
-      const waiting = [...pending.values()];
-      pending.clear();
-      for (const entry of waiting) entry.reject(error);
+      requestHandler = null;
+      pending.rejectAll(() => error);
       listeners.clear();
       const notify = [...closeListeners];
       closeListeners.clear();
       for (const listener of notify) listener(reason);
+    };
+
+    // The host's own requests (since 1.6); the answer is dropped if the connection ended meanwhile.
+    const answer = async (request: HostRequest) => {
+      const response = await answerHostRequest(requestHandler, request);
+      if (!ended) child.stdin.write(encodeHostFrame(response));
     };
 
     const deliver = (chunk: string) => {
@@ -164,13 +173,15 @@ export function createProcessTransport(
           for (const listener of listeners) listener(message);
           continue;
         }
-        const id = isHostResponse(message) && typeof message.id === 'number' ? message.id : null;
-        const entry = id === null ? undefined : pending.get(id);
-        if (id === null || !entry || !isHostResponse(message)) {
+        if (isHostRequest(message)) {
+          void answer(message);
+          continue;
+        }
+        const entry = isHostResponse(message) ? pending.take(message.id) : undefined;
+        if (!entry || !isHostResponse(message)) {
           reportProtocolError(`${spec.label}: a message no request waits for`);
           continue;
         }
-        pending.delete(id);
         if ('error' in message) entry.reject(new HostRequestError(message.error));
         else entry.resolve(message.result);
       }
@@ -226,16 +237,19 @@ export function createProcessTransport(
             })
           );
         }
-        const id = nextId++;
-        return new Promise((resolveRequest, rejectRequest) => {
-          pending.set(id, { method, resolve: resolveRequest, reject: rejectRequest });
-          child.stdin.write(encodeHostFrame(hostRequest(id, method, params)));
-        });
+        return pending.send(method, id => child.stdin.write(encodeHostFrame(hostRequest(id, method, params))));
       },
       onNotification(listener) {
         if (ended) return () => undefined;
         listeners.add(listener);
         return () => listeners.delete(listener);
+      },
+      onRequest(handler) {
+        if (ended) return () => undefined;
+        requestHandler = handler;
+        return () => {
+          if (requestHandler === handler) requestHandler = null;
+        };
       },
       onClose(listener) {
         if (ended) return () => undefined;

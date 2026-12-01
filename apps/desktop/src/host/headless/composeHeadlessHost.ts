@@ -23,6 +23,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'attachments',
   'sessionSettings',
   'turnRevision',
+  'clientRequests',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {

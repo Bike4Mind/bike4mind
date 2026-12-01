@@ -15,6 +15,7 @@ function answering(result: unknown): HostTransport {
   return {
     request: async () => result,
     onNotification: () => () => undefined,
+    onRequest: () => () => undefined,
     onClose: () => () => undefined,
     close: () => undefined,
   };
