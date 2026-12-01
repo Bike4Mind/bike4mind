@@ -17,6 +17,7 @@ export const SHADOW_DETECTORS = [
   'accountCampaign',
   'completionSequence',
   'completionSynchrony',
+  /** No longer recorded; kept so existing detections still parse and stay gradable. */
   'youngAccountSpend',
   'paymentRisk',
   /** A new account that signed up from the same IP as a blocked account, close in time. */
@@ -87,8 +88,9 @@ export type ShadowDetectionSignalRule = 'above' | 'atLeast' | 'below' | 'atMost'
  * The comparison each producer applies, keyed by signal key. Must stay in sync with the producers:
  * signupNetworkAlerts (ipSignups, asnSignups), paymentRisk (youngAccount, sharedCard, manyCards*),
  * strongLink (blockedSignupIpLinks, hoursToBlockedLink), accountCampaignSignals (directMembers, axes),
- * signupDomainHoldAssessment (confidence) and youngAccountSpendShadowDetections (farmSignals,
- * apiOnlySpend, minutesToApiKey, minutesToAuthenticator, youngNetworkPeers, linkedFlaggedAccounts).
+ * and signupDomainHoldAssessment (confidence).
+ * youngAccountSpend (farmSignals .. linkedFlaggedAccounts) is no longer recorded; its keys stay so
+ * existing detections still show why they fired.
  * A key not listed here is shown as context, never as the reason a detector fired.
  */
 export const SHADOW_DETECTION_SIGNAL_RULES: Readonly<Record<string, ShadowDetectionSignalRule>> = {
