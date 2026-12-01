@@ -70,19 +70,16 @@ beforeEach(() => {
 });
 
 describe('legacy annotation edit/delete rate limit', () => {
-  it.each(['PATCH', 'DELETE'] as const)(
-    '%s answers 429 past %i a minute and does not run the service',
-    async method => {
-      const service = method === 'PATCH' ? mockUpdate : mockDelete;
-      for (let i = 0; i < LIMIT; i++) {
-        expect((await fire(method, 'user-1'))._getStatusCode()).toBe(method === 'PATCH' ? 200 : 204);
-      }
-      const over = await fire(method, 'user-1');
-      expect(over._getStatusCode()).toBe(429);
-      expect(over._getHeaders()['retry-after']).toBeDefined();
-      expect(service).toHaveBeenCalledTimes(LIMIT);
+  it.each(['PATCH', 'DELETE'] as const)('%s answers 429 past the limit and does not run the service', async method => {
+    const service = method === 'PATCH' ? mockUpdate : mockDelete;
+    for (let i = 0; i < LIMIT; i++) {
+      expect((await fire(method, 'user-1'))._getStatusCode()).toBe(method === 'PATCH' ? 200 : 204);
     }
-  );
+    const over = await fire(method, 'user-1');
+    expect(over._getStatusCode()).toBe(429);
+    expect(over._getHeaders()['retry-after']).toBeDefined();
+    expect(service).toHaveBeenCalledTimes(LIMIT);
+  });
 
   it('counts edits and deletes together, per user', async () => {
     for (let i = 0; i < LIMIT / 2; i++) {
