@@ -164,6 +164,17 @@ describe('summary worker uses live lake grants for existing summary files', () =
     expect((await DataLakeModel.findById(lake.id))?.fileCount).toBe(0);
   });
 
+  it('creates a new summary without the joining tag when the creator lost manage rights after transfer', async () => {
+    const { session, file, lake } = await fixture(newOwnerId);
+    await FabFile.deleteOne({ _id: file.id });
+    await summarize(session.id);
+    await expectPrimarySummary(session.id);
+    const created = await FabFile.findOne({ sessionId: session.id, userId: creatorId });
+    expect(created).not.toBeNull();
+    expect(created?.tags?.map(t => t.name)).not.toContain('worker-notes:new');
+    expect((await DataLakeModel.findById(lake.id))?.fileCount).toBe(0);
+  });
+
   it.each([
     { description: 'current owner', ownerId: creatorId, curator: false },
     { description: 'retained curator after transfer', ownerId: newOwnerId, curator: true },

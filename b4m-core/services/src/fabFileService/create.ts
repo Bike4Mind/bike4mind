@@ -25,6 +25,10 @@ import { z } from 'zod';
 import { assertCanWriteDataLakeTags, assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
 import { recordCreatedFileJoins } from '../dataLakeService/recordCreatedFileJoins';
+import { assertLakeWritable } from '../dataLakeService/assertLakeAccess';
+import { loadActiveLakeGrants } from '../dataLakeService/authorizeLakeManage';
+import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
+import { findPrefixArmChanges } from '../dataLakeService/prefixArmMembership';
 import { pickOwnerOrganizationId } from './resolveOwnerOrganization';
 import { signedUrlExpiresAt } from './get';
 import { storageReadOverrides, type StorageReadOverrides } from '@bike4mind/utils/contentDisposition';
@@ -167,6 +171,11 @@ export interface CreateFabFileAdapters {
    * conversion, which writes files the user never asked for.
    */
   storageExempt?: boolean;
+  /**
+   * Drop the content tags behind a refused prefix-arm join instead of throwing, for a caller that
+   * carries tags forward rather than acting on a user's request (session summarization).
+   */
+  dropRefusedPrefixArmJoins?: boolean;
 }
 
 /**
@@ -218,6 +227,7 @@ const prepareFabFileWithLakes = async (
     pendingUploadBytes,
     serverUpload,
     storageExempt,
+    dropRefusedPrefixArmJoins,
     ownerOrganizationId: explicitOwnerOrganizationId,
   }: CreateFabFileAdapters
 ) => {
@@ -240,7 +250,36 @@ const prepareFabFileWithLakes = async (
   // A file joining a lake here must also land under that lake's content prefix, or it
   // contributes nothing to tag-counts and appears nowhere in the Explorer's tag tree (#2397).
   // No-ops (no `dataLakes` round trip) when `params.tags` carries no `datalake:*` meta-tag.
-  const tags = params.tags === undefined ? undefined : await reconcileDataLakeFallbackTags(params.tags, { db, logger });
+  let tags = params.tags === undefined ? undefined : await reconcileDataLakeFallbackTags(params.tags, { db, logger });
+
+  // A content tag under a lake's fileTagPrefix makes the new file a member with no meta-tag, so it
+  // needs the same manage and cold-add checks as a prefix-arm join in toggleTags/reconcileLakeTags.
+  if (tags?.some(t => t.name.includes(':'))) {
+    const { joins } = await findPrefixArmChanges(
+      { fileOwnerUserId: userId, currentTagNames: [], resultingTagNames: tags.map(t => t.name) },
+      { db }
+    );
+    const refusedSignalTags = new Set<string>();
+    for (const { lake, signalTags } of joins) {
+      const grants = await loadActiveLakeGrants(lake, { db });
+      if (canManageLake(lake, actor, grants) && canColdAddFileToLake(lake, actor, grants, userId)) {
+        assertLakeWritable(lake);
+        continue;
+      }
+      if (!dropRefusedPrefixArmJoins) {
+        throw new BadRequestError(
+          `You do not have permission to add files to this data lake via tag "${signalTags[0]}"`
+        );
+      }
+      for (const name of signalTags) refusedSignalTags.add(name);
+    }
+    if (refusedSignalTags.size > 0) {
+      logger?.warn?.(
+        `createFabFile: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refusedSignalTags].join(', ')}`
+      );
+      tags = tags.filter(t => !refusedSignalTags.has(t.name));
+    }
+  }
 
   const ext = getFileExtension(params.fileName);
   // Storable is a superset of ingestable: audio (TTS / sound effects) is kept
