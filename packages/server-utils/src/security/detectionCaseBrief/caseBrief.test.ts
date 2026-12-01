@@ -1,0 +1,817 @@
+import { describe, expect, it } from 'vitest';
+import { detectionCaseBriefSchema, type DetectionCaseBrief } from '@bike4mind/common';
+import { accountShape, maskEmail } from './accountShape';
+import { buildDetectionCaseBrief, type CaseBriefAccountInput } from './caseBrief';
+
+// Every address below is synthetic and only reproduces the SHAPE of a reviewed case.
+const T0 = new Date('2026-11-01T12:00:00Z');
+const DEVICE = '390x844|3|Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148';
+const OTHER_DEVICE = '1920x1080|1|Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0';
+
+type Spec = {
+  id: string;
+  email: string;
+  username: string;
+  name: string;
+  minutesAfter: number;
+  spent?: number;
+  grant?: number | null;
+  status?: 'active' | 'suspended' | 'deleted';
+  devices?: string[];
+  ip?: string | null;
+  asn?: number | null;
+  hosting?: boolean | null;
+  role?: 'named' | 'peer';
+};
+
+function account(spec: Spec): CaseBriefAccountInput {
+  return {
+    account: {
+      userId: spec.id,
+      status: spec.status ?? 'active',
+      maskedEmail: maskEmail(spec.email),
+      username: spec.username,
+      signedUpAt: new Date(T0.getTime() + spec.minutesAfter * 60_000),
+      spent30d: spec.spent ?? 0,
+      grantCredits: spec.grant === undefined ? 2000 : spec.grant,
+      balance: 0,
+      activeApiKeys: 0,
+      shape: accountShape(spec.email, spec.username),
+    },
+    role: spec.role ?? 'named',
+    displayName: spec.name,
+    emailDomain: spec.email.split('@')[1],
+    deviceKeys: spec.devices ?? [],
+    signupIp: spec.ip === undefined ? '198.51.100.20' : spec.ip,
+    signupAsn: spec.asn === undefined ? 64501 : spec.asn,
+    hostingNetwork: spec.hosting === undefined ? false : spec.hosting,
+  };
+}
+
+const keys = (brief: DetectionCaseBrief) => brief.reasons.map(reason => reason.key);
+
+/** Builds a brief where only the listed device keys are mainstream (seen on many networks). */
+const build = (accounts: CaseBriefAccountInput[], commonDevices: readonly string[] = []) =>
+  buildDetectionCaseBrief(accounts, { isCommonDevice: key => commonDevices.includes(key) });
+
+describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
+  it('two accounts with random plus-tags on one device, 2 minutes apart', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedVerdict).toBe('confirmed_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['a', 'b'] });
+    expect(keys(brief)).toEqual(expect.arrayContaining(['shared_device', 'random_plus_tags', 'close_signups']));
+    expect(keys(brief)).not.toContain('distinct_names');
+    expect(brief.reasons.find(reason => reason.key === 'close_signups')?.text).toBe('Signed up 2 minutes apart');
+  });
+
+  it('a new dotted Gmail account on the device of a sibling that drained its grant', () => {
+    const brief = build([
+      account({
+        id: 'old',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
+        minutesAfter: 0,
+        spent: 1831,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'new',
+        email: 'x.y.z.w.v5@gmail.com',
+        username: 'qz',
+        name: 'Person-R',
+        minutesAfter: 600,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).toEqual(expect.arrayContaining(['dotted_gmail', 'sibling_drained_grant']));
+    expect(brief.reasons.find(reason => reason.key === 'sibling_drained_grant')?.text).toBe(
+      'A sibling account spent 1,831 of its 2,000 credit grant'
+    );
+  });
+
+  it('plus-tagged accounts with keyboard-mash usernames, 13 minutes apart', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-d+t7k2x9qw4z@gmail.com',
+        username: 'asdfgsa1',
+        name: 'Person-D Example',
+        minutesAfter: 0,
+        spent: 1043,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-e+m4r8v2kq9j@gmail.com',
+        username: 'lkjhgas2',
+        name: 'Person-E Example',
+        minutesAfter: 13,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).toEqual(expect.arrayContaining(['random_plus_tags', 'keyboard_mash_username']));
+  });
+
+  it('two generated addresses on a disposable domain, 4 minutes apart: block the domain', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'hovibo1043@mailinator.com',
+        username: 'user_q',
+        name: 'Person-Q',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'mevel98854@mailinator.com',
+        username: 'user_t',
+        name: 'Person-T',
+        minutesAfter: 4,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'block_domain', domain: 'mailinator.com', userIds: ['a', 'b'] });
+    expect(brief.reasons.find(reason => reason.key === 'disposable_domain')?.text).toBe(
+      'Disposable email domain (mailinator.com) on 2 accounts'
+    );
+  });
+
+  it('blocks a disposable domain for its active accounts only', () => {
+    const disposable = (id: string, email: string, minutesAfter: number, status?: 'suspended' | 'deleted') =>
+      account({ id, email, username: `user_${id}`, name: `Person-${id}`, minutesAfter, devices: [DEVICE], status });
+    const brief = build([
+      disposable('a', 'hovibo1043@mailinator.com', 0),
+      disposable('b', 'mevel98854@mailinator.com', 4, 'suspended'),
+      disposable('c', 'kawepo2210@mailinator.com', 6, 'deleted'),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'block_domain', domain: 'mailinator.com', userIds: ['a'] });
+  });
+
+  it('recommends nothing for a disposable domain with no active account left', () => {
+    const gone = (id: string, email: string, minutesAfter: number, status: 'suspended' | 'deleted') =>
+      account({ id, email, username: `user_${id}`, name: `Person-${id}`, minutesAfter, devices: [DEVICE], status });
+    const brief = build([
+      gone('a', 'hovibo1043@mailinator.com', 0, 'suspended'),
+      gone('b', 'mevel98854@mailinator.com', 4, 'deleted'),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+  });
+
+  it('suspends only the accounts that are still active', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['b'] });
+  });
+
+  it('recommends no action when every device-linked account is already suspended', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        devices: [DEVICE],
+        status: 'suspended',
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+  });
+});
+
+describe('buildDetectionCaseBrief: reviewed legitimate cases', () => {
+  it('a school address and a personal Gmail with the same name, nothing spent', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-f@school.example.test',
+        username: 'user_f',
+        name: 'Person-F Example',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-f@example.test',
+        username: 'user_f2',
+        name: 'Person-F Example',
+        minutesAfter: 1,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_legitimate');
+    expect(brief.recommendedVerdict).toBe('legitimate_human');
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+    expect(keys(brief)).toEqual(expect.arrayContaining(['same_name', 'no_farming_markers', 'little_spend']));
+  });
+
+  it('the same first name on two personal Gmails with 96 credits spent in total', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-g@example.test',
+        username: 'user_g',
+        name: 'Person-G Example',
+        minutesAfter: 0,
+        spent: 60,
+      }),
+      account({
+        id: 'b',
+        email: 'user-g.work@example.test',
+        username: 'user_g2',
+        name: 'Person-G',
+        minutesAfter: 6,
+        spent: 36,
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_legitimate');
+    expect(keys(brief)).toContain('same_first_name');
+  });
+});
+
+describe('buildDetectionCaseBrief: reviewed cases that need a look', () => {
+  it('two distinct real-looking names a minute apart with nothing spent', () => {
+    const brief = build([
+      account({ id: 'a', email: 'user-h@example.test', username: 'user_h', name: 'Person-H Example', minutesAfter: 0 }),
+      account({ id: 'b', email: 'user-i@example.test', username: 'user_i', name: 'Person-I Example', minutesAfter: 1 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.recommendedVerdict).toBeNull();
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+    expect(keys(brief)).toEqual(expect.arrayContaining(['distinct_names', 'little_spend']));
+  });
+
+  it('distinct names 3 minutes apart, one spent 715', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
+        minutesAfter: 0,
+        spent: 715,
+      }),
+      account({ id: 'b', email: 'user-i@example.test', username: 'user_i', name: 'Person-I Example', minutesAfter: 3 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toContain('significant_spend');
+  });
+
+  it('the same name, but the first account spent most of its grant and the second is unused', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-j@example.test',
+        username: 'user_j',
+        name: 'Person-J Example',
+        minutesAfter: 0,
+        spent: 1500,
+      }),
+      account({
+        id: 'b',
+        email: 'user-j2@example.test',
+        username: 'user_j2',
+        name: 'Person-J Example',
+        minutesAfter: 9,
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toEqual(expect.arrayContaining(['same_name', 'significant_spend']));
+  });
+
+  it('an IP-only match on a national carrier, no shared device, 35 minutes apart, both spent', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-k@example.test',
+        username: 'user_k',
+        name: 'Person-K Example',
+        minutesAfter: 0,
+        spent: 400,
+        devices: [DEVICE],
+        ip: '192.0.2.10',
+        asn: 64510,
+      }),
+      account({
+        id: 'b',
+        email: 'user-l@example.test',
+        username: 'user_l',
+        name: 'Person-L Example',
+        minutesAfter: 35,
+        spent: 650,
+        devices: [OTHER_DEVICE],
+        ip: '192.0.2.10',
+        asn: 64510,
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)[0]).toBe('shared_carrier_network');
+    expect(brief.headline).toBe('Carrier network match only, no shared device');
+    expect(brief.members.every(member => !member.sharesDevice)).toBe(true);
+  });
+});
+
+describe('buildDetectionCaseBrief: conservative guards', () => {
+  it('never concludes abuse from a network match, however strong the markers', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'asdfgsa1',
+        name: 'Person-A',
+        minutesAfter: 0,
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'lkjhgas2',
+        name: 'Person-B',
+        minutesAfter: 2,
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toContain('shared_carrier_network');
+  });
+
+  it('labels an unknown or hosting network as a network-only match', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
+        minutesAfter: 0,
+        hosting: null,
+      }),
+      account({
+        id: 'b',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
+        minutesAfter: 1,
+        hosting: true,
+      }),
+    ]);
+    expect(keys(brief)[0]).toBe('ip_only_match');
+  });
+
+  it('disposable domains without a shared device still need a look', () => {
+    const brief = build([
+      account({ id: 'a', email: 'hovibo1043@mailinator.com', username: 'user_q', name: 'Person-Q', minutesAfter: 0 }),
+      account({ id: 'b', email: 'mevel98854@mailinator.com', username: 'user_t', name: 'Person-T', minutesAfter: 4 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+  });
+
+  it('colleagues on one company domain sharing a device, with no markers, are not abuse', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-o@company.example.test',
+        username: 'user_o',
+        name: 'Person-O Example',
+        minutesAfter: 0,
+        spent: 300,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-p@company.example.test',
+        username: 'user_p',
+        name: 'Person-P Example',
+        minutesAfter: 20,
+        spent: 250,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.headline).toBe('Same device, but no farming markers');
+  });
+
+  it('a single shape marker on one device-linked account is not enough', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.headline).toBe('Same device, but the markers fall short of abuse');
+  });
+
+  it('a marked new account is not abuse when the sibling spent little of its grant', () => {
+    const brief = build([
+      account({
+        id: 'old',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
+        minutesAfter: 0,
+        spent: 300,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'new',
+        email: 'x.y.z.w.v5@gmail.com',
+        username: 'qz',
+        name: 'Person-R',
+        minutesAfter: 600,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+  });
+
+  it('a balance of 0 with no usage spend counts as no spend, and never as a drained grant', () => {
+    const brief = build([
+      account({
+        id: 'old',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
+        minutesAfter: 0,
+        spent: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'new',
+        email: 'x.y.z.w.v5@gmail.com',
+        username: 'qz',
+        name: 'Person-R',
+        minutesAfter: 5,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).not.toContain('sibling_drained_grant');
+    expect(keys(brief)).toContain('little_spend');
+  });
+
+  it('the same name does not clear accounts that carry farming markers', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+      }),
+      account({ id: 'b', email: 'user-a@example.test', username: 'user_a2', name: 'Person-A', minutesAfter: 2 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+  });
+
+  it('without a known grant, any spend is not little spend', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-f@school.example.test',
+        username: 'user_f',
+        name: 'Person-F Example',
+        minutesAfter: 0,
+        grant: null,
+        spent: 5,
+      }),
+      account({
+        id: 'b',
+        email: 'user-f@example.test',
+        username: 'user_f2',
+        name: 'Person-F Example',
+        minutesAfter: 1,
+        grant: null,
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+  });
+
+  it('a school burst on a common managed laptop, one student on an alias address, needs a look', () => {
+    const LAPTOP = '1366x768|1|Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/131.0.0.0 Safari/537.36';
+    const brief = build(
+      [
+        account({
+          id: 's1',
+          email: 'student1@shop.33mail.com',
+          username: 'student1',
+          name: 'Person-U',
+          minutesAfter: 0,
+          devices: [LAPTOP],
+        }),
+        account({
+          id: 's2',
+          email: 'student2@school.example.test',
+          username: 'student2',
+          name: 'Person-V',
+          minutesAfter: 1,
+          devices: [LAPTOP],
+        }),
+        account({
+          id: 's3',
+          email: 'student3@school.example.test',
+          username: 'student3',
+          name: 'Person-W',
+          minutesAfter: 2,
+          devices: [LAPTOP],
+        }),
+      ],
+      [LAPTOP]
+    );
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+    expect(keys(brief)).toEqual(expect.arrayContaining(['common_device', 'alias_domain']));
+    expect(keys(brief)).not.toContain('shared_device');
+    expect(brief.members.every(member => !member.sharesDevice)).toBe(true);
+  });
+
+  it('leaves a name match out of the reasons of an abuse brief', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A One',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-A Two',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).not.toContain('same_first_name');
+    expect(keys(brief)).not.toContain('same_name');
+  });
+
+  it('keeps a name match as context when the brief needs review', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a@example.test',
+        username: 'user_a',
+        name: 'Person-A One',
+        minutesAfter: 0,
+        spent: 1500,
+      }),
+      account({ id: 'b', email: 'user-b@example.test', username: 'user_b', name: 'Person-A Two', minutesAfter: 2 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toContain('same_first_name');
+  });
+
+  it('recommends suspending only the linked accounts with a marker or a drained grant', () => {
+    const brief = build([
+      account({
+        id: 'alias',
+        email: 'user-a@shop.33mail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'drained',
+        email: 'user-b@example.test',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        spent: 1500,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'plain',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-C',
+        minutesAfter: 4,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['alias', 'drained'] });
+    expect(brief.members.find(member => member.userId === 'plain')?.sharesDevice).toBe(true);
+  });
+
+  it('generated local parts on two accounts sharing an uncommon device are abuse', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user28af6a@example.test',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user91bc3e@example.test',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 3,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).toContain('generated_local_part');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['a', 'b'] });
+  });
+
+  it('generated local parts on a common device alone are not abuse', () => {
+    const brief = build(
+      [
+        account({
+          id: 'a',
+          email: 'user28af6a@example.test',
+          username: 'user_a',
+          name: 'Person-A',
+          minutesAfter: 0,
+          devices: [DEVICE],
+        }),
+        account({
+          id: 'b',
+          email: 'user91bc3e@example.test',
+          username: 'user_b',
+          name: 'Person-B',
+          minutesAfter: 3,
+          devices: [DEVICE],
+        }),
+      ],
+      [DEVICE]
+    );
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.headline).toBe('Common device model only, no distinctive shared device');
+  });
+
+  it('a single account always needs a look', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'hovibo1043@mailinator.com',
+        username: 'user_q',
+        name: 'Person-Q',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toEqual(expect.arrayContaining(['single_account', 'disposable_domain']));
+  });
+
+  it('reports each member with its gap and device link', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
+        minutesAfter: 7,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'c',
+        email: 'user-m@example.test',
+        username: 'user_m',
+        name: 'Person-M Example',
+        minutesAfter: 30,
+        role: 'peer',
+      }),
+    ]);
+    expect(brief.members).toEqual([
+      { userId: 'a', role: 'named', gapMinutes: 7, sharesDevice: true },
+      { userId: 'b', role: 'named', gapMinutes: 7, sharesDevice: true },
+      { userId: 'c', role: 'peer', gapMinutes: 23, sharesDevice: false },
+    ]);
+  });
+
+  it('always returns a brief the shared schema accepts', () => {
+    const brief = build([]);
+    expect(detectionCaseBriefSchema.safeParse(brief).success).toBe(true);
+    expect(brief.conclusion).toBe('needs_review');
+  });
+});
+
+describe('accountShape', () => {
+  it.each([
+    ['user-a+k3x9qz7w2m@gmail.com', 'randomPlusTag', true],
+    ['user-a+news@gmail.com', 'randomPlusTag', false],
+    ['x.y.z.w.v5@gmail.com', 'dottedGmail', true],
+    ['user.a@gmail.com', 'dottedGmail', false],
+    ['x.y.z.w.v5@example.test', 'dottedGmail', false],
+    ['hovibo1043@mailinator.com', 'disposableDomain', true],
+    ['user-n@example.test', 'disposableDomain', false],
+    ['me@shop.33mail.com', 'aliasDomain', true],
+    ['me@duck.com', 'aliasDomain', false],
+    ['user28af6a@example.test', 'generatedLocalPart', true],
+    ['user1985@example.test', 'generatedLocalPart', false],
+  ] as const)('%s -> %s is %s', (email, flag, expected) => {
+    expect(accountShape(email, null)[flag]).toBe(expected);
+  });
+
+  it.each([
+    ['asdfgsa1', true],
+    ['lkjhgas2', true],
+    ['qwert99', true],
+    ['xxpoiuyxx', true],
+    ['zxcvb', true],
+    ['qwerqwer', false],
+    ['robertwu', false],
+    ['peterpiper', false],
+    ['typewriter', false],
+    ['etiquette', false],
+    ['tylerporter', false],
+    ['quietwriter', false],
+    ['rupertyoung', false],
+    ['qz', false],
+    [null, false],
+  ] as const)('username %s is keyboard mash: %s', (username, expected) => {
+    expect(accountShape(null, username).keyboardMashUsername).toBe(expected);
+  });
+});
+
+describe('maskEmail', () => {
+  it('keeps the first two characters and the domain', () => {
+    expect(maskEmail('User.Ab@School.Example.Test')).toBe('us***@school.example.test');
+  });
+
+  it('keeps one character of a short local part', () => {
+    expect(maskEmail('ab@example.test')).toBe('a***@example.test');
+  });
+
+  it('is null without a valid address', () => {
+    expect(maskEmail(null)).toBeNull();
+    expect(maskEmail('not-an-email')).toBeNull();
+  });
+});

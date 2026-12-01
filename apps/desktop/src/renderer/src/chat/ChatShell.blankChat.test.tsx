@@ -280,9 +280,9 @@ describe('the blank chat', () => {
       input?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    // The Artifacts screen replaces the conversation, composer included.
+    // The Artifacts place replaces the conversation, composer included.
     await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-artifacts-btn"]')?.click());
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="artifact-library-close-btn"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-chat-btn"]')?.click());
     await act(async () => undefined);
 
     expect(composer()).not.toBeNull();

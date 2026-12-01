@@ -11,7 +11,7 @@ import { CORE_TUTORIAL_SETTING } from './settingName';
 import { setCoreSessionMarker } from './sessionMarker';
 import { resolveCoreTutorial } from './registry';
 import type { TutorialModule } from './types';
-import { coreTutorialVisibleTo } from './visibility';
+import { coreTutorialAvailable, coreTutorialVisibleTo } from './visibility';
 
 // Loaded on first use: core.ts pulls in the session and sheet deps the chat path has no need for.
 async function turnsFor(ctx: Omit<CoreTutorialTurnContext, 'quest'>) {
@@ -23,6 +23,7 @@ async function turnsFor(ctx: Omit<CoreTutorialTurnContext, 'quest'>) {
   let served: TutorialModule[];
   if (tutorial) {
     if (!tutorial.enabled || !(await coreTutorialVisibleTo(user, tutorial.visibility))) return undefined;
+    if (!(await coreTutorialAvailable(tutorial.requires))) return undefined;
     const { coreContent } = await import('./core');
     // The one module the marker names: a stale marker never reaches another walk.
     served = (await coreContent.resolve()).modules.filter(m => m.id === moduleId);

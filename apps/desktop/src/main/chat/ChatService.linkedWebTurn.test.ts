@@ -10,6 +10,7 @@ import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
+import type { ModelCatalog } from './ModelCatalog';
 import type { AccessStore } from './tools/AccessStore';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -52,6 +53,7 @@ describe('ChatService linked web turns', () => {
   let post: ReturnType<typeof vi.fn>;
   let queue: MessageQueue;
   let stopReplyAnswer: () => Promise<unknown>;
+  let deps: ConstructorParameters<typeof ChatService>[0];
   const turnPosts = () => post.mock.calls.filter(call => !String(call[0]).includes('stop-reply'));
   const stopPosts = () => post.mock.calls.filter(call => String(call[0]).includes('stop-reply'));
 
@@ -82,7 +84,7 @@ describe('ChatService linked web turns', () => {
       get: vi.fn().mockResolvedValue({ sseCompletionsUrl: '' }),
       getAxiosInstance: () => ({ post: boundPost }),
     } as unknown as AuthenticatedApiClient;
-    service = new ChatService({
+    deps = {
       store,
       attachments: new AttachmentStore(await mkdtemp(join(tmpdir(), 'b4m-linked-att-')), {
         debug: vi.fn(),
@@ -94,7 +96,8 @@ describe('ChatService linked web turns', () => {
       getApiClient: () => apiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => emitted.push(event),
-    });
+    };
+    service = new ChatService(deps);
     await store.putImported(webChat());
   });
 
@@ -147,6 +150,86 @@ describe('ChatService linked web turns', () => {
       ['bw-q1-r', 'Hello'],
     ]);
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
+  });
+
+  describe('when the server refuses the model', () => {
+    const refuse = (status: number) =>
+      post.mockRejectedValueOnce(
+        Object.assign(new Error(`Request failed with status code ${status}`), {
+          isAxiosError: true,
+          response: { status, data: JSON.stringify({ message: 'Invalid model: "claude-sonnet" is not available' }) },
+        })
+      );
+    const withWebList = (catalog: { models: { id: string; name: string }[]; error?: string }) => {
+      const listWebChat = vi.fn().mockResolvedValue(catalog);
+      deps.models = { listWebChat } as unknown as ModelCatalog;
+      return listWebChat;
+    };
+
+    it.each([400, 403, 422])('names the model and asks for another when a fresh list lacks it (%i)', async status => {
+      const listWebChat = withWebList({ models: [{ id: 'gpt-5', name: 'GPT-5' }] });
+      refuse(status);
+      const result = await service.send(SESSION_ID, 'new question');
+
+      expect(listWebChat).toHaveBeenCalledWith(true);
+      expect(result).toEqual({
+        ok: false,
+        error: 'claude-sonnet is not available in this synced chat. Pick another model and send again.',
+      });
+      expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
+    });
+
+    it("keeps the server's words when the model is still listed, or the list cannot be read", async () => {
+      withWebList({ models: [{ id: 'claude-sonnet', name: 'Claude Sonnet' }] });
+      refuse(400);
+      expect(await service.send(SESSION_ID, 'new question')).toEqual({
+        ok: false,
+        error: 'Invalid model: "claude-sonnet" is not available (status 400)',
+      });
+
+      withWebList({ models: [], error: 'Could not load the model list from this server.' });
+      refuse(400);
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        error: expect.stringMatching(/^Invalid model/),
+      });
+    });
+
+    it('names the model when the turn settles failed with no error code and a fresh list lacks it', async () => {
+      const listWebChat = withWebList({ models: [{ id: 'gpt-5', name: 'GPT-5' }] });
+      await sendLinked();
+      streamFor(0).write(
+        frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Your plan does not allow this model.' })
+      );
+      streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: true }));
+      streamFor(0).write(frame('[DONE]'));
+      await waitForEvent('error');
+
+      expect(listWebChat).toHaveBeenCalledWith(true);
+      const message = 'claude-sonnet is not available in this synced chat. Pick another model and send again.';
+      expect(events.find(event => event.type === 'error')).toMatchObject({ messageId: 'bw-q1-r', message });
+      expect((await store.get(SESSION_ID))?.messages.at(-1)).toMatchObject({ id: 'bw-q1-r', error: message });
+    });
+
+    it('keeps the reply and reads no list when a failed settle carries an error code', async () => {
+      const listWebChat = withWebList({ models: [] });
+      await sendLinked();
+      streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Blocked.' }));
+      streamFor(0).write(
+        frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: true, error_code: 'content_blocked' })
+      );
+      streamFor(0).write(frame('[DONE]'));
+      await waitForEvent('error');
+
+      expect(listWebChat).not.toHaveBeenCalled();
+      expect(events.find(event => event.type === 'error')).toMatchObject({ message: 'Blocked.' });
+    });
+
+    it('does not read the list for a refusal that is not about the request', async () => {
+      const listWebChat = withWebList({ models: [] });
+      refuse(429);
+      await service.send(SESSION_ID, 'new question');
+      expect(listWebChat).not.toHaveBeenCalled();
+    });
   });
 
   it('replaces a reply a sync brought in mid-turn instead of adding a second one', async () => {
@@ -306,6 +389,15 @@ describe('ChatService linked web turns', () => {
     const next = await service.send(SESSION_ID, 'next question');
     expect(next).toMatchObject({ ok: false, busy: true });
     expect(turnPosts()).toHaveLength(1);
+  });
+
+  it('says why when a local send moves a synced chat off a server-only model', async () => {
+    deps.models = { cached: () => [{ id: 'gpt-5', name: 'GPT-5' }] } as unknown as ModelCatalog;
+    service = new ChatService(deps);
+    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
+    expect(result.ok && !result.queued && result.notice).toBe(
+      'claude-sonnet only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to GPT-5.'
+    );
   });
 
   it('still forks on the local paths: an edit rewinds the thread and marks it continued', async () => {

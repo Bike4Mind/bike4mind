@@ -12,8 +12,8 @@ import { truncateIp } from '../utils/ip';
 /**
  * Shared account traits and email-shape signals for review; none establishes common ownership alone. Shared by
  * the signup network burst detector (apps/client/server/auth/signupNetworkAlerts.ts), the
- * young-account spend detector (apps/workers/src/cron/youngAccountSpendShadowDetections.ts) and the
- * advisory abuse assessment's account profile (apps/client/server/security/abuseAssessment).
+ * advisory abuse assessment's account profile (packages/server-utils/src/security/abuseAssessment)
+ * and the auto-containment link rules (packages/server-utils/src/security/autoContainment).
  * Pure: callers load the accounts.
  */
 
@@ -121,7 +121,6 @@ export const ACCOUNT_LINK_KINDS = ['signupIp', 'ja4', 'mailbox', 'mailDomain'] a
 export type AccountLinkKind = (typeof ACCOUNT_LINK_KINDS)[number];
 
 export type LinkableAccount = {
-  id: string;
   email: string | null;
   signupIp: string | null;
   signupJa4: string | null;
@@ -136,7 +135,7 @@ export type AccountLinkKeys = {
   mailDomain: string | null;
 };
 
-export function accountLinkKeys(account: Omit<LinkableAccount, 'id'>): AccountLinkKeys {
+export function accountLinkKeys(account: LinkableAccount): AccountLinkKeys {
   const domain = account.email ? emailDomainOf(account.email.trim().toLowerCase()) : null;
   return {
     // Retention truncates old signup IPs to a prefix, which many unrelated accounts share.
@@ -151,7 +150,7 @@ export function accountLinkKeys(account: Omit<LinkableAccount, 'id'>): AccountLi
  * The traits two accounts share; empty when unrelated. A JA4 is shared by everyone on the same
  * browser build, so it is reported only beside another shared trait and never links on its own.
  */
-export function sharedLinkKinds(a: Omit<LinkableAccount, 'id'>, b: Omit<LinkableAccount, 'id'>): AccountLinkKind[] {
+export function sharedLinkKinds(a: LinkableAccount, b: LinkableAccount): AccountLinkKind[] {
   const keysA = accountLinkKeys(a);
   const keysB = accountLinkKeys(b);
   const shared = ACCOUNT_LINK_KINDS.filter(kind => {
@@ -159,50 +158,4 @@ export function sharedLinkKinds(a: Omit<LinkableAccount, 'id'>, b: Omit<Linkable
     return value !== null && value === keysB[kind];
   });
   return shared.some(kind => kind !== 'ja4') ? shared : [];
-}
-
-export type LinkedAccountGroup = { memberIds: string[]; kinds: AccountLinkKind[] };
-
-/**
- * Partitions accounts into groups joined by any shared trait (transitively). Every account lands in
- * exactly one group; an unlinked account is a group of one with no kinds. Groups keep input order.
- */
-export function groupLinkedAccounts(accounts: readonly LinkableAccount[]): LinkedAccountGroup[] {
-  const parent = accounts.map((_, index) => index);
-  const find = (index: number): number => {
-    while (parent[index] !== index) {
-      parent[index] = parent[parent[index]];
-      index = parent[index];
-    }
-    return index;
-  };
-  const kindsByRoot = new Map<number, Set<AccountLinkKind>>();
-  const edges: { a: number; b: number; kinds: AccountLinkKind[] }[] = [];
-  for (let i = 0; i < accounts.length; i += 1) {
-    for (let j = i + 1; j < accounts.length; j += 1) {
-      const kinds = sharedLinkKinds(accounts[i], accounts[j]);
-      if (kinds.length === 0) continue;
-      edges.push({ a: i, b: j, kinds });
-      const rootA = find(i);
-      const rootB = find(j);
-      if (rootA !== rootB) parent[rootB] = rootA;
-    }
-  }
-  for (const edge of edges) {
-    const root = find(edge.a);
-    const kinds = kindsByRoot.get(root) ?? new Set<AccountLinkKind>();
-    edge.kinds.forEach(kind => kinds.add(kind));
-    kindsByRoot.set(root, kinds);
-  }
-  const groups = new Map<number, LinkedAccountGroup>();
-  accounts.forEach((account, index) => {
-    const root = find(index);
-    const group = groups.get(root) ?? {
-      memberIds: [],
-      kinds: ACCOUNT_LINK_KINDS.filter(kind => kindsByRoot.get(root)?.has(kind)),
-    };
-    group.memberIds.push(account.id);
-    groups.set(root, group);
-  });
-  return [...groups.values()];
 }
