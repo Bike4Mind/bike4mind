@@ -144,8 +144,10 @@ export const handler = withEventContext(async (event, logger) => {
     `Summarizing session ${session.id} based on quests ${quests.map(q => q._id).join(', ')} ${session.summary ? '(updating)' : '(new)'}`
   );
 
+  // Also covers a notebook with no quests at all whose summary id is missing or stale (e.g. an empty
+  // notebook attached to a project): zero turns would send the model a blank user message.
   const replayableQuests = quests.filter(quest => !isStoppedBeforeReply(quest));
-  if (quests.length > 0 && !replayableQuests.length) {
+  if (!replayableQuests.length) {
     logger.debug(`No replayable quests to summarize for session ${sessionId}`);
     return;
   }
