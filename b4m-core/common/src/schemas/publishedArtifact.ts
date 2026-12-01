@@ -383,7 +383,9 @@ export function parseShareImageUrl(raw: string): string | null {
   }
   if (path.split('/').includes('publish-thumbnails')) return null;
   url.hash = '';
-  return url.href;
+  const normalized = url.href;
+  if (normalized.length > SHARE_IMAGE_URL_MAX_LENGTH) return null;
+  return normalized;
 }
 
 /** A link-card image URL as a caller sends it. No `.transform()` (public request schemas forbid

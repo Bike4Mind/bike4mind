@@ -36,6 +36,24 @@ describe('parseShareImageUrl', () => {
   it('allows a path that merely contains the word thumbnails', () => {
     expect(parseShareImageUrl('https://cdn.example.com/thumbnails/a.png')).not.toBeNull();
   });
+
+  it('rejects a short input whose normalized URL exceeds the stored limit', () => {
+    const raw = `https://cdn.example.com/${'é'.repeat(Math.ceil(SHARE_IMAGE_URL_MAX_LENGTH / 6))}`;
+    expect(raw.length).toBeLessThan(SHARE_IMAGE_URL_MAX_LENGTH);
+    expect(new URL(raw).href.length).toBeGreaterThan(SHARE_IMAGE_URL_MAX_LENGTH);
+    expect(parseShareImageUrl(raw)).toBeNull();
+    expect(ShareImageUrlSchema.safeParse(raw).success).toBe(false);
+  });
+
+  it('accepts and re-validates a normalized URL exactly at the limit after dropping the fragment', () => {
+    const prefix = 'https://cdn.example.com/';
+    const padding = 'a'.repeat(SHARE_IMAGE_URL_MAX_LENGTH - prefix.length - 600);
+    const raw = `${prefix}${'é'.repeat(100)}${padding}#fragment`;
+    const expected = `${prefix}${'%C3%A9'.repeat(100)}${padding}`;
+    expect(expected.length).toBe(SHARE_IMAGE_URL_MAX_LENGTH);
+    expect(parseShareImageUrl(raw)).toBe(expected);
+    expect(parseShareImageUrl(expected)).toBe(expected);
+  });
 });
 
 describe('ShareImageUrlSchema', () => {

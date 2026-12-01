@@ -4,6 +4,7 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   assertOutboundActionAllowed: async () => undefined,
 }));
 import { createMocks } from 'node-mocks-http';
+import { SHARE_IMAGE_URL_MAX_LENGTH } from '@bike4mind/common';
 
 /**
  * The publish-time shareImageUrl write, driven through both real handlers (upload-url -> draft ->
@@ -143,6 +144,7 @@ beforeEach(() => {
 });
 
 const IMAGE = 'https://images.example.org/cards/a.png';
+const EXPANDING_IMAGE = `https://images.example.org/${'é'.repeat(Math.ceil(SHARE_IMAGE_URL_MAX_LENGTH / 6))}`;
 
 describe('upload-url - shareImageUrl carried on the draft', () => {
   it('carries the normalized image', async () => {
@@ -157,6 +159,7 @@ describe('upload-url - shareImageUrl carried on the draft', () => {
     ['an artifact thumbnail', 'https://cdn.example.com/publish-thumbnails/pub1/abc.webp'],
     ['a presigned link', 'https://bucket.example.com/a.png?X-Amz-Signature=abc'],
     ['a bundle-relative path', 'assets/card.png'],
+    ['a URL whose normalized form exceeds the stored limit', EXPANDING_IMAGE],
   ])('rejects %s before issuing a draft', async (_label, shareImageUrl) => {
     const { res, promise } = post(uploadUrlHandler, uploadBody({ shareImageUrl }));
     await promise;
@@ -176,6 +179,11 @@ describe('finalize - shareImageUrl write', () => {
 
   it('re-validates the draft and drops an image that fails', async () => {
     const set = await finalizeWith({ shareImageUrl: 'https://cdn.example.com/publish-thumbnails/pub1/a.webp' });
+    expect('shareImageUrl' in set).toBe(false);
+  });
+
+  it('does not persist an oversized normalized image from a short Unicode draft value', async () => {
+    const set = await finalizeWith({ shareImageUrl: EXPANDING_IMAGE });
     expect('shareImageUrl' in set).toBe(false);
   });
 });
