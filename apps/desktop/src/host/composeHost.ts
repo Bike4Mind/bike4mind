@@ -1,0 +1,191 @@
+import { join } from 'node:path';
+import type { HostCapability } from '@shared/hostProtocol';
+import { AttachmentStore } from '../main/chat/AttachmentStore';
+import type { ShrinkImage } from '../main/chat/attachments';
+import type { ChatServiceLogger } from '../main/chat/ChatService';
+import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
+import { HostRuntime } from './HostRuntime';
+import { detectNativePieces, type NativePieces } from './nativePieces';
+import { createHostPermissionStack, type HostPermissionStack } from './permissionStack';
+import type {
+  HostAuth,
+  HostCollaborators,
+  HostEnvironment,
+  HostEventSink,
+  HostHooks,
+  HostMachineTools,
+  HostProtection,
+} from './ports';
+import { hostProtectedLocations } from './protection';
+import { createHostControl, HostEventRelay, HostServer, type HostControlOptions } from './server';
+
+/**
+ * Collaborators only the Desktop app builds so far, passed through to the runtime as they are.
+ * Each surface PR that moves one into composeHost deletes its field here, so this shrinks to
+ * nothing as the app stops composing host pieces of its own.
+ */
+export type AppCollaborators = Pick<
+  HostCollaborators,
+  | 'composerDrafts'
+  | 'modelSettings'
+  | 'spawnLocation'
+  | 'capabilities'
+  | 'media'
+  | 'videoJobs'
+  | 'sidebarSections'
+  | 'mcp'
+  | 'local'
+  | 'artifacts'
+  | 'spareWorktrees'
+  | 'pullRequests'
+>;
+
+/** The machine tools that need a desktop session; the simulator goes through `optional`. */
+export type AppMachineTools = Omit<HostMachineTools, 'simulator'>;
+
+/** Pieces built only when their native module is present (see nativePieces.ts). */
+export type OptionalHostPieces = {
+  /** Built only when node:sqlite loads; a store that fails to open leaves history off. */
+  history?(): NonNullable<HostCollaborators['history']>;
+  /** Offered only where the simulator toolchain exists. */
+  simulator?: NonNullable<HostMachineTools['simulator']>;
+  /** True when node-pty loads; see NativePieceProbes.resolvePty. */
+  resolvePty?(): boolean;
+};
+
+export type ComposeHostOptions = {
+  environment: HostEnvironment;
+  auth: HostAuth;
+  logger: ChatServiceLogger;
+  /** The shell's `host/*` side; its capabilities lose any whose native piece is missing. */
+  control: HostControlOptions;
+  /** Without it, attachments are stored as sent and only the byte cap applies. */
+  shrinkImage?: ShrinkImage;
+  models: {
+    /** Local model servers behind the catalog; a host without them lists none. */
+    local: NonNullable<ConstructorParameters<typeof ModelCatalog>[1]>;
+    changed?: ModelCatalogDeps['changed'];
+  };
+  /** The shell's own reaction to the runtime's pushes; clients get them through the server either way. */
+  events: HostEventSink;
+  machine?: AppMachineTools;
+  collaborators?: AppCollaborators;
+  hooks?: HostHooks;
+  optional?: OptionalHostPieces;
+};
+
+export type ComposedHost = {
+  readonly runtime: HostRuntime;
+  readonly server: HostServer;
+  /** The runtime's own sink, so a change the shell makes outside the runtime reaches clients too. */
+  readonly events: HostEventSink;
+  readonly protection: HostProtection;
+  readonly skills: HostPermissionStack['skills'];
+  readonly permissions: HostPermissionStack['permissions'];
+  readonly projectTrust: HostPermissionStack['projectTrust'];
+  readonly attachments: AttachmentStore;
+  readonly models: ModelCatalog;
+  readonly history: HostCollaborators['history'];
+  /** Stops the server, the runtime's work, the uploads and the permission stack, in that order. */
+  dispose(): void;
+};
+
+/** Capabilities that need a native piece; a host without the piece does not advertise them. */
+const CAPABILITY_NEEDS: Partial<Record<HostCapability, keyof NativePieces>> = { terminals: 'pty' };
+
+function availableCapabilities(
+  capabilities: readonly HostCapability[],
+  native: NativePieces
+): readonly HostCapability[] {
+  return capabilities.filter(capability => {
+    const piece = CAPABILITY_NEEDS[capability];
+    return piece === undefined || native[piece];
+  });
+}
+
+function openHistory(options: ComposeHostOptions, native: NativePieces): HostCollaborators['history'] {
+  const create = options.optional?.history;
+  if (!create || !native.sqlite) return undefined;
+  // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
+  try {
+    return create();
+  } catch (err) {
+    options.logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
+    return undefined;
+  }
+}
+
+/**
+ * The one place a host is composed: the runtime, its shared collaborators and the protocol
+ * server over it. Desktop and the headless host differ only in what they pass in, and nothing
+ * here may import Electron (see electronFree.test.ts).
+ */
+export function composeHost(options: ComposeHostOptions): ComposedHost {
+  const { environment, auth, logger } = options;
+  const native = detectNativePieces({ platform: environment.platform, resolvePty: options.optional?.resolvePty });
+  const protection = hostProtectedLocations(environment, logger);
+  const { projectTrust, skills, permissions } = createHostPermissionStack({ environment, protection, auth, logger });
+  const attachmentsDirectory = join(environment.dataDirectory, 'attachments');
+  const attachments = new AttachmentStore(attachmentsDirectory, logger, options.shrinkImage);
+  const models = new ModelCatalog(
+    {
+      logger,
+      getApiClient: () => auth.getApiClient(),
+      getEnvironmentUrl: () => auth.getState().environment.url,
+      ...(options.models.changed ? { changed: options.models.changed } : {}),
+    },
+    options.models.local
+  );
+  const history = openHistory(options, native);
+  const simulator = native.simulator ? options.optional?.simulator : undefined;
+
+  const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
+  const events = relay.tee(options.events);
+  const runtime = new HostRuntime({
+    environment,
+    events,
+    auth,
+    logger,
+    protection,
+    ...(options.machine || simulator ? { machine: { ...options.machine, ...(simulator ? { simulator } : {}) } } : {}),
+    collaborators: {
+      ...options.collaborators,
+      attachments,
+      models,
+      permissions,
+      skills,
+      ...(history ? { history } : {}),
+      // Attachments sit inside the data directory but hold only what the user attached, so the
+      // agent may be given a folder of them to hand to another tool; the file tools still refuse
+      // every write there.
+      shareableUnderProtected: [attachmentsDirectory],
+    },
+    ...(options.hooks ? { hooks: options.hooks } : {}),
+  });
+
+  const control = createHostControl({
+    ...options.control,
+    capabilities: availableCapabilities(options.control.capabilities, native),
+  });
+  const server = new HostServer(runtime, relay, logger, control);
+
+  return {
+    runtime,
+    server,
+    events,
+    protection,
+    skills,
+    permissions,
+    projectTrust,
+    attachments,
+    models,
+    history,
+    dispose: () => {
+      server.dispose();
+      runtime.service.dispose();
+      void runtime.uploads?.dispose();
+      skills.dispose();
+      permissions.dispose();
+    },
+  };
+}

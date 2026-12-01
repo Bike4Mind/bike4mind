@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthState } from '@shared/auth';
 import { KNOWN_HOST_CAPABILITIES } from '@shared/hostProtocol';
 import { loadHostId } from '../../host/hostIdentity';
-import { accountOf, createHostControl, type HostControl } from '../../host/server';
+import { accountOf, type HostControlOptions } from '../../host/server';
 
 export type LocalHostControlOptions = {
   auth: { getState(): AuthState };
@@ -14,15 +14,15 @@ export type LocalHostControlOptions = {
 };
 
 /**
- * This machine's Desktop as a host. It has every capability the protocol names, and it signs in
+ * This machine's Desktop as a host, as composeHost's `control`. It has every capability the protocol names, and it signs in
  * through its own window, so `host/auth/start` is refused rather than started here.
  *
  * Local chat goes through the host handshake, so an unreadable `host-id` must not take it offline:
  * the host runs under an id made for this launch instead, and the next launch reads the file again.
  */
-export function localHostControl(options: LocalHostControlOptions): HostControl {
+export function localHostControl(options: LocalHostControlOptions): HostControlOptions {
   let hostId: Promise<string> | null = null;
-  return createHostControl({
+  return {
     hostId: () => {
       hostId ??= loadHostId(options.dataDirectory).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -36,5 +36,5 @@ export function localHostControl(options: LocalHostControlOptions): HostControl 
     capabilities: KNOWN_HOST_CAPABILITIES,
     account: () => accountOf(options.auth.getState()),
     onAuthStateChanged: options.onAuthStateChanged,
-  });
+  };
 }
