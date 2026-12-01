@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -65,6 +65,15 @@ const inviteLinksKey = (id: string) => ['spaces', 'detail', id, 'invite-links'] 
 const invitesKey = (id: string) => ['spaces', 'detail', id, 'invites'] as const;
 const base = (id: string) => `/api/spaces/${encodeURIComponent(id)}`;
 
+/** Removes a space the viewer no longer has: the list stops showing it right away instead of waiting for the refetch. */
+function dropSpaceFromList(queryClient: QueryClient, id: string) {
+  queryClient.removeQueries({ queryKey: spaceKey(id) });
+  queryClient.setQueriesData<SpaceSummary[]>({ queryKey: [...spacesKey, 'mine'] }, spaces =>
+    spaces?.filter(space => space.id !== id)
+  );
+  queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+}
+
 export function useSpaces(enabled = true) {
   return useQuery({
     queryKey: [...spacesKey, 'mine'],
@@ -109,8 +118,7 @@ export function useDeleteSpace(id: string) {
       await api.delete(base(id));
     },
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: spaceKey(id) });
-      queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+      dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
   });
@@ -123,8 +131,7 @@ export function useLeaveSpace(id: string) {
       await api.post(`${base(id)}/leave`);
     },
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: spaceKey(id) });
-      queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+      dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
   });

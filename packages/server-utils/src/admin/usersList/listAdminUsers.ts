@@ -10,8 +10,6 @@ import {
   Organization,
   User,
   UserApiKey,
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
   mongoose,
   platformEndUserRepository,
   type IUserObject,
@@ -199,13 +197,16 @@ export async function listAdminUsers(
     // Only the provider names, for the Signed up column's method; never the provider ids.
     { $project: { ...ADMIN_USER_PROJECTION, 'authProviders.strategy': 1 } },
   ];
-  const [result] = await executeFacetCompatible(
-    User,
-    convertPipelineForDocumentDB(pipeline),
-    {
-      totalCount: [{ $count: 'count' }],
-      paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
-    },
+  const [result] = await User.aggregate(
+    [
+      ...pipeline,
+      {
+        $facet: {
+          totalCount: [{ $count: 'count' }],
+          paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
+        },
+      },
+    ],
     { maxTimeMS: LIST_MAX_TIME_MS }
   );
   const totalUsers: number = result.totalCount[0]?.count ?? 0;

@@ -40,6 +40,8 @@ import kotlinx.serialization.Contextual
  * @param sessionId
  * @param projectId
  * @param visibility
+ * @param published Whether you have a published page for this artifact. Only your own pages count, never another owner's.
+ * @param publishedUrl The absolute URL of your published page for this artifact, or `null` when `published` is false.
  * @param createdAt ISO 8601 timestamp.
  * @param updatedAt ISO 8601 timestamp.
  * @param content The current version's content. `null` in a list (fetch the artifact by id for it), and in an update response to a caller who may edit the artifact but not read it, unless that update sent content.
@@ -81,6 +83,14 @@ data class GetArtifactResponse200 (
 
     @SerialName(value = "visibility")
     val visibility: kotlin.String,
+
+    /* Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+    @SerialName(value = "published")
+    val published: kotlin.Boolean,
+
+    /* The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+    @SerialName(value = "published_url")
+    val publishedUrl: kotlin.String?,
 
     /* ISO 8601 timestamp. */
     @SerialName(value = "created_at")
