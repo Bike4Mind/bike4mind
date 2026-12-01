@@ -33,10 +33,25 @@ export async function loadReleaseHistory(deadlineMs: number): Promise<ReleaseHis
   return history;
 }
 
-function stateOn(entries: AdoptionReleaseEntry[], day: string): AdoptionEligibility | null {
+type ClientScope = FeatureAdoptionQuery['client'];
+
+const appliesTo = (entry: AdoptionReleaseEntry, client: ClientScope) =>
+  client === 'all' || entry.clients.length === 0 || (entry.clients as string[]).includes(client);
+
+function stateOn(entries: AdoptionReleaseEntry[], day: string, client: ClientScope): AdoptionEligibility | null {
   const entry = entries.filter(row => row.effectiveDay <= day).at(-1);
   if (!entry) return null;
-  return { available: entry.kind !== 'withdrawn', clients: entry.clients, plans: entry.plans };
+  return {
+    available: entry.kind !== 'withdrawn' && appliesTo(entry, client),
+    clients: entry.clients,
+    plans: entry.plans,
+  };
+}
+
+/** Entries that touch the client, plus the ones that narrowed it away (the entry before them applied). */
+function scopeToClient(entries: AdoptionReleaseEntry[], client: ClientScope): AdoptionReleaseEntry[] {
+  if (client === 'all') return entries;
+  return entries.filter((row, index) => appliesTo(row, client) || (index > 0 && appliesTo(entries[index - 1], client)));
 }
 
 /**
@@ -66,10 +81,15 @@ export function summarizeRelease(
   populations: { current: number | null; previous: number | null },
   query: Pick<FeatureAdoptionQuery, 'client'>
 ): AdoptionRelease {
-  const launchedOn = entries.find(row => row.kind === 'launch')?.effectiveDay ?? null;
+  const { client } = query;
+  const scoped = scopeToClient(entries, client);
+  const launchedOn =
+    client === 'all'
+      ? (entries.find(row => row.kind === 'launch')?.effectiveDay ?? null)
+      : (entries.find(row => row.kind !== 'withdrawn' && appliesTo(row, client))?.effectiveDay ?? null);
   const period = (from: string, to: string) => ({
-    eligibility: stateOn(entries, from),
-    changedWithin: entries.some(row => row.effectiveDay > from && row.effectiveDay <= to),
+    eligibility: stateOn(entries, from, client),
+    changedWithin: scoped.some(row => row.effectiveDay > from && row.effectiveDay <= to),
   });
   const current = period(window.from, window.to);
   const previous = period(window.previousFrom, window.previousTo);
@@ -78,13 +98,13 @@ export function summarizeRelease(
       ? 'unknown'
       : launchedOn > window.previousFrom
         ? 'immature'
-        : entries.some(row => row.effectiveDay > window.previousFrom && row.effectiveDay <= window.to)
+        : scoped.some(row => row.effectiveDay > window.previousFrom && row.effectiveDay <= window.to)
           ? 'eligibility_changed'
           : 'mature';
   return {
     launchedOn,
     maturity,
-    latestEligibility: stateOn(entries, window.to),
+    latestEligibility: stateOn(entries, window.to, client),
     current: { ...current, eligiblePopulation: populationCountable(current, query) ? populations.current : null },
     previous: { ...previous, eligiblePopulation: populationCountable(previous, query) ? populations.previous : null },
     history: entries,
