@@ -167,6 +167,29 @@ describe('failure text', () => {
     expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
   });
 
+  it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
+    const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
+    expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
+    expect(failureTitle(nodeMissing, 'remote')).toBe('Node.js is not installed on this machine');
+    expect(failureMessage(nodeMissing)).toBe('spawn failed');
+
+    expect(failureTitle(nodeMissing, 'local')).toMatch(/ships with this app is missing/);
+    expect(failureTitle(nodeMissing, 'local')).not.toMatch(/Node\.js is not installed/);
+    const localMessage = failureMessage(nodeMissing, 'local');
+    expect(localMessage).toMatch(/Reinstalling or updating Bike4Mind fixes it/);
+    expect(localMessage).not.toMatch(/install Node/i);
+    expect(localMessage).toMatch(/spawn failed$/);
+
+    const failed: HostConnectionState = { status: 'failed', failure: nodeMissing };
+    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('Node.js is not installed on this machine');
+    expect(hostStatusView(failed, '2.0.0', NOW, 'local').detail).toMatch(/ships with this app is missing/);
+  });
+
+  it('keeps every other local failure on the shared text', () => {
+    expect(failureTitle(failure, 'local')).toBe(failureTitle(failure));
+    expect(failureMessage(failure, 'local')).toBe(failureMessage(failure));
+  });
+
   it('builds the command to reproduce it', () => {
     expect(sshCommand('devbox')).toBe('ssh devbox');
   });

@@ -348,6 +348,8 @@ export type FakeHostManagement = {
 
 export type BridgeHostOptions = {
   remote?: FakeRemoteHostOptions;
+  /** The local host's state, for a test of its daemon; connected and never changing by default. */
+  local?: HostConnectionState;
   /** The Host aliases `~/.ssh/config` lists. */
   aliases?: readonly SshAliasEntry[];
   descriptions?: Readonly<Record<string, SshAliasDescription>>;
@@ -444,7 +446,8 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
   const hostListeners = new Set<(hosts: HostEntry[]) => void>();
   const announce = () => hostListeners.forEach(listener => listener(entries()));
   const remote = options.remote ? createFakeRemote(options.remote, deliver, announce) : null;
-  const entries = (): HostEntry[] => (remote ? [LOCAL_ENTRY, remote.entry()] : [LOCAL_ENTRY]);
+  const local: HostEntry = options.local ? { ...LOCAL_ENTRY, state: options.local } : LOCAL_ENTRY;
+  const entries = (): HostEntry[] => (remote ? [local, remote.entry()] : [local]);
   const progressListeners = new Set<(event: HostInstallProgressEvent) => void>();
   const management: FakeHostManagement = {
     connects: [],

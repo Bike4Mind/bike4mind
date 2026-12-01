@@ -122,7 +122,18 @@ export type HostInstallProgress =
   | { phase: 'done'; version: string }
   | { phase: 'failed'; failure: HostInstallFailure };
 
-export type HostInstallProgressEvent = { hostId: string; progress: HostInstallProgress };
+/**
+ * One step of an install or update. `attempt` numbers the installs and updates main runs, rising for
+ * each host, so a late step of an earlier attempt can be told from a newer one. `startedBy` is
+ * `app` for one nobody clicked: the install or update main runs on its own before connecting.
+ */
+export type HostInstallProgressEvent = {
+  hostId: string;
+  attempt: number;
+  startedBy: 'user' | 'app';
+  kind: 'install' | 'update';
+  progress: HostInstallProgress;
+};
 
 /** A session whose work an update would interrupt: a turn running or waiting on the user, or background commands. */
 export type HostBusySession = { sessionId: string; status: ChatSessionStatus; backgroundJobs: number };

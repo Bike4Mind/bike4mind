@@ -117,6 +117,7 @@ export class HostProvisioner {
   /** Hosts checked at this version since they were last installed or updated by this run. */
   private readonly ready = new Set<string>();
   private readonly queues = new Map<string, Promise<void>>();
+  private attempts = 0;
 
   constructor(private readonly options: HostProvisionerOptions) {}
 
@@ -137,7 +138,7 @@ export class HostProvisioner {
     if (!this.options.hosts.installTarget(hostId))
       throw new Error(`Host ${hostId} has no SSH alias to install through`);
     await this.options.hosts.setInstallConsent(hostId, true);
-    return this.update(hostId, { force: false });
+    return this.serialized(hostId, () => this.bringUpToDate(hostId, false, 'user', 'install'));
   }
 
   /**
@@ -148,8 +149,10 @@ export class HostProvisioner {
    * stopped and the host reconnected. Never rejects for a failure on the machine: that is the
    * `failed` result, also reported as progress.
    */
-  update(hostId: string, options: { force: boolean }): Promise<HostInstallResult> {
-    return this.serialized(hostId, () => this.bringUpToDate(hostId, options.force));
+  update(hostId: string, options: { force: boolean; startedBy?: 'user' | 'app' }): Promise<HostInstallResult> {
+    return this.serialized(hostId, () =>
+      this.bringUpToDate(hostId, options.force, options.startedBy ?? 'user', 'update')
+    );
   }
 
   private async check(hostId: string, alias: string): Promise<void> {
@@ -203,7 +206,7 @@ export class HostProvisioner {
 
   /** An update nobody asked for: no daemon runs and the user agreed to installs. Null when it worked. */
   private async installQuietly(hostId: string, alias: string, probe: HostProbe): Promise<HostInstallFailure | null> {
-    const emit = this.emitter(hostId);
+    const emit = this.emitter(hostId, 'app', probe.launcher.state === 'absent' ? 'install' : 'update');
     try {
       emit({ phase: 'preparing' });
       const artifact = await this.artifact();
@@ -220,12 +223,17 @@ export class HostProvisioner {
     }
   }
 
-  private async bringUpToDate(hostId: string, force: boolean): Promise<HostInstallResult> {
+  private async bringUpToDate(
+    hostId: string,
+    force: boolean,
+    startedBy: HostInstallProgressEvent['startedBy'],
+    kind: HostInstallProgressEvent['kind']
+  ): Promise<HostInstallResult> {
     const target = this.options.hosts.installTarget(hostId);
     if (!target) throw new Error(`Host ${hostId} has no SSH alias to install through`);
     const { alias } = target;
     const { installer, version } = this.options;
-    const emit = this.emitter(hostId);
+    const emit = this.emitter(hostId, startedBy, kind);
     try {
       emit({ phase: 'preparing' });
       const artifact = await this.artifact();
@@ -297,8 +305,14 @@ export class HostProvisioner {
     }
   }
 
-  private emitter(hostId: string): (progress: HostInstallProgress) => void {
-    return progress => this.options.onProgress({ hostId, progress });
+  /** The progress reporter for one new attempt. */
+  private emitter(
+    hostId: string,
+    startedBy: HostInstallProgressEvent['startedBy'],
+    kind: HostInstallProgressEvent['kind']
+  ): (progress: HostInstallProgress) => void {
+    const attempt = ++this.attempts;
+    return progress => this.options.onProgress({ hostId, attempt, startedBy, kind, progress });
   }
 
   private serialized<T>(hostId: string, task: () => Promise<T>): Promise<T> {

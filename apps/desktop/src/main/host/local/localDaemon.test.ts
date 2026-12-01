@@ -71,6 +71,22 @@ describe('the local daemon host', () => {
     expect(await active()).toBe('1.0.0');
     expect(progress.map(event => event.progress.phase)).toEqual(['preparing', 'verifying', 'activating', 'done']);
     expect(progress.every(event => event.hostId === LOCAL_HOST_ID)).toBe(true);
+    // One attempt, started by the app, so the renderer shows it although nobody clicked.
+    expect(
+      new Set(progress.map(({ attempt, startedBy, kind }) => JSON.stringify({ attempt, startedBy, kind })))
+    ).toEqual(new Set([JSON.stringify({ attempt: 1, startedBy: 'app', kind: 'install' })]));
+  });
+
+  it('tags each update with who started it, each a newer attempt', async () => {
+    const updated = host('1.1.0');
+    await host('1.0.0').connector.prepare?.();
+    progress = [];
+    await updated.provisioner.update(LOCAL_HOST_ID, { force: false });
+    await updated.provisioner.update(LOCAL_HOST_ID, { force: false, startedBy: 'app' });
+    const [first, second] = [progress.filter(e => e.attempt === 1), progress.filter(e => e.attempt === 2)];
+    expect(first.every(e => e.startedBy === 'user' && e.kind === 'update')).toBe(true);
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.every(e => e.startedBy === 'app' && e.kind === 'update')).toBe(true);
   });
 
   it('connects to an install at this version as it is', async () => {

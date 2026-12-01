@@ -2,21 +2,24 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HostInstallProgressEvent, HostInstallResult } from '@shared/hostConnection';
 import { createHostOperations } from './hostOperations';
 
-function setup(result: HostInstallResult | Error) {
+function setup(result: HostInstallResult | Error, startedByApp: (hostId: string) => boolean = () => false) {
   let emit: (event: HostInstallProgressEvent) => void = () => undefined;
   const stop = vi.fn();
   const settle = vi.fn(async () => {
     if (result instanceof Error) throw result;
     return result;
   });
-  const operations = createHostOperations(() => ({
-    install: settle,
-    update: settle,
-    onInstallProgress: listener => {
-      emit = listener;
-      return stop;
-    },
-  }));
+  const operations = createHostOperations(
+    () => ({
+      install: settle,
+      update: settle,
+      onInstallProgress: listener => {
+        emit = listener;
+        return stop;
+      },
+    }),
+    startedByApp
+  );
   return { operations, emit: (event: HostInstallProgressEvent) => emit(event), stop, settle };
 }
 
@@ -26,7 +29,7 @@ describe('host operations', () => {
     const unsubscribe = operations.subscribe(() => undefined);
     const done = operations.install('h');
     expect(operations.get('h')).toMatchObject({ status: 'running', kind: 'install', progress: null });
-    emit({ hostId: 'h', progress: { phase: 'verifying' } });
+    emit({ hostId: 'h', attempt: 1, startedBy: 'user', kind: 'install', progress: { phase: 'verifying' } });
     expect(operations.get('h')).toMatchObject({ progress: { phase: 'verifying' } });
     await done;
     expect(operations.get('h').status).toBe('idle');
@@ -67,5 +70,92 @@ describe('host operations', () => {
     const unsubscribe = operations.subscribe(() => undefined);
     unsubscribe();
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  describe('installs main starts on its own', () => {
+    const LOCAL = 'local';
+    const local = (hostId: string) => hostId === LOCAL;
+    let attempts = 0;
+    const event = (
+      startedBy: 'user' | 'app',
+      progress: HostInstallProgressEvent['progress'],
+      options: { hostId?: string; attempt?: number } = {}
+    ): HostInstallProgressEvent => ({
+      hostId: options.hostId ?? LOCAL,
+      attempt: options.attempt ?? ++attempts,
+      startedBy,
+      kind: 'install',
+      progress,
+    });
+    const broken = { kind: 'hashMismatch', detail: 'b4m-host.tar.gz does not match', stderrTail: '' } as const;
+
+    it('still ignores one on a host whose installs only the user starts', () => {
+      const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
+      operations.subscribe(() => undefined);
+      emit(event('app', { phase: 'preparing' }, { hostId: 'devbox' }));
+      emit(event('app', { phase: 'failed', failure: broken }, { hostId: 'devbox' }));
+      expect(operations.get('devbox').status).toBe('idle');
+    });
+
+    it('shows one on this computer as it runs, its failure, and nothing once it lands', () => {
+      const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
+      operations.subscribe(() => undefined);
+      const first = ++attempts;
+      emit(event('app', { phase: 'verifying' }, { attempt: first }));
+      expect(operations.get(LOCAL)).toEqual({
+        status: 'running',
+        kind: 'install',
+        startedBy: 'app',
+        progress: { phase: 'verifying' },
+      });
+      emit(event('app', { phase: 'failed', failure: broken }, { attempt: first }));
+      expect(operations.get(LOCAL)).toEqual({ status: 'failed', kind: 'install', startedBy: 'app', failure: broken });
+      emit(event('app', { phase: 'done', version: '2' }));
+      expect(operations.get(LOCAL).status).toBe('idle');
+    });
+
+    it('never replaces what the user started, running or failed', async () => {
+      const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
+      operations.subscribe(() => undefined);
+      const running = operations.install(LOCAL);
+      emit(event('user', { phase: 'verifying' }));
+      emit(event('app', { phase: 'failed', failure: broken }));
+      expect(operations.get(LOCAL)).toMatchObject({
+        status: 'running',
+        startedBy: 'user',
+        progress: { phase: 'verifying' },
+      });
+      await running;
+      expect(operations.get(LOCAL).status).toBe('idle');
+
+      const failed = setup({ status: 'failed', failure: broken }, local);
+      failed.operations.subscribe(() => undefined);
+      await failed.operations.install(LOCAL);
+      failed.emit(event('app', { phase: 'preparing' }));
+      expect(failed.operations.get(LOCAL)).toMatchObject({ status: 'failed', startedBy: 'user' });
+    });
+
+    it('drops a late step of an earlier attempt, after a newer attempt main started', () => {
+      const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
+      operations.subscribe(() => undefined);
+      const earlier = ++attempts;
+      const newer = ++attempts;
+      emit(event('app', { phase: 'failed', failure: broken }, { attempt: newer }));
+      emit(event('app', { phase: 'verifying' }, { attempt: earlier }));
+      expect(operations.get(LOCAL)).toMatchObject({ status: 'failed', failure: broken });
+    });
+
+    it('drops a late step of an earlier attempt, after a newer attempt the user started', async () => {
+      const { operations, emit } = setup({ status: 'installed', version: '2', restarted: false }, local);
+      operations.subscribe(() => undefined);
+      const earlier = ++attempts;
+      const newer = ++attempts;
+      const install = operations.install(LOCAL);
+      emit(event('user', { phase: 'preparing' }, { attempt: newer }));
+      await install;
+      expect(operations.get(LOCAL).status).toBe('idle');
+      emit(event('app', { phase: 'failed', failure: broken }, { attempt: earlier }));
+      expect(operations.get(LOCAL).status).toBe('idle');
+    });
   });
 });

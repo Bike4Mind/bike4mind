@@ -156,7 +156,7 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
       const running = local.state.info.hostVersion;
       if (running === version || isNewerRelease(running, version) || tried.has(running)) return;
       tried.add(running);
-      void provisioner.update(LOCAL_HOST_ID, { force: false }).then(result => {
+      void provisioner.update(LOCAL_HOST_ID, { force: false, startedBy: 'app' }).then(result => {
         log(`HOST local: update from ${running} to ${version}: ${result.status}`);
       });
     },

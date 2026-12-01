@@ -13,6 +13,7 @@ import {
   textOf,
   type MountedHostUi,
 } from '../__fixtures__/mountHostUi';
+import { hostOperations } from '../host/hostOperations';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
 
 const HOST_ID = 'devbox';
@@ -54,6 +55,75 @@ const actionsShown = () =>
     .flatMap(row => Array.from(row.querySelectorAll<HTMLElement>('[data-testid^="connections-action-"]')))
     .map(button => button.dataset.testid?.replace('connections-action-', '').replace('-btn', ''))
     .filter(Boolean);
+
+const LOCAL = 'local';
+const localRow = () => allByTestId('connections-host').find(row => row.dataset.hostId === LOCAL) ?? null;
+const localOlder: HostConnectionState = {
+  status: 'connected',
+  info: { ...fakeHostInfo(LOCAL), hostVersion: '1.0.0' },
+  latencyMs: 0,
+};
+
+describe('this computer in Connections', () => {
+  it('shows no local row while the local host is connected at this version, as the in-process host always is', async () => {
+    await mountWith(current);
+    expect(localRow()).toBeNull();
+    expect(allByTestId('connections-host')).toHaveLength(1);
+  });
+
+  it('installs the local daemon without the consent dialog', async () => {
+    const bridge = await mountWith(null, { local: { status: 'needsInstall' } });
+    expect(localRow()?.dataset.status).toBe('needsInstall');
+    expect(actionsShown()).toEqual(['install']);
+    await click('connections-action-install-btn');
+    expect(byTestId('host-install-consent')).toBeNull();
+    expect(bridge.management.installs).toEqual([LOCAL]);
+  });
+
+  it('shows the install main starts on its own, then its failure with the reason and Install', async () => {
+    const bridge = await mountWith(null, { local: { status: 'needsInstall' } });
+    const emit = (attempt: number, progress: Parameters<typeof bridge.management.emitProgress>[0]['progress']) =>
+      act(async () =>
+        bridge.management.emitProgress({ hostId: LOCAL, attempt, startedBy: 'app', kind: 'install', progress })
+      );
+    await emit(1, { phase: 'uploading', sentBytes: 50, totalBytes: 100 });
+    expect(textOf('connections-host-status')).toBe('Installing');
+    await emit(1, {
+      phase: 'failed',
+      failure: { kind: 'hashMismatch', detail: 'b4m-host.tgz does not match its manifest', stderrTail: '' },
+    });
+    expect(textOf('connections-host-operation')).toMatch(/did not match/);
+    expect(actionsShown()).toEqual(['install']);
+    await act(async () => hostOperations.dismiss(LOCAL));
+  });
+
+  it('still asks before a local update that would stop running work, and forces only on yes', async () => {
+    const bridge = await mountWith(null, { local: localOlder });
+    bridge.management.updateResults = [
+      {
+        status: 'confirmationRequired',
+        work: { kind: 'sessions', sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }] },
+      },
+      { status: 'installed', version: DESKTOP_VERSION, restarted: true },
+    ];
+    expect(actionsShown()).toEqual(['update']);
+    await click('connections-action-update-btn');
+    expect(bridge.management.updates).toEqual([{ hostId: LOCAL, force: false }]);
+    expect(textOf('host-update-confirm-work')).toContain('1 session is running');
+    await click('host-update-confirm-btn');
+    expect(bridge.management.updates[1]).toEqual({ hostId: LOCAL, force: true });
+  });
+
+  it('shows a local runtime failure in its own words, never telling the user to install Node.js', async () => {
+    await mountWith(null, {
+      local: { status: 'failed', failure: { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } },
+    });
+    const text = textOf('connections-host-failure');
+    expect(text).toMatch(/ships with this app is missing/);
+    expect(text).not.toMatch(/Node\.js is not installed/);
+    expect(actionsShown()).toEqual([]);
+  });
+});
 
 describe('Connections page', () => {
   it('shows nothing remote when only the local host exists', async () => {
@@ -164,6 +234,9 @@ describe('Connections page', () => {
     await act(async () =>
       bridge.management.emitProgress({
         hostId: HOST_ID,
+        attempt: 1,
+        startedBy: 'user',
+        kind: 'install',
         progress: { phase: 'uploading', sentBytes: 50, totalBytes: 100 },
       })
     );

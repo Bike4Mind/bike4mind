@@ -85,7 +85,19 @@ const FAILURE_TITLE: Record<HostConnectFailure['kind'], string> = {
   lost: 'The connection was lost',
 };
 
-export function failureTitle(failure: HostConnectFailure | HostInstallFailure): string {
+/**
+ * A local daemon reports a runtime that is missing or cannot start as `nodeMissing` (the protocol
+ * has no kind of its own for it). That runtime ships with the app, so installing Node.js is the
+ * wrong advice: the app itself needs reinstalling or updating.
+ */
+const isLocalRuntimeFailure = (failure: HostConnectFailure | HostInstallFailure, hostKind: HostEntry['kind']) =>
+  hostKind === 'local' && failure.kind === 'nodeMissing';
+
+export function failureTitle(
+  failure: HostConnectFailure | HostInstallFailure,
+  hostKind: HostEntry['kind'] = 'remote'
+): string {
+  if (isLocalRuntimeFailure(failure, hostKind)) return 'The Node runtime that ships with this app is missing';
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';
@@ -96,9 +108,14 @@ export function failureTitle(failure: HostConnectFailure | HostInstallFailure): 
 }
 
 /** The real message to show: what ssh or the host wrote to stderr, else main's own detail. Plain text only. */
-export function failureMessage(failure: HostConnectFailure | HostInstallFailure): string {
+export function failureMessage(
+  failure: HostConnectFailure | HostInstallFailure,
+  hostKind: HostEntry['kind'] = 'remote'
+): string {
   const stderr = failure.stderrTail.trim();
-  return stderr === '' ? failure.detail : stderr;
+  const message = stderr === '' ? failure.detail : stderr;
+  if (!isLocalRuntimeFailure(failure, hostKind)) return message;
+  return `The runtime Bike4Mind ships for this computer's host is missing or could not start. Reinstalling or updating Bike4Mind fixes it.\n\n${message}`;
 }
 
 /** What a user can paste into a terminal to see the same failure; the alias is validated by main before it is listed. */
@@ -106,7 +123,12 @@ export function sshCommand(alias: string): string {
   return `ssh ${alias}`;
 }
 
-export function hostStatusView(state: HostConnectionState, desktopVersion: string, now: number): HostStatusView {
+export function hostStatusView(
+  state: HostConnectionState,
+  desktopVersion: string,
+  now: number,
+  hostKind: HostEntry['kind'] = 'remote'
+): HostStatusView {
   switch (state.status) {
     case 'connecting':
       return { label: 'Connecting', tone: 'primary' };
@@ -137,7 +159,7 @@ export function hostStatusView(state: HostConnectionState, desktopVersion: strin
         detail: 'The host is signed in to another Bike4Mind account than this app.',
       };
     case 'failed':
-      return { label: 'Failed', tone: 'danger', detail: failureTitle(state.failure) };
+      return { label: 'Failed', tone: 'danger', detail: failureTitle(state.failure, hostKind) };
   }
 }
 
@@ -187,6 +209,17 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
 function localHostActions(state: HostConnectionState, desktopVersion: string): HostAction[] {
   if (state.status === 'needsInstall') return ['install'];
   return updateAvailable(state, desktopVersion) ? ['update'] : [];
+}
+
+/**
+ * Whether the local host gets a row in Connections: only while its daemon needs installing or
+ * updating, an install of it is running or failed, or its runtime cannot start. The in-process
+ * local host reaches none of these, so with the daemon flag off the row never shows.
+ */
+export function localHostNeedsAttention(entry: HostEntry, desktopVersion: string, operationIdle: boolean): boolean {
+  if (entry.kind !== 'local') return false;
+  if (!operationIdle || hostActions(entry, desktopVersion).length > 0) return true;
+  return entry.state.status === 'failed' && isLocalRuntimeFailure(entry.state.failure, entry.kind);
 }
 
 /** Where work can be sent right now: only a connected host takes it. */
