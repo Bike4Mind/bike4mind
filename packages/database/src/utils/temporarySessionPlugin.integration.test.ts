@@ -45,6 +45,8 @@ describe('temporarySessionPlugin reads', () => {
     const found = await sessionRepository.findAllByIds([standard.id, temporary.id]);
 
     expect(found.map(s => s.id)).toEqual([standard.id]);
+    const withTemporary = await sessionRepository.findAllByIds([standard.id, temporary.id], { includeTemporary: true });
+    expect(withTemporary.map(s => s.id).sort()).toEqual([standard.id, temporary.id].sort());
   });
 
   it('opens one temporary session pinned by _id', async () => {

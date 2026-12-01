@@ -1303,7 +1303,10 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @param options - `includeDeleted` opts into soft-deleted sessions (default: exclude)
    * @returns The sessions
    */
-  findAllByIds: (ids: string[], options?: { includeDeleted?: boolean }) => Promise<ISessionDocument[]>;
+  findAllByIds: (
+    ids: string[],
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
+  ) => Promise<ISessionDocument[]>;
 
   /**
    * One ascending-by-`_id` page of these ids (live rows only), resuming strictly after `afterId`.
