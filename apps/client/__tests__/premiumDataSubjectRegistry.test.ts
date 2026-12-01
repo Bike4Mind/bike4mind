@@ -177,4 +177,30 @@ describe('overlay mongoose models outside the data subject registry', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toMatch(/registers mongoose models/);
   });
+
+  it.each([
+    'src/__test__/widget.ts',
+    'test/widget.ts',
+    'tests/widget.ts',
+    'src/__mocks__/widget.ts',
+    'fixtures/widget.ts',
+    'src/widget.d.mts',
+  ])('ignores a model registered only in %s', file => {
+    writeOverlay('alpha', {});
+    writeSource('alpha', file, MODEL_SOURCE);
+    const result = runCodegen('true');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toMatch(/registers mongoose models/);
+  });
+
+  it.each([
+    ['a line comment', `import { mongoose } from 'mongoose';\n// mongoose.model('Widget', schema) lives elsewhere\n`],
+    ['a block comment', `import { Schema } from 'mongoose';\n/**\n * model(name, schema) on a connection\n */\n`],
+  ])('ignores a model call that only appears in %s', (_kind, source) => {
+    writeOverlay('alpha', {});
+    writeSource('alpha', 'src/widget.ts', source);
+    const result = runCodegen('true');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toMatch(/registers mongoose models/);
+  });
 });

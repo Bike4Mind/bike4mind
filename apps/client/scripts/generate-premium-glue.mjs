@@ -1592,8 +1592,23 @@ function generateDataSubjectRegistry(packages) {
 const MODEL_CALL = /(?<![\w$])model\s*(?:<[^()]*?>)?\s*\(\s*(?:(['"`])[^'"`]*\1|[A-Za-z_$][\w$.]*)\s*,/;
 const MONGOOSE_FILE = /\bmongoose\b|\bSchema\b|\bconnection\b/;
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx)$/;
-const NOT_SHIPPED = /(?:\.d\.ts|\.(?:test|spec)\.[^/]*)$/;
-const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', '.turbo', '__tests__', '__fixtures__']);
+const NOT_SHIPPED = /(?:\.d\.[cm]?ts|\.(?:test|spec)\.[^/]*)$/;
+const SKIPPED_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.turbo',
+  '__tests__',
+  '__test__',
+  'test',
+  'tests',
+  '__mocks__',
+  '__fixtures__',
+  'fixtures',
+]);
+// Block and line comments; the [^:] keeps a URL's // inside a string.
+const COMMENTS = /\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm;
 
 function registersMongooseModels(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -1603,7 +1618,7 @@ function registersMongooseModels(dir) {
       continue;
     }
     if (!entry.isFile() || !SOURCE_FILE.test(entry.name) || NOT_SHIPPED.test(entry.name)) continue;
-    const source = readFileSync(path, 'utf8');
+    const source = readFileSync(path, 'utf8').replace(COMMENTS, '$1');
     if (MODEL_CALL.test(source) && MONGOOSE_FILE.test(source)) return true;
   }
   return false;
