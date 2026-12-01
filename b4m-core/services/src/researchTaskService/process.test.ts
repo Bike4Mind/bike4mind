@@ -260,7 +260,7 @@ describe('researchTaskService - process', () => {
         tags: [],
         organizationId: undefined,
       },
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
 
     expect(mockResearchDataRepo.create).toHaveBeenCalledWith({
@@ -443,7 +443,7 @@ describe('researchTaskService - process', () => {
         tags: [],
         organizationId: undefined,
       },
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(mockResearchDataRepo.create).toHaveBeenCalledWith({
       fabFileId: mockFabFile.id,
@@ -615,7 +615,7 @@ describe('researchTaskService - process', () => {
         type: KnowledgeType.TEXT,
         tags: [],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(fabFilesService.createFabFile).toHaveBeenNthCalledWith(
       2,
@@ -623,7 +623,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         fileName: `${mockTask.title} (3/3).md`,
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(fabFilesService.createFabFile).toHaveBeenNthCalledWith(
       3,
@@ -631,7 +631,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         fileName: `${mockTask.title} (4/3).md`,
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
 
     // Verify research data was created for each file
@@ -687,7 +687,7 @@ describe('researchTaskService - process', () => {
         content: mockMarkdownContent,
         tags: [],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -734,7 +734,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         tags: [{ name: 'Research Tag', strength: 1.0 }],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -790,7 +790,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         tags: [{ name: 'New Research Tag', strength: 1.0 }],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -845,7 +845,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         tags: [{ name: 'Existing Research Tag', strength: 1.0 }],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -886,7 +886,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         tags: [], // No tags should be applied
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(mockLogger.info).toHaveBeenCalledWith(
       `🏷️ [TAG_NOT_FOUND] Tag ${fileTagId} not found for user ${mockUser.id}`
@@ -998,7 +998,7 @@ describe('researchTaskService - process', () => {
       expect.objectContaining({
         tags: [{ name: 'Research Tag', strength: 1.0 }],
       }),
-      { db: adapters.db, storage: adapters.storage }
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 

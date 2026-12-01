@@ -3,6 +3,7 @@ import type { TutorialRequest } from './routes/types';
 import { FabFileSourceType, KnowledgeType } from '@bike4mind/common';
 import {
   adminSettingsRepository,
+  dataLakeAccessGrantRepository,
   dataLakeRepository,
   FabFile,
   fabFileChunkRepository,
@@ -181,7 +182,9 @@ async function createSheet(
           users: User,
           organizations: organizationRepository,
           dataLakes: dataLakeRepository,
+          dataLakeAccessGrants: dataLakeAccessGrantRepository,
         },
+        dropRefusedPrefixArmJoins: true,
         logger: req.logger,
         storage: {
           upload: async (filepath, content, option) => {
