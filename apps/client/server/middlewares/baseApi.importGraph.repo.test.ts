@@ -20,13 +20,6 @@ const ENTRIES = [
   'apps/client/pages/api/sessions/index.ts',
 ];
 
-// Roots an entry still reaches through code outside this guard's reach. Each fails once its root is
-// gone, so an exemption cannot outlive the import it covers.
-const KNOWN_ROOTS: Record<string, string[]> = {
-  // sessionService's modules take NotFoundError and secureParameters from the utils root.
-  'apps/client/pages/api/sessions/index.ts': ['@bike4mind/utils'],
-};
-
 // A route that imports models one file at a time compiles a couple dozen; a barrel compiles hundreds.
 const MAX_MODEL_FILES = 50;
 
@@ -206,18 +199,10 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
     expect(closure.files.has(path.join(DATABASE_MODELS, 'auth/UserModel.ts'))).toBe(true);
   });
 
-  const known = KNOWN_ROOTS[entry] ?? [];
-
-  it.each(FORBIDDEN_ROOTS.filter(root => !known.includes(root)))('does not import the %s root barrel', root => {
+  it.each(FORBIDDEN_ROOTS)('does not import the %s root barrel', root => {
     const chain = closure.packages.get(root);
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
-
-  for (const root of known) {
-    it(`still reaches ${root}; drop its exemption once it does not`, () => {
-      expect(closure.packages.has(root)).toBe(true);
-    });
-  }
 
   it('reaches no models barrel or domain index', () => {
     const barrels = reached(path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
