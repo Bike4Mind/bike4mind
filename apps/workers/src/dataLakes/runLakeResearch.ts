@@ -459,8 +459,9 @@ export async function runLakeResearch(
     }
     judgeProvider = models.find(m => m.id === model)?.backend;
 
-    // The trust rule is whoever last saved the config (any save re-submits its site lists), so
-    // auto-admit acts only while that person can still manage the lake; otherwise results wait for review.
+    // The trust rule is whoever last saved the config, so auto-admit acts only while that person can
+    // still manage the lake; otherwise results wait for review. Any save moves trust, including a
+    // schedule pause or resume that sends no site lists.
     // The author's record and admin orgs are resolved once per run; grants stay live per admit.
     const authorActors = new Map<string, Promise<dataLakeService.ManageActor | null>>();
     const resolveAuthorActor = (authorId: string): Promise<dataLakeService.ManageActor | null> => {
@@ -471,7 +472,11 @@ export async function runLakeResearch(
           if (!author || aiAccessDeniedMessage(author)) return null;
           const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
           return { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds };
-        })();
+        })().catch(error => {
+          // A transient lookup failure must not leave the rest of the run pending.
+          authorActors.delete(authorId);
+          throw error;
+        });
         authorActors.set(authorId, actor);
       }
       return actor;

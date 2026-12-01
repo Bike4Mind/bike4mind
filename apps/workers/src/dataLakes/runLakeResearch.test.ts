@@ -1603,6 +1603,23 @@ describe('runLakeResearch', () => {
         expect(h.findUserById.mock.calls.filter(([id]) => id === 'curator-1')).toHaveLength(1);
       });
 
+      it('retries a non-owner author lookup that failed earlier in the run', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+        let failed = false;
+        h.findUserById.mockImplementation(async (id: string) => {
+          if (id === 'curator-1' && !failed) {
+            failed = true;
+            throw new Error('mongo blip');
+          }
+          return { id, organizationId: null };
+        });
+
+        expect(await runTwoAdmits()).toEqual(['left_pending', 'admitted']);
+      });
+
       it('admits while the author still holds a curator grant', async () => {
         h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
         h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
