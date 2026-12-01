@@ -90,7 +90,12 @@ const RUNNING_COMMIT_BUDGET_MS = 500;
 async function runningConsumerCommit(sourceQueueUrl: string | null | undefined) {
   if (!sourceQueueUrl) return undefined;
   const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], RUNNING_COMMIT_BUDGET_MS).catch(
-    () => []
+    error => {
+      Logger.warn('[DLQ Triage] Could not resolve the running consumer commit', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return [];
+    }
   );
   return logs?.consumerCommit;
 }

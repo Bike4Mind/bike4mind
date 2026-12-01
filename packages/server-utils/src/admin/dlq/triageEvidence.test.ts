@@ -80,7 +80,7 @@ describe('privacy-safe triage evidence', () => {
       consumerCommit,
     });
     it.each([
-      [failed, failed, 'same-commit', 'was still running the commit that failed'],
+      [failed, failed, 'same-commit', 'was still running the core commit that failed'],
       [failed, 'b'.repeat(40), 'different-commit', 'a redeploy alone does not show a fix'],
       [failed, undefined, 'unknown', 'was unknown when triaged'],
       ['unknown', failed, 'unknown', 'was unknown when triaged'],
