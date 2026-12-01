@@ -455,4 +455,36 @@ export class ChatPage extends BasePage {
       })
       .toBe(0);
   }
+
+  /**
+   * Text rendered inside the newest reply's inline artifact previews, or '' when there is none.
+   *
+   * An html or react artifact renders in a sandboxed iframe (`inline-artifact-iframe`), which
+   * innerText on the reply does not descend into: an artifact-only reply scrapes as just the
+   * card chrome (type chip, title, buttons). The sandbox writes its document after a postMessage
+   * handshake, so each frame is polled until it has text. Best-effort: a frame still empty at
+   * `timeout` contributes nothing instead of throwing.
+   */
+  async readArtifactPreviewText(timeout: number = 15_000): Promise<string> {
+    if (timeout <= 0 || (await this.aiResponseRoot.count()) === 0) return '';
+    const frames = this.aiResponseRoot.last().getByTestId('inline-artifact-iframe');
+    const texts: string[] = [];
+    const frameCount = await frames.count();
+    for (let i = 0; i < frameCount; i++) {
+      const body = frames.nth(i).contentFrame().locator('body');
+      let text = '';
+      await expect
+        .poll(
+          async () => {
+            text = (await body.innerText({ timeout: 2_000 }).catch(() => '')).trim();
+            return text.length;
+          },
+          { timeout }
+        )
+        .toBeGreaterThan(0)
+        .catch(() => undefined);
+      if (text) texts.push(text);
+    }
+    return texts.join('\n');
+  }
 }
