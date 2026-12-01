@@ -65,6 +65,12 @@ export interface IOrgGitHubLakeConnection {
   repositoryFullName: string;
   /** The Bike4Mind user who completed the connection. */
   connectedBy: string;
+  /**
+   * The immutable numeric id of the GitHub account whose token proved access at connect time. Every
+   * sync re-checks that this account can still read the repository. Absent on rows written before it
+   * was recorded, which skip the check until reconnected.
+   */
+  connectedByGitHubId?: number;
   connectedAt: Date;
   /** Model default true; archiving or deleting the lake turns it off, unarchive/restore back on. */
   enabled?: boolean;
