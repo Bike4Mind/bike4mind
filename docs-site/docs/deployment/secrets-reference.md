@@ -187,13 +187,9 @@ pnpm sst secret set MAIL_FROM "noreply@yourdomain.com" --stage <stage>
 | Secret/Env | Description | Values |
 |------------|-------------|--------|
 | `MONGODB_URI` | Database connection string | `mongodb+srv://...` |
-| `MAIN_DB_TYPE` | Database type | `MongoAtlas` (default) or `DocumentDB` |
 
 ```bash
 pnpm sst secret set MONGODB_URI "mongodb+srv://user:pass@cluster.mongodb.net/dbname" --stage <stage>
-
-# For DocumentDB users only:
-pnpm sst secret set MAIN_DB_TYPE DocumentDB --stage <stage>
 ```
 
 ---
@@ -392,15 +388,6 @@ pnpm sst secret set SECRET_ENCRYPTION_KEY "$(openssl rand -hex 32)" --stage <sta
 1. Set all `MAIL_*` secrets
 2. Verify domain in SES console
 3. Request SES production access if in sandbox
-
-### "Retryable writes are not supported"
-
-**Cause:** Using DocumentDB without setting `MAIN_DB_TYPE`
-
-**Fix:**
-```bash
-pnpm sst secret set MAIN_DB_TYPE DocumentDB --stage <stage>
-```
 
 ---
 

@@ -44,7 +44,8 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
 
   const goToSession = (sessionId: string) => navigate({ to: '/notebooks/$id', params: { id: sessionId } });
 
-  // One launch at a time: a double click must not open two tutorial notebooks.
+  // One launch at a time: a double click must not open two tutorial notebooks. The picker stays open while the launch
+  // is pending, closes just before navigating, and stays open on failure so the user can retry from it.
   const launching = useRef(false);
   const once =
     (launch: (moduleId: string) => Promise<void>) =>
@@ -63,7 +64,6 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const startNow = async (moduleId: string) => {
     const tutorial = modules.find(m => m.id === moduleId);
     if (!tutorial || tutorial.steps.length === 0) return;
-    closePicker(false);
     let started: Awaited<ReturnType<typeof transport.start>>;
     try {
       started = await transport.start({ moduleId });
@@ -81,6 +81,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
     const opening = openingPromptOf(tutorial);
     const input = useChatInput.getState();
     if (opening) input.setDraft(sessionId, opening);
+    closePicker(false);
     await goToSession(sessionId);
     if (opening) {
       input.setChatInputValue(opening);
@@ -91,9 +92,9 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const resumeNow = async (moduleId: string) => {
     const tutorial = modules.find(m => m.id === moduleId);
     if (!tutorial) return;
-    closePicker(false);
     const live = store.getState().active;
     if (live?.moduleId === moduleId) {
+      closePicker(false);
       await goToSession(live.sessionId);
       return;
     }
@@ -138,6 +139,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       version: resumed.version,
       revision: resumed.revision,
     });
+    closePicker(false);
     await goToSession(resumed.sessionId);
   };
 

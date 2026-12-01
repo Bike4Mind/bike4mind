@@ -123,17 +123,24 @@ beforeEach(() => {
   mockFindAccessibleById.mockImplementation(async (user: { id: string }, id: string) =>
     id === SESSION_ID && [OWNER_ID, SHAREE_ID].includes(user.id) ? sessionFor(OWNER_ID) : null
   );
-  // Stands in for the repo: oldest first by (timestamp, id), strictly after `after`, at most `limit`.
+  // Stands in for the repo: ordered by (timestamp, id), strictly after `after` in that order, at most `limit`.
   mockFindPageAfter.mockImplementation(
-    async (_sessionId: string, { limit, after }: { limit: number; after?: { timestamp: Date; id: string } }) =>
-      stored
-        .filter(
-          q =>
-            !after ||
-            q.timestamp > after.timestamp ||
-            (q.timestamp.getTime() === after.timestamp.getTime() && q.id > after.id)
-        )
-        .slice(0, limit)
+    async (
+      _sessionId: string,
+      {
+        limit,
+        after,
+        order = 'asc',
+      }: { limit: number; after?: { timestamp: Date; id: string }; order?: 'asc' | 'desc' }
+    ) => {
+      const sign = order === 'asc' ? 1 : -1;
+      const compare = (a: Quest, b: Quest) =>
+        sign * (a.timestamp.getTime() - b.timestamp.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const ordered = [...stored].sort(compare);
+      return ordered
+        .filter(q => !after || compare(q, { ...q, timestamp: after.timestamp, id: after.id }) > 0)
+        .slice(0, limit);
+    }
   );
 });
 
@@ -175,7 +182,39 @@ describe('GET /api/v1/sessions/{id}/quests', () => {
     expect(mockFindPageAfter).toHaveBeenLastCalledWith(SESSION_ID, {
       limit: 2,
       after: { timestamp: QUESTS[1].timestamp, id: QUESTS[1].id },
+      order: 'asc',
     });
+  });
+
+  it('lists newest first with order=desc and pages across the timestamp tie without a gap or repeat', async () => {
+    const first = (await run({ query: { order: 'desc', limit: '2' } }))._getJSONData();
+    expect(first.data.map((q: { id: string }) => q.id)).toEqual([QUESTS[2].id, QUESTS[1].id]);
+    expect(first.next_cursor).toEqual(expect.any(String));
+    expect(mockFindPageAfter).toHaveBeenLastCalledWith(SESSION_ID, { limit: 3, after: undefined, order: 'desc' });
+
+    const second = (await run({ query: { order: 'desc', limit: '2', cursor: first.next_cursor } }))._getJSONData();
+    expect(second.data.map((q: { id: string }) => q.id)).toEqual([QUESTS[0].id]);
+    expect(second.next_cursor).toBeNull();
+    expect(mockFindPageAfter).toHaveBeenLastCalledWith(SESSION_ID, {
+      limit: 3,
+      after: { timestamp: QUESTS[1].timestamp, id: QUESTS[1].id },
+      order: 'desc',
+    });
+  });
+
+  it('defaults to oldest first, the same as order=asc', async () => {
+    await run();
+    expect(mockFindPageAfter).toHaveBeenLastCalledWith(SESSION_ID, { limit: 26, after: undefined, order: 'asc' });
+    const asc = (await run({ query: { order: 'asc' } }))._getJSONData();
+    expect(asc.data.map((q: { id: string }) => q.id)).toEqual(QUESTS.map(q => q.id));
+  });
+
+  it('rejects an unknown order, and a cursor issued for the other order, with a 422', async () => {
+    expect((await errorOf({ query: { order: 'sideways' } })).name).toBe('ZodError');
+    const ascCursor = (await run({ query: { limit: '1' } }))._getJSONData().next_cursor;
+    const descCursor = (await run({ query: { order: 'desc', limit: '1' } }))._getJSONData().next_cursor;
+    expect((await errorOf({ query: { order: 'desc', cursor: ascCursor } })).statusCode).toBe(422);
+    expect((await errorOf({ query: { order: 'asc', cursor: descCursor } })).statusCode).toBe(422);
   });
 
   it('answers 404 for an unknown, foreign or malformed session id without reading quests', async () => {
