@@ -307,6 +307,30 @@ describe('CoreTutorialHost', () => {
       expect(screen.getByTestId('runner-stub')).toBeInTheDocument();
     });
 
+    it('does not pick up another module that shares the tab walk session', () => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId: 'projects-files-tab' } };
+      runData.session = null;
+      runData.path = '/projects/p1';
+      writeTabWalk({ moduleId: 'first-steps', sessionId: 's1' });
+      renderHost();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toBeNull();
+    });
+
+    it('keeps the tab walk when a reload on another notebook finds nothing to pick up', () => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId: 'projects-files-tab' } };
+      runData.session = 's2';
+      runData.path = '/notebooks/s2';
+      writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+      renderHost();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toEqual({ moduleId: 'projects', sessionId: 's1' });
+    });
+
     it('keeps the tab walk while the lists are not in yet, so a second reload still finds it', () => {
       runData.failed = true;
       reloadAt('projects-files-tab', '/projects/p1');

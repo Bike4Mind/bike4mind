@@ -113,7 +113,9 @@ function CoreTutorialHostInner() {
     }
     if (!modulesQuery.isSuccess || !progressQuery.data) return;
     pickedUpFor.current = pickUpSessionId;
+    const fromTabWalk = !currentSessionId;
     for (const tutorial of modules) {
+      if (fromTabWalk && tutorial.id !== tabWalk?.moduleId) continue;
       const entry = progressQuery.data[tutorial.id];
       if (entry?.sessionId !== pickUpSessionId || entry.status !== 'in_progress' || !walkIsCurrent(entry, tutorial)) {
         continue;
@@ -130,7 +132,7 @@ function CoreTutorialHostInner() {
       if (picked.earlier) toast(LANDED_EARLIER_NOTICE);
       return;
     }
-    writeTabWalk(null);
+    if (fromTabWalk) writeTabWalk(null);
   }, [currentSessionId, offNotebook, tabWalk, active, modulesQuery.isSuccess, progressQuery.data, modules, store]);
 
   // A tutorial switched off while it ran leaves nothing to walk.
