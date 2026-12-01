@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { createMocks } from 'node-mocks-http';
 import {
   createMongoReplSet,
+  settleAutoIndexBuilds,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../../../../packages/database/src/__test__/createMongoServer';
 import {
@@ -135,6 +136,7 @@ async function reconnect(slackTeamId = teamId) {
 beforeAll(async () => {
   server = await createMongoReplSet();
   await mongoose.connect(server.getUri());
+  await settleAutoIndexBuilds(mongoose);
   await Promise.all([OrgSlackWorkspace.createIndexes(), SlackChannelConfig.createIndexes()]);
 });
 
