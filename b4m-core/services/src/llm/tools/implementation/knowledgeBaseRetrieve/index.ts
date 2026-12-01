@@ -854,14 +854,14 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
       toolSchema: {
         name: 'retrieve_knowledge_content',
         description:
-          "Read the actual text content of knowledge base documents. Use this after search_knowledge_base to read documents by file ID, or provide tags/query to find and read documents in one step. Returns the full text content (up to the character budget) for grounding your responses in the user's curated knowledge.",
+          'Read the actual text content of knowledge base documents. Use this after search_knowledge_base to read documents by file ID, or provide tags/query to find and read documents in one step. Returns the text content (up to the character budget) to ground your responses.',
         parameters: {
           type: 'object',
           properties: {
             file_id: {
               type: 'string',
               description:
-                'The file ID to retrieve: the 24-character hex id shown as "(ID: ...)" in search_knowledge_base results. Not a filename, a title, or any identifier appearing in document text. Most efficient for single-document retrieval.',
+                'The file ID to retrieve: the 24-character hex id shown as "(ID: ...)" in search_knowledge_base results. Not a filename, title, or identifier from document text.',
             },
             tags: {
               type: 'array',
@@ -883,13 +883,13 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             offset: {
               type: 'number',
               description:
-                'With file_id only: character position to start reading from (default 0). Use the offset from a previous result\'s "More follows" line to read the rest of a long document.',
+                'With file_id only: character position to start from (default 0), per a prior "More follows" line.',
               minimum: 0,
             },
             start_slide: {
               type: 'number',
               description:
-                'With file_id only, for slide decks: the 1-based slide number to start reading from. Results report "Slides: X-Y of N" so you can jump to the slides you still need. Takes precedence over offset.',
+                'With file_id only, for slide decks: 1-based slide number to start from. Takes precedence over offset.',
               minimum: 1,
             },
           },
