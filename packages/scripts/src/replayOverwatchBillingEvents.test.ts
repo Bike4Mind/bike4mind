@@ -118,6 +118,12 @@ describe('parseReplayWindow', () => {
     expect(() => parseReplayWindow('2030-03-10T12:00:00Z', '2030-03-10T06:00:00Z')).toThrow(/after/);
     expect(() => parseReplayWindow('yesterday', '2030-03-10T06:00:00Z')).toThrow(/ISO/);
     expect(() => parseReplayWindow(undefined, '2030-03-10T06:00:00Z')).toThrow(/--from/);
+    // Without a zone, Date reads local time and the window silently shifts by the shell's offset.
+    expect(() => parseReplayWindow('2030-03-10T06:00:00', '2030-03-10T12:00:00Z')).toThrow(/Z or/);
+    expect(() => parseReplayWindow('2030-03-10T06:00:00Z', '2030-03-10T12:00:00')).toThrow(/Z or/);
+    expect(parseReplayWindow('2030-03-10T15:00:00+09:00', '2030-03-10T12:00:00Z').from.toISOString()).toBe(
+      '2030-03-10T06:00:00.000Z'
+    );
   });
 
   it('accepts exactly 24h', () => {
@@ -333,6 +339,16 @@ describe('subscription payment_failed liveness', () => {
     expect(report.rows[failedRow]).toMatchObject({ rebuilt: 0, notEmitted: 1 });
   });
 
+  // Stripe creates the final dunning failure and the cancellation moments apart, and webhook
+  // delivery order (not ended_at) decided whether live found the row open.
+  it('reports it as uncertain when the row ended within moments of the failure', async () => {
+    for (const offsetMs of [-30_000, 0, 1000, 30_000]) {
+      const endedAt = new Date(at.getTime() + offsetMs);
+      const report = await run({ ...row, status: 'canceled', canceledAt: earlier, endedAt } as SubscriptionRow);
+      expect(report.rows[failedRow]).toMatchObject({ rebuilt: 0, uncertain: 1, notEmitted: 0 });
+    }
+  });
+
   it('rebuilds it when the cancel was requested after the failure', async () => {
     const report = await run({ ...row, status: 'canceled', canceledAt: later, endedAt: null } as SubscriptionRow);
     expect(report.rows[failedRow]).toMatchObject({ rebuilt: 2, missing: 2 });
@@ -473,5 +489,32 @@ describe('formatReplayReport', () => {
     });
     expect(formatReplayReport(report, 4).join('\n')).not.toMatch(/WARNING/);
     expect(formatReplayReport(report, 3).join('\n')).toMatch(/WARNING: 4 missing billing events, expected 3/);
+  });
+});
+
+describe('schema check before sending', () => {
+  it('lists events failing the ingest schema in the dry run, and refuses them on execute', async () => {
+    const spy = vi.spyOn(OverwatchAnalyticsEventSchema, 'safeParse').mockReturnValue({
+      success: false,
+    } as ReturnType<typeof OverwatchAnalyticsEventSchema.safeParse>);
+    try {
+      const { deps: d, send } = deps([invoiceFailed], [], row);
+      const dry = await replayOverwatchBillingEvents({
+        window: WINDOW,
+        execute: false,
+        runId: 'run_1',
+        deps: d,
+        now: NOW,
+      });
+      expect(dry.invalid.length).toBeGreaterThan(0);
+      expect(dry.invalid).toEqual(dry.missing.map(m => m.eventId));
+      expect(formatReplayReport(dry).join('\n')).toMatch(/fail the ingest schema/);
+      await expect(
+        replayOverwatchBillingEvents({ window: WINDOW, execute: true, runId: 'run_1', deps: d, now: NOW })
+      ).rejects.toThrow(/Refusing to send/);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

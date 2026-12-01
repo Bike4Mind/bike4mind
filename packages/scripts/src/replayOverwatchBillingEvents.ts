@@ -28,6 +28,8 @@ import { TERMINAL_SUBSCRIPTION_STATUSES, type ISubscription } from '@bike4mind/s
 // CLI: ./replay-overwatch-billing-events.ts.
 
 const HOUR_MS = 60 * 60 * 1000;
+/** How close ended_at may sit to a payment failure before the order is unknowable (ms). */
+const ENDED_AT_UNCERTAIN_MS = 5 * 60 * 1000;
 const MAX_WINDOW_MS = 24 * HOUR_MS;
 /**
  * OverwatchSeenEvent rows expire after 7 days (its TTL index). Past that, an event that did arrive
@@ -118,6 +120,8 @@ export type ReplayReport = {
   padMinutes: number;
   sent: number;
   sendFailures: Array<{ eventId: string; error: string }>;
+  /** Missing events that fail the ingest schema; execute refuses to send while any exist. */
+  invalid: string[];
 };
 
 /** Parse and bound the window. Throws on a missing, non-ISO, reversed or over-24h window. */
@@ -128,6 +132,10 @@ export function parseReplayWindow(from: string | undefined, to: string | undefin
     const date = new Date(value);
     if (!/^\d{4}-\d{2}-\d{2}T/.test(value) || Number.isNaN(date.getTime())) {
       throw new Error(`${name} must be an ISO 8601 UTC time, got '${value}'`);
+    }
+    // Without a zone, Date reads local time and the window shifts by the shell's offset.
+    if (!/(Z|[+-]\d{2}:\d{2})$/.test(value)) {
+      throw new Error(`${name} must end in Z or an explicit +hh:mm offset, got '${value}'`);
     }
     return date;
   };
@@ -170,7 +178,13 @@ const customerIdOf = (intent: Stripe.PaymentIntent) =>
  */
 function rowOpenAt(row: SubscriptionRow, at: Date): boolean | undefined {
   if (!TERMINAL_SUBSCRIPTION_STATUSES.has(row.status)) return true;
-  if (row.endedAt) return new Date(row.endedAt).getTime() > at.getTime();
+  if (row.endedAt) {
+    const endedMs = new Date(row.endedAt).getTime();
+    // The final dunning failure and the cancellation land moments apart; webhook delivery order,
+    // not ended_at, decided whether live saw the row open.
+    if (Math.abs(endedMs - at.getTime()) <= ENDED_AT_UNCERTAIN_MS) return undefined;
+    return endedMs > at.getTime();
+  }
   if (row.canceledAt && new Date(row.canceledAt).getTime() > at.getTime()) return true;
   return undefined;
 }
@@ -380,13 +394,13 @@ export async function replayOverwatchBillingEvents(opts: {
     padMinutes,
     sent: 0,
     sendFailures: [],
+    invalid: toSend.filter(event => !OverwatchAnalyticsEventSchema.safeParse(event).success).map(e => e.eventId),
   };
   if (!opts.execute || toSend.length === 0) return report;
 
-  const invalid = toSend.filter(event => !OverwatchAnalyticsEventSchema.safeParse(event).success);
-  if (invalid.length > 0) {
+  if (report.invalid.length > 0) {
     throw new Error(
-      `Refusing to send: ${invalid.length} event(s) fail the ingest schema: ${invalid.map(e => e.eventId).join(', ')}`
+      `Refusing to send: ${report.invalid.length} event(s) fail the ingest schema: ${report.invalid.join(', ')}`
     );
   }
   const results = await deps.send(toSend);
@@ -424,6 +438,10 @@ export function formatReplayReport(report: ReplayReport, expectedMissing?: numbe
   if (report.uncertain.length > 0) {
     lines.push(`Uncertain (${report.uncertain.length}), not sent; check each by hand:`);
     for (const u of report.uncertain) lines.push(`  ${u.stripeEventId} ${u.type}: ${u.reason}`);
+  }
+  if (report.invalid.length > 0) {
+    lines.push(`${report.invalid.length} missing event(s) fail the ingest schema; --execute will refuse:`);
+    for (const eventId of report.invalid) lines.push(`  ${eventId}`);
   }
   if (expectedMissing !== undefined && report.missing.length !== expectedMissing) {
     lines.push(

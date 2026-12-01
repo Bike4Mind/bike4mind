@@ -12,7 +12,7 @@
  * Usage (inside an SST shell, so the Mongo URI, the Stripe key, the Overwatch keys and salt, and the
  * queue URL resolve; the AWS profile needs sqs:SendMessage on that queue for --execute):
  *   npx sst shell --stage <stage> -- pnpm --filter @bike4mind/scripts overwatch:replay-billing-events \
- *     --from <ISO 8601 UTC start> --to <ISO 8601 UTC end>
+ *     --from <ISO 8601 start, ending Z or +hh:mm> --to <ISO 8601 end>
  *   ... the same with --execute
  *
  * Options:
