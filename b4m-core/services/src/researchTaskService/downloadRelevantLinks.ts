@@ -233,6 +233,7 @@ export const downloadRelevantLinks = async (
             downloadedFile = await fabFilesService.createFabFile(user.id, downloadedFileData, {
               db: adapters.db,
               storage: adapters.storage,
+              dropRefusedPrefixArmJoins: true,
             });
             if (existingDownloadResult) {
               await db.researchDatas.update({
