@@ -213,6 +213,13 @@ describe('retrieval check', () => {
     expect(detailOf(legacy as unknown as PromptMeta, 'retrieval')).toBe('2 passages reached the model.');
   });
 
+  it('keeps zero-volume stored turns without surfaces as failures', () => {
+    const legacy = { retrieval: { attempted: true, outcome: 'ok', injected: { chunks: 0, chars: 0 } } };
+    const meta = legacy as unknown as PromptMeta;
+    expect(statusOf(meta, 'retrieval')).toBe('fail');
+    expect(detailOf(meta, 'retrieval')).toContain('nothing was retrieved');
+  });
+
   it('does not attribute a forced-only turn, whose pool bounds its own total', () => {
     const meta: PromptMeta = {
       retrieval: {

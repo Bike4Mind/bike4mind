@@ -288,7 +288,8 @@ function diagnoseVolume(promptMeta: PromptMeta, retrieval: RetrievalSummary): Di
           'The surfaces that report volume injected nothing, but a knowledge tool that reports no volume also ran - so this turn may still have been grounded.',
       };
     }
-    if (retrieval.surfaces.length > 0 && retrieval.surfaces.every(s => AUTOMATIC_SURFACES.has(s))) {
+    const surfaces = retrieval.surfaces ?? [];
+    if (surfaces.length > 0 && surfaces.every(s => AUTOMATIC_SURFACES.has(s))) {
       return {
         id: 'retrieval',
         label,
