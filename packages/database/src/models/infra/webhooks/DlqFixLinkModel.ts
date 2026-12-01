@@ -40,17 +40,21 @@ DlqFixLinkSchema.index({ queueLabel: 1, signature: 1 }, { unique: true });
 // Failure records live 15 days; a fix link only matters while its failures can still be replayed.
 DlqFixLinkSchema.index({ attachedAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 });
 
-const DlqFixLinkModel =
+export const DlqFixLinkModel =
   (mongoose.models['DlqFixLink'] as mongoose.Model<IDlqFixLink> | undefined) ||
   mongoose.model<IDlqFixLink>('DlqFixLink', DlqFixLinkSchema);
 
 export const dlqFixLinkRepository = {
-  async attach(link: Omit<IDlqFixLink, 'check'>): Promise<void> {
-    await DlqFixLinkModel.updateOne(
+  /** Returns the PR this replaced, or null for a first link. */
+  async attach(link: Omit<IDlqFixLink, 'check'>): Promise<Pick<IDlqFixLink, 'repository' | 'pullNumber'> | null> {
+    const previous = await DlqFixLinkModel.findOneAndUpdate(
       { queueLabel: link.queueLabel, signature: link.signature },
       { $set: link, $unset: { check: 1 } },
-      { upsert: true, runValidators: true }
-    );
+      { upsert: true, runValidators: true, returnDocument: 'before', projection: { repository: 1, pullNumber: 1 } }
+    )
+      .lean()
+      .exec();
+    return previous ? { repository: previous.repository, pullNumber: previous.pullNumber } : null;
   },
 
   async find(queueLabel: string, signature: string): Promise<IDlqFixLink | null> {

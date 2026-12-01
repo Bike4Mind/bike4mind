@@ -18,10 +18,10 @@ describe('DLQ fix links', () => {
     await mongo.stop();
   });
   it('keeps one link per signature and drops the old check when the PR changes', async () => {
-    await dlqFixLinkRepository.attach({ ...link, pullNumber: 1 });
+    expect(await dlqFixLinkRepository.attach({ ...link, pullNumber: 1 })).toBeNull();
     await dlqFixLinkRepository.recordCheck({ ...link, pullNumber: 1 }, check);
     expect((await dlqFixLinkRepository.find('q', 'abc'))?.check?.status).toBe('verified');
-    await dlqFixLinkRepository.attach({ ...link, pullNumber: 2 });
+    expect(await dlqFixLinkRepository.attach({ ...link, pullNumber: 2 })).toEqual({ repository: 'o/r', pullNumber: 1 });
     const replaced = await dlqFixLinkRepository.find('q', 'abc');
     expect(replaced).toMatchObject({ pullNumber: 2 });
     expect(replaced?.check).toBeUndefined();

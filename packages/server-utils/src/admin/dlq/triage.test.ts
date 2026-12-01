@@ -98,6 +98,44 @@ describe('DLQ triage orchestration', () => {
     expect(await triageDlqMessage('fixture', 'm1', { onEvidence })).toBeNull();
     expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ coverage: 'partial-sqs-sample' }));
   });
+  it('keeps the prior decision when GitHub cannot be asked about the fix', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'c'.repeat(40),
+    });
+    h.fixLink.mockResolvedValue({
+      queueLabel: 'source',
+      signature: 'sig',
+      repository: 'owner/repo',
+      pullNumber: 7,
+      attachedBy: 'u',
+      attachedAt: new Date(),
+      check: { runningCommit: 'b'.repeat(40), status: 'verified', checkedAt: new Date() },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 429, json: async () => ({}) }))
+    );
+    try {
+      expect(await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' })).toBeNull();
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.recordCheck).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('resolves the running commit after the log-fallback deadline has passed', async () => {
     h.failures.mockResolvedValue([
       {

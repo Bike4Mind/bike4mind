@@ -171,13 +171,16 @@ export async function triageDlqMessage(
   const runningCommit = failure ? await runningConsumerCommit(facts.sourceQueueUrl, failure.failedAt) : undefined;
   // A lookup that misses cannot overturn a verified fix: skip rather than supersede the decision with 'unverified'.
   if (fixLink?.check?.status === 'verified' && !runningCommit) return null;
+  const fixVerification = await verifyFixLink(fixLink, runningCommit);
+  // Likewise when GitHub cannot be asked: the prior decision stands until a later run can check.
+  if (fixVerification === 'error') return null;
   const evidence = buildDlqTriageEvidence({
     ...facts,
     failure,
     owner: entry.owner,
     runningCommit,
     fixPr: fixLink,
-    fixVerification: await verifyFixLink(fixLink, runningCommit),
+    fixVerification,
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),

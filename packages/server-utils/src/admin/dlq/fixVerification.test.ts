@@ -55,8 +55,24 @@ describe('checkFixPr', () => {
   ])('leaves %s unverified', async (_name, pull, compare) => {
     expect((await checkFixPr(pr, running, githubReturning(pull, compare))).status).toBe('unverified');
   });
-  it('treats a network error as unverified', async () => {
-    expect((await checkFixPr(pr, running, vi.fn().mockRejectedValue(new Error('offline')))).status).toBe('unverified');
+  it('reports a network error as a GitHub error, not as unverified', async () => {
+    expect((await checkFixPr(pr, running, vi.fn().mockRejectedValue(new Error('offline')))).status).toBe('error');
+  });
+  it.each([403, 429, 500, 502])('reports HTTP %i as a GitHub error', async status => {
+    const fetchImpl = vi.fn(async () => ({ ok: false, status, json: async () => ({}) }) as Response);
+    expect((await checkFixPr(pr, running, fetchImpl)).status).toBe('error');
+  });
+  it('reports a rate-limited compare as a GitHub error', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) =>
+      String(url).includes('/compare/')
+        ? ({ ok: false, status: 429, json: async () => ({}) } as Response)
+        : ({ ok: true, status: 200, json: async () => ({ merged: true, merge_commit_sha: merge }) } as Response)
+    );
+    expect((await checkFixPr(pr, running, fetchImpl)).status).toBe('error');
+  });
+  it('keeps a 404 as unverified', async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }) as Response);
+    expect((await checkFixPr(pr, running, fetchImpl)).status).toBe('unverified');
   });
 });
 
@@ -89,6 +105,15 @@ describe('verifyFixLink', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(await verifyFixLink(verified, 'c'.repeat(40), { now, fetchImpl })).toBe('unverified');
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  it.each([429, 502])('does not store or downgrade a verified fix when GitHub answers %i', async status => {
+    const verified = {
+      ...link,
+      check: { runningCommit: running, status: 'verified' as const, checkedAt: new Date(0) },
+    };
+    const fetchImpl = vi.fn(async () => ({ ok: false, status, json: async () => ({}) }) as Response);
+    expect(await verifyFixLink(verified, 'c'.repeat(40), { now, fetchImpl })).toBe('error');
+    expect(h.recordCheck).not.toHaveBeenCalled();
   });
   it('rechecks an unverified result only after the backoff', async () => {
     const recent = {

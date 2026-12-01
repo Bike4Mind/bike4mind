@@ -5,8 +5,8 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 const bodySchema = z.object({
-  queue: z.string().min(1),
-  message: z.string().min(1),
+  queue: z.string().min(1).max(256),
+  message: z.string().min(1).max(256),
   prUrl: z.string().trim().min(1).max(300),
 });
 
@@ -30,6 +30,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'settings:
       repository: result.repository,
       pullNumber: result.pullNumber,
       fixVerification: result.fixVerification,
+      previousFix: result.previousFix,
     },
   });
   return res.json(result);

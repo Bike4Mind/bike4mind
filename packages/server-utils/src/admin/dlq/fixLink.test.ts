@@ -30,6 +30,7 @@ describe('attachDlqFix', () => {
     h.failures.mockResolvedValue([bug]);
     h.logs.mockResolvedValue({ consumerCommit: 'b'.repeat(40) });
     h.verify.mockResolvedValue('verified');
+    h.attach.mockResolvedValue({ repository: 'o/r', pullNumber: 6 });
   });
   it('links the PR to the failure signature and verifies it against the running commit', async () => {
     expect(await attachDlqFix(input)).toEqual({
@@ -37,12 +38,17 @@ describe('attachDlqFix', () => {
       repository: 'o/r',
       pullNumber: 7,
       fixVerification: 'verified',
+      previousFix: { repository: 'o/r', pullNumber: 6 },
     });
     expect(h.failures).toHaveBeenCalledWith('app-dev-source', ['m1']);
     expect(h.attach).toHaveBeenCalledWith(
       expect.objectContaining({ queueLabel: 'app-dev-source', repository: 'o/r', pullNumber: 7, attachedBy: 'u1' })
     );
     expect(h.verify).toHaveBeenCalledWith(expect.objectContaining({ pullNumber: 7 }), 'b'.repeat(40));
+  });
+  it('reports a GitHub error on attach as unverified', async () => {
+    h.verify.mockResolvedValue('error');
+    expect((await attachDlqFix(input)).fixVerification).toBe('unverified');
   });
   it.each([
     ['a non-GitHub URL', { prUrl: 'https://example.test/pull/7' }, [bug]],

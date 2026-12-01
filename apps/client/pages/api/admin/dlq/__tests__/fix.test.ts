@@ -31,7 +31,8 @@ describe('POST /api/admin/dlq/fix', () => {
     expect(h.options).toMatchObject({ adminPermissions: { POST: 'settings:manage' } });
   });
   it('attaches the fix as the signed-in admin and audits it', async () => {
-    const result = { signature: 'abc', repository: 'o/r', pullNumber: 7, fixVerification: 'verified' };
+    const previousFix = { repository: 'o/r', pullNumber: 6 };
+    const result = { signature: 'abc', repository: 'o/r', pullNumber: 7, fixVerification: 'verified', previousFix };
     h.attach.mockResolvedValue(result);
     const { req, res } = createMocks({
       method: 'POST',
@@ -45,11 +46,18 @@ describe('POST /api/admin/dlq/fix', () => {
       prUrl: 'https://github.com/o/r/pull/7',
       attachedBy: 'admin-1',
     });
-    expect(h.audit).toHaveBeenCalledWith(req, expect.objectContaining({ action: 'ops.dlq.fix.attached' }));
+    expect(h.audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ action: 'ops.dlq.fix.attached', details: expect.objectContaining({ previousFix }) })
+    );
     expect(res._getJSONData()).toEqual(result);
   });
-  it('rejects a missing URL before touching anything', async () => {
-    const { req, res } = createMocks({ method: 'POST', body: { queue: 'q', message: 'm', prUrl: '' } });
+  it.each([
+    ['a missing URL', { queue: 'q', message: 'm', prUrl: '' }],
+    ['an oversized queue', { queue: 'q'.repeat(257), message: 'm', prUrl: 'https://github.com/o/r/pull/7' }],
+    ['an oversized message', { queue: 'q', message: 'm'.repeat(257), prUrl: 'https://github.com/o/r/pull/7' }],
+  ])('rejects %s before touching anything', async (_name, body) => {
+    const { req, res } = createMocks({ method: 'POST', body });
     Object.assign(req, { user: { id: 'admin-1' } });
     await expect(h.post!(req, res)).rejects.toThrow();
     expect(h.attach).not.toHaveBeenCalled();
