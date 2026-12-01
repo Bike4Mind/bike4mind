@@ -261,7 +261,10 @@ export class HostProvisioner {
         return work.kind === 'unknown' || work.sessions.length > 0 ? { status: 'confirmationRequired', work } : null;
       };
       const before = await confirmation();
-      if (before) return before;
+      if (before) {
+        emit({ phase: 'confirmationRequired' });
+        return before;
+      }
 
       // From here the machine changes; the next connection checks it again if this fails.
       const wasReady = this.ready.delete(hostId);
@@ -272,6 +275,7 @@ export class HostProvisioner {
         if (after) {
           // The active version has not changed, so neither has what a connection reaches.
           if (wasReady) this.ready.add(hostId);
+          emit({ phase: 'confirmationRequired' });
           return after;
         }
         if (!launcherOk) await installer.activate(alias, version, probe, emit);

@@ -116,7 +116,8 @@ function HostRow({
             {view.detail}
           </Typography>
         )}
-        {state.status === 'failed' && (
+        {/* One failure, one red block: a local install failure already explains the failed state. */}
+        {state.status === 'failed' && !(entry.kind === 'local' && operation.status === 'failed') && (
           <HostErrorDetail
             failure={state.failure}
             hostKind={entry.kind}
@@ -124,19 +125,16 @@ function HostRow({
             testId="connections-host-failure"
           />
         )}
-        <HostOperationNotice operation={operation} alias={alias} testId="connections-host-operation" />
+        <HostOperationNotice
+          operation={operation}
+          hostKind={entry.kind}
+          alias={alias}
+          testId="connections-host-operation"
+        />
         <HostActions entry={entry} testIdPrefix="connections-action" />
       </Stack>
     </Sheet>
   );
-}
-
-/** This computer's row, shown only while its daemon needs the user (see localHostNeedsAttention). */
-function LocalHostRow({ entry }: { entry: HostEntry }) {
-  const desktopVersion = useDesktopVersion();
-  const operation = useHostOperation(entry.hostId);
-  if (!localHostNeedsAttention(entry, desktopVersion, operation.status === 'idle')) return null;
-  return <HostRow entry={entry} alias={null} description={undefined} />;
 }
 
 function AliasRow({ alias, description }: { alias: string; description: SshAliasDescription | undefined }) {
@@ -193,6 +191,11 @@ export function ConnectionsSettings() {
   const { aliases, error } = useSshAliases(entries);
   const hosts = useMemo(() => remoteHosts(entries), [entries]);
   const local = entries.find(entry => entry.kind === 'local');
+  const desktopVersion = useDesktopVersion();
+  const localOperation = useHostOperation(local?.hostId ?? '');
+  // This computer gets a row only while its daemon needs the user (see localHostNeedsAttention).
+  const localShown =
+    local !== undefined && localHostNeedsAttention(local, desktopVersion, localOperation.status === 'idle');
   const descriptions = useAliasDescriptions(aliases);
   const unadded = (aliases ?? []).filter(entry => entry.hostId === null);
   const aliasOf = (entry: HostEntry): string | null =>
@@ -205,7 +208,7 @@ export function ConnectionsSettings() {
           {error}
         </Alert>
       )}
-      {local && <LocalHostRow entry={local} />}
+      {local && localShown && <HostRow entry={local} alias={null} description={undefined} />}
       {hosts.map(entry => (
         <HostRow
           key={entry.hostId}
@@ -217,7 +220,7 @@ export function ConnectionsSettings() {
       {unadded.map(entry => (
         <AliasRow key={entry.alias} alias={entry.alias} description={descriptions.get(entry.alias)} />
       ))}
-      {hosts.length === 0 && unadded.length === 0 && aliases !== null && (
+      {hosts.length === 0 && unadded.length === 0 && aliases !== null && !localShown && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="connections-empty">
           No hosts found. Add a Host entry to ~/.ssh/config and it appears here. Desktop connects with your SSH keys or
           agent and never asks for a password.

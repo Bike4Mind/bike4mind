@@ -75,6 +75,7 @@ describe('this computer in Connections', () => {
     const bridge = await mountWith(null, { local: { status: 'needsInstall' } });
     expect(localRow()?.dataset.status).toBe('needsInstall');
     expect(actionsShown()).toEqual(['install']);
+    expect(byTestId('connections-empty')).toBeNull();
     await click('connections-action-install-btn');
     expect(byTestId('host-install-consent')).toBeNull();
     expect(bridge.management.installs).toEqual([LOCAL]);
@@ -94,6 +95,29 @@ describe('this computer in Connections', () => {
     });
     expect(textOf('connections-host-operation')).toMatch(/did not match/);
     expect(actionsShown()).toEqual(['install']);
+    await act(async () => hostOperations.dismiss(LOCAL));
+  });
+
+  it('shows one red block when the install main started failed and left the host failed', async () => {
+    const failure = {
+      kind: 'hashMismatch',
+      detail: 'b4m-host.tgz does not match its manifest',
+      stderrTail: '',
+    } as const;
+    const bridge = await mountWith(null, {
+      local: { status: 'failed', failure: { kind: 'daemonStartTimeout', detail: 'no answer', stderrTail: '' } },
+    });
+    await act(async () =>
+      bridge.management.emitProgress({
+        hostId: LOCAL,
+        attempt: 1,
+        startedBy: 'app',
+        kind: 'install',
+        progress: { phase: 'failed', failure },
+      })
+    );
+    expect(byTestId('connections-host-operation')).not.toBeNull();
+    expect(byTestId('connections-host-failure')).toBeNull();
     await act(async () => hostOperations.dismiss(LOCAL));
   });
 

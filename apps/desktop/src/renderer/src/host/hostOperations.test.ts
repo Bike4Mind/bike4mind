@@ -114,6 +114,16 @@ describe('host operations', () => {
       expect(operations.get(LOCAL).status).toBe('idle');
     });
 
+    it('goes idle when an update main started is held for running work', () => {
+      const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
+      operations.subscribe(() => undefined);
+      const attempt = ++attempts;
+      emit(event('app', { phase: 'preparing' }, { attempt }));
+      expect(operations.get(LOCAL).status).toBe('running');
+      emit(event('app', { phase: 'confirmationRequired' }, { attempt }));
+      expect(operations.get(LOCAL).status).toBe('idle');
+    });
+
     it('never replaces what the user started, running or failed', async () => {
       const { operations, emit } = setup({ status: 'upToDate', version: '2' }, local);
       operations.subscribe(() => undefined);

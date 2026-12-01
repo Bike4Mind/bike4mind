@@ -285,13 +285,17 @@ describe('HostProvisioner.install and update', () => {
   });
 
   it('returns the running work and changes nothing without confirmation', async () => {
-    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }), {
-      work: BUSY,
-    });
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } }),
+      {
+        work: BUSY,
+      }
+    );
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).not.toHaveBeenCalled();
     expect(installer.stopDaemon).not.toHaveBeenCalled();
     expect(reconnect).not.toHaveBeenCalled();
@@ -299,13 +303,14 @@ describe('HostProvisioner.install and update', () => {
 
   it('keeps a version staged when work starts during the upload, and the host connectable', async () => {
     const daemon = { state: 'running', version: '1.0.0' } as const;
-    const { provisioner, installer, runningWork } = setup(machine({ daemon }));
+    const { provisioner, installer, runningWork, phases } = setup(machine({ daemon }));
     await provisioner.beforeConnect('h1', 'box');
     runningWork.mockResolvedValueOnce({ kind: 'sessions', sessions: [] }).mockResolvedValueOnce(BUSY);
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
       activate: false,
     });

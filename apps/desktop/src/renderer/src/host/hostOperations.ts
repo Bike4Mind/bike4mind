@@ -57,7 +57,8 @@ const userOwns = (operation: HostOperation | undefined): boolean =>
   (operation.status === 'needsConfirmation' || (operation.status !== 'idle' && operation.startedBy === 'user'));
 
 function appOperation({ kind, progress }: HostInstallProgressEvent): HostOperation {
-  if (progress.phase === 'done') return IDLE;
+  // An update held for running work changed nothing; the row offers Update, which asks first.
+  if (progress.phase === 'done' || progress.phase === 'confirmationRequired') return IDLE;
   if (progress.phase === 'failed') return { status: 'failed', kind, startedBy: 'app', failure: progress.failure };
   return { status: 'running', kind, startedBy: 'app', progress };
 }

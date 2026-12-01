@@ -109,8 +109,8 @@ export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string;
  * One step of an install or update, in order: `preparing` (finding this Desktop's copy of the
  * host program; building it, in a source run), `probing` the machine, `uploading`, `verifying`
  * the uploaded build, `activating` it, `restarting` (stopping the old daemon and reconnecting,
- * only when one ran), then `done` or `failed`. An update that stops for confirmation reports no
- * last phase: its result (`confirmationRequired`) says so.
+ * only when one ran), then `done`, `failed`, or `confirmationRequired` for an update that stopped
+ * because work is running (nothing changed; the user decides whether to stop that work).
  */
 export type HostInstallProgress =
   | { phase: 'preparing' }
@@ -120,7 +120,8 @@ export type HostInstallProgress =
   | { phase: 'activating' }
   | { phase: 'restarting' }
   | { phase: 'done'; version: string }
-  | { phase: 'failed'; failure: HostInstallFailure };
+  | { phase: 'failed'; failure: HostInstallFailure }
+  | { phase: 'confirmationRequired' };
 
 /**
  * One step of an install or update. `attempt` numbers the installs and updates main runs, rising for

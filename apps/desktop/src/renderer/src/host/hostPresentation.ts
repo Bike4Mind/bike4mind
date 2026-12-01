@@ -97,7 +97,8 @@ export function failureTitle(
   failure: HostConnectFailure | HostInstallFailure,
   hostKind: HostEntry['kind'] = 'remote'
 ): string {
-  if (isLocalRuntimeFailure(failure, hostKind)) return 'The Node runtime that ships with this app is missing';
+  if (isLocalRuntimeFailure(failure, hostKind))
+    return 'The Node runtime that ships with this app is missing or could not start';
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';

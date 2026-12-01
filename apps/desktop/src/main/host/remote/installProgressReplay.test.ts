@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HostInstallProgressEvent } from '@shared/hostConnection';
+import type { HostEntry, HostInstallProgressEvent } from '@shared/hostConnection';
 import { IPC_CHANNELS } from '@shared/ipc';
 
 const sent: unknown[][] = [];
@@ -8,7 +8,8 @@ vi.mock('../../windows', () => ({
   appWindows: () => [{ webContents: { isDestroyed: () => false, send: (...args: unknown[]) => sent.push(args) } }],
 }));
 
-const { broadcastInstallProgress, installProgressReplay } = await import('./registerSshHosts');
+const { broadcastInstallProgress, forgetFailuresOfConnected, installProgressReplay } =
+  await import('./registerSshHosts');
 
 const step = (
   hostId: string,
@@ -32,5 +33,25 @@ describe('install progress replay', () => {
     broadcastInstallProgress(step('local', 3, { phase: 'done', version: '1.0.0' }));
     broadcastInstallProgress(step('devbox', 2, { phase: 'done', version: '1.0.0' }));
     expect(installProgressReplay()).toEqual([]);
+  });
+
+  it('forgets an update held for running work, and a failure once its host connects', () => {
+    broadcastInstallProgress(step('local', 4, { phase: 'preparing' }));
+    broadcastInstallProgress(step('local', 4, { phase: 'confirmationRequired' }));
+    expect(installProgressReplay()).toEqual([]);
+
+    const failed = (hostId: string) =>
+      step(hostId, 5, { phase: 'failed', failure: { kind: 'hashMismatch', detail: 'x', stderrTail: '' } });
+    broadcastInstallProgress(failed('local'));
+    broadcastInstallProgress(failed('devbox'));
+    broadcastInstallProgress(step('other', 6, { phase: 'verifying' }));
+    const entry = (hostId: string, status: 'connected' | 'connecting') =>
+      ({ hostId, state: { status } }) as unknown as HostEntry;
+    forgetFailuresOfConnected([
+      entry('local', 'connected'),
+      entry('devbox', 'connecting'),
+      entry('other', 'connected'),
+    ]);
+    expect(installProgressReplay()).toEqual([failed('devbox'), step('other', 6, { phase: 'verifying' })]);
   });
 });

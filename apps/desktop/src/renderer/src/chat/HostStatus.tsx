@@ -72,7 +72,10 @@ export function HostErrorDetail({
   );
 }
 
-const PHASE_LABEL: Record<Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed'>, string> = {
+const PHASE_LABEL: Record<
+  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired'>,
+  string
+> = {
   preparing: 'Preparing',
   probing: 'Checking the machine',
   verifying: 'Verifying the upload',
@@ -86,7 +89,9 @@ function progressView(progress: HostInstallProgress | null): { text: string; val
     const value = progress.totalBytes > 0 ? Math.round((progress.sentBytes / progress.totalBytes) * 100) : undefined;
     return { text: 'Uploading', ...(value === undefined ? {} : { value }) };
   }
-  if (progress.phase === 'done' || progress.phase === 'failed') return { text: 'Finishing' };
+  if (progress.phase === 'done' || progress.phase === 'failed' || progress.phase === 'confirmationRequired') {
+    return { text: 'Finishing' };
+  }
   return { text: PHASE_LABEL[progress.phase] };
 }
 
@@ -95,10 +100,12 @@ export function HostOperationNotice({
   operation,
   alias,
   testId,
+  hostKind = 'remote',
 }: {
   operation: HostOperation;
   alias: string | null;
   testId: string;
+  hostKind?: HostEntry['kind'];
 }) {
   if (operation.status === 'running') {
     const { text, value } = progressView(operation.progress);
@@ -117,6 +124,6 @@ export function HostOperationNotice({
     );
   }
   if (operation.status === 'failed')
-    return <HostErrorDetail failure={operation.failure} alias={alias} testId={testId} />;
+    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} alias={alias} testId={testId} />;
   return null;
 }

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import type {
+  HostEntry,
   HostInstallProgressEvent,
   HostInstallResult,
   SshAliasDescription,
@@ -45,10 +46,19 @@ const unfinishedProgress = new Map<string, HostInstallProgressEvent>();
 
 /** Sends install progress for any host, the local one included, to every window. */
 export function broadcastInstallProgress(event: HostInstallProgressEvent): void {
-  if (event.progress.phase === 'done') unfinishedProgress.delete(event.hostId);
-  else unfinishedProgress.set(event.hostId, event);
+  if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired') {
+    unfinishedProgress.delete(event.hostId);
+  } else unfinishedProgress.set(event.hostId, event);
   for (const window of appWindows()) {
     if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.hostInstallProgress, event);
+  }
+}
+
+/** Forgets the failed install of each connected host: it connected since, so the failure is stale. */
+export function forgetFailuresOfConnected(hosts: readonly HostEntry[]): void {
+  for (const host of hosts) {
+    const step = unfinishedProgress.get(host.hostId);
+    if (host.state.status === 'connected' && step?.progress.phase === 'failed') unfinishedProgress.delete(host.hostId);
   }
 }
 
@@ -65,6 +75,7 @@ export function installProgressReplay(): HostInstallProgressEvent[] {
  */
 export function registerSshHosts(manager: ConnectionManager, options: SshHostsOptions): SshHostDirectory {
   const { log, version } = options;
+  manager.onStateChanged(forgetFailuresOfConnected);
   const openTransport = async (alias: string) =>
     createProcessTransport(await sshSpec(alias), { onProtocolError: detail => log(`HOST: ${detail}`) });
   const client = { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: version };
