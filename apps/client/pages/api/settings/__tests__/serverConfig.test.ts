@@ -131,6 +131,24 @@ describe('computeEffectiveEmbeddingModel (wire adapter over the shared resolver)
   });
 });
 
+describe('handler key lookup', () => {
+  it('resolves the caller key table once and hands it to both computations', async () => {
+    getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'sk-live' });
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledTimes(1);
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledWith(
+      'u',
+      expect.objectContaining({ db: { apiKeys: { name: 'apiKeys' }, adminSettings: { name: 'adminSettings' } } })
+    );
+    expect(resolveToolAvailability).toHaveBeenCalledWith('u', expect.anything(), { llmKeys: { openai: 'sk-live' } });
+    expect(resolveEffectiveEmbeddingModel).toHaveBeenCalledWith('u', { llmKeys: { openai: 'sk-live' } });
+  });
+});
+
 describe('turnstileSecretConfigured', () => {
   it.each([
     ['a real key', 'real-key', true],
