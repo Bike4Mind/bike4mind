@@ -31,7 +31,7 @@ import {
   type SvgIconProps,
   Tooltip,
 } from '@mui/joy';
-import React, { useCallback, useMemo, useState, type ComponentProps } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import AdminSchemaSettingField from './AdminSchemaSettingField';
 import { getStructuredSetting } from './schemaSettingForm';
 import AdminSettingInputField from './AdminSettingInputField';
@@ -176,9 +176,35 @@ const CATEGORY_HEADINGS: Partial<Record<Category, string>> = { SecOps: 'Security
 
 export const categoryHeading = (category: string): string => CATEGORY_HEADINGS[category as Category] ?? category;
 
+const settingAnchorId = (key: string) => `admin-setting-${key}`;
+
+// Wraps one setting's editor so a deep link (?setting=) can scroll to it and mark it.
+const SettingAnchor: React.FC<{ settingKey: string; highlighted: boolean; children: React.ReactNode }> = ({
+  settingKey,
+  highlighted,
+  children,
+}) => (
+  <Box
+    id={settingAnchorId(settingKey)}
+    data-testid={`admin-setting-anchor-${settingKey}`}
+    data-highlighted={highlighted ? 'true' : undefined}
+    sx={{
+      scrollMarginTop: '1rem',
+      borderRadius: 'md',
+      ...(highlighted && { outline: '2px solid', outlineColor: 'primary.500', outlineOffset: '2px' }),
+    }}
+  >
+    {children}
+  </Box>
+);
+
 const AdminSettingsTab: React.FC = () => {
-  const { section, setSection, searchTerm, setSearchTerm } = useAdminSettingsSearchParams();
-  const [allTabs, setAllTabs] = useState<boolean>(false);
+  const { section, setSection, searchTerm, setSearchTerm, targetSettingKey } = useAdminSettingsSearchParams();
+  // App-scoped settings only list under "All Tabs", so a link to one starts there.
+  const [allTabs, setAllTabs] = useState<boolean>(() => {
+    const app = targetSettingKey ? resolveSettingDefinition(targetSettingKey)?.app : undefined;
+    return app !== undefined && app !== 'bike4mind';
+  });
   const settingsFromServer = useSettingsFromServer();
   const openSettingHome = useOpenSettingHome();
   const { openSection } = useModelsNavigation();
@@ -369,6 +395,27 @@ const AdminSettingsTab: React.FC = () => {
     return grouped;
   }, [filteredSettings, logoMatchesSearch]);
 
+  // The target and its dependsOn ancestors: an inline child has no editor of its own, so the nearest
+  // ancestor that renders one stands in for it.
+  const deepLinkChain = useMemo(() => {
+    const chain: string[] = [];
+    for (let key: string | undefined = targetSettingKey; key && !chain.includes(key);) {
+      chain.push(key);
+      key = resolveSettingDefinition(key)?.dependsOn;
+    }
+    return new Set(chain);
+  }, [targetSettingKey]);
+
+  useEffect(() => {
+    if (settingsFromServer.isLoading) return;
+    for (const key of deepLinkChain) {
+      const element = document.getElementById(settingAnchorId(key));
+      if (!element) continue;
+      element.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+  }, [deepLinkChain, section, allTabs, settingsFromServer.isLoading]);
+
   const renderSettingGroup = (settings: SettingConfig[], groupName?: string, groupId?: string) => {
     const groupInfo = groupId ? Object.values(API_SERVICE_GROUPS).find(g => g.id === groupId) : null;
     const IconComponent = resolveSettingsIcon(groupInfo?.icon);
@@ -442,12 +489,18 @@ const AdminSettingsTab: React.FC = () => {
               if (setting.type === 'object' && STRING_LIST_SETTING_KEYS.has(setting.key)) {
                 const storedValue = settingValueByName.get(setting.key) ?? setting.defaultValue;
                 return (
-                  <AdminStringListSettingField
-                    key={`${setting.key}-${JSON.stringify(storedValue)}`}
-                    index={index}
-                    setting={setting as CoreSettingConfig}
-                    storedValue={storedValue}
-                  />
+                  <SettingAnchor
+                    key={setting.key}
+                    settingKey={setting.key}
+                    highlighted={deepLinkChain.has(setting.key)}
+                  >
+                    <AdminStringListSettingField
+                      key={JSON.stringify(storedValue)}
+                      index={index}
+                      setting={setting as CoreSettingConfig}
+                      storedValue={storedValue}
+                    />
+                  </SettingAnchor>
                 );
               }
               // Structured operator configs get a form generated from their schema (schemaSettingForm.ts).
@@ -455,30 +508,41 @@ const AdminSettingsTab: React.FC = () => {
               if (structured) {
                 const storedValue = settingValueByName.get(setting.key) ?? setting.defaultValue;
                 return (
-                  <AdminSchemaSettingField
-                    key={`${setting.key}-${JSON.stringify(storedValue)}`}
-                    index={index}
-                    setting={setting as CoreSettingConfig}
-                    structured={structured}
-                    storedValue={storedValue}
-                  />
+                  <SettingAnchor
+                    key={setting.key}
+                    settingKey={setting.key}
+                    highlighted={deepLinkChain.has(setting.key)}
+                  >
+                    <AdminSchemaSettingField
+                      key={JSON.stringify(storedValue)}
+                      index={index}
+                      setting={setting as CoreSettingConfig}
+                      structured={structured}
+                      storedValue={storedValue}
+                    />
+                  </SettingAnchor>
                 );
               }
               return (
-                <AdminSettingInputField
+                <SettingAnchor
                   key={`${setting.key}-${groupId || 'ungrouped'}-${setting.name}-${index}`}
-                  index={index}
-                  setting={setting as CoreSettingConfig}
-                  // clearDeletesRow: no stored row (or a blank one, which the resolver also reads as unset)
-                  // means unset, NOT the declared default - pass null so the field renders its unset label.
-                  defaultValue={
-                    setting.clearDeletesRow && isBlankSettingValue(settingValueByName.get(setting.key))
-                      ? null
-                      : (settingValueByName.get(setting.key) ?? setting.defaultValue)
-                  }
-                  subSettings={subSettings as ComponentProps<typeof AdminSettingInputField>['subSettings']}
-                  lockedNote={fullAdminOnlySettingNote(currentUser, setting.key)}
-                />
+                  settingKey={setting.key}
+                  highlighted={deepLinkChain.has(setting.key)}
+                >
+                  <AdminSettingInputField
+                    index={index}
+                    setting={setting as CoreSettingConfig}
+                    // clearDeletesRow: no stored row (or a blank one, which the resolver also reads as unset)
+                    // means unset, NOT the declared default - pass null so the field renders its unset label.
+                    defaultValue={
+                      setting.clearDeletesRow && isBlankSettingValue(settingValueByName.get(setting.key))
+                        ? null
+                        : (settingValueByName.get(setting.key) ?? setting.defaultValue)
+                    }
+                    subSettings={subSettings as ComponentProps<typeof AdminSettingInputField>['subSettings']}
+                    lockedNote={fullAdminOnlySettingNote(currentUser, setting.key)}
+                  />
+                </SettingAnchor>
               );
             })}
           </Stack>

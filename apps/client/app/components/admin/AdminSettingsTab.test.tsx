@@ -649,3 +649,30 @@ describe('AdminSettingsTab abuse controls', () => {
     expect(screen.queryByTestId('generic-setting-enforceMFA')).toBeNull();
   });
 });
+
+describe('AdminSettingsTab deep link', () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockReset();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it('opens the linked setting in its section, scrolls to it and highlights it', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    renderSettings();
+
+    const anchor = screen.getByTestId('admin-setting-anchor-turnstileEnabled');
+    expect(anchor).toHaveAttribute('data-highlighted', 'true');
+    expect(anchor).toContainElement(screen.getByTestId('generic-setting-turnstileEnabled'));
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+  });
+
+  it('highlights nothing without a setting param', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id };
+    renderSettings();
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).not.toHaveAttribute('data-highlighted');
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
