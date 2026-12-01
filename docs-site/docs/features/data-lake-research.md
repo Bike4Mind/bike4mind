@@ -70,6 +70,8 @@ The saved configuration card shows each list as a row of coloured chips.
 
 Turning automatic adding off, or removing a trusted site, stops a run already in progress from adding more. Turning it on, adding sites or changing the limit applies from the next run. Each automatic addition is marked in the lake's History and on the source itself.
 
+Automatic adding works only while the person who last saved the research configuration can manage the lake. If they lose that right, new results wait for review until someone who can manage the lake saves the configuration again.
+
 ### Item rules
 
 An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks each **Block** rule on every item. It checks each **Send to review** rule only on an item that would otherwise be added automatically, because a review-tier item goes to a person anyway. The checks use the item's feed fields and the text of its page.
