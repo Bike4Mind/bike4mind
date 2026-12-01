@@ -619,7 +619,7 @@ const FALLBACK_BASES = ['main', 'master'];
 
 async function lastCommitOf(path: string): Promise<string | null> {
   try {
-    return (await git(path, ['log', '-1', '--format=%cI'])).trim() || null;
+    return (await git(path, ['log', '-1', '--no-show-signature', '--format=%cI'])).trim() || null;
   } catch {
     return null;
   }
