@@ -4843,7 +4843,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -5411,7 +5411,7 @@ export interface components {
          * @description `turn` when sent without one.
          * @enum {string}
          */
-        purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
       }[];
       /** @description Grouped by the model each request asked for, which is not always the model that ran. */
       byModel: {
@@ -5979,7 +5979,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -6318,7 +6318,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -8738,7 +8738,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -8908,7 +8908,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -9187,7 +9187,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -12886,7 +12886,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -13379,7 +13379,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */

@@ -62,7 +62,7 @@ export function adoptionPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
         requestId: { $type: 'string', $ne: '' },
         userId: { $type: 'string', $ne: '' },
         'run.role': { $ne: 'worker' },
-        'run.purpose': { $nin: ['title', 'compaction', 'suggestion', 'explore', 'review'] },
+        'run.purpose': { $nin: ['title', 'compaction', 'suggestion', 'explore', 'review', 'approval'] },
         'requestMeta.operation': { $exists: false },
         createdAt: {
           $gte: new Date(`${window.previousFrom}T00:00:00Z`),

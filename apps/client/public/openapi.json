@@ -3683,7 +3683,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -5197,7 +5198,8 @@
                     "suggestion",
                     "explore",
                     "review",
-                    "tool"
+                    "tool",
+                    "approval"
                   ],
                   "description": "`turn` when sent without one."
                 }
@@ -6760,7 +6762,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -7615,7 +7618,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -14679,7 +14683,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -15131,7 +15136,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -15780,7 +15786,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -26351,7 +26358,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -27795,7 +27803,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
