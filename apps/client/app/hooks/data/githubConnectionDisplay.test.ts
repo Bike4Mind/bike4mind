@@ -77,7 +77,7 @@ describe('describeGitHubConnection', () => {
     );
     expect(label).toBe('Access lost');
     expect(title).toBe(
-      'GitHub repository acme/docs: the App can no longer read it - The App can no longer read this repository.. Fix access on GitHub, then re-sync.'
+      'GitHub repository acme/docs: access was lost - The App can no longer read this repository.. Restore access on GitHub and re-sync, or reconnect the repository.'
     );
     expect(color).toBe('danger');
   });

@@ -66,6 +66,7 @@ const OrgGitHubLakeConnectionSchema = new Schema<IOrgGitHubLakeConnectionDocumen
     repositoryId: { type: Number, required: true },
     repositoryFullName: { type: String, required: true, trim: true },
     connectedBy: { type: String, required: true },
+    connectedByGitHubId: { type: Number },
     connectedAt: { type: Date, required: true },
     enabled: { type: Boolean, default: true },
     status: { type: String, enum: ['connected', 'syncing', 'error', 'access_lost'], default: 'connected' },
