@@ -231,7 +231,10 @@ export const API_ERROR_CODES = [
   'slack_channel_restricted',
   /** A 403 on a function call: the function was shared with the caller, who has not allowed it (or withdrew it). */
   FUNCTION_REVIEW_REQUIRED_ERROR_CODE,
-  /** A 403 on publishing: an organization the page is bound to, or the API key's owner belongs to, blocks public links. */
+  /**
+   * A 403 on publishing: an organization the page is bound to, one its owner belongs to, or the API key's
+   * billing organization blocks public links.
+   */
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   /** A 403 on publishing: such an organization only allows sharing with members and approved email domains. */
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,

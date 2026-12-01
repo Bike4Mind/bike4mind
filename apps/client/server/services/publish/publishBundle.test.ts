@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ForbiddenError, PUBLISH_LIMITS, PUBLIC_SHARING_BLOCKED_ERROR_CODE } from '@bike4mind/common';
+import {
+  BadRequestError,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  ForbiddenError,
+  PUBLISH_LIMITS,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 
 const m = vi.hoisted(() => ({
   findOne: vi.fn(),
@@ -346,8 +353,11 @@ describe('finalizeBundle', () => {
     expect(toLegacyPublishErrorResponse(new Error('boom'))).toBeNull();
   });
 
-  it('leaves an organization policy refusal to the shared handler, which keeps its errorCode', () => {
-    const refusal = new ForbiddenError('blocked', { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE });
+  it.each([
+    new ForbiddenError('blocked', { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE }),
+    new ForbiddenError('blocked', { errorCode: EXTERNAL_SHARING_BLOCKED_ERROR_CODE }),
+    new BadRequestError('re-mint', { errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE }),
+  ])('leaves the policy refusal $additionalInfo.errorCode to the shared handler, which keeps it', refusal => {
     expect(toLegacyPublishErrorResponse(refusal)).toBeNull();
   });
 });
