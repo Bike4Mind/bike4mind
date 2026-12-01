@@ -235,10 +235,7 @@ async function evaluateMath(params: MathParams): Promise<string> {
     // Same message either way, so the model sees no difference; only the log level does.
     const FailureError = error instanceof MathInputError ? MathEvaluationError : Error;
 
-    // Undefined symbol = the expression uses a variable that was never assigned a value
-    // (e.g. "currentRatio = (cashPrior + 100) / debt" without a prior "cashPrior = ..." statement).
-    // mathjs throws "Undefined symbol <name>"; give a targeted, self-correctable message instead of
-    // the generic "numbers and operators only" hint, which is misleading here.
+    // Thrown by the import/createUnit stubs installed in createIsolatedMath().
     const disabledFunctionName = errorMessage.match(/Function (\w+) is disabled/);
     if (disabledFunctionName) {
       const name = disabledFunctionName[1];
@@ -247,6 +244,10 @@ async function evaluateMath(params: MathParams): Promise<string> {
       );
     }
 
+    // Undefined symbol = the expression uses a variable that was never assigned a value
+    // (e.g. "currentRatio = (cashPrior + 100) / debt" without a prior "cashPrior = ..." statement).
+    // mathjs throws "Undefined symbol <name>"; give a targeted, self-correctable message instead of
+    // the generic "numbers and operators only" hint, which is misleading here.
     const undefinedSymbol = errorMessage.match(/Undefined symbol (\w+)/);
     if (undefinedSymbol) {
       const symbol = undefinedSymbol[1];
