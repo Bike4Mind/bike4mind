@@ -1,6 +1,8 @@
-import { StatusSnapshot } from '@bike4mind/database';
+import { StatusSnapshot, type IStatusSnapshotDoc } from '@bike4mind/database';
+import { isDuplicateKeyError } from '../../utils/isDuplicateKeyError';
 import {
   isContentAddressed,
+  PublishDeadlineError,
   serializePublicFile,
   type PublishBatch,
   type PublishContext,
@@ -8,7 +10,41 @@ import {
   type StatusPublisher,
 } from './types';
 
-type SnapshotOps = Parameters<typeof StatusSnapshot.bulkWrite>[0];
+const MAX_WRITE_ATTEMPTS = 3;
+
+function assertBeforeDeadline(ctx: PublishContext): void {
+  if (ctx.nowMs() >= ctx.deadlineAt) throw new PublishDeadlineError();
+}
+
+/**
+ * Writes where the stored seq is lower or the key is new. Another writer may insert the key
+ * between the two steps, so a lost insert goes back to the guarded update against the row that won.
+ */
+async function writeIfNewer(doc: IStatusSnapshotDoc): Promise<boolean> {
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const updated = await StatusSnapshot.updateOne(
+      { key: doc.key, seq: { $lt: doc.seq } },
+      { $set: doc, $unset: { publishError: '' } },
+      { runValidators: true }
+    );
+    if (updated.matchedCount > 0) return true;
+
+    try {
+      const inserted = await StatusSnapshot.updateOne(
+        { key: doc.key },
+        { $setOnInsert: doc },
+        { upsert: true, runValidators: true }
+      );
+      if (inserted.upsertedCount > 0) return true;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+
+    const stored = await StatusSnapshot.findOne({ key: doc.key }).select('seq').lean<{ seq: number } | null>();
+    if (stored && stored.seq >= doc.seq) return false;
+  }
+  throw new Error('a status snapshot write did not settle');
+}
 
 /** Keeps the latest snapshot of each file in statusSnapshots; a file is written only where the stored seq is lower. */
 export function createMongoPublisher(): StatusPublisher {
@@ -27,11 +63,12 @@ export function createMongoPublisher(): StatusPublisher {
       // Deleted first: a failed run leaves incidents.json stale, so the next run retries the delete.
       let deleted = 0;
       if (batch.deleteKeys.length > 0) {
+        assertBeforeDeadline(ctx);
         const result = await StatusSnapshot.deleteMany({ key: { $in: batch.deleteKeys }, seq: { $lt: ctx.seq } });
         deleted = result.deletedCount ?? 0;
       }
 
-      const ops: SnapshotOps = [];
+      let written = 0;
       let skipped = 0;
       for (const { file, body, etag } of prepared) {
         const current = stored.get(file.key);
@@ -40,7 +77,8 @@ export function createMongoPublisher(): StatusPublisher {
           skipped += 1;
           continue;
         }
-        const doc = {
+        assertBeforeDeadline(ctx);
+        const wrote = await writeIfNewer({
           kind: file.kind,
           key: file.key,
           body,
@@ -49,21 +87,12 @@ export function createMongoPublisher(): StatusPublisher {
           generatedAt: ctx.now,
           probesAsOf: ctx.probesAsOf,
           publishedAt: ctx.now,
-        };
-        ops.push(
-          current
-            ? {
-                updateOne: {
-                  filter: { key: file.key, seq: { $lt: ctx.seq } },
-                  update: { $set: doc, $unset: { publishError: '' } },
-                },
-              }
-            : { updateOne: { filter: { key: file.key }, update: { $setOnInsert: doc }, upsert: true } }
-        );
+        });
+        if (wrote) written += 1;
+        else skipped += 1;
       }
-      if (ops.length > 0) await StatusSnapshot.bulkWrite(ops, { ordered: true });
 
-      return { written: ops.length, skipped, deleted };
+      return { written, skipped, deleted };
     },
   };
 }

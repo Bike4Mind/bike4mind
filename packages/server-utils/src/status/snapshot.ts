@@ -451,7 +451,13 @@ export async function publishSnapshotInLease(
     full ? { kind: 'full', incidentIds: inputs.changedIds, archiveYears: inputs.changedYears } : { kind: 'summary' }
   );
 
-  const ctx = { seq: runState.seq, now, probesAsOf, deadlineAt: leaseHeldAt.getTime() + PUBLISH_WRITE_DEADLINE_MS };
+  const ctx = {
+    seq: runState.seq,
+    now,
+    probesAsOf,
+    deadlineAt: leaseHeldAt.getTime() + PUBLISH_WRITE_DEADLINE_MS,
+    nowMs: () => runtime.clock().getTime(),
+  };
   const failures: unknown[] = [];
   let written = 0;
   for (const publisher of runtime.publishers) {

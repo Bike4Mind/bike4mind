@@ -35,6 +35,8 @@ export interface PublishContext {
   probesAsOf: Date;
   /** Epoch ms after which a writer holding an expired lease must stop writing. */
   deadlineAt: number;
+  /** The clock `deadlineAt` is measured on. */
+  nowMs: () => number;
 }
 
 export interface PublishOutcome {
@@ -52,6 +54,13 @@ export class PublishValidationError extends Error {
   constructor(readonly kind: PublicFileKind) {
     super(`public file failed the strict parse: ${kind}`);
     this.name = 'PublishValidationError';
+  }
+}
+
+export class PublishDeadlineError extends Error {
+  constructor() {
+    super('the publish write deadline passed');
+    this.name = 'PublishDeadlineError';
   }
 }
 

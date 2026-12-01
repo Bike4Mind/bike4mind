@@ -21,7 +21,7 @@ import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
-import type { PublishBatch, PublishContext, StatusPublisher } from './publish/types';
+import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
@@ -300,9 +300,77 @@ describe('publishing', () => {
       now,
       probesAsOf: T0,
       deadlineAt: now.getTime() + 15_000,
+      nowMs: () => now.getTime(),
     });
     expect(outcome.written).toBe(0);
     expect((await storedFile('summary.json'))?.seq).toBe(3);
+  });
+
+  describe('when another publisher writes a file first', () => {
+    const contextFor = (seq: number, overrides: Partial<PublishContext> = {}): PublishContext => ({
+      seq,
+      now,
+      probesAsOf: T0,
+      deadlineAt: now.getTime() + 15_000,
+      nowMs: () => now.getTime(),
+      ...overrides,
+    });
+    const firstBatch = async () => {
+      const { batches, publisher } = recordingPublisher();
+      await run({}, { publishers: [publisher] });
+      return batches[0];
+    };
+    // The publisher's own read of the store, taken before the other one wrote.
+    const readBeforeTheOtherWrite = () =>
+      vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
+    const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
+
+    it('keeps the higher sequence when the lower one inserted first', async () => {
+      const batch = await firstBatch();
+      await createMongoPublisher().publish(batch, contextFor(1));
+
+      const read = readBeforeTheOtherWrite();
+      const outcome = await createMongoPublisher().publish(batch, contextFor(2));
+      read.mockRestore();
+
+      expect(outcome).toMatchObject({ written: batch.files.length, skipped: 0 });
+      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+    });
+
+    it('leaves the higher sequence in place when the lower one arrives late', async () => {
+      const batch = await firstBatch();
+      await createMongoPublisher().publish(batch, contextFor(2));
+
+      const read = readBeforeTheOtherWrite();
+      const outcome = await createMongoPublisher().publish(batch, contextFor(1));
+      read.mockRestore();
+
+      expect(outcome).toMatchObject({ written: 0, skipped: batch.files.length });
+      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+    });
+
+    it('settles on the higher sequence when two first writes run at once', async () => {
+      const batch = await firstBatch();
+      await StatusSnapshot.createIndexes();
+      try {
+        await Promise.all([
+          createMongoPublisher().publish(batch, contextFor(1)),
+          createMongoPublisher().publish(batch, contextFor(2)),
+        ]);
+      } finally {
+        await StatusSnapshot.collection.dropIndex('key_1');
+      }
+
+      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+    });
+
+    it('stops before writing once its deadline has passed', async () => {
+      const batch = await firstBatch();
+      const late = contextFor(1, { nowMs: () => now.getTime() + 15_000 });
+
+      await expect(createMongoPublisher().publish(batch, late)).rejects.toBeInstanceOf(PublishDeadlineError);
+      expect(await StatusSnapshot.countDocuments()).toBe(0);
+    });
   });
 
   it('carries probesAsOf forward on a publish-only run', async () => {
