@@ -3565,6 +3565,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -3601,6 +3602,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -3639,6 +3641,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -3740,6 +3743,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
           tools?: {
             /** @enum {string} */
@@ -3808,6 +3812,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
           tools?: {
             /** @enum {string} */
@@ -4348,7 +4353,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -4408,7 +4414,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -4534,6 +4541,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'invalid_request'
             | 'provider_error'
             | 'provider_rejected'
@@ -4606,7 +4614,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createCompletionResponse503: {
       error: string;
@@ -4970,6 +4979,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
         }
       | {
@@ -4984,6 +4994,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'invalid_request'
             | 'provider_error'
             | 'provider_rejected'
@@ -5050,7 +5061,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -5957,7 +5969,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -6126,7 +6139,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     generateSoundEffectResponse502: {
       error: string;
@@ -8369,6 +8383,7 @@ export interface components {
           | 'spend_frozen'
           | 'free_quest_limit_reached'
           | 'run_budget_exhausted'
+          | 'admin_ai_budget_exhausted'
           | 'content_blocked';
         reply?: string | null;
         replies?: string[];
@@ -8601,6 +8616,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -9757,7 +9773,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createTextRefinementResponse503: {
       error: string;
@@ -10180,6 +10197,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -10464,6 +10482,7 @@ export interface components {
           | 'spend_frozen'
           | 'free_quest_limit_reached'
           | 'run_budget_exhausted'
+          | 'admin_ai_budget_exhausted'
           | 'content_blocked';
         /**
          * Format: date-time
@@ -10668,7 +10687,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -11017,7 +11037,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     searchDataLakeResponse503: {
       error: string;
@@ -11741,7 +11762,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -13859,7 +13881,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createVoiceSessionResponse503: {
       error: string;
@@ -14665,7 +14688,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -14725,7 +14749,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createTranscriptionResponse503: {
       error: string;
@@ -15178,7 +15203,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /** @example {} */
     generateAgentAvatarRequest: {
@@ -15227,7 +15253,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     generateAgentSystemPromptResponse200: {
       /** @description The generated system prompt, already saved to the agent. */
@@ -15271,7 +15298,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     enhanceAgentFieldResponse200: {
       /** @description The enhanced text. It is returned, not saved to the agent. */
@@ -15315,7 +15343,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -15348,7 +15377,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -15420,7 +15450,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
