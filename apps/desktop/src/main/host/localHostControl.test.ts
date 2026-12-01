@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import { HOST_ERROR_CODES, hostRequest, type HostNotification, type HostResponse } from '@shared/hostProtocol';
-import { HostEventRelay, HostServer, type HostServerRuntime } from '../../host/server';
+import { createHostControl, HostEventRelay, HostServer, type HostServerRuntime } from '../../host/server';
 import { localHostControl } from './localHostControl';
 
 function serve(control: ReturnType<typeof localHostControl>) {
@@ -12,7 +12,12 @@ function serve(control: ReturnType<typeof localHostControl>) {
     service: { eventsSince: () => ({ ok: true as const, events: [] }) },
     eventLog: { cursor: () => ({ epoch: 'e', seq: 0 }) },
   } as unknown as HostServerRuntime;
-  const server = new HostServer(runtime, new HostEventRelay(() => undefined), { warn: vi.fn() }, control);
+  const server = new HostServer(
+    runtime,
+    new HostEventRelay(() => undefined),
+    { warn: vi.fn() },
+    createHostControl(control)
+  );
   const received: HostNotification[] = [];
   const connection = server.connect(message => received.push(message));
   let id = 0;
