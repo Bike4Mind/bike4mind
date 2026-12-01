@@ -52,6 +52,11 @@ export type AnswerDiagnosis = {
  */
 const UNINSTRUMENTED_CONTENT_TOOL = 'retrieve_knowledge_content';
 
+// Forced retrieval and lake memory run on every turn of a forced-retrieval session, so an empty result
+// there is expected for a message that does not need documents. Only a knowledge tool the model chose
+// to call coming back empty says the turn wanted grounding and did not get it.
+const AUTOMATIC_SURFACES: ReadonlySet<string> = new Set(['forced-retrieval', 'lake-memory']);
+
 const SEVERITY: Record<DiagnosisStatus, number> = { fail: 3, warn: 2, unknown: 1, ok: 0 };
 
 const worstOf = (statuses: DiagnosisStatus[]): DiagnosisStatus =>
@@ -281,6 +286,17 @@ function diagnoseVolume(promptMeta: PromptMeta, retrieval: RetrievalSummary): Di
         status: 'unknown',
         detail:
           'The surfaces that report volume injected nothing, but a knowledge tool that reports no volume also ran - so this turn may still have been grounded.',
+      };
+    }
+    if (retrieval.surfaces.length > 0 && retrieval.surfaces.every(s => AUTOMATIC_SURFACES.has(s))) {
+      return {
+        id: 'retrieval',
+        label,
+        status: 'warn',
+        detail:
+          'Automatic retrieval searched your knowledge base and nothing matched this message. That is expected when the message does not need your documents.',
+        remedy:
+          'If this question was about your documents, rephrase it with the wording they use, or widen the knowledge base in scope.',
       };
     }
     return {

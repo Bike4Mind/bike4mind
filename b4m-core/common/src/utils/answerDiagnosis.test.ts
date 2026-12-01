@@ -90,6 +90,42 @@ describe('retrieval check', () => {
     expect(detailOf(starve, 'retrieval')).toContain('nothing was retrieved');
   });
 
+  const emptyOn = (surfaces: string[]): PromptMeta => ({
+    retrieval: {
+      attempted: true,
+      mode: 'forced',
+      outcome: 'ok',
+      surfaces,
+      dataLakeTags: ['x'],
+      injected: { chunks: 0, chars: 0 },
+    },
+  });
+
+  it('grades an empty automatic search as a warn that does not break the verdict', () => {
+    const meta = emptyOn(['forced-retrieval']);
+    expect(statusOf(meta, 'retrieval')).toBe('warn');
+    const { verdict } = diagnoseAnswer(meta);
+    expect(verdict.status).toBe('warn');
+    expect(verdict.headline).toBe('The model may not have had what it needed');
+  });
+
+  it('grades an empty forced search plus lake memory as a warn', () => {
+    expect(statusOf(emptyOn(['forced-retrieval', 'lake-memory']), 'retrieval')).toBe('warn');
+  });
+
+  it('keeps an empty automatic search unknown while an uninstrumented content tool also ran', () => {
+    const meta: PromptMeta = {
+      ...emptyOn(['forced-retrieval']),
+      functionCalls: [{ name: 'retrieve_knowledge_content', success: true }],
+    };
+    expect(statusOf(meta, 'retrieval')).toBe('unknown');
+  });
+
+  it('still fails an empty result once a model-invoked knowledge tool is among the surfaces', () => {
+    expect(statusOf(emptyOn(['forced-retrieval', 'knowledgeBaseSearch']), 'retrieval')).toBe('fail');
+    expect(statusOf(emptyOn(['knowledgeBaseSearch']), 'retrieval')).toBe('fail');
+  });
+
   it('does not call a recorded zero a starve while an uninstrumented content tool also ran', () => {
     const meta: PromptMeta = {
       retrieval: { attempted: true, outcome: 'ok', surfaces: [], dataLakeTags: [], injected: { chunks: 0, chars: 0 } },
