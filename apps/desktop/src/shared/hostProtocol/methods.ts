@@ -234,8 +234,13 @@ export const hostMethods = {
     params: z.object({ directory: z.string() }),
     result: z.object({ inspection: projectInspectionPayloadSchema }),
   },
+  // `scope: 'webChat'` lists what a chat synced with the web can send on. Optional, so no version
+  // bump: a host that predates it strips the unknown key and answers with its usual list.
   'model/list': {
-    params: z.object({ force: z.union([z.boolean(), z.literal('local')]).optional() }),
+    params: z.object({
+      force: z.union([z.boolean(), z.literal('local')]).optional(),
+      scope: z.literal('webChat').optional(),
+    }),
     result: z.object({ models: chatModelCatalogPayloadSchema }),
   },
   'draft/defaults': { params: noParams, result: z.object({ defaults: newSessionDefaultsPayloadSchema }) },
