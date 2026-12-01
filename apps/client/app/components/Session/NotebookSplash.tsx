@@ -26,6 +26,8 @@ import NewUserWelcome from './NewUserWelcome';
 // Sky-greeting lines (body-md level); the box that holds them reserves their height from these.
 const SKY_LINE_FONT_SIZE = '13px';
 const SKY_LINE_GAP = 0.5;
+// On narrow screens the moon line's full-moon suffix wraps, so the box reserves one extra line there.
+const SKY_LINES_RESERVED = { desktop: 2, mobile: 3 };
 
 // Shake animation for the magic 8-ball logo
 const shakeAnimation = keyframes`
@@ -829,13 +831,14 @@ const NotebookSplash: React.FC = () => {
             sx={theme => ({
               mt: 1.5,
               // Reserved from first paint: the splash column is centred, so a block arriving late would move
-              // the welcome card below it. Must match the two lines' size, line height and gap.
-              minHeight: `calc(2 * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
+              // the welcome card below it. Must match the lines' size, line height and gap.
+              minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
             })}
           >
             {skyGreeting && (
               <>
                 <Typography
+                  level="body-md"
                   sx={{
                     color: 'text.primary',
                     fontSize: SKY_LINE_FONT_SIZE,
@@ -850,6 +853,7 @@ const NotebookSplash: React.FC = () => {
                   )}
                 </Typography>
                 <Typography
+                  level="body-md"
                   sx={{
                     color: 'text.tertiary',
                     fontSize: SKY_LINE_FONT_SIZE,

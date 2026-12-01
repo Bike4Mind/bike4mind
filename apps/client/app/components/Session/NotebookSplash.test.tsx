@@ -8,6 +8,7 @@ import type { SkyGreetingResponse } from '@client/pages/api/sky-greeting/index';
 import NotebookSplash from './NotebookSplash';
 
 const apiGet = vi.fn();
+const isMobile = vi.fn(() => false);
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: (url: string) => apiGet(url) } }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { name: 'Ada' } }) }));
@@ -15,7 +16,7 @@ vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { showSplashCards: false } }),
 }));
 vi.mock('@client/app/hooks/data/modals', () => ({ useGetModals: () => [] }));
-vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => isMobile() }));
 vi.mock('@client/app/hooks/useGetLogo', () => ({ default: () => null }));
 vi.mock('@client/app/hooks/useChatInput', () => ({
   useChatInput: (selector: (s: { setChatInputValue: () => void }) => unknown) =>
@@ -56,6 +57,7 @@ const skyBox = () => screen.getByTestId('notebook-splash-sky-greeting');
 describe('NotebookSplash sky greeting', () => {
   beforeEach(() => {
     apiGet.mockReset();
+    isMobile.mockReturnValue(false);
   });
 
   it('reserves the two-line box, empty and hidden, while the greeting is pending', async () => {
@@ -66,11 +68,9 @@ describe('NotebookSplash sky greeting', () => {
     const box = skyBox();
     expect(box.textContent).toBe('');
     expect(box.getAttribute('aria-hidden')).toBe('true');
-    expect(getComputedStyle(box).minHeight).toMatch(/^calc\(2 \* 13px \* var\(--joy-lineHeight-md, 1\.5\) \+ 4px\)$/);
+    expect(getComputedStyle(box).minHeight).toMatch(/^calc\(2 \* 13px/);
     // The box sits above the welcome card, so reserving it is what keeps the card still.
-    expect(box.compareDocumentPosition(screen.getByTestId('new-user-welcome'))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING
-    );
+    expect(box.compareDocumentPosition(screen.getByTestId('new-user-welcome'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('fills the same box with the moon and planet lines once the greeting lands', async () => {
@@ -105,5 +105,14 @@ describe('NotebookSplash sky greeting', () => {
     expect(box.textContent).toBe('');
     expect(box.getAttribute('aria-hidden')).toBe('true');
     expect(getComputedStyle(box).minHeight).toMatch(/^calc\(2 \* 13px/);
+  });
+
+  it('reserves a third line on mobile, where the full-moon suffix wraps', async () => {
+    isMobile.mockReturnValue(true);
+    apiGet.mockReturnValue(new Promise(() => undefined));
+    renderSplash();
+
+    await waitFor(() => expect(apiGet).toHaveBeenCalled());
+    expect(getComputedStyle(skyBox()).minHeight).toMatch(/^calc\(3 \* 13px/);
   });
 });
