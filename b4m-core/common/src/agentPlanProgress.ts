@@ -2,7 +2,7 @@
  * Step progress of an agent run that is working through a captured plan.
  *
  * The one place the "how many planned steps are done" rule lives: the executor's completion guard
- * (apps/workers planCompletionGuard.ts `planIsComplete`) and the public poll response
+ * (`planIsComplete`) and the public poll response
  * (`step_progress` on `GET /api/v1/agent-executions/{id}`) both read it, so a run the guard calls
  * finished always reports `completed === total`.
  *
