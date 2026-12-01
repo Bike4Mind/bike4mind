@@ -9,7 +9,7 @@ vi.mock('./transpileReactArtifact', () => ({ buildReactArtifactBundle: state.inP
 const { buildReactArtifactBundle, invokeReactArtifactTranspiler, MAX_REACT_BUNDLE_PAYLOAD_BYTES } =
   await import('./reactBundleRunner');
 const { ReactArtifactTranspileError, UnsupportedReactDependencyError } = await import('./reactArtifactErrors');
-const { runReactBundleForLambda } = await import('./reactBundleProtocol');
+const { runReactBundleForLambda, MAX_REACT_BUNDLE_RESPONSE_BYTES } = await import('./reactBundleProtocol');
 
 const input = { source: 'export default function App() { return null; }', title: 'App' };
 const reply = (body: unknown) => async () => ({ Payload: new TextEncoder().encode(JSON.stringify(body)) });
@@ -44,6 +44,15 @@ describe('invokeReactArtifactTranspiler', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ReactArtifactTranspileError);
     expect((error as Error).message).toBe('React artifact transpiler invocation failed');
+  });
+
+  it('turns a reply over the synchronous response cap into a typed rejection', async () => {
+    // Quotes double under JSON encoding, so this is under the cap raw and over it serialized.
+    const indexHtml = '"'.repeat(Math.ceil(MAX_REACT_BUNDLE_RESPONSE_BYTES / 2) + 1);
+    const body = await runReactBundleForLambda(() => Promise.resolve({ indexHtml }), input);
+    expect(body).toMatchObject({ ok: false, error: { kind: 'transpile' } });
+    const error = await invokeReactArtifactTranspiler('fn', input, reply(body)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ReactArtifactTranspileError);
   });
 
   it('rejects a payload over the synchronous invoke cap before sending', async () => {

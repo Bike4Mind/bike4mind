@@ -7,8 +7,8 @@ import {
   type ReactBundleLambdaResponse,
 } from './reactBundleProtocol';
 
-// Lambda's synchronous invoke caps request and response at 6 MB each. The output is the input plus
-// a small fixed shell, so capping the request well under that keeps the response in bounds too.
+// Lambda's synchronous invoke caps the request at 6 MB. The reply has its own check on the Lambda
+// side (MAX_REACT_BUNDLE_RESPONSE_BYTES in reactBundleProtocol.ts).
 export const MAX_REACT_BUNDLE_PAYLOAD_BYTES = 4 * 1024 * 1024;
 
 const FAILED_MESSAGE = 'React artifact transpiler invocation failed';

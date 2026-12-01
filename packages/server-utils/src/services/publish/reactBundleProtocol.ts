@@ -13,6 +13,10 @@ export type SerializedReactBundleError =
 export type ReactBundleLambdaResponse =
   { ok: true; indexHtml: string } | { ok: false; error: SerializedReactBundleError };
 
+// Lambda's synchronous invoke caps the response at 6 MB (6,291,456 bytes); the margin covers the
+// runtime's own envelope around the returned value.
+export const MAX_REACT_BUNDLE_RESPONSE_BYTES = 6_000_000;
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -27,7 +31,20 @@ export async function runReactBundleForLambda(
   input: ReactBundleInput
 ): Promise<ReactBundleLambdaResponse> {
   try {
-    return { ok: true, indexHtml: (await build(input)).indexHtml };
+    const response: ReactBundleLambdaResponse = { ok: true, indexHtml: (await build(input)).indexHtml };
+    // Transpiled JSX and JSON escaping both grow the output, so an in-bounds request can still
+    // produce a reply Lambda would refuse with a generic FunctionError.
+    const bytes = Buffer.byteLength(JSON.stringify(response));
+    if (bytes > MAX_REACT_BUNDLE_RESPONSE_BYTES) {
+      return {
+        ok: false,
+        error: {
+          kind: 'transpile',
+          message: `Published React bundle is too large (${bytes} bytes; max ${MAX_REACT_BUNDLE_RESPONSE_BYTES}).`,
+        },
+      };
+    }
+    return response;
   } catch (error) {
     if (error instanceof UnsupportedReactDependencyError) {
       return { ok: false, error: { kind: 'unsupported_dependency', dependency: error.dependency } };
