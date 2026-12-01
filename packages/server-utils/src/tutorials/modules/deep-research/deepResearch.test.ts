@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Quest } from '@bike4mind/database';
 import { deepResearchModule } from './module';
 import { DEEP_RESEARCH_PROMPT, DEEP_RESEARCH_STEPS } from './steps';
 import transcript from './transcript.json';
@@ -61,5 +62,22 @@ describe('the deep-research tutorial', () => {
     }
     expect(messages).toContain('Analyzing findings');
     expect(messages).toContain('Synthesizing research findings into comprehensive report');
+  });
+
+  // Seeding a skipped step creates the quest, and creating validates it; a field the schema requires but the
+  // TypeScript type omits (a source's `type`) otherwise fails only at runtime, as a 500 on Skip.
+  it('passes the Quest schema validation the seeded turn goes through', () => {
+    const turn = transcript[0];
+    const quest = new Quest({
+      sessionId: 'session-1',
+      timestamp: new Date(),
+      type: 'message',
+      prompt: turn.prompt,
+      reply: turn.reply,
+      replies: [turn.reply],
+      status: 'done',
+      deepResearchState: turn.deepResearchState,
+    });
+    expect(quest.validateSync()?.message).toBeUndefined();
   });
 });
