@@ -9,8 +9,8 @@ import { findPrefixArmChanges } from './prefixArmMembership';
 export interface NewFilePrefixArmJoinGateAdapters {
   db: {
     dataLakes: Pick<IDataLakeRepository, 'find'>;
-    // Absent, canManageLake falls back to createdByUserId + org rungs, so a creator whose
-    // ownership moved still passes. Wire it on every door.
+    // Without grants canManageLake falls back to createdByUserId, so a creator whose ownership
+    // moved would pass; a join reaching a door that omits this is refused instead.
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes'>;
   };
   /** Pre-resolved owner lakes, so a batch door issues one query for many files. */
@@ -42,6 +42,11 @@ export async function gateNewFilePrefixArmJoins(
     { db, candidateLakes }
   );
   if (joins.length === 0) return refused;
+  if (!db.dataLakeAccessGrants) {
+    if (!dropRefused) throw prefixArmJoinRefusal(joins[0].signalTags[0]);
+    for (const { signalTags } of joins) for (const name of signalTags) refused.add(name);
+    return refused;
+  }
   const grants = makeLakeGrantResolver({ db });
   await grants.prime(joins.map(j => j.lake));
   for (const { lake, signalTags } of joins) {

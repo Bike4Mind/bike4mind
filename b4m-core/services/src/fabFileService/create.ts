@@ -92,7 +92,8 @@ export interface CreateFabFileAdapters {
     // assertCanWriteDataLakeTags degrades to the createdByUserId + org rungs only - which is
     // adequate for the upload fan-in (the actor is always the file's own owner, applying its own or
     // hardcoded tags) but NOT for the proposal-approval door, where the reviewer may be a curator or
-    // a grant-transferred owner. See proposalAdmissionDeps.ts.
+    // a grant-transferred owner. See proposalAdmissionDeps.ts. A prefix-arm join is refused outright
+    // without it (see gateNewFilePrefixArmJoins).
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
     // Optional: absent means the admission contract (#1680) resolves its enforcement lever from the
     // platform value only, so a caller that has no scoped store still gets the platform decision.

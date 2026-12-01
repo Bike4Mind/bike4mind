@@ -87,6 +87,7 @@ describe('tagService - update', () => {
         fabFiles: mockFabFileRepo,
         dataLakes: mockDataLakeRepo,
         users: mockUserRepo,
+        dataLakeAccessGrants: { listActiveByLakes: vi.fn().mockResolvedValue([]) },
       },
     };
   });
@@ -578,6 +579,34 @@ describe('tagService - update', () => {
           { ...adapters, db: { ...adapters.db, dataLakeAccessGrants: { listActiveByLakes } } }
         )
       ).rejects.toThrow('You do not have permission to add files to this data lake via tag "lk:invoices"');
+      expect(mockFabFileRepo.updateTagsByUserId).not.toHaveBeenCalled();
+    });
+
+    it('refuses a rename into a lake prefix when no grants repository is wired', async () => {
+      (mockTagRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(tagDoc({ name: 'archived' }));
+      (mockDataLakeRepo.find as Mock).mockResolvedValueOnce([lake()]);
+      const { dataLakeAccessGrants: _omitted, ...db } = adapters.db;
+
+      await expect(update(userId, { id: existingTagId, name: 'lk:invoices' }, { ...adapters, db })).rejects.toThrow(
+        'via tag "lk:invoices"'
+      );
+      expect(mockFabFileRepo.updateTagsByUserId).not.toHaveBeenCalled();
+    });
+
+    it('refuses a case-only rename onto the prefix of a lake whose ownership moved away', async () => {
+      (mockTagRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(tagDoc({ name: 'LK:invoices' }));
+      (mockDataLakeRepo.find as Mock).mockResolvedValueOnce([lake()]);
+      const listActiveByLakes = vi
+        .fn()
+        .mockResolvedValue([{ dataLakeId: 'lake1', principalType: 'user', principalId: 'new-owner', role: 'owner' }]);
+
+      await expect(
+        update(
+          userId,
+          { id: existingTagId, name: 'lk:invoices' },
+          { ...adapters, db: { ...adapters.db, dataLakeAccessGrants: { listActiveByLakes } } }
+        )
+      ).rejects.toThrow('via tag "lk:invoices"');
       expect(mockFabFileRepo.updateTagsByUserId).not.toHaveBeenCalled();
     });
 

@@ -7,6 +7,7 @@ import {
   IUserDocument,
   LakeAuditPrincipal,
   MAX_LAKE_FILE_TAG_NAME_LENGTH,
+  prefixArmTagNames,
 } from '@bike4mind/common';
 import { secureParameters, BadRequestError } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -68,8 +69,8 @@ interface TagUpdateAdapters extends LakeMembershipAuditAdapters {
       // Only for the static-registry admin check below - this door had no actor beyond a raw
       // userId string until that check needed isAdmin.
       users: { findById: (id: string) => Promise<Pick<IUserDocument, 'isAdmin'> | null> };
-      // Grant-aware manage gate on a rename INTO a lake's prefix. Absent, a creator whose ownership
-      // moved still passes on createdByUserId.
+      // Grant-aware manage gate on a rename INTO a lake's prefix. Absent, such a rename is refused:
+      // without grants a creator whose ownership moved would pass on createdByUserId.
       dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes'>;
     };
   /** The caller's org-admin set, for the org rungs of that manage gate. */
@@ -186,15 +187,15 @@ export const update = async (userId: string, params: TagUpdateParams, adapters: 
 
   // Renaming INTO a lake's prefix joins every file carrying the old name, so it needs the same
   // manage and cold-add rights as any other prefix-arm join. Gated before the rewrite below.
+  // Decided by the strict, case-sensitive membership rule on the new name alone: the file rewrite
+  // matches the old name case-insensitively, so `LK:x` -> `lk:x` is a join even though the loose
+  // match says the old name already counted.
   const joinedLakes =
     newName === undefined
       ? []
-      : affectedLakes.filter(
-          lake =>
-            couldMatchTagPrefixArmLoosely(newName, lake.fileTagPrefix) &&
-            !couldMatchTagPrefixArmLoosely(tag.name, lake.fileTagPrefix)
-        );
+      : affectedLakes.filter(lake => prefixArmTagNames([newName], lake.fileTagPrefix).length > 0);
   if (joinedLakes.length > 0 && newName !== undefined) {
+    if (!db.dataLakeAccessGrants) throw prefixArmJoinRefusal(newName);
     const user = await db.users.findById(userId);
     const actor = { userId, isAdmin: !!user?.isAdmin, administeredOrgIds: adapters.administeredOrgIds ?? [] };
     const grants = makeLakeGrantResolver({ db });

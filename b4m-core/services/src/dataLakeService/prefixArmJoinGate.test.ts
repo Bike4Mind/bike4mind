@@ -47,6 +47,14 @@ describe('gateNewFilePrefixArmJoins', () => {
     expect(refused).toEqual(new Set(['lk:x']));
   });
 
+  it('refuses a join when no grants repository is wired', async () => {
+    const a = { db: { dataLakes: { find: vi.fn().mockResolvedValue([lake()]) } } };
+    await expect(gateNewFilePrefixArmJoins(owner, 'owner', ['lk:x'], a as never)).rejects.toThrow('via tag "lk:x"');
+    expect(await gateNewFilePrefixArmJoins(owner, 'owner', ['lk:x'], { ...a, dropRefused: true } as never)).toEqual(
+      new Set(['lk:x'])
+    );
+  });
+
   it('uses pre-resolved candidate lakes without querying', async () => {
     const a = adapters([]);
     await expect(
