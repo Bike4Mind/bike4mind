@@ -83,7 +83,8 @@ For each period, the adoption response reports:
 - the eligible population.
 
 The eligible population is the number of distinct users in the selected audience
-with rolled-up activity (`analytics_user_days`) in the period. It is counted only
+with rolled-up activity (`analytics_user_days`) in the period. A day the rollup
+has not processed yet is missing from it. It is counted only
 when one known state covered the whole period and opened the feature to every
 client and plan, and the query is not narrowed to one client. Ledger client
 attribution and plan history are not reliable enough to count anything narrower.
