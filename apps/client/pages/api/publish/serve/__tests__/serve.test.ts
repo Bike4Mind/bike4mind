@@ -1696,8 +1696,11 @@ describe('GET /api/publish/serve - link-card image and share-token card', () => 
     );
   });
 
-  it('gives a reply reached by token the author card only', async () => {
-    mockArtifactFindOne.mockReturnValue(reply({ visibility: 'private' }));
+  it.each([
+    ['public', {}],
+    ['private', { visibility: 'private' }],
+  ])('gives a %s reply reached by token the author card only', async (_label, over) => {
+    mockArtifactFindOne.mockReturnValue(reply(over));
 
     const { res, promise } = run(['a', 'tok123']);
     await promise;
@@ -1708,6 +1711,103 @@ describe('GET /api/publish/serve - link-card image and share-token card', () => 
     expect(head).toContain('<meta property="og:description" content="Build and share with ExampleApp.">');
     expect(head).not.toContain('Reply body text');
     expect(head).not.toMatch(/og:url|rel="canonical"|rel="alternate"/);
+  });
+
+  it.each(['reply', 'fabfile'] as const)(
+    'uses the recovered %s viewer title on both public and token cards',
+    async kind => {
+      for (const title of ['<artifact identifier="named" title="Recovered name">', '']) {
+        for (const token of [false, true]) {
+          mockArtifactFindOne.mockReturnValue(
+            reply({
+              source: { kind },
+              title,
+              renderedBody:
+                '<artifact identifier="named" type="text/html" title="Recovered name"><p>Inner artifact</p></artifact>',
+            })
+          );
+          const { res, promise } = run(token ? ['a', 'tok123'] : [kind === 'reply' ? 'r' : 'f', 'r1']);
+          await promise;
+          const head = headOf(res);
+          expect(res._getStatusCode()).toBe(200);
+          expect(head).toContain('<title>Recovered name</title>');
+          expect(head).toContain('<meta property="og:title" content="Recovered name">');
+          expect(head).toContain('<meta name="twitter:title" content="Recovered name">');
+          expect(head).not.toContain('&lt;artifact');
+          if (token) {
+            expect(head).not.toContain('Inner artifact');
+            expect(head).not.toMatch(/og:url|rel="canonical"|rel="alternate"/);
+          }
+        }
+      }
+    }
+  );
+
+  it.each(['reply', 'fabfile'] as const)(
+    'retains explicit custom %s titles and literal recovered artifact names',
+    async kind => {
+      for (const token of [false, true]) {
+        for (const [title, expected] of [
+          ['*Draft* v2', '*Draft* v2'],
+          ['', '*Report*'],
+        ] as const) {
+          mockArtifactFindOne.mockReturnValue(
+            reply({
+              source: { kind },
+              title,
+              renderedBody:
+                '<artifact identifier="named" type="text/html" title="*Report*"><p>Inner</p></artifact>\n\n*Report*',
+            })
+          );
+          const { res, promise } = run(token ? ['a', 'tok123'] : [kind === 'reply' ? 'r' : 'f', 'r1']);
+          await promise;
+          const head = headOf(res);
+          expect(head).toContain(`<title>${expected}</title>`);
+          expect(head).toContain(`<meta property="og:title" content="${expected}">`);
+          expect(head).toContain(`<meta name="twitter:title" content="${expected}">`);
+        }
+      }
+    }
+  );
+
+  it.each([
+    ['if (a < b && c > d) return;', 'if (a &lt; b &amp;&amp; c &gt; d) return;'],
+    ['&lt; &#39; &amp;', '&amp;lt; &amp;#39; &amp;amp;'],
+    ['<script>literal file text</script>', '&lt;script&gt;literal file text&lt;/script&gt;'],
+    ['"quoted" & comparison', '&quot;quoted&quot; &amp; comparison'],
+  ])('keeps literal fabfile text in the public description: %s', async (body, escaped) => {
+    mockArtifactFindOne.mockReturnValue(reply({ source: { kind: 'fabfile' }, title: 'check.ts', renderedBody: body }));
+    const { res, promise } = run(['f', 'r1']);
+    await promise;
+    expect(headOf(res)).toContain(`<meta name="description" content="${escaped}">`);
+    expect(headOf(res)).toContain(
+      `<meta property="og:description" content="${escaped} - Build and share with ExampleApp.">`
+    );
+    expect(String(res._getData())).toContain(`<pre class="b4m-pre">${escaped}</pre>`);
+  });
+
+  it('keeps an author description ahead of a literal fabfile fallback and excludes embedded artifact content', async () => {
+    mockArtifactFindOne.mockReturnValue(
+      reply({ source: { kind: 'fabfile' }, description: 'Author text.', renderedBody: 'if (a < b && c > d) return;' })
+    );
+    const author = run(['f', 'r1']);
+    await author.promise;
+    expect(headOf(author.res)).toContain('<meta name="description" content="Author text.">');
+    mockArtifactFindOne.mockReturnValue(
+      reply({
+        source: { kind: 'fabfile' },
+        renderedBody:
+          'Outside text\n<artifact identifier="x" type="text/html" title="X"><p>Inner secret</p></artifact>',
+      })
+    );
+    const publicFile = run(['f', 'r1']);
+    await publicFile.promise;
+    expect(headOf(publicFile.res)).toContain('<meta name="description" content="Outside text">');
+    expect(headOf(publicFile.res)).not.toContain('Inner secret');
+    const tokenFile = run(['a', 'tok123']);
+    await tokenFile.promise;
+    expect(headOf(tokenFile.res)).not.toContain('Outside text');
+    expect(headOf(tokenFile.res)).not.toContain('Inner secret');
   });
 });
 

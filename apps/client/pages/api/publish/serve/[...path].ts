@@ -269,9 +269,12 @@ function shareImageFor(artifact: PublishedArtifactLean): ShareImage | undefined 
   return { url: own, alt: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact) };
 }
 /** Link card for an ungated `/a/<token>` link; callers check the gate. */
-function shareTokenMeta(artifact: PublishedArtifactLean): ShareMetaOutput {
+function shareTokenMeta(
+  artifact: PublishedArtifactLean,
+  title = plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact)
+): ShareMetaOutput {
   return prepareShareTokenMeta({
-    title: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact),
+    title,
     description: artifact.description,
     siteName: process.env.APP_NAME || '',
     image: shareImageFor(artifact),
@@ -769,23 +772,28 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // we render the placeholder card instead of a frame that can never load.
     const canFrameArtifacts = isOpenPublic || isShare || passphraseVerified;
     const exportFormats = exportSelfAuthorizes ? exportFormatsFor(artifact.source.kind) : [];
-    // Same open-public / ungated-share split as the bundle wrapper's shareMeta. The page is
-    // already server-rendered text, so it needs no noscript excerpt.
+    // Same open-public / ungated-share split as the bundle wrapper's shareMeta: a token link
+    // to an open-public artifact still gets only the token card. The page is already
+    // server-rendered text, so it needs no noscript excerpt.
     const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
     const canonicalUrl = `${docOrigin}/p/${sourcePrefix}/${artifact.publicId}`;
-    const shareMeta = isOpenPublic
-      ? prepareShareMeta({
-          title: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact),
-          description: artifact.description,
-          bodyForExcerpt: viewerExcerptSource(artifact),
-          canonicalUrl,
-          rawUrl: `${canonicalUrl}?format=raw`,
-          siteName: process.env.APP_NAME || '',
-          image: shareImageFor(artifact),
-        })
-      : isShare && !artifact.accessGate
-        ? shareTokenMeta(artifact)
-        : null;
+    const buildShareMeta: ViewerShareMetaBuilder | null =
+      !isShare && isOpenPublic
+        ? view =>
+            prepareShareMeta({
+              title: view.title,
+              description:
+                artifact.description?.trim() ||
+                (artifact.source.kind === 'fabfile' ? view.excerpt.replace(/\s+/g, ' ').trim() : undefined),
+              bodyForExcerpt: artifact.source.kind === 'reply' ? view.excerpt : undefined,
+              canonicalUrl,
+              rawUrl: `${canonicalUrl}?format=raw`,
+              siteName: process.env.APP_NAME || '',
+              image: shareImageFor(artifact),
+            })
+        : isShare && !artifact.accessGate
+          ? view => shareTokenMeta(artifact, view.title)
+          : null;
     const page = renderViewerPage(artifact, {
       noindex: !searchIndexable,
       noReferrer: isShare,
@@ -796,7 +804,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       signupGate: showSignupGate,
       starterCredits: showSignupGate ? await getOpenSignupStarterCredits() : 0,
       signupReturnTo: selfPath,
-      shareMeta,
+      buildShareMeta,
     });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     // The page itself stays script-free (`script-src 'none'` neutralizes any markup that
@@ -1836,15 +1844,6 @@ function extractViewerArtifacts(body: string, kind: string): ArtifactParseResult
 }
 
 /**
- * A reply/fabfile body as share-meta excerpt input: embedded artifacts dropped (their
- * markup is not prose) and reply markdown rendered, so stripToText yields readable text.
- */
-function viewerExcerptSource(artifact: PublishedArtifactLean): string {
-  const { cleanedContent } = extractViewerArtifacts(replyBodyForExport(artifact), artifact.source.kind);
-  return artifact.source.kind === 'reply' ? (marked.parse(cleanedContent, { async: false }) as string) : cleanedContent;
-}
-
-/**
  * Clean a snapshot title for display. A reply that LEADS with an `<artifact ...>` tag was
  * snapshotted with the raw wrapper tag as its title (deriveTitle took the first line); recover
  * a sensible title from the first named embedded artifact, else the neutral fallback. New
@@ -1981,6 +1980,8 @@ function renderArtifactBlock(
  * embedded `<artifact>` blocks extracted and framed the same way. The PAGE is served with
  * script-src 'none' so injected markup cannot execute; artifact JS runs only inside the sandbox.
  */
+type ViewerShareMetaBuilder = (view: { title: string; excerpt: string }) => ShareMetaOutput;
+
 function renderViewerPage(
   artifact: PublishedArtifactLean,
   opts: {
@@ -2011,8 +2012,8 @@ function renderViewerPage(
     starterCredits?: number;
     /** Path the sign-up gate's /register link returns to. */
     signupReturnTo?: string;
-    /** Unfurl head block; when null, the page carries only a bare og:title card. */
-    shareMeta?: ShareMetaOutput | null;
+    /** Builds the unfurl head from the final viewer title and visible prose/file text. */
+    buildShareMeta?: ViewerShareMetaBuilder | null;
   }
 ): string {
   const {
@@ -2026,16 +2027,18 @@ function renderViewerPage(
     signupGate = false,
     starterCredits = 0,
     signupReturnTo,
-    shareMeta = null,
+    buildShareMeta = null,
   } = opts;
   const body = replyBodyForExport(artifact);
   let contentHtml: string;
+  let excerpt = '';
   let displayTitle = artifact.title || SHARED_FALLBACK_TITLE;
   if (artifact.source.kind === 'reply') {
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'reply');
     const article = cleanedContent
       ? sanitizeRenderedHtml(marked.parse(cleanedContent, { async: false }) as string)
       : '';
+    excerpt = article;
     const block = (a: ParsedArtifact, i: number, hero = false) =>
       renderArtifactBlock(a, i, selfPath, canFrameArtifacts, standalone, { hero });
     // A reply that LEADS with an html/svg artifact IS that artifact; the prose after it is the
@@ -2067,6 +2070,7 @@ function renderViewerPage(
     // branch, and the SAME parser+kind runs here and in the `?a=` handler, so `?a={i}` resolves to
     // the block rendered at index i.
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'fabfile');
+    excerpt = artifacts.length === 0 ? body : cleanedContent;
     if (artifacts.length === 0) {
       // No embedded artifacts: render the file body exactly as before, verbatim (parseArtifacts
       // trims cleanedContent, so use the raw body to preserve leading/trailing whitespace).
@@ -2084,6 +2088,7 @@ function renderViewerPage(
     }
     displayTitle = cleanViewerTitle(artifact.title, artifacts);
   }
+  const shareMeta = buildShareMeta?.({ title: displayTitle, excerpt }) ?? null;
   const titleHtml = escapeHtml(displayTitle);
   const noindexHead = `${noindex ? `\n${NOINDEX_META}` : ''}${noReferrer ? `\n${NO_REFERRER_META}` : ''}`;
   // CSP as a meta so the no-JS posture survives when this page is injected as the loader
