@@ -2,6 +2,7 @@ import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { UploadUrlRequestSchema, ApiKeyScope } from '@bike4mind/common';
 import { createBundleUpload, toLegacyPublishErrorResponse } from '@server/services/publish/publishBundle';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
  * POST /api/publish/artifact/upload-url - step 1 of the 3-step publish flow.
@@ -32,6 +33,7 @@ const handler = baseApi({
     const response = await createBundleUpload({
       ...parsed.data,
       logger: req.logger,
+      credential: publicationCredential(req),
       user: {
         id: String(req.user.id),
         username: (req.user as { username?: string }).username,

@@ -6,12 +6,14 @@ const mocks = vi.hoisted(() => ({
   sessionProjects: vi.fn(),
   file: vi.fn(),
   publicLink: vi.fn(),
+  memberships: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   artifactRepository: { findOne: mocks.artifact },
   sessionRepository: { findById: mocks.session },
   projectRepository: { findById: mocks.project, findAllBySessionId: mocks.sessionProjects },
   fabFileRepository: { findById: mocks.file },
+  organizationRepository: { findMembershipOrgIds: mocks.memberships },
   assertOrganizationPublicLink: mocks.publicLink,
 }));
 import { assertPublicationPublicLink, publicationOrganizationIds } from './organizationPolicy';
@@ -19,6 +21,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   for (const mock of [mocks.artifact, mocks.session, mocks.project, mocks.file]) mock.mockResolvedValue(null);
   mocks.sessionProjects.mockResolvedValue([]);
+  mocks.memberships.mockResolvedValue([]);
   mocks.publicLink.mockResolvedValue(undefined);
 });
 describe('publication organization policy', () => {
@@ -72,5 +75,64 @@ describe('publication organization policy', () => {
     expect(
       await publicationOrganizationIds({ tier: 'user', scopeId: 'owner', source: { sessionId: 'legacy' } })
     ).toEqual([]);
+    expect(mocks.memberships).not.toHaveBeenCalled();
+  });
+});
+
+describe('publication organization policy with a credential', () => {
+  const credential = { billingOrganizationId: null };
+
+  it('blocks a personal page with no source when an org the owner belongs to blocks public links', async () => {
+    mocks.memberships.mockResolvedValue(['open-org', 'blocked-org']);
+    mocks.publicLink.mockImplementation(async (id: string) => {
+      if (id === 'blocked-org') throw new Error('public links blocked');
+    });
+    await expect(
+      assertPublicationPublicLink({ tier: 'user', scopeId: 'owner', ownerId: 'owner', credential })
+    ).rejects.toThrow('public links blocked');
+    expect(mocks.memberships).toHaveBeenCalledWith('owner');
+  });
+
+  it('checks the billing org of an org-billed key even when the owner has no memberships', async () => {
+    expect(
+      await publicationOrganizationIds({
+        tier: 'user',
+        scopeId: 'owner',
+        ownerId: 'owner',
+        credential: { billingOrganizationId: 'key-org' },
+      })
+    ).toEqual(['key-org']);
+  });
+
+  it('adds owner orgs after the tier org, without duplicates', async () => {
+    mocks.memberships.mockResolvedValue(['target-org', 'other-org']);
+    expect(
+      await publicationOrganizationIds({
+        tier: 'organization',
+        scopeId: 'target-org',
+        ownerId: 'owner',
+        credential: { billingOrganizationId: 'other-org' },
+      })
+    ).toEqual(['target-org', 'other-org']);
+  });
+
+  it('adds owner orgs after the source org', async () => {
+    mocks.artifact.mockResolvedValue({ organizationId: 'source-org' });
+    mocks.memberships.mockResolvedValue(['member-org']);
+    expect(
+      await publicationOrganizationIds({
+        tier: 'user',
+        scopeId: 'owner',
+        source: { artifactId: 'artifact' },
+        ownerId: 'owner',
+        credential,
+      })
+    ).toEqual(['source-org', 'member-org']);
+  });
+
+  it('reads no memberships without a credential, even with an owner', async () => {
+    mocks.memberships.mockResolvedValue(['blocked-org']);
+    expect(await publicationOrganizationIds({ tier: 'user', scopeId: 'owner', ownerId: 'owner' })).toEqual([]);
+    expect(mocks.memberships).not.toHaveBeenCalled();
   });
 });

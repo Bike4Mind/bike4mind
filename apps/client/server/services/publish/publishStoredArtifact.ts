@@ -30,7 +30,7 @@ import {
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
-import { assertPublicationPublicLink } from './organizationPolicy';
+import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { planVersionedPublish, versionsPushUpdate } from './planPublishVersions';
 import { consumePublishAction } from './publishRateLimit';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
@@ -69,6 +69,7 @@ interface PublishCommon {
   artifact: StoredArtifactToPublish;
   content: string;
   logger: PublishLogger;
+  credential?: PublicationCredential;
 }
 
 export interface PublishedPage {
@@ -382,7 +383,13 @@ export async function publishStoredArtifact(
   const accessGate = input.accessGate ? await buildAccessGate(input.accessGate) : null;
 
   if (viz.visibility === 'public') {
-    await assertPublicationPublicLink({ tier: 'user', scopeId: user.id, source: { artifactId: artifact.id } });
+    await assertPublicationPublicLink({
+      tier: 'user',
+      scopeId: user.id,
+      source: { artifactId: artifact.id },
+      ownerId: user.id,
+      credential: input.credential,
+    });
   }
 
   const [previous, slugTaken] = await Promise.all([
@@ -414,7 +421,13 @@ export async function republishStoredArtifact(input: PublishCommon): Promise<Pub
   if (!previous) throw new NotFoundError('Artifact is not published');
   // A republish can push new content to a page that is public or reachable through a live share link.
   if (previous.visibility === 'public' || liveShareTokens(previous).length > 0) {
-    await assertPublicationPublicLink({ tier: 'user', scopeId: user.id, source: { artifactId: artifact.id } });
+    await assertPublicationPublicLink({
+      tier: 'user',
+      scopeId: user.id,
+      source: { artifactId: artifact.id },
+      ownerId: user.id,
+      credential: input.credential,
+    });
   }
   const page = await renderPage(artifact, input.content);
   return writePage({ ...input, slug: previous.slug, previous, settings: null, page });

@@ -3,6 +3,7 @@ import {
   sessionRepository,
   projectRepository,
   fabFileRepository,
+  organizationRepository,
   assertOrganizationPublicLink,
 } from '@bike4mind/database';
 import type { PublishScopeTier } from '@bike4mind/common';
@@ -11,7 +12,13 @@ export type PublicationPolicyContext = {
   tier?: PublishScopeTier;
   scopeId?: string;
   source?: { artifactId?: string; sessionId?: string; fabFileId?: string };
+  /** The page owner; read only with a credential. */
+  ownerId?: string;
+  /** Set when the caller used an API key or connector grant (see server/publish/publicationCredential.ts). */
+  credential?: PublicationCredential;
 };
+
+export type PublicationCredential = { billingOrganizationId: string | null };
 
 export async function publicationOrganizationIds(context: PublicationPolicyContext): Promise<string[]> {
   const ids = new Set<string>();
@@ -43,6 +50,14 @@ export async function publicationOrganizationIds(context: PublicationPolicyConte
   if (source?.fabFileId) {
     const file = await fabFileRepository.findById(source.fabFileId);
     if (file?.organizationId) ids.add(file.organizationId);
+  }
+  // A credential publishes without the session UI's org context, so every org the owner belongs to
+  // and the key's billing org must allow public links too. Session publishes keep the old set.
+  if (context.credential) {
+    if (context.ownerId) {
+      for (const id of await organizationRepository.findMembershipOrgIds(context.ownerId)) ids.add(id);
+    }
+    if (context.credential.billingOrganizationId) ids.add(context.credential.billingOrganizationId);
   }
   return [...ids];
 }

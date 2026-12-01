@@ -16,6 +16,7 @@ import {
   toShareLinkResource,
 } from '@server/publish/publishedPageSubresources';
 import { declaredStatuses, withStatusMap } from '@server/publish/v1PublishedPageRoute';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 const cursorScope = (publicId: string) => `v1.published-page-share-links:${publicId}`;
 
@@ -50,6 +51,7 @@ const createRoute = nextRouteForContract(createPublishedPageShareLinkContract, {
         logger: req.logger,
         publicId: public_id,
         additional: true,
+        credential: publicationCredential(req),
         expiresAt: req.validated.expires_at,
       }),
     toDeclared

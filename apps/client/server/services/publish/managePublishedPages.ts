@@ -25,7 +25,7 @@ import {
   type ListQueryParams,
   type PublishUser,
 } from '@server/services/publish';
-import { assertPublicationPublicLink } from './organizationPolicy';
+import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { consumePublishAction } from './publishRateLimit';
 import { displayReplyTitle } from './plainTitle';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
@@ -419,10 +419,11 @@ export interface UpdatePublishedPageInput {
   patch: PublishedPagePatch;
   /** The request the user came from, so the trust gate can share its subscription read. */
   request?: OutboundRequest;
+  credential?: PublicationCredential;
 }
 
 export async function updatePublishedPage(input: UpdatePublishedPageInput): Promise<PublishedPageRecord> {
-  const { user, logger, publicId, patch, request } = input;
+  const { user, logger, publicId, patch, request, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!canManage(artifact, user)) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
@@ -447,7 +448,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     const viz = resolveVisibility(artifact.tier, patch.visibility);
     if (!viz.ok) fail(BadRequestError, 'invalid_override', viz.error, viz.code);
     artifact.visibility = patch.visibility;
-    if (artifact.visibility === 'public') await assertPublicationPublicLink(artifact);
+    if (artifact.visibility === 'public') {
+      await assertPublicationPublicLink({
+        tier: artifact.tier,
+        scopeId: artifact.scopeId,
+        source: artifact.source ?? undefined,
+        ownerId: artifact.ownerId,
+        credential,
+      });
+    }
   }
   if (patch.accessGate !== undefined) {
     if (patch.accessGate === null) {
