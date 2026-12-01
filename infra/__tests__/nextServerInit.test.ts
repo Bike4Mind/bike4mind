@@ -156,6 +156,6 @@ describe('Next server bundle load during Lambda init', () => {
       'injections: [ ...(args.warm ? [useServerWarmingInjection(planServer.streaming)] : []), ...(planServer.injections || []), ],'
     );
     expect(ssrSite).toMatch(/const server = new Function\( \.\.\.transform\( args\.transform\?\.server,/);
-    expect(nextjs).toContain('`outer:if (process.env.SST_KEY_FILE) {`');
+    expect(nextjs).toMatch(/`outer:if \(process\.env\.SST_KEY_FILE\) \{`/);
   });
 });
