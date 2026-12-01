@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,7 @@ vi.mock('electron', () => {
 
 const HOSTED = 'https://b4m.example.com';
 const VAULT_FILE = 'auth-vault.json';
+const KEY_REFERENCE_FILE = 'secret-key.json';
 const POSIX = process.platform !== 'win32';
 
 /** A JWT-shaped token whose payload carries only the `id` claim the vault labels tokens with. */
@@ -498,11 +499,65 @@ describe.skipIf(!POSIX)('stored-secret protection', () => {
     await auth.initialize();
     expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'key-missing' });
 
-    await auth.startSignIn();
+    const started = await auth.startSignIn();
+    expect(started.credentialsReset).toMatchObject({ kind: 'credentials-reset', reason: 'key-missing' });
     expect(auth.secretProtection().kind).toBe('os-key');
     expect(device.initiateDeviceFlow).toHaveBeenCalledTimes(1);
     const vault = JSON.parse(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')) as { tokens: object };
     expect(vault.tokens).toEqual({});
+  });
+
+  describe('with the key record deleted and sealed tokens on disk', () => {
+    async function sealedWithoutRecord(working: WrappingKeyStore): Promise<string> {
+      const dataDirectory = await scratchDirectory();
+      const first = await signedInWith(dataDirectory, working);
+      first.auth.dispose();
+      await rm(join(dataDirectory, KEY_REFERENCE_FILE));
+      return dataDirectory;
+    }
+
+    it('keeps the tokens and refuses sign-in while the keyring is locked', async () => {
+      const working = workingKeyStore();
+      const dataDirectory = await sealedWithoutRecord(working);
+      const sealedVault = await readFile(join(dataDirectory, VAULT_FILE), 'utf8');
+      const obtain = vi.fn(async (): Promise<KeyObtained> => ({ state: 'locked' }));
+      const { auth, device } = build(dataDirectory, {
+        secretKeyStore: { backend: 'secret-service', read: async () => ({ state: 'locked' }), obtain },
+      });
+      await auth.initialize();
+
+      expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'locked' });
+      await expect(auth.startSignIn()).rejects.toThrow(/Cannot sign in: the Secret Service is locked/);
+      expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+      expect(obtain).not.toHaveBeenCalled();
+      expect(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')).toBe(sealedVault);
+      await expect(stat(join(dataDirectory, KEY_REFERENCE_FILE))).rejects.toThrow();
+    });
+
+    it('rebuilds the record and reads the tokens when the key is still held', async () => {
+      const working = workingKeyStore();
+      const dataDirectory = await sealedWithoutRecord(working);
+      const { auth, device } = build(dataDirectory, { secretKeyStore: working });
+      await auth.initialize();
+
+      expect(auth.secretProtection()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+      expect(auth.status().account).toMatchObject({ userId: 'user-1' });
+      expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+      await expect(stat(join(dataDirectory, KEY_REFERENCE_FILE))).resolves.toBeTruthy();
+    });
+
+    it('replaces the key at sign-in only once the store says it is missing, and says so once', async () => {
+      const dataDirectory = await sealedWithoutRecord(workingKeyStore());
+      const { auth, logger } = build(dataDirectory, { secretKeyStore: workingKeyStore() });
+      await auth.initialize();
+      expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'key-missing' });
+
+      const started = await auth.startSignIn();
+      expect(started.credentialsReset).toMatchObject({ reason: 'key-missing', previousKeyIds: [expect.any(String)] });
+      expect(auth.secretProtection().kind).toBe('os-key');
+      const resets = logger.warn.mock.calls.filter(([line]) => String(line).includes('were reset'));
+      expect(resets).toHaveLength(1);
+    });
   });
 
   it.each([

@@ -8,8 +8,15 @@ import { normalizeSelection, validateSelection } from '../../main/auth/environme
 import { TokenVault, type VaultFile } from '../../main/auth/tokenVault';
 import { createVaultFile } from '../../main/auth/vaultFile';
 import { accountOf } from './hostAccount';
-import { describeSecretProtection, HostSecretCipher, type SecretProtection } from './hostSecretCipher';
+import {
+  type CredentialReset,
+  describeCredentialReset,
+  describeSecretProtection,
+  HostSecretCipher,
+  type SecretProtection,
+} from './hostSecretCipher';
 import { ensurePrivateDirectory, restrictMode } from './privateDirectory';
+import { readSealedKeyIds } from './sealedKeyIds';
 import { createSecretServiceKeyStore } from './secretService/secretServiceKeyStore';
 import type { WrappingKeyStore } from './wrappingKeyStore';
 
@@ -18,6 +25,12 @@ const OWNER_ONLY_FILE = 0o600;
 
 export type HostSignInStart = HostResult<'host/auth/start'>;
 export type HostAuthStatus = HostResult<'host/auth/status'>;
+/**
+ * The wire result plus what stays in-process until the host protocol carries it:
+ * `credentialsReset` is set on the start that replaced a lost host key and so dropped the
+ * sign-ins stored on this host.
+ */
+export type HeadlessSignInStart = HostSignInStart & { credentialsReset?: CredentialReset };
 
 export type HeadlessHostAuthOptions = {
   /** Holds the vault; created 0700, and tightened to it if it exists looser. */
@@ -43,7 +56,7 @@ export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & 
    * Start the device flow and resolve once the code is ready, without waiting for approval.
    * Concurrent and repeated calls share the pending flow. The outcome arrives through state.
    */
-  startSignIn(): Promise<HostSignInStart>;
+  startSignIn(): Promise<HeadlessSignInStart>;
   status(): HostAuthStatus;
   /** How stored secrets are protected, including why an OS store is not in use. */
   secretProtection(): SecretProtection;
@@ -66,16 +79,18 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
   private readonly vault: TokenVault;
   private readonly service: AuthService;
   private readonly listeners = new Set<(state: AuthState) => void>();
-  private starting: Promise<HostSignInStart> | null = null;
+  private starting: Promise<HeadlessSignInStart> | null = null;
 
   constructor(private readonly options: HeadlessHostAuthOptions) {
+    const vaultFile = this.privateVaultFile();
     this.cipher = new HostSecretCipher({
       platform: process.platform,
       dataDirectory: options.dataDirectory,
       keyStore:
         options.secretKeyStore === undefined ? defaultSecretKeyStore(options.dataDirectory) : options.secretKeyStore,
+      sealedKeyIds: () => readSealedKeyIds(() => vaultFile.read()),
     });
-    this.vault = new TokenVault(this.cipher, this.privateVaultFile(), options.logger);
+    this.vault = new TokenVault(this.cipher, vaultFile, options.logger);
     this.service = new AuthService({
       vault: this.vault,
       logger: options.logger,
@@ -107,7 +122,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
     await this.service.initialize();
   }
 
-  startSignIn(): Promise<HostSignInStart> {
+  startSignIn(): Promise<HeadlessSignInStart> {
     if (this.starting) return this.starting;
 
     const state = this.service.getState();
@@ -124,7 +139,10 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
     }
 
     this.starting = this.prepareSecretsForSignIn()
-      .then(() => this.beginSignIn())
+      .then(async credentialsReset => {
+        const start = await this.beginSignIn();
+        return credentialsReset ? { ...start, credentialsReset } : start;
+      })
       .finally(() => {
         this.starting = null;
       });
@@ -196,24 +214,32 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
   /**
    * Runs before every device flow, so new tokens are never kept where stored ones cannot follow:
    * - A store that came up since start-up is adopted, and the session it holds is restored.
-   * - A lost key (`key-missing`, `reference-unreadable`) is replaced; its sealed secrets are dropped.
-   * - A recorded key that is locked or unreachable refuses the sign-in with the reason, rather than
-   *   starting a memory-only session that the stored one would replace on the next start.
+   * - A key the store definitively lacks is replaced; the secrets it sealed are dropped, and the
+   *   returned {@link CredentialReset} says so. See {@link HostSecretCipher.replaceLostKey}.
+   * - A key that is locked, unreachable or not conclusively looked up refuses the sign-in with the
+   *   reason, rather than starting a memory-only session that the stored one would replace on the
+   *   next start. Nothing stored is replaced or dropped.
    * `unprotectable` (Windows) still signs in, memory-only, as before.
    */
-  private async prepareSecretsForSignIn(): Promise<void> {
+  private async prepareSecretsForSignIn(): Promise<CredentialReset | undefined> {
     const before = this.cipher.protection;
     let after = before;
+    let reset: CredentialReset | undefined;
     if (before.kind !== 'os-key') {
       try {
         after = await this.cipher.open();
-        if (after.kind === 'unavailable') after = await this.cipher.replaceLostKey();
+        if (after.kind === 'unavailable') ({ protection: after, reset } = await this.cipher.replaceLostKey());
       } catch (err) {
         this.options.logger.warn(
           `SECRETS: re-checking secret protection failed (${err instanceof Error ? err.name : 'unknown'})`
         );
         after = this.cipher.protection;
       }
+    }
+    if (reset) {
+      this.options.logger.warn(
+        `SECRETS: ${describeCredentialReset(reset)} (previous key ${reset.previousKeyIds.join(', ')})`
+      );
     }
     if (!sameProtection(before, after)) {
       this.reportProtection(after);
@@ -223,6 +249,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
     if (after.kind === 'unavailable' && after.reason !== 'unprotectable') {
       throw new Error(`Cannot sign in: ${describeSecretProtection(after)}.`);
     }
+    return reset;
   }
 
   private reportProtection(protection: SecretProtection): void {

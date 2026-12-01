@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { describeSecretProtection, HostSecretCipher } from './hostSecretCipher';
 import { createPermissionProtectedCipher } from './permissionProtectedCipher';
 import { SECRET_KEY_REFERENCE_FILE, writeSecretKeyReference } from './secretKeyReference';
-import { ForeignKeyError, isWrappedKeyBlob, WrappedKeyCipher } from './wrappedKeyCipher';
+import { ForeignKeyError, isWrappedKeyBlob, WrappedKeyCipher, wrappedBlobKeyId } from './wrappedKeyCipher';
 import type { KeyLookup, KeyObtained, WrappingKeyStore } from './wrappingKeyStore';
 
 const POSIX = process.platform !== 'win32';
@@ -47,8 +47,19 @@ async function referenceTo(
   await writeSecretKeyReference(dataDirectory, { version: 1, backend, keyId, createdAt: '2026-12-01T00:00:00.000Z' });
 }
 
-function cipher(dataDirectory: string, keyStore: WrappingKeyStore | null, platform: NodeJS.Platform = 'linux') {
-  return new HostSecretCipher({ platform, dataDirectory, keyStore });
+/** `blobs` stand in for the vault: the cipher learns the key ids they name, as the host's probe would. */
+function cipher(
+  dataDirectory: string,
+  keyStore: WrappingKeyStore | null,
+  platform: NodeJS.Platform = 'linux',
+  blobs: Buffer[] = []
+) {
+  const sealedKeyIds = async () => [...new Set(blobs.flatMap(blob => wrappedBlobKeyId(blob) ?? []))];
+  return new HostSecretCipher({ platform, dataDirectory, keyStore, sealedKeyIds });
+}
+
+async function recordedReference(dataDirectory: string): Promise<{ keyId: string }> {
+  return JSON.parse(await readFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'utf8')) as { keyId: string };
 }
 
 describe('HostSecretCipher', () => {
@@ -274,7 +285,7 @@ describe('HostSecretCipher', () => {
   });
 
   describe('replaceLostKey', () => {
-    it('replaces a missing key with a new one; secrets sealed under the old key no longer open', async () => {
+    it('replaces a key the store says is missing, and reports the reset', async () => {
       const dataDirectory = await scratch();
       const store = fakeStore();
       const lostId = randomUUID();
@@ -283,39 +294,179 @@ describe('HostSecretCipher', () => {
       expect((await host.open()).kind).toBe('unavailable');
       const sealedUnderLostKey = new WrappedKeyCipher(lostId, randomBytes(32)).encryptString(SECRET);
 
-      expect(await host.replaceLostKey()).toEqual({ kind: 'os-key', backend: 'secret-service' });
-      const reference = JSON.parse(await readFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'utf8')) as {
-        keyId: string;
-      };
-      expect(reference.keyId).not.toBe(lostId);
+      expect(await host.replaceLostKey()).toEqual({
+        protection: { kind: 'os-key', backend: 'secret-service' },
+        reset: {
+          kind: 'credentials-reset',
+          reason: 'key-missing',
+          backend: 'secret-service',
+          previousKeyIds: [lostId],
+        },
+      });
+      expect((await recordedReference(dataDirectory)).keyId).not.toBe(lostId);
       expect(() => host.decryptString(sealedUnderLostKey)).toThrow(ForeignKeyError);
     });
 
-    it('finds the stored key again when only the reference was unreadable', async () => {
+    it('finds the stored key again when the reference is unreadable and nothing is sealed', async () => {
       const dataDirectory = await scratch();
       const store = fakeStore();
       const first = cipher(dataDirectory, store);
       await first.open();
-      const sealed = first.encryptString(SECRET);
       await writeFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'not json');
 
       const host = cipher(dataDirectory, store);
       expect(await host.open()).toMatchObject({ reason: 'reference-unreadable' });
-      expect(await host.replaceLostKey()).toMatchObject({ kind: 'os-key' });
-      expect(host.decryptString(sealed)).toBe(SECRET);
+      expect(await host.replaceLostKey()).toEqual({ protection: { kind: 'os-key', backend: 'secret-service' } });
       expect(store.keys.size).toBe(1);
+      expect((await recordedReference(dataDirectory)).keyId).toBe([...store.keys.keys()][0]);
     });
 
     it.each([
       ['locked', { state: 'locked' } as const],
       ['store-missing', { state: 'absent' } as const],
+      ['store-error', { state: 'failed', detail: 'timed out' } as const],
     ])('keeps a recorded key that is only %s', async (_reason, lookup) => {
       const dataDirectory = await scratch();
       await referenceTo(dataDirectory, randomUUID());
-      const host = cipher(dataDirectory, fakeStore({ read: () => lookup }));
+      const store = fakeStore({ read: () => lookup });
+      const host = cipher(dataDirectory, store);
       const opened = await host.open();
-      expect(await host.replaceLostKey()).toEqual(opened);
+      expect(await host.replaceLostKey()).toEqual({ protection: opened });
+      expect(store.obtain).not.toHaveBeenCalled();
       expect(await readdir(dataDirectory)).toEqual([SECRET_KEY_REFERENCE_FILE]);
+    });
+
+    it('replaces nothing when no new key can be obtained, and keeps the old reference', async () => {
+      const dataDirectory = await scratch();
+      const lostId = randomUUID();
+      await referenceTo(dataDirectory, lostId);
+      const host = cipher(dataDirectory, fakeStore({ obtain: () => ({ state: 'locked' }) }));
+      await host.open();
+
+      expect(await host.replaceLostKey()).toEqual({
+        protection: { kind: 'unavailable', backend: 'secret-service', reason: 'locked' },
+      });
+      expect((await recordedReference(dataDirectory)).keyId).toBe(lostId);
+    });
+
+    it('decides again before replacing, so a key that came back is used rather than replaced', async () => {
+      const dataDirectory = await scratch();
+      const store = fakeStore();
+      const keyId = randomUUID();
+      await referenceTo(dataDirectory, keyId);
+      const host = cipher(dataDirectory, store);
+      await host.open();
+      const key = randomBytes(32);
+      store.keys.set(keyId, Buffer.from(key));
+
+      expect(await host.replaceLostKey()).toEqual({ protection: { kind: 'os-key', backend: 'secret-service' } });
+      expect(host.decryptString(new WrappedKeyCipher(keyId, key).encryptString(SECRET))).toBe(SECRET);
+      expect(store.obtain).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sealed blobs with the key reference gone or unreadable', () => {
+    async function sealedUnder(keyId: string, key: Buffer) {
+      return [new WrappedKeyCipher(keyId, Buffer.from(key)).encryptString(SECRET)];
+    }
+
+    it('keeps the secrets and refuses to replace the key while the store is locked', async () => {
+      const dataDirectory = await scratch();
+      const blobs = await sealedUnder(randomUUID(), randomBytes(32));
+      const store = fakeStore({ read: () => ({ state: 'locked' }) });
+      const host = cipher(dataDirectory, store, 'linux', blobs);
+
+      expect(await host.open()).toEqual({ kind: 'unavailable', backend: 'secret-service', reason: 'locked' });
+      expect(() => host.decryptString(blobs[0] as Buffer)).toThrow(/unavailable/);
+      expect((await host.replaceLostKey()).reset).toBeUndefined();
+      expect(store.obtain).not.toHaveBeenCalled();
+      expect(await readdir(dataDirectory)).toEqual([]);
+    });
+
+    it('rebuilds the reference from the blob when the store still holds the key', async () => {
+      const dataDirectory = await scratch();
+      const store = fakeStore();
+      const keyId = randomUUID();
+      const key = randomBytes(32);
+      store.keys.set(keyId, Buffer.from(key));
+      const blobs = await sealedUnder(keyId, key);
+      const host = cipher(dataDirectory, store, 'linux', blobs);
+
+      expect(await host.open()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+      expect(host.decryptString(blobs[0] as Buffer)).toBe(SECRET);
+      expect((await recordedReference(dataDirectory)).keyId).toBe(keyId);
+      expect(store.obtain).not.toHaveBeenCalled();
+    });
+
+    it('reports key-missing when the store definitively lacks the key, and replaces it only then', async () => {
+      const dataDirectory = await scratch();
+      const lostId = randomUUID();
+      const host = cipher(dataDirectory, fakeStore(), 'linux', await sealedUnder(lostId, randomBytes(32)));
+
+      expect(await host.open()).toMatchObject({ kind: 'unavailable', reason: 'key-missing' });
+      expect(await host.replaceLostKey()).toMatchObject({
+        protection: { kind: 'os-key' },
+        reset: { kind: 'credentials-reset', previousKeyIds: [lostId] },
+      });
+      expect((await recordedReference(dataDirectory)).keyId).not.toBe(lostId);
+    });
+
+    it('looks the blob key up when the reference is unreadable, and leaves the reference alone if locked', async () => {
+      const dataDirectory = await scratch();
+      await writeFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'not json');
+      const store = fakeStore({ read: () => ({ state: 'locked' }) });
+      const host = cipher(dataDirectory, store, 'linux', await sealedUnder(randomUUID(), randomBytes(32)));
+
+      expect(await host.open()).toMatchObject({ reason: 'locked' });
+      expect((await host.replaceLostKey()).reset).toBeUndefined();
+      expect(await readFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'utf8')).toBe('not json');
+    });
+
+    it('rewrites an unreadable reference from the blob when the key is found', async () => {
+      const dataDirectory = await scratch();
+      await writeFile(join(dataDirectory, SECRET_KEY_REFERENCE_FILE), 'not json');
+      const store = fakeStore();
+      const keyId = randomUUID();
+      const key = randomBytes(32);
+      store.keys.set(keyId, Buffer.from(key));
+      const host = cipher(dataDirectory, store, 'linux', await sealedUnder(keyId, key));
+
+      expect(await host.open()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+      expect((await recordedReference(dataDirectory)).keyId).toBe(keyId);
+    });
+
+    it('refuses to choose between two keys the store holds', async () => {
+      const dataDirectory = await scratch();
+      const store = fakeStore();
+      const blobs: Buffer[] = [];
+      for (let i = 0; i < 2; i++) {
+        const keyId = randomUUID();
+        const key = randomBytes(32);
+        store.keys.set(keyId, Buffer.from(key));
+        blobs.push(...(await sealedUnder(keyId, key)));
+      }
+      const host = cipher(dataDirectory, store, 'linux', blobs);
+
+      expect(await host.open()).toMatchObject({
+        reason: 'store-error',
+        detail: expect.stringMatching(/more than one/),
+      });
+      expect((await host.replaceLostKey()).reset).toBeUndefined();
+    });
+
+    it('refuses to decide when the vault cannot be inspected', async () => {
+      const dataDirectory = await scratch();
+      const store = fakeStore();
+      const host = new HostSecretCipher({
+        platform: 'linux',
+        dataDirectory,
+        keyStore: store,
+        sealedKeyIds: () => Promise.reject(new Error('EACCES')),
+      });
+
+      expect(await host.open()).toMatchObject({ reason: 'store-error' });
+      expect((await host.replaceLostKey()).reset).toBeUndefined();
+      expect(store.obtain).not.toHaveBeenCalled();
     });
   });
 
@@ -340,6 +491,13 @@ describe('HostSecretCipher', () => {
 
 describe('WrappedKeyCipher', () => {
   const keyId = randomUUID();
+
+  it('names its key id in the header, readable without the key', () => {
+    const blob = new WrappedKeyCipher(keyId, randomBytes(32)).encryptString(SECRET);
+    expect(wrappedBlobKeyId(blob)).toBe(keyId);
+    expect(wrappedBlobKeyId(blob.subarray(0, 30))).toBeNull();
+    expect(wrappedBlobKeyId(createPermissionProtectedCipher('linux').encryptString(SECRET))).toBeNull();
+  });
 
   it('round-trips and rejects a tampered blob', () => {
     const wrapped = new WrappedKeyCipher(keyId, randomBytes(32));

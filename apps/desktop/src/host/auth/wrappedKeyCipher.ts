@@ -72,3 +72,10 @@ function uuidBytes(keyId: string): Buffer {
   if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('A key id is a lowercase UUID.');
   return Buffer.from(hex, 'hex');
 }
+
+/** The key id a sealed blob names in its header, or null when the blob is not one or is cut short. */
+export function wrappedBlobKeyId(encrypted: Buffer): string | null {
+  if (!isWrappedKeyBlob(encrypted) || encrypted.length < HEADER_BYTES) return null;
+  const hex = encrypted.subarray(MARKER.length, MARKER.length + KEY_ID_BYTES).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

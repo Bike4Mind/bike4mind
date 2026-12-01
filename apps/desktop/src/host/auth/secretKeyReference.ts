@@ -79,16 +79,6 @@ export async function writeSecretKeyReference(dataDirectory: string, reference: 
   await syncDirectory(dataDirectory);
 }
 
-/** Forgets the recorded key, so the next open finds or creates one again. A missing file is fine. */
-export async function removeSecretKeyReference(dataDirectory: string): Promise<void> {
-  try {
-    await unlink(secretKeyReferencePath(dataDirectory));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
-  await syncDirectory(dataDirectory);
-}
-
 async function syncDirectory(directory: string): Promise<void> {
   const handle = await open(directory, 'r');
   try {

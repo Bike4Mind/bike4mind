@@ -122,7 +122,11 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     homeDirectory,
     capabilities: HEADLESS_HOST_CAPABILITIES,
     account: () => auth.status().account,
-    startSignIn: () => auth.startSignIn(),
+    // Only the wire fields: `credentialsReset` stays in-process until the protocol carries it.
+    startSignIn: async () => {
+      const { verificationUrl, userCode, expiresAt } = await auth.startSignIn();
+      return { verificationUrl, userCode, expiresAt };
+    },
     onAuthStateChanged: listener => {
       authListeners.add(listener);
       return () => authListeners.delete(listener);

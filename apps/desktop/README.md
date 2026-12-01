@@ -966,7 +966,10 @@ token.
   owner-only (0600) file; Windows keeps tokens in memory only. The host never prompts or unlocks,
   and never starts a keyring daemon. Once a key is recorded, a locked or unreachable store refuses
   sign-in with the reason (unlock it, then sign in or restart the host) rather than writing weaker
-  files. A key the store has lost is replaced at the next sign-in. The code is in
+  files. Each sealed blob names its key, so a deleted or unreadable `secret-key.json` is rebuilt
+  from the blobs when the store still holds the key. A key is replaced, at the next sign-in, only
+  when the store answers that it no longer has it; the tokens it sealed are then dropped, and the
+  sign-in result and the log say the stored sign-ins were reset. The code is in
   `src/host/auth/` (`hostSecretCipher.ts`, and the D-Bus client in `secretService/`).
 - **Secret key per build type.** Windows, Linux, unpackaged runs and macOS builds signed with a
   Developer ID use Electron `safeStorage`. A packaged macOS build whose signature has no team
