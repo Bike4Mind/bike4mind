@@ -326,7 +326,6 @@ function lastUpdatedOf(version: string): string {
   return version.slice(WEB_VERSION_PREFIX.length, version.lastIndexOf('|'));
 }
 
-/** Re-reads the whole notebook and replaces the desktop copy; quest ids keep message ids stable. */
 /**
  * The web's last model when the server's synced-chat list still offers it: `lastUsedModel` may predate
  * a plan change, belong to another payer's policy, or be retired, and a linked send never repairs it.
@@ -338,6 +337,7 @@ async function offeredLastUsedModel(notebook: WebNotebook, deps: WebSyncDeps): P
   return offered?.includes(model) ? model : undefined;
 }
 
+/** Re-reads the whole notebook and replaces the desktop copy; quest ids keep message ids stable. */
 export async function importNotebook(
   notebook: WebNotebook,
   sessionId: string,
