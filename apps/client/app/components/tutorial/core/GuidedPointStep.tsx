@@ -38,14 +38,18 @@ function useLatest<T>(value: T) {
 }
 
 function NavCue({ navKey, setAnchor }: Pick<TutorialStepProps, 'setAnchor'> & { navKey: string }) {
-  useEffect(
-    () =>
-      observeBody(() => {
-        const anchor = [`sidenav-more-${navKey}`, `sidenav-nav-${navKey}`, 'sidenav-nav-more'].find(byTestid);
-        setAnchor(anchor, { placement: 'right' });
-      }),
-    [navKey, setAnchor]
-  );
+  useEffect(() => {
+    let current: string | undefined;
+    let announced = false;
+    return observeBody(() => {
+      const anchor = [`sidenav-more-${navKey}`, `sidenav-nav-${navKey}`, 'sidenav-nav-more'].find(byTestid);
+      // The body mutates constantly; only a changed anchor is worth a runner re-render.
+      if (announced && anchor === current) return;
+      announced = true;
+      current = anchor;
+      setAnchor(anchor, { placement: 'right' });
+    });
+  }, [navKey, setAnchor]);
   return null;
 }
 
@@ -77,8 +81,10 @@ function FillInput({ testid, value }: { testid: string; value: string }) {
   useEffect(() => {
     let filled = false;
     const stop = observeBody(() => {
-      const input = byTestid(testid);
-      if (filled || !(input instanceof HTMLInputElement) || input.value) return;
+      const node = byTestid(testid);
+      // Joy's Input forwards data-testid to its root div, so the field sits underneath the node.
+      const input = node instanceof HTMLInputElement ? node : node?.querySelector('input');
+      if (filled || !input || input.value) return;
       filled = true;
       // The framework tracks the value setter, so assign through the prototype to fire its change handler.
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);

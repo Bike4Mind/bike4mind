@@ -109,15 +109,36 @@ describe('GuidedPointStep', () => {
     });
   });
 
+  describe('navKey re-renders', () => {
+    it('does not re-announce an unchanged anchor on unrelated DOM changes', async () => {
+      addElement('div', 'sidenav-nav-more');
+      const p = props({ navKey: 'projects' });
+      render(<GuidedPointStep {...p} />);
+      const before = vi.mocked(p.setAnchor).mock.calls.length;
+      await act(async () => {
+        document.body.appendChild(document.createElement('span'));
+      });
+      expect(vi.mocked(p.setAnchor).mock.calls.length).toBe(before);
+    });
+  });
+
   describe('fill', () => {
+    // Mirrors Joy's Input: the testid sits on the wrapper div, the field is nested inside it.
+    const addWrappedInput = () => {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-testid', 'name-input');
+      const input = document.createElement('input');
+      wrapper.appendChild(input);
+      return { wrapper, input };
+    };
+
     it('types the sample value into the input once it shows', async () => {
       const onInput = vi.fn();
       render(<GuidedPointStep {...props({ fill: { testid: 'name-input', value: 'Website refresh' } })} />);
-      const input = document.createElement('input') as HTMLInputElement;
-      input.setAttribute('data-testid', 'name-input');
+      const { wrapper, input } = addWrappedInput();
       input.addEventListener('input', onInput);
       await act(async () => {
-        document.body.appendChild(input);
+        document.body.appendChild(wrapper);
       });
       expect(input.value).toBe('Website refresh');
       expect(onInput).toHaveBeenCalledTimes(1);
@@ -125,11 +146,10 @@ describe('GuidedPointStep', () => {
 
     it('leaves text the user already typed', async () => {
       render(<GuidedPointStep {...props({ fill: { testid: 'name-input', value: 'Website refresh' } })} />);
-      const input = document.createElement('input') as HTMLInputElement;
-      input.setAttribute('data-testid', 'name-input');
+      const { wrapper, input } = addWrappedInput();
       input.value = 'Mine';
       await act(async () => {
-        document.body.appendChild(input);
+        document.body.appendChild(wrapper);
       });
       expect(input.value).toBe('Mine');
     });
