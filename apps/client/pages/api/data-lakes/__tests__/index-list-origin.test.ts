@@ -42,6 +42,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  isFeatureEnabled: vi.fn(async () => false),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
@@ -67,6 +68,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findByIds: vi.fn().mockResolvedValue([]) },
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(false) },
   fallbackLakeSettingsRepository: { findByLakeIds: vi.fn().mockResolvedValue([]) },
+  lakeFollowRepository: { listLakeIdsForUser: vi.fn(async () => []) },
   orgGitHubLakeConnectionRepository: { findBoundDataLakeIds: mockFindBoundDataLakeIds },
 }));
 
