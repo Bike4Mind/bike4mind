@@ -1,13 +1,17 @@
 import { useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
+import { useSessions } from '@client/app/contexts/SessionsContext';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTutorialHost } from '../hostBase';
+import { LANDED_EARLIER_NOTICE } from '../TutorialRunner';
 import { tutorialProgressKey } from '../tutorialKeys';
 import { useTutorialStoreApi } from '../useTutorialStore';
+import { pickUpStep } from './pickUp';
+import { isUnderPage, stepPageOf } from './stepPage';
 import { useTutorialPicker } from './tutorialPickerStore';
 
 export const START_FAILED_NOTICE = "Couldn't start that tutorial - please try again.";
@@ -39,10 +43,22 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const store = useTutorialStoreApi();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
+  const { changeSession } = useSessions();
   const closePicker = useTutorialPicker(s => s.setOpen);
   const setLaunching = useTutorialPicker(s => s.setLaunching);
 
   const goToSession = (sessionId: string) => navigate({ to: '/notebooks/$id', params: { id: sessionId } });
+
+  /** Opens the walk where its step shows: its notebook, or the page an off-notebook step points into. */
+  const goToStep = async (tutorial: TutorialRunModule, sessionId: string, stepId: string) => {
+    const page = stepPageOf(tutorial.steps, stepId);
+    if (!page) return goToSession(sessionId);
+    // Off a notebook the host shows the walk only while its notebook is the current one (CoreTutorialHost), as it
+    // is when the user walked from it to this page.
+    await changeSession(sessionId);
+    if (!isUnderPage(router.state.location.pathname, page)) await navigate({ to: page });
+  };
 
   // One launch at a time: a double click must not open two tutorial notebooks. The picker stays open while the launch
   // is pending, closes just before navigating, and stays open on failure so the user can retry from it.
@@ -95,7 +111,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
     const live = store.getState().active;
     if (live?.moduleId === moduleId) {
       closePicker(false);
-      await goToSession(live.sessionId);
+      await goToStep(tutorial, live.sessionId, live.stepId);
       return;
     }
     let progress: Awaited<ReturnType<typeof transport.progress>>;
@@ -131,7 +147,9 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
     } finally {
       void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
     }
-    const stepId = tutorial.steps.some(s => s.id === entry.stepId) ? entry.stepId! : tutorial.steps[0].id;
+    // A dialog step the reload closed goes back to the step that opens it, as a pick-up does.
+    const picked = pickUpStep(tutorial.steps, entry.stepId);
+    const stepId = picked?.step.id ?? tutorial.steps[0].id;
     store.getState().begin({
       moduleId,
       sessionId: resumed.sessionId,
@@ -139,8 +157,9 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       version: resumed.version,
       revision: resumed.revision,
     });
+    if (picked?.earlier) toast(LANDED_EARLIER_NOTICE);
     closePicker(false);
-    await goToSession(resumed.sessionId);
+    await goToStep(tutorial, resumed.sessionId, stepId);
   };
 
   return { start: once(startNow), resume: once(resumeNow) };

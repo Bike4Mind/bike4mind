@@ -11,19 +11,25 @@ const transport = vi.hoisted(() => ({
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => undefined));
 const toast = vi.hoisted(() => vi.fn());
+const router = vi.hoisted(() => ({ state: { location: { pathname: '/notebooks/elsewhere' } } }));
+const changeSession = vi.hoisted(() => vi.fn(async (_sessionId: string) => undefined));
 
 vi.mock('../hostBase', async importOriginal => ({
   ...(await importOriginal<typeof import('../hostBase')>()),
   useTutorialHost: () => ({ apiBase: '/api/tutorials', transport }),
   useTutorialHostBase: () => '/api/tutorials',
 }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate, useRouter: () => router }));
+vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ changeSession }) }));
+// The runner's import chain is heavy and the launcher needs only its notice.
+vi.mock('../TutorialRunner', () => ({ LANDED_EARLIER_NOTICE: 'Picks up at the step that sets the page up.' }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('@client/app/hooks/useChatInput', () => ({
   useChatInput: { getState: () => ({ setDraft: vi.fn(), setChatInputValue: vi.fn(), requestFocus: vi.fn() }) },
 }));
 
 import { CORE_TUTORIALS_API_BASE } from '../hostBase';
+import { LANDED_EARLIER_NOTICE } from '../TutorialRunner';
 import { resetTutorialStores, tutorialStoreFor } from '../useTutorialStore';
 import { useTutorialPicker } from './tutorialPickerStore';
 import {
@@ -57,12 +63,33 @@ const savedWalk = {
 const started = { sessionId: 'new', version: 1, revision: 0 };
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 
-const renderLauncherWithClient = () => {
+// Shaped like the core Projects walk: it crosses from its notebook to Projects and a project's page, and back.
+const projects = {
+  id: 'projects',
+  title: 'Work in a project',
+  pitch: '',
+  version: 1,
+  revision: 0,
+  steps: [
+    { id: 'projects-open', type: 'point', anchor: 'sidenav-nav-projects', body: '' },
+    { id: 'projects-create', type: 'point', anchor: 'new-project-btn', body: '' },
+    { id: 'projects-name', type: 'point', body: '' },
+    { id: 'projects-files-tab', type: 'point', anchor: 'project-tab-files', body: '' },
+    { id: 'projects-ask', type: 'prompt', turn: 0, prompt: 'Due?', anchor: 'session-bottom-container', body: '' },
+    { id: 'projects-renamed', type: 'point', anchor: 'some-new-anchor', body: '' },
+    { id: 'projects-done', type: 'bridge', body: '' },
+  ],
+} as unknown as TutorialRunModule;
+
+const savedAt = (stepId: string) =>
+  ({ ...savedWalk, sessionId: 'walk', stepId }) as unknown as TutorialProgressEntry;
+
+const renderLauncherWithClient = (modules: readonly TutorialRunModule[] = [firstSteps]) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return { client, launcher: renderHook(() => useCoreTutorialLauncher([firstSteps]), { wrapper }).result };
+  return { client, launcher: renderHook(() => useCoreTutorialLauncher(modules), { wrapper }).result };
 };
 
 const renderLauncher = () => renderLauncherWithClient().launcher;
@@ -76,6 +103,7 @@ afterEach(() => {
   vi.clearAllMocks();
   navigate.mockReset();
   navigate.mockResolvedValue(undefined);
+  router.state.location.pathname = '/notebooks/elsewhere';
   resetTutorialStores();
   useTutorialPicker.setState({ open: false, launching: false });
 });
@@ -168,6 +196,91 @@ describe('useCoreTutorialLauncher', () => {
     await act(() => launcher.current.resume('first-steps'));
     expect(transport.start).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'old' } });
+    expect(changeSession).not.toHaveBeenCalled();
+  });
+
+  describe('resuming a walk saved off its notebook', () => {
+    const activeWalk = () => tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active;
+    const resumeProjectsAt = async (stepId: string) => {
+      transport.progress.mockResolvedValue({ projects: savedAt(stepId) });
+      transport.resume.mockResolvedValue({ sessionId: 'walk', version: 1, revision: 0 });
+      const { launcher } = renderLauncherWithClient([projects]);
+      await act(() => launcher.current.resume('projects'));
+    };
+    const beginLive = (stepId: string) =>
+      tutorialStoreFor(CORE_TUTORIALS_API_BASE)
+        .getState()
+        .begin({ moduleId: 'projects', sessionId: 'walk', stepId, version: 1, revision: 0 });
+
+    it("opens the step's page, not the notebook, with the walk's notebook current so the card shows", async () => {
+      await resumeProjectsAt('projects-files-tab');
+      expect(activeWalk()?.stepId).toBe('projects-files-tab');
+      expect(changeSession).toHaveBeenCalledWith('walk');
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith({ to: '/projects' });
+      expect(changeSession.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
+    });
+
+    it('stays on a page under the step page, such as the project the user made', async () => {
+      router.state.location.pathname = '/projects/p1';
+      await resumeProjectsAt('projects-files-tab');
+      expect(changeSession).toHaveBeenCalledWith('walk');
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('goes back from a dialog step the reload closed to the step that opens it, and says so', async () => {
+      await resumeProjectsAt('projects-name');
+      expect(activeWalk()?.stepId).toBe('projects-create');
+      expect(toast).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE);
+      expect(navigate).toHaveBeenCalledWith({ to: '/projects' });
+    });
+
+    it("still opens the notebook for one of the walk's notebook steps", async () => {
+      await resumeProjectsAt('projects-ask');
+      expect(activeWalk()?.stepId).toBe('projects-ask');
+      expect(toast).not.toHaveBeenCalledWith(LANDED_EARLIER_NOTICE);
+      expect(changeSession).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'walk' } });
+    });
+
+    it('opens the notebook for a step whose anchor is on no known page', async () => {
+      await resumeProjectsAt('projects-renamed');
+      expect(changeSession).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'walk' } });
+    });
+
+    it('starts a stale saved step at the first step, on its notebook', async () => {
+      await resumeProjectsAt('projects-gone');
+      expect(activeWalk()?.stepId).toBe('projects-open');
+      expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'walk' } });
+    });
+
+    it("opens the step's page for a walk already running there, without asking the server", async () => {
+      beginLive('projects-create');
+      const { launcher } = renderLauncherWithClient([projects]);
+      await act(() => launcher.current.resume('projects'));
+      expect(transport.resume).not.toHaveBeenCalled();
+      expect(changeSession).toHaveBeenCalledWith('walk');
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith({ to: '/projects' });
+    });
+
+    it('leaves a running walk on its page when the user already stands there', async () => {
+      router.state.location.pathname = '/projects';
+      beginLive('projects-create');
+      const { launcher } = renderLauncherWithClient([projects]);
+      await act(() => launcher.current.resume('projects'));
+      expect(navigate).not.toHaveBeenCalled();
+      expect(activeWalk()?.stepId).toBe('projects-create');
+    });
+
+    it('opens the notebook of a walk running on one of its notebook steps', async () => {
+      beginLive('projects-ask');
+      const { launcher } = renderLauncherWithClient([projects]);
+      await act(() => launcher.current.resume('projects'));
+      expect(changeSession).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'walk' } });
+    });
   });
 
   describe('the picker during a launch', () => {
