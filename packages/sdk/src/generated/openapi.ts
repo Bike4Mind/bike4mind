@@ -1393,7 +1393,7 @@ export interface paths {
     };
     /**
      * List a session's quests
-     * @description Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessionQuests'];
     put?: never;
@@ -32131,6 +32131,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for. */
+        order?: 'asc' | 'desc';
       };
       header?: never;
       path: {
@@ -32140,7 +32142,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description One page of quests, oldest first. */
+      /** @description One page of quests, in the requested `order` (oldest first by default). */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -32233,7 +32235,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were given, with the same `order`. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
