@@ -225,21 +225,23 @@ describe('useCoreTutorialLauncher', () => {
       expect(pickerOpen()).toBe(false);
     });
 
-    it('closes when the resume fails and the saved walk is kept', async () => {
+    it('stays open for a retry when the resume fails and the saved walk is kept', async () => {
       transport.resume.mockRejectedValue(new Error('Network Error'));
       const launcher = renderLauncher();
       openPicker();
       await act(() => launcher.current.resume('first-steps'));
       expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
-      expect(pickerOpen()).toBe(false);
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
     });
 
-    it('closes when progress cannot be read', async () => {
+    it('stays open for a retry when progress cannot be read', async () => {
       transport.progress.mockRejectedValue(new Error('Network Error'));
       const launcher = renderLauncher();
       openPicker();
       await act(() => launcher.current.resume('first-steps'));
-      expect(pickerOpen()).toBe(false);
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
     });
 
     it('closes when the resume falls back to a fresh start', async () => {
@@ -251,12 +253,21 @@ describe('useCoreTutorialLauncher', () => {
       expect(pickerOpen()).toBe(false);
     });
 
-    it('closes when the start fails', async () => {
+    it('stays open for a retry when the start fails', async () => {
       transport.start.mockRejectedValue(new Error('Network Error'));
       const launcher = renderLauncher();
       openPicker();
       await act(() => launcher.current.start('first-steps'));
-      expect(pickerOpen()).toBe(false);
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
+    });
+
+    it('stays open when the tutorial is unknown', async () => {
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.start('no-such-tutorial'));
+      expect(transport.start).not.toHaveBeenCalled();
+      expect(pickerOpen()).toBe(true);
     });
 
     it('calls the transport once when resume is pressed again while it is pending', async () => {
