@@ -297,7 +297,7 @@ const handler = baseApi({
       publishUser
     ))
   ) {
-    return res.status(403).json({ error: 'Only the owner can republish this slug', code: SLUG_OWNED_BY_OTHER });
+    return res.status(403).json({ error: "You don't have permission to manage this page", code: SLUG_OWNED_BY_OTHER });
   }
   if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)
     await assertPublicationPublicLink(manifest);

@@ -61,7 +61,7 @@ const handler = baseApi({ auth: false })
       : [];
     const response: CanCommentResponse = {
       commentPolicy: artifact.commentPolicy,
-      canComment: canAnnotate(artifact, publishUser, true),
+      canComment: await canAnnotate(artifact, publishUser, true),
       mineIds: mine.map(row => String(row._id)),
     };
     return res.status(200).json(response);

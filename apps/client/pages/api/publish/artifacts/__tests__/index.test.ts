@@ -15,6 +15,7 @@ const {
   buildListQuery,
   excludeNonLiveOwners,
   projectFind,
+  orgFind,
   signOwnerThumbnailUrl,
 } = vi.hoisted(() => ({
   aggregate: vi.fn(),
@@ -29,6 +30,7 @@ const {
   // can assert WHERE its output lands in the pipeline without restating its logic.
   buildListQuery: vi.fn(() => ({ match: {}, sort: { publishedAt: -1, publicId: 1 } })),
   projectFind: vi.fn(() => ({ select: () => ({ lean: () => Promise.resolve([]) }) })),
+  orgFind: vi.fn(() => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) })),
 }));
 
 // baseApi mock: callable chain routed by req.method; last fn per verb is the handler.
@@ -51,6 +53,7 @@ vi.mock('@bike4mind/database', () => ({
   // Project.find(...).select(...).lean() -> caller's accessible project ids (empty here).
   // Only the default visibility branch needs them; the owner-scoped branches must skip it.
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+  Organization: { find: (...a: unknown[]) => orgFind(...a) },
 }));
 
 vi.mock('@server/services/publish', () => ({
@@ -66,6 +69,12 @@ vi.mock('@server/services/publish/thumbnailUrl', () => ({
 import handler from '../index';
 
 const USER = 'user-1';
+// ?mine keeps org-tier pages only for orgs the caller is still in (the orgFind mock returns org-1).
+const MINE_SCOPE = {
+  deletedAt: null,
+  ownerId: USER,
+  $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: ['org-1'] } }],
+};
 type TestUser = { id: string; isAdmin?: boolean; organizationId?: string } | null;
 
 /** A sentinel the visibility mock returns so we can assert it lands in `$and`. */
@@ -341,13 +350,13 @@ describe('GET /api/publish/artifacts - paging', () => {
     buildListQuery.mockReturnValue({ match: { tags: 'northwind' }, sort: { publishedAt: -1 } });
     await run({ mine: 'true', tag: 'northwind' });
 
-    expect(mergedFilter()).toEqual([{ deletedAt: null, ownerId: USER }, { tags: 'northwind' }]);
+    expect(mergedFilter()).toEqual([MINE_SCOPE, { tags: 'northwind' }]);
   });
 
   it('passes the scope through unwrapped when the caller is not narrowing', async () => {
     // No empty `$and: [scope, {}]` for the common case.
     await run({ mine: 'true' });
-    expect(matchStage()).toEqual({ deletedAt: null, ownerId: USER });
+    expect(matchStage()).toEqual(MINE_SCOPE);
   });
 
   it('computes facet counts WITHOUT the caller selection, so a chip keeps its count once clicked', async () => {
@@ -357,7 +366,7 @@ describe('GET /api/publish/artifacts - paging', () => {
     // A SECOND aggregation, over the scope alone - the property is now literal rather than a side
     // effect of $facet isolating its branches from the pipeline ahead of them.
     const scopeMatch = (aggregate.mock.calls[1][0] as Array<Record<string, unknown>>)[0];
-    expect(scopeMatch).toEqual({ $match: { deletedAt: null, ownerId: USER } });
+    expect(scopeMatch).toEqual({ $match: MINE_SCOPE });
     expect(facetPipeline().byKind).toEqual([{ $group: { _id: '$source.kind', n: { $sum: 1 } } }]);
   });
 });

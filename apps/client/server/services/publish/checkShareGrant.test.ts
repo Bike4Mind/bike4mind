@@ -3,11 +3,15 @@ import { checkShareGrant } from './checkShareGrant';
 
 describe('checkShareGrant (Tier 1: token possession = read)', () => {
   it('grants read on a resolved token hit, regardless of visibility or caller', async () => {
-    expect(await checkShareGrant({ ownerId: 'owner1' }, {})).toEqual({ ok: true });
+    expect(await checkShareGrant({ ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' }, {})).toEqual({
+      ok: true,
+    });
   });
 
   it('grants read even for an anonymous caller (no user in context)', async () => {
-    expect(await checkShareGrant({ ownerId: 'owner1' }, { user: undefined })).toEqual({ ok: true });
+    expect(
+      await checkShareGrant({ ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' }, { user: undefined })
+    ).toEqual({ ok: true });
   });
 });
 
@@ -23,7 +27,12 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 describe('checkShareGrant - passphrase gate on a token link', () => {
-  const gated = { ownerId: 'owner1', accessGate: { kind: 'passphrase' as const } };
+  const gated = {
+    ownerId: 'owner1',
+    tier: 'user' as const,
+    scopeId: 'owner1',
+    accessGate: { kind: 'passphrase' as const },
+  };
 
   it('token alone is NOT enough once a passphrase gate is set', async () => {
     expect(await checkShareGrant(gated, {})).toMatchObject({ ok: false, status: 401, reason: 'passphrase' });
@@ -37,7 +46,12 @@ describe('checkShareGrant - passphrase gate on a token link', () => {
 });
 
 describe('checkShareGrant - domain gate on a token link', () => {
-  const gated = { ownerId: 'owner1', accessGate: { kind: 'domain' as const, allowedDomains: ['acme.com'] } };
+  const gated = {
+    ownerId: 'owner1',
+    tier: 'user' as const,
+    scopeId: 'owner1',
+    accessGate: { kind: 'domain' as const, allowedDomains: ['acme.com'] },
+  };
 
   it('anonymous token holder must sign in (401 + reason domain)', async () => {
     expect(await checkShareGrant(gated, {})).toMatchObject({ ok: false, status: 401, reason: 'domain' });

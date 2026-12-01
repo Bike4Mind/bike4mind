@@ -49,6 +49,10 @@ const DEFAULT_RUN_BUDGET_MS = 9 * 60_000;
 export const GITHUB_LAKE_RECONNECT_MESSAGE =
   'The GitHub App can no longer read this repository (it was uninstalled, or the repository was removed from its selection). Reconnect the repository.';
 
+/** Re-sync re-checks the same account and parks the connection again, so only a reconnect clears it. */
+export const GITHUB_LAKE_CONNECTOR_ACCESS_LOST_MESSAGE =
+  'The GitHub account that connected this repository can no longer read it. Reconnect the repository.';
+
 const Payload = z
   .object({
     connectionId: z.string(),
@@ -376,10 +380,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           connectionId: id,
         });
         await settle(resumeBatchId);
-        await release(
-          'The GitHub account that connected this repository can no longer read it. Reconnect the repository.',
-          'access_lost'
-        );
+        await release(GITHUB_LAKE_CONNECTOR_ACCESS_LOST_MESSAGE, 'access_lost');
         return;
       }
     }

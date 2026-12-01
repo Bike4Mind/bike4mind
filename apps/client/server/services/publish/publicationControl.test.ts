@@ -17,9 +17,9 @@ const userPage = { ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' }
 
 const roster = (over: Record<string, unknown> = {}) => ({
   userId: 'boss',
-  users: [{ userId: 'owner1' }, { userId: 'mgr' }, { userId: 'member' }],
+  users: [{ userId: 'owner1' }, { userId: 'mgr' }, { userId: 'member' }, { userId: 'billing' }],
   adminUserIds: ['mgr'],
-  billingManagerUserIds: [],
+  billingManagerUserIds: ['billing'],
   ...over,
 });
 
@@ -68,6 +68,10 @@ describe('mayManagePublication', () => {
 
   it('refuses a plain member who is not the owner', async () => {
     expect(await mayManagePublication(orgPage, { id: 'member' })).toBe(false);
+  });
+
+  it('refuses a billing manager, whose role does not grant manageContent', async () => {
+    expect(await mayManagePublication(orgPage, { id: 'billing' })).toBe(false);
   });
 
   it('refuses an owner who has left, while a manager can still reclaim the page', async () => {

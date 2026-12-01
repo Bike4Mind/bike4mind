@@ -13,9 +13,11 @@ import type { LakeConnectionOwner } from './LakeConnectionOwner';
  * installationId (two lakes fed by two repos of the same org). The binding is therefore
  * (installationId, repositoryId); the installation itself is only removed with its last binding.
  *
- * 'access_lost' is the subset of 'error' the App cannot retry its way out of: GitHub answered 404/422
- * because the installation was deleted or the repository left its selection. It stays claimable, so a
- * Re-sync still recovers it once access is restored on GitHub.
+ * 'access_lost' is the subset of 'error' a sync cannot retry its way out of. Either GitHub answered
+ * 404/422 because the installation was deleted or the repository left its selection (a Re-sync
+ * recovers it once access is restored on GitHub), or the account that connected the repository
+ * (`connectedByGitHubId`) can no longer read it, which every Re-sync re-checks, so only a reconnect
+ * by someone who can read the repository clears it. `lastError` says which.
  */
 export type GitHubLakeConnectionStatus = 'connected' | 'syncing' | 'error' | 'access_lost';
 

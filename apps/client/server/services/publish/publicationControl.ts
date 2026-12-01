@@ -1,5 +1,6 @@
 import {
   hasOrgPermission,
+  isFullAdmin,
   organizationMemberRole,
   type OrgRoleSubject,
   type PublishScopeTier,
@@ -58,13 +59,16 @@ export async function ownerHoldsPublication(artifact: ControlledPublication, use
  * May this actor manage (edit, revise, restore, delete, share, republish) the publication? A platform
  * admin, the owner while they hold it, or, on the organization tier, anyone the org grants
  * `manageContent`, so the org can reclaim a page whose owner has left.
+ *
+ * Full admin only, on purpose: no delegated admin permission covers managing someone's published
+ * pages, so this keeps the owner-or-admin rule the publish routes had (adminRawIsAdminGate.test.ts).
  */
 export async function mayManagePublication(artifact: ControlledPublication, user: PublicationActor): Promise<boolean> {
-  if (user.isAdmin) return true;
+  if (isFullAdmin(user)) return true;
   const userId = String(user.id);
   if (artifact.tier !== 'organization') return artifact.ownerId === userId;
   const org = await loadOrgRoster(artifact.scopeId);
   if (!org) return false;
   if (artifact.ownerId === userId && organizationMemberRole(org, userId) !== null) return true;
-  return hasOrgPermission({ id: userId, isAdmin: user.isAdmin }, org, 'manageContent');
+  return hasOrgPermission({ id: userId }, org, 'manageContent');
 }

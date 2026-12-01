@@ -128,7 +128,7 @@ const handler = baseApi().post(
     if (!artifact) return res.status(404).json({ error: 'Not found' });
 
     if (!(await mayManagePublication(artifact, req.user))) {
-      return res.status(403).json({ error: 'Only the owner may revise this artifact' });
+      return res.status(403).json({ error: "You don't have permission to manage this page" });
     }
     // v1 revises hosted bundles only (reply/fabfile snapshots have no index.html).
     if (artifact.source.kind !== 'bundle') {

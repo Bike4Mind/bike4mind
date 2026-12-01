@@ -70,7 +70,7 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   if (!artifact) return res.status(404).json({ error: 'Not found' });
 
   if (!(await mayManagePublication(artifact, req.user))) {
-    return res.status(403).json({ error: 'Only the owner may restore this artifact' });
+    return res.status(403).json({ error: "You don't have permission to manage this page" });
   }
   if (artifact.source.kind !== 'bundle') {
     return res.status(400).json({ error: 'Only bundle artifacts can be restored' });

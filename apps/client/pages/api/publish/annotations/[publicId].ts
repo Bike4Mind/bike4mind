@@ -152,7 +152,7 @@ const handler = baseApi({ auth: false })
     const vis = await checkVisibility(artifact, publishUser, gateContext(req, artifact));
     if (!vis.ok) return res.status(vis.status).json({ error: vis.error });
 
-    if (!canAnnotate(artifact, publishUser, true)) {
+    if (!(await canAnnotate(artifact, publishUser, true))) {
       const why =
         artifact.commentPolicy === 'none' ? 'Commenting is disabled for this artifact' : 'Not authorized to comment';
       return res.status(403).json({ error: why });

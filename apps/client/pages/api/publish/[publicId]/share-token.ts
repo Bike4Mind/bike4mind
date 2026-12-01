@@ -98,7 +98,7 @@ async function loadOwnedArtifact(req: Request, res: Response): Promise<ShareToke
     return null;
   }
   if (!(await mayManagePublication(artifact, req.user))) {
-    res.status(403).json({ error: 'Only the owner may manage this share link' });
+    res.status(403).json({ error: "You don't have permission to manage this page" });
     return null;
   }
   return artifact;
