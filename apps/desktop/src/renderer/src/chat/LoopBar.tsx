@@ -88,7 +88,7 @@ export function LoopBar({ state }: { state: LoopState }) {
           noWrap
           sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}
           title={cadence}
-          aria-live="off"
+          aria-live={state.nextRunAt !== null ? 'off' : undefined}
           data-testid="loop-status-meta"
         >
           {meta}

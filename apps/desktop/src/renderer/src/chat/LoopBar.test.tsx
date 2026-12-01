@@ -83,4 +83,62 @@ describe('LoopBar', () => {
     act(() => changed({ sessionId: 's', state: null }));
     expect(host.querySelector('[data-testid="loop-status"]')).toBeNull();
   });
+
+  it('keeps the countdown fresh after the tick idles through a run', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      window.matchMedia = vi
+        .fn()
+        .mockImplementation(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() }));
+      const state: LoopState = {
+        sessionId: 's',
+        prompt: '/review',
+        intervalMs: 300_000,
+        phase: 'scheduled',
+        nextRunAt: Date.now() + 300_000,
+      };
+      let changed!: (event: { sessionId: string; state: LoopState | null }) => void;
+      Object.defineProperty(window, 'b4m', {
+        configurable: true,
+        value: {
+          chat: {
+            getLoop: async () => state,
+            onLoopChanged: (listener: typeof changed) => {
+              changed = listener;
+              return vi.fn();
+            },
+            loopCommand: vi.fn(),
+          },
+        },
+      });
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () =>
+        root.render(
+          <CssVarsProvider>
+            <LoopHarness />
+          </CssVarsProvider>
+        )
+      );
+      const meta = () => host.querySelector('[data-testid="loop-status-meta"]');
+      expect(meta()?.textContent).toMatch(/^Next /);
+      act(() => changed({ sessionId: 's', state: { ...state, phase: 'running', nextRunAt: null } }));
+      expect(meta()?.textContent).toBe('Running');
+      expect(meta()?.hasAttribute('aria-live')).toBe(false);
+      act(() => {
+        vi.advanceTimersByTime(120_000);
+      });
+      act(() => changed({ sessionId: 's', state: { ...state, phase: 'scheduled', nextRunAt: Date.now() + 300_000 } }));
+      expect(meta()?.textContent).toBe('Next 5m 0s');
+      expect(meta()?.getAttribute('aria-live')).toBe('off');
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(meta()?.textContent).toBe('Next 4m 59s');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
