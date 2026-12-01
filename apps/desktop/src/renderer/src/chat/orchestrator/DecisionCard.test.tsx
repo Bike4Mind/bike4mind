@@ -170,6 +170,20 @@ describe('DecisionCard', () => {
     await act(async () => el('decision-card-continue-btn').click());
     expect(el('decision-card-continue-btn').hasAttribute('disabled')).toBe(true);
   });
+
+  it('says a turn the host stopped under was interrupted, and offers Continue', async () => {
+    chat.continueReply.mockResolvedValue({ ok: true, messageId: 'r' });
+    await render({
+      kind: 'stopped',
+      sessionId: 'g',
+      decisionId: 'stopped:r',
+      messageId: 'r',
+      stopReason: 'host_stopped',
+    });
+    expect(document.body.textContent).toContain('Interrupted: the host stopped');
+    await act(async () => el('decision-card-continue-btn').click());
+    expect(chat.continueReply).toHaveBeenCalledWith('g');
+  });
 });
 
 describe('DecisionBody', () => {

@@ -17,6 +17,7 @@ import type {
   ContextNoticeKind,
   CreateCodeSessionRequest,
   ModelPhase,
+  OrchestratorLabel,
   ReasoningEffortSetting,
   SendMessageResult,
   SessionBackgroundJobs,
@@ -72,6 +73,7 @@ import { applyWorkspaceEvent, preparingOnSend, type WorkspaceProgress } from './
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { parseDirectoryOutcome, REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { StreamResumeGate } from './streamResume';
+import { ipcErrorDetail } from './ipcErrorDetail';
 
 const LIVE_FLUSH_FALLBACK_MS = 100;
 const MAX_SETTLED_REREADS = 3;
@@ -108,6 +110,7 @@ export interface SessionsController {
     nestedWorktreeIds?: readonly string[]
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
+  setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
   toggleArchived: (session: ChatSessionSummary) => Promise<void>;
   /** Rename any listed session, shown at once and rolled back (with `renameError`) if main refuses. */
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
@@ -628,6 +631,18 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     [editHostSessions]
   );
 
+  // Patched in place for the same reason as pinning: the label leaves `updatedAt` alone.
+  const setOrchestratorLabel = useCallback(
+    async (session: ChatSessionSummary, label: OrchestratorLabel) => {
+      const updated = await window.b4m.chat.setSessionOrchestratorLabel(session.id, label);
+      if (!updated) return;
+      editHostSessions(summaryHostId(session), current =>
+        current.map(entry => (entry.id === updated.id ? updated : entry))
+      );
+    },
+    [editHostSessions]
+  );
+
   // Patched in place rather than moved, for the same reason pinning is: archiving does not
   // touch `updatedAt`, and the row is about to change section anyway.
   const toggleArchived = useCallback(
@@ -696,6 +711,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     clearCodeError,
     remove,
     togglePin,
+    setOrchestratorLabel,
     toggleArchived,
     rename,
     renameError,
@@ -1247,9 +1263,7 @@ export function useConversation(
         if (historyBeforeRead !== historyVersion.current) return load();
         if (read.stale) return load();
         if (openRead.current === read) openRead.current = null;
-        const reason = error instanceof Error ? error.message : String(error);
-        const detail = reason.replace(/^Error invoking remote method '[^']*': (?:Error(?:: |$))?/, '');
-        setSendError(`Could not open this conversation. ${detail}`);
+        setSendError(`Could not open this conversation. ${ipcErrorDetail(error)}`);
         setSession(null);
         setMessages([]);
         setStreaming(false);
@@ -1758,7 +1772,7 @@ export function useConversation(
   const continueReply = useCallback(async () => {
     if (!sessionId) return;
     setSendError(null);
-    const result = await window.b4m.chat.continueReply(sessionId);
+    const result = await hostChat.continueTurn(sessionId);
     if (!result.ok) setSendError(result.error);
   }, [sessionId]);
 
@@ -1826,7 +1840,7 @@ export function useConversation(
             },
           ];
         },
-        id => window.b4m.chat.editMessage({ sessionId: id, messageId, text: prompt })
+        id => hostChat.editTurn(id, messageId, prompt)
       );
     },
     [rewind]
@@ -1835,7 +1849,7 @@ export function useConversation(
   const regenerate = useCallback(async () => {
     await rewind(
       current => (regenerableReply(current) ? current.slice(0, -1) : current),
-      id => window.b4m.chat.regenerateReply(id)
+      id => hostChat.regenerateTurn(id)
     );
   }, [rewind]);
 
@@ -2006,7 +2020,7 @@ export function useConversation(
     (model: string) =>
       saveSetting(
         'the model',
-        id => window.b4m.chat.setSessionModel(id, model),
+        id => hostChat.configureSession(id, { model }),
         updated => ({ model: updated.model }),
         true
       ),
@@ -2058,7 +2072,7 @@ export function useConversation(
     (effort: ReasoningEffortSetting) =>
       saveSetting(
         'the reasoning effort',
-        id => window.b4m.chat.setSessionReasoningEffort(id, effort),
+        id => hostChat.configureSession(id, { reasoningEffort: effort }),
         updated => ({ reasoningEffort: updated.reasoningEffort })
       ),
     [sessionId, saveSetting]
@@ -2068,7 +2082,7 @@ export function useConversation(
     (ttl: PromptCacheTtl) =>
       saveSetting(
         'the prompt cache setting',
-        id => window.b4m.chat.setSessionPromptCacheTtl(id, ttl),
+        id => hostChat.configureSession(id, { promptCacheTtl: ttl }),
         updated => ({ promptCacheTtl: updated.promptCacheTtl })
       ),
     [sessionId, saveSetting]
@@ -2082,8 +2096,7 @@ export function useConversation(
       versions.set(sessionId, version);
       const latest = () => versions.get(sessionId) === version;
       try {
-        const updated = await window.b4m.chat.setSessionGeneration(sessionId, generation);
-        if (!updated) throw new Error('The conversation could not be found.');
+        const updated = await hostChat.configureSession(sessionId, { generation });
         outdateOpenRead(sessionId);
         if (!latest()) return true;
         setSession(current => (current?.id === sessionId ? { ...current, generation: updated.generation } : current));
@@ -2109,7 +2122,7 @@ export function useConversation(
     (mode: ChatApprovalMode) =>
       saveSetting(
         'the approval mode',
-        id => window.b4m.chat.setApprovalMode(id, mode),
+        id => hostChat.configureSession(id, { approvalMode: mode }),
         updated => ({ approvalMode: updated.approvalMode })
       ),
     [sessionId, saveSetting]

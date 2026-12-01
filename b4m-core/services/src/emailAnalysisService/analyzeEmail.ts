@@ -100,11 +100,11 @@ export async function analyzeEmail(
   logger.info('Starting email analysis', {
     from: email.from,
     subject: email.subject,
-    model: options?.model || ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    model: options?.model || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
   });
 
   // 2. Prepare LLM request
-  const model = options?.model || ChatModels.CLAUDE_4_5_HAIKU_BEDROCK;
+  const model = options?.model || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
   const temperature = options?.temperature ?? 0.3; // Low temperature for structured output
 
   const messages = [

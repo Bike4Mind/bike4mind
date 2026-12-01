@@ -621,6 +621,14 @@ are inert while unsigned and are what notarization will require, and the entitle
 the ones this app actually needs (JIT, and spawning unsigned child processes for shell
 commands and MCP servers).
 
+The app also ships the Node.js runtime for its local host (`resources/node-runtime/`), one
+official nodejs.org build per platform/arch, pinned with its SHA-256 in `node-runtime.json`.
+Packaging downloads the build for the target it packs into a cache keyed by that hash
+(`B4M_NODE_RUNTIME_CACHE`, default `~/.cache/b4m-desktop/node-runtime`), checks the hash on
+every use, and fails for a target with no pin: `pnpm package:mac` with no arch also packs x64,
+which is not pinned, so pass `--arm64` (linux-arm64 is not pinned either). On macOS that binary is signed with
+`build/entitlements.node.plist` (JIT only) rather than the app's entitlements.
+
 Notarization is the one thing not enabled by default, because `notarize: true` without
 credentials is a hard build failure rather than a warning. Turn it on per invocation:
 

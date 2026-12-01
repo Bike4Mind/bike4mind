@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   cleanResearchItemRuleCondition,
   deriveLegacyAllowedDomains,
+  hostMatchesDomain,
   canonicalItemRules,
   isSameDomainSet,
   normalizeDomainEntry,
@@ -321,5 +322,14 @@ describe('cleanResearchItemRuleCondition', () => {
         { condition: 'abc', action: 'block' },
       ])
     ).toEqual([{ condition: 'abc', action: 'block' }]);
+  });
+});
+
+describe('hostMatchesDomain', () => {
+  it('matches the host itself and its subdomains on label boundaries only', () => {
+    expect(hostMatchesDomain('example.com', 'example.com')).toBe(true);
+    expect(hostMatchesDomain('blog.example.com', 'example.com')).toBe(true);
+    expect(hostMatchesDomain('evil-example.com', 'example.com')).toBe(false);
+    expect(hostMatchesDomain('example.com', '')).toBe(false);
   });
 });

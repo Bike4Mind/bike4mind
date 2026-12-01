@@ -2,6 +2,7 @@ import mongoose, { Model, Schema } from 'mongoose';
 import type {
   CreateDataLakeProposalInput,
   CreateDataLakeProposalResult,
+  DataLakeProposalHostCounts,
   DataLakeProposalStatus,
   IDataLakeProposalDocument,
   IDataLakeProposalRepository,
@@ -9,7 +10,7 @@ import type {
   UnapproveDataLakeProposalResult,
   ReviewDataLakeProposalInput,
 } from '@bike4mind/common';
-import { DATA_LAKE_PROPOSAL_STATUSES } from '@bike4mind/common';
+import { DATA_LAKE_PROPOSAL_STATUSES, normalizeDomainEntry, RESEARCH_RUN_PRODUCER } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
 const ModelName = 'DataLakeProposal';
@@ -42,6 +43,7 @@ const DataLakeProposalSchema = new Schema<IDataLakeProposalDocument>(
     provenance: {
       producer: { type: String, required: true },
       runId: { type: String },
+      configId: { type: String },
       query: { type: String },
       feedUrl: { type: String, default: null },
       retrievedAt: { type: Date, required: true },
@@ -98,6 +100,9 @@ export const DataLakeProposalModel: IDataLakeProposalModel =
   (mongoose.models[ModelName] as IDataLakeProposalModel) ||
   mongoose.model<IDataLakeProposalDocument, IDataLakeProposalModel>(ModelName, DataLakeProposalSchema);
 
+/** Caps the (host, status) groups one lake's count reads, so a lake with thousands of hosts stays bounded. */
+const HOST_COUNT_GROUP_LIMIT = 1000;
+
 class DataLakeProposalRepository
   extends BaseRepository<IDataLakeProposalDocument>
   implements IDataLakeProposalRepository
@@ -140,6 +145,46 @@ class DataLakeProposalRepository
   ): Promise<IDataLakeProposalDocument | null> {
     const doc = await this.proposalModel.findOne({ dataLakeId, canonicalSourceKey }).sort({ createdAt: -1 });
     return (doc?.toJSON() as IDataLakeProposalDocument) ?? null;
+  }
+
+  async countDecisionsByHost(dataLakeId: string): Promise<DataLakeProposalHostCounts> {
+    const rows = await this.proposalModel.aggregate<{
+      _id: { host: string | null; status: 'approved' | 'declined' };
+      n: number;
+    }>([
+      {
+        $match: {
+          dataLakeId,
+          status: { $in: ['approved', 'declined'] },
+          'provenance.producer': RESEARCH_RUN_PRODUCER,
+          autoAdmission: null,
+        },
+      },
+      {
+        $project: {
+          status: 1,
+          match: {
+            $regexFind: { input: '$sourceUrl', regex: '^[a-z][a-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#:]+)', options: 'i' },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: { host: { $toLower: { $arrayElemAt: ['$match.captures', 0] } }, status: '$status' },
+          n: { $sum: 1 },
+        },
+      },
+      { $sort: { n: -1 } },
+      { $limit: HOST_COUNT_GROUP_LIMIT },
+    ]);
+    const counts: DataLakeProposalHostCounts = {};
+    for (const { _id, n } of rows) {
+      const host = normalizeDomainEntry(_id.host ?? '');
+      if (!host) continue;
+      counts[host] ??= { approved: 0, declined: 0 };
+      counts[host][_id.status] += n;
+    }
+    return counts;
   }
 
   async listByLake(

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
+import { getAvailableModels, getLlmByModel, resolveDeprecatedModelId } from '@bike4mind/llm-adapters';
 import { apiKeyService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
 import { ChatModels, ReleaseNoteItemSchema, type ReleaseNotesConfig, type ReleaseNotesJobPr } from '@bike4mind/common';
@@ -27,7 +27,7 @@ export interface GenerateResult {
   usage: TokenUsage;
 }
 
-export const DEFAULT_RELEASE_NOTES_MODEL = ChatModels.GPT4o_MINI;
+export const DEFAULT_RELEASE_NOTES_MODEL = ChatModels.GPT6_LUNA;
 
 // Estimate only; same ratio the retired What's New generator used for its cost metric.
 const CHARS_PER_TOKEN = 4;
@@ -400,18 +400,19 @@ export async function createReleaseNotesCompleter(
   );
   const models = await getAvailableModels(apiKeyTable);
 
-  const known = (Object.values(ChatModels) as string[]).includes(config.modelId);
-  let modelInfo = known ? models.find(m => m.id === config.modelId) : undefined;
+  const configuredModel = resolveDeprecatedModelId(config.modelId);
+  const known = (Object.values(ChatModels) as string[]).includes(configuredModel);
+  let modelInfo = known ? models.find(m => m.id === configuredModel) : undefined;
   if (!modelInfo) {
     logger.warn('[releaseNotes] configured model unavailable; using default', {
-      configuredModel: config.modelId,
+      configuredModel,
       defaultModel: DEFAULT_RELEASE_NOTES_MODEL,
     });
     modelInfo = models.find(m => m.id === DEFAULT_RELEASE_NOTES_MODEL);
   }
   if (!modelInfo) {
     throw new Error(
-      `[releaseNotes] neither ${config.modelId} nor ${DEFAULT_RELEASE_NOTES_MODEL} is available for generation`
+      `[releaseNotes] neither ${configuredModel} nor ${DEFAULT_RELEASE_NOTES_MODEL} is available for generation`
     );
   }
 

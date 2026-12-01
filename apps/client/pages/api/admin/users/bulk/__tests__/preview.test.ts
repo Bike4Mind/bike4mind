@@ -115,6 +115,15 @@ describe('POST /api/admin/users/bulk/preview', () => {
     });
   });
 
+  it('previews a plan-filtered target for a full admin and refuses it to a delegate who cannot read plans', async () => {
+    const body = { ...BODY, target: { kind: 'filter', filter: { plan: 'paid' } } };
+
+    await expect(call(body, delegate('users:moderate'))).rejects.toThrow('Filtering by plan needs permission');
+    expect(mockResolve).not.toHaveBeenCalled();
+    expect((await call(body))._getStatusCode()).toBe(200);
+    expect(mockResolve).toHaveBeenCalledWith(body.target, [ADMIN.id], {}, expect.any(Date), { actorIsFullAdmin: true });
+  });
+
   it('rejects an invalid action', async () => {
     await expect(call({ ...BODY, action: { type: 'delete' } })).rejects.toThrow();
     expect(mockResolve).not.toHaveBeenCalled();

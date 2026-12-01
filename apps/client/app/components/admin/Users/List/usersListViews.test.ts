@@ -16,7 +16,7 @@ describe('built-in views', () => {
   it('lights a tab only when the filters are exactly that view', () => {
     expect(activeUsersView(DEFAULT_USERS_PARAMS)).toBe('all');
     expect(activeUsersView({ ...DEFAULT_USERS_PARAMS, status: 'suspended' })).toBe('suspended');
-    expect(activeUsersView({ ...DEFAULT_USERS_PARAMS, status: 'suspended', plan: 'PaidUser' })).toBeUndefined();
+    expect(activeUsersView({ ...DEFAULT_USERS_PARAMS, status: 'suspended', plan: 'paid' })).toBeUndefined();
     expect(activeUsersView({ ...DEFAULT_USERS_PARAMS, orgSearch: ['Acme'] })).toBeUndefined();
   });
 });

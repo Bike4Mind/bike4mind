@@ -749,7 +749,18 @@ const marketRoute = <TPath extends string>(path: TPath, Page: LazyExoticComponen
   });
 const skillMarketRoute = marketRoute('/skills/market', SkillMarketPage);
 const mySkillListingsRoute = marketRoute('/skills/market/mine', MySkillListingsPage);
-const skillReviewQueueRoute = marketRoute('/skills/market/review', SkillReviewQueuePage);
+const skillReviewQueueRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/skills/market/review',
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    tab: typeof search.tab === 'string' ? search.tab : undefined,
+  }),
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <SkillReviewQueuePage />
+    </Suspense>
+  ),
+});
 const unlistedSkillListingRoute = marketRoute('/skills/market/u/$token', UnlistedSkillListingPage);
 const skillListingRoute = marketRoute('/skills/market/$listingId', SkillListingPage);
 
@@ -870,8 +881,12 @@ const organizationDetailRoute = createRoute({
   // callback returns to this route carrying slack_connected/slack_error, which OrgSlackIntegration
   // reads loosely. Keep those reads loose, or declare the params here too - a strict schema listing
   // only `tab` and `section` would hide them.
-  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string } => {
-    return { tab: optionalStringParam(search, 'tab'), section: optionalStringParam(search, 'section') };
+  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string; space?: string } => {
+    return {
+      tab: optionalStringParam(search, 'tab'),
+      section: optionalStringParam(search, 'section'),
+      space: optionalStringParam(search, 'space'),
+    };
   },
 });
 

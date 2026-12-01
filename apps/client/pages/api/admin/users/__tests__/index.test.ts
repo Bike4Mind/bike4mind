@@ -131,9 +131,17 @@ describe('GET /api/admin/users', () => {
     await call(handler, {}, DELEGATE);
     await call(handler, {}, ADMIN);
     expect(mockList.mock.calls.map(([, viewer]) => viewer)).toEqual([
-      { userId: DELEGATE.id, isAdmin: false },
-      { userId: ADMIN.id, isAdmin: true },
+      { userId: DELEGATE.id, isAdmin: false, canReadPlans: true },
+      { userId: ADMIN.id, isAdmin: true, canReadPlans: true },
     ]);
+  });
+
+  it('reads plans only for a viewer who may read subscriptions, in the list and the domain groups', async () => {
+    const moderator = { ...DELEGATE, adminPermissions: ['users:moderate'] };
+    await call(handler, {}, moderator);
+    await call(handler, { groupBy: 'emailDomain' }, moderator);
+    expect(mockList.mock.calls[0][1]).toMatchObject({ canReadPlans: false });
+    expect(mockGroups.mock.calls[0][1]).toEqual({ canReadPlans: false });
   });
 
   it('passes the parsed filter, page and sort to the list', async () => {
@@ -156,7 +164,7 @@ describe('GET /api/admin/users', () => {
         sortField: 'lastActiveAt',
         sortOrder: 'asc',
       }),
-      { userId: ADMIN.id, isAdmin: true },
+      { userId: ADMIN.id, isAdmin: true, canReadPlans: true },
       expect.objectContaining({ logError: expect.any(Function) })
     );
   });
@@ -164,7 +172,7 @@ describe('GET /api/admin/users', () => {
   it('returns domain groups instead of a page when grouping', async () => {
     const res = await call(handler, { groupBy: 'emailDomain', risk: 'high' });
     expect(res._getJSONData()).toEqual({ groups: [], groupsTruncated: false, keysTruncated: false });
-    expect(mockGroups).toHaveBeenCalledWith(expect.objectContaining({ risk: 'high' }));
+    expect(mockGroups).toHaveBeenCalledWith(expect.objectContaining({ risk: 'high' }), { canReadPlans: true });
     expect(mockList).not.toHaveBeenCalled();
   });
 
@@ -238,7 +246,7 @@ describe('GET /api/admin/users', () => {
       expect((await call(handler, { ...month, verdict: 'legit', funnelStep: 'cameBack' }))._getStatusCode()).toBe(200);
       expect(mockList.mock.calls[0][0]).toMatchObject({ ...month, verdict: 'legit', funnelStep: 'cameBack' });
       await call(handler, { ...month, funnelStep: 'paid', groupBy: 'emailDomain' });
-      expect(mockGroups).toHaveBeenCalledWith(expect.objectContaining({ funnelStep: 'paid' }));
+      expect(mockGroups).toHaveBeenCalledWith(expect.objectContaining({ funnelStep: 'paid' }), { canReadPlans: true });
     });
 
     it('forwards an acquisition row and rejects one without a created window', async () => {

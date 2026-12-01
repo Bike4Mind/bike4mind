@@ -65,7 +65,7 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   // Accept-time wording on purpose: the event is recorded when the purge is ACCEPTED, not when the
   // sweep finishes, so 'Purged' would claim a completion this row cannot vouch for.
   purge: 'Permanent deletion accepted',
-  promote: 'Published',
+  promote: 'Went live',
   demote: 'Moved back to draft',
   // Historical only - no code path emits this anymore (see the action's own doc comment).
   'auto-activate': 'Activated automatically',
@@ -90,12 +90,12 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
 
 /**
  * Total over DataLakeStatus. Matches the wording the rest of the lake UI uses - an `active` lake is
- * "Published" there (the promote action, the draft notices), so the raw enum would read as a
+ * "Live" there (the Go live action, the draft notices), so the raw enum would read as a
  * different state.
  */
 const STATUS_LABEL: Record<DataLakeStatus, string> = {
   draft: 'Draft',
-  active: 'Published',
+  active: 'Live',
   archiving: 'Archiving',
   archived: 'Archived',
   unarchiving: 'Unarchiving',

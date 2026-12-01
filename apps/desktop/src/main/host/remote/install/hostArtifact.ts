@@ -22,7 +22,11 @@ export const HOST_ARTIFACT_DIRECTORY = 'host';
 const SOURCE_ARTIFACT_DIRECTORY = join('out', 'host-artifact');
 const MANIFEST_FILE = 'manifest.json';
 
-/** The manifest scripts/host-artifact.cjs writes beside the tarball. */
+/**
+ * The manifest scripts/host-artifact.cjs writes beside the tarball. A packaged app's manifest also
+ * names its bundled Node runtime (`node`); a remote install runs the host's own Node, so the key is
+ * deliberately left out here and stripped, whatever its shape.
+ */
 const manifestSchema = z.object({
   schema: z.literal(1),
   version: z.string().refine(isHostVersion, 'not a host version'),

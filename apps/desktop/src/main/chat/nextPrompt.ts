@@ -24,7 +24,7 @@ import type { CompletionMessage } from './completions';
  */
 export const SUGGESTION_MODELS: readonly string[] = [
   ChatModels.CLAUDE_4_5_HAIKU,
-  ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+  ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
   ChatModels.GPT5_4_NANO,
   ChatModels.GPT4_1_NANO,
   ChatModels.GEMINI_3_1_FLASH_LITE,

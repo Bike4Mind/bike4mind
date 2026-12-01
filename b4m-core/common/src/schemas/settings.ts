@@ -3238,7 +3238,7 @@ export const settingsMap = {
     // Anthropic-hosted twin.
     // This is the authoritative default returned by getSettingsValue() when no AdminSettings override exists.
     defaultValue:
-      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_SONNET_BEDROCK,
+      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     description: 'The default AI model to use for API requests when no model is specified.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -8430,7 +8430,7 @@ export const settingsMap = {
   OrgFeedbackSummaryModel: makeStringSetting({
     key: 'OrgFeedbackSummaryModel',
     name: 'Organization Feedback Summary Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
     description: 'The AI model used for organization feedback summaries. The selected provider must be configured.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -8459,8 +8459,8 @@ export const settingsMap = {
   EmailAnalysisModel: makeStringSetting({
     key: 'EmailAnalysisModel',
     name: 'Email Analysis Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
-    description: 'The AI model to use for email analysis. Defaults to Claude 4.5 Haiku via Bedrock.',
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
+    description: 'The AI model to use for email analysis. Defaults to Claude Haiku 5.5 via Bedrock.',
     options: CHAT_MODELS,
     category: 'AI',
     order: 201,

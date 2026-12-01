@@ -164,7 +164,7 @@ describe('resolveDefaultChatModel', () => {
     vi.stubEnv('B4M_SELF_HOST', 'false');
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
     const result = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(result.model).toBe(ChatModels.CLAUDE_5_SONNET_BEDROCK);
+    expect(result.model).toBe(ChatModels.CLAUDE_5_5_SONNET_BEDROCK);
     expect(result.apiKeys).toBeUndefined();
     expect(result.models).toBeUndefined();
     expect(getEffectiveLLMApiKeysMock).not.toHaveBeenCalled();
@@ -174,11 +174,11 @@ describe('resolveDefaultChatModel', () => {
   it('self-host with an Anthropic key: substitutes the Bedrock default for its direct-API twin', async () => {
     vi.stubEnv('B4M_SELF_HOST', 'true');
     getEffectiveLLMApiKeysMock.mockResolvedValue({ anthropic: 'sk-ant' });
-    getAvailableModelsMock.mockResolvedValue([makeModel(ChatModels.CLAUDE_5_SONNET, ModelBackend.Anthropic)]);
+    getAvailableModelsMock.mockResolvedValue([makeModel(ChatModels.CLAUDE_5_5_SONNET, ModelBackend.Anthropic)]);
     getLlmByModelMock.mockReturnValue({ backend: 'anthropic' });
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
     const result = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(result.model).toBe(ChatModels.CLAUDE_5_SONNET);
+    expect(result.model).toBe(ChatModels.CLAUDE_5_5_SONNET);
     expect(result.models).toBeDefined();
   }, 20000);
 
@@ -226,6 +226,7 @@ describe('resolveDefaultChatModel', () => {
     getAvailableModelsMock.mockResolvedValue([
       makeModel(ChatModels.CLAUDE_5_SONNET_BEDROCK, ModelBackend.Bedrock),
       makeModel(ChatModels.CLAUDE_5_SONNET, ModelBackend.Anthropic),
+      makeModel(ChatModels.CLAUDE_5_5_SONNET, ModelBackend.Anthropic),
     ]);
     getLlmByModelMock.mockReturnValue({ backend: 'bedrock' });
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
@@ -235,7 +236,7 @@ describe('resolveDefaultChatModel', () => {
     });
     expect(explicit.model).toBe(ChatModels.CLAUDE_5_SONNET_BEDROCK);
     const unset = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(unset.model).toBe(ChatModels.CLAUDE_5_SONNET);
+    expect(unset.model).toBe(ChatModels.CLAUDE_5_5_SONNET);
   }, 20000);
 
   it('self-host without BEDROCK_AWS_*: maps an explicit Bedrock default to its direct-API twin', async () => {
