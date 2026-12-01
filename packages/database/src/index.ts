@@ -22,6 +22,7 @@ export * from '@bike4mind/db-core';
 export { connectDB, whenCatalogSeeded } from './priceCatalogBootstrap';
 export { ensureKeyringLoaded, loadKeyringInBackground } from './security/loadKeyringFromResource';
 export * from './modelStorageSync';
+export * from './utils/uniqueIndexes';
 export * from './modelListRevision';
 export * from './utils/ability';
 export * from './utils/organizationSharingPolicy';

@@ -4,7 +4,7 @@ import {
   setModelListRevisionProvider,
   setModelPriceRowsProvider,
 } from '@bike4mind/llm-adapters';
-import { modelPriceRepository } from './models/billing/ModelPriceModel';
+import { ModelPrice, modelPriceRepository } from './models/billing/ModelPriceModel';
 import { ModelCatalog, modelCatalogRepository } from './models/ai/ModelCatalogModel';
 import { ModelDiscoveryState } from './models/ai/ModelDiscoveryStateModel';
 import { DataLakeModel } from './models/ai/DataLakeModel';
@@ -13,6 +13,7 @@ import { seedModelCatalog } from './seeds/seedModelCatalog';
 import { seedModelPrices } from './seeds/seedModelPrices';
 import { Logger } from '@bike4mind/observability';
 import { loadKeyringInBackground } from './security/loadKeyringFromResource';
+import { assertUniqueIndexes, type IndexKeys } from './utils/uniqueIndexes';
 
 let catalogWired = false;
 let catalogSeedSettled: Promise<boolean> | null = null;
@@ -30,34 +31,17 @@ let catalogSeedSettled: Promise<boolean> | null = null;
 export const whenCatalogSeeded = (): Promise<boolean> => catalogSeedSettled ?? Promise.resolve(true);
 
 /**
- * Await one collection's index build, warning instead of throwing.
- *
- * mongo.ts sets autoIndex, but Mongoose fires createIndexes without anything
- * awaiting it, so on a fresh database the first writers can beat their own
- * unique index into the collection: the duplicates land, createIndexes then
- * fails on them, and the index is never created again. ModelCatalog and
- * ModelDiscoveryState are both new collections, so every deployment gets exactly
- * that cold start. ModelPrice is deliberately absent - its collection and index
- * predate this. On Lambda autoIndex is off and init() builds nothing: the
- * DatabaseMigrator has already built these indexes for the deploy.
- *
- * DataLakeModel is here for a different reason: its new
- * { createdByUserId, fileTagPrefix } unique index lands on an EXISTING,
- * populated collection, so a stage with legacy same-creator-prefix duplicates
- * fails this build on every boot, not just the first - awaiting it turns that
- * into a warning any deployer watching boot logs sees, instead of a Node
- * unhandled-rejection with no attribution. The pre-deploy check script
- * (packages/scripts/migrate/check-datalake-prefix-dupes.ts) is what actually
- * finds and resolves the duplicates; this only makes a failed build loud.
- *
- * A failed build must not skip the seeding it precedes: an already-duplicated
- * collection would then never receive its rows.
+ * Whether `model` holds its unique index on `keys`, warning when it does not. Where autoIndex is on this awaits
+ * mongoose's build; where the DatabaseMigrator builds indexes, a worker that boots before it has built a new one sees
+ * the index missing. Seeding without it lets concurrent seeders duplicate rows, so the caller skips that seed.
  */
-async function ensureUniqueIndex(label: string, model: { init(): Promise<unknown> }): Promise<void> {
+async function uniqueIndexReady(label: string, model: Parameters<typeof assertUniqueIndexes>[0], keys: IndexKeys) {
   try {
-    await model.init();
+    await assertUniqueIndexes(model, [keys]);
+    return true;
   } catch (error) {
-    Logger.warn(`[${label}] unique index build failed; concurrent writers may duplicate rows`, { error });
+    Logger.warn(`[${label}] unique index is missing; skipping writes that rely on it`, { error });
+    return false;
   }
 }
 
@@ -73,31 +57,37 @@ async function ensureUniqueIndex(label: string, model: { init(): Promise<unknown
  * Returns whether the catalog seed succeeded; see whenCatalogSeeded.
  */
 async function seedCatalogs(): Promise<boolean> {
-  // Before any write: seedModelCatalog resolves the concurrent-seeder race only
-  // by catching E11000, which needs the {modelId, effectiveFrom} unique index to
-  // already exist. The discovery drivers gate on whenCatalogSeeded, so awaiting
-  // ModelDiscoveryState's index here also puts it ahead of the first
-  // recordSighting upsert.
-  await Promise.all([
-    ensureUniqueIndex('modelCatalog', ModelCatalog),
-    ensureUniqueIndex('modelDiscoveryState', ModelDiscoveryState),
-    ensureUniqueIndex('dataLake', DataLakeModel),
+  // Before any write: both seeds resolve the concurrent-seeder race only by
+  // catching E11000, which needs their unique index to already exist. The
+  // discovery drivers gate on whenCatalogSeeded, so checking ModelDiscoveryState's
+  // index here also puts it ahead of the first recordSighting upsert. DataLakeModel
+  // is checked only to make a failed build loud: legacy same-creator-prefix
+  // duplicates fail it (packages/scripts/migrate/check-datalake-prefix-dupes.ts).
+  const [catalogIndexed, , , pricesIndexed] = await Promise.all([
+    uniqueIndexReady('modelCatalog', ModelCatalog, { modelId: 1, effectiveFrom: -1 }),
+    uniqueIndexReady('modelDiscoveryState', ModelDiscoveryState, { modelId: 1 }),
+    uniqueIndexReady('dataLake', DataLakeModel, { createdByUserId: 1, fileTagPrefix: 1 }),
+    uniqueIndexReady('modelPriceCatalog', ModelPrice, { modelId: 1, unit: 1, effectiveFrom: -1 }),
   ]);
 
-  let catalogSeeded = true;
-  try {
-    const catalog = await seedModelCatalog(modelCatalogRepository);
-    if (catalog.inserted > 0) Logger.info('[modelCatalog] seeded catalog rows', { inserted: catalog.inserted });
-  } catch (error) {
-    catalogSeeded = false;
-    Logger.warn('[modelCatalog] catalog seeding failed; adapter tables remain the fallback', { error });
+  let catalogSeeded = catalogIndexed;
+  if (catalogIndexed) {
+    try {
+      const catalog = await seedModelCatalog(modelCatalogRepository);
+      if (catalog.inserted > 0) Logger.info('[modelCatalog] seeded catalog rows', { inserted: catalog.inserted });
+    } catch (error) {
+      catalogSeeded = false;
+      Logger.warn('[modelCatalog] catalog seeding failed; adapter tables remain the fallback', { error });
+    }
   }
 
-  try {
-    const prices = await seedModelPrices(modelPriceRepository);
-    if (prices.inserted > 0) Logger.info('[modelPriceCatalog] seeded price rows', { inserted: prices.inserted });
-  } catch (error) {
-    Logger.warn('[modelPriceCatalog] price seeding failed; adapter literals remain the fallback', { error });
+  if (pricesIndexed) {
+    try {
+      const prices = await seedModelPrices(modelPriceRepository);
+      if (prices.inserted > 0) Logger.info('[modelPriceCatalog] seeded price rows', { inserted: prices.inserted });
+    } catch (error) {
+      Logger.warn('[modelPriceCatalog] price seeding failed; adapter literals remain the fallback', { error });
+    }
   }
 
   return catalogSeeded;

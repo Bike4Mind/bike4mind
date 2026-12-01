@@ -201,7 +201,8 @@ describe('PATCH /api/admin/models/access', () => {
   });
 
   it('creates the document on the first write, and tagging a model with no entry writes enabled: true', async () => {
-    await AdminSettings.init();
+    // A first create refuses to run without the unique settingName index every deployment has.
+    await AdminSettings.createIndexes();
 
     const result = await patch('local-image/anime/foo v2.safetensors', {
       change: { allowedUserTags: ['beta'] },
