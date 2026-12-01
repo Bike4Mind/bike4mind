@@ -9,6 +9,14 @@ const { routeHandlers } = vi.hoisted(() => ({
   routeHandlers: {} as Record<string, (req: unknown, res: unknown) => Promise<unknown>>,
 }));
 
+const mockFenceWorkspace = vi.fn();
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: (...args: unknown[]) => mockFenceWorkspace(...args),
+}));
+vi.mock('@bike4mind/db-core', () => ({
+  withTransaction: async (work: () => Promise<unknown>) => work(),
+}));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const chain = {
@@ -101,6 +109,7 @@ const orgWithManager = { ...org, adminUserIds: [MANAGER], users: [{ userId: MANA
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFenceWorkspace.mockReset().mockResolvedValue(undefined);
   mockOrgFindById.mockResolvedValue(org);
   mockFindByOrganizationId.mockResolvedValue(workspace);
   mockWorkspaceDelete.mockResolvedValue(undefined);

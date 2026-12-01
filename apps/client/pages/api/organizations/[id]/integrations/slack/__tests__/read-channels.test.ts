@@ -8,6 +8,14 @@ const { routeHandlers, baseApiOptions } = vi.hoisted(() => ({
   baseApiOptions: [] as unknown[],
 }));
 
+const mockFenceWorkspace = vi.fn();
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: (...args: unknown[]) => mockFenceWorkspace(...args),
+}));
+vi.mock('@bike4mind/db-core', () => ({
+  withTransaction: async (work: () => Promise<unknown>) => work(),
+}));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
     baseApiOptions.push(options);
@@ -98,6 +106,7 @@ function makeReq(user: { id: string; isAdmin: boolean }, body?: unknown, method:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFenceWorkspace.mockReset().mockResolvedValue(undefined);
   webClientTokens.length = 0;
   mockOrgFindById.mockResolvedValue({ id: ORG, name: 'Acme', userId: OWNER });
   mockFindWorkspace.mockResolvedValue({ id: 'ws_1', organizationId: ORG, slackTeamId: TEAM });
@@ -326,4 +335,14 @@ describe('GET /api/organizations/[id]/integrations/slack/read-channels', () => {
     await expect(routeHandlers.GET(req, res)).rejects.toBeInstanceOf(NotFoundError);
     expect(mockFindWorkspace).not.toHaveBeenCalled();
   });
+});
+
+it('does not grant or audit after connection admission fails', async () => {
+  const failure = new Error('test connection changed');
+  mockFenceWorkspace.mockRejectedValueOnce(failure);
+  const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+  await expect(routeHandlers.PUT(req, res)).rejects.toBe(failure);
+  expect(mockConversationsInfo).toHaveBeenCalledOnce();
+  expect(mockSetAppRead).not.toHaveBeenCalled();
+  expect(mockRecordAdminAction).not.toHaveBeenCalled();
 });

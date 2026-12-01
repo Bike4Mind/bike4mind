@@ -18,6 +18,8 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { lookUpSlackChannel } from '@server/integrations/slack/lookUpSlackChannel';
+import { withTransaction } from '@bike4mind/db-core';
+import { fenceOrgSlackWorkspace } from '@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace';
 
 const UpdateAppReadSchema = z.strictObject({
   channelId: z.string().regex(SLACK_CHANNEL_ID_PATTERN, 'channelId must be a Slack channel id such as C0123ABCD'),
@@ -60,11 +62,14 @@ const handler = baseApi({ auth: 'jwtOnly' })
 
       // Same answer whether the channel had reading on, had no record, or belongs to another workspace.
       if (!update.appReadEnabled) {
-        const before = await slackChannelConfigRepository.disableAppReadByChannelId(
-          update.channelId,
-          workspace.slackTeamId
-        );
-        if (before) await audit(true);
+        await withTransaction(async session => {
+          await fenceOrgSlackWorkspace(workspace, session);
+          const before = await slackChannelConfigRepository.disableAppReadByChannelId(
+            update.channelId,
+            workspace.slackTeamId
+          );
+          if (before) await audit(true);
+        });
         return res.json({ channelId: update.channelId, appReadEnabled: false });
       }
 
@@ -77,14 +82,18 @@ const handler = baseApi({ auth: 'jwtOnly' })
         );
       }
 
-      const before = await slackChannelConfigRepository.findByChannelId(update.channelId);
-      const saved = await slackChannelConfigRepository.setAppReadByChannelId(update.channelId, {
-        slackTeamId: workspace.slackTeamId,
-        organizationId: org.id,
-        configuredBy: req.user!.id,
+      const saved = await withTransaction(async session => {
+        await fenceOrgSlackWorkspace(workspace, session);
+        const before = await slackChannelConfigRepository.findByChannelId(update.channelId);
+        const result = await slackChannelConfigRepository.setAppReadByChannelId(update.channelId, {
+          slackTeamId: workspace.slackTeamId,
+          organizationId: org.id,
+          configuredBy: req.user!.id,
+        });
+        if (!result) throw new ConflictError('This channel is configured under a different Slack workspace.');
+        await audit(before?.slackTeamId === workspace.slackTeamId && before.appReadEnabled === true);
+        return result;
       });
-      if (!saved) throw new ConflictError('This channel is configured under a different Slack workspace.');
-      await audit(before?.slackTeamId === workspace.slackTeamId && before.appReadEnabled === true);
 
       return res.json({ channelId: saved.channelId, appReadEnabled: true, botIsMember: channel.botIsMember });
     })

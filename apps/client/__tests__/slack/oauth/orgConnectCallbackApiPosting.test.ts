@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+const mockFenceWorkspace = vi.fn();
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: (...args: unknown[]) => mockFenceWorkspace(...args),
+}));
+vi.mock('@bike4mind/db-core', () => ({
+  withTransaction: async (work: () => Promise<unknown>) => work(),
+}));
+
 vi.mock('@bike4mind/server-utils/utils/organizationAudit', () => ({
   recordOrganizationAuditEventSafe: vi.fn(),
 }));
@@ -69,6 +77,7 @@ async function runCallback() {
 describe('org-connect callback: API posting opt-ins', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFenceWorkspace.mockReset().mockResolvedValue(undefined);
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({
@@ -148,5 +157,24 @@ describe('org-connect callback: API posting opt-ins', () => {
       expect.objectContaining({ action: 'org.slack_channel_api_posting.updated' })
     );
     expect(mockClearAppRead.mock.invocationCallOrder[0]).toBeLessThan(mockWorkspaceUpdate.mock.invocationCallOrder[0]);
+  });
+  it('rechecks workspace ownership inside the transaction before cleanup', async () => {
+    mockFindBySlackTeamIdAny.mockResolvedValueOnce(null).mockResolvedValueOnce({ organizationId: 'org-b' });
+    const res = await runCallback();
+    expect(res._getData()).toContain('slack_error=workspace_taken');
+    expect(mockClearFeedback).not.toHaveBeenCalled();
+    expect(mockWorkspaceCreate).not.toHaveBeenCalled();
+    expect(mockWorkspaceUpdate).not.toHaveBeenCalled();
+  });
+
+  it('fences an existing installation before clearing or updating it', async () => {
+    const workspace = { id: 'ws-1', slackTeamId: 'T-old', __v: 7 };
+    mockFindByOrganizationId.mockResolvedValue(workspace);
+    await runCallback();
+    expect(mockFenceWorkspace.mock.calls[0][0]).toEqual(workspace);
+    expect(mockFenceWorkspace.mock.invocationCallOrder[0]).toBeLessThan(mockClearFeedback.mock.invocationCallOrder[0]);
+    expect(mockFenceWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
+      mockWorkspaceUpdate.mock.invocationCallOrder[0]
+    );
   });
 });
