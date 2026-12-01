@@ -1300,6 +1300,11 @@ export function registerChat(
       return scope ? sessionScopeKey(scope) : null;
     },
     pickModel: () => service.modelForNewSession().catch(() => undefined),
+    webChatModels: async () => {
+      const catalog = await service.listWebChatModels().catch(() => null);
+      if (!catalog || catalog.error) return null;
+      return catalog.models.filter(model => !model.unavailable).map(model => model.id);
+    },
     listSessions: () => store.list(),
     deleteImported: async (sessionId, scopeKey) => {
       const outcome = await service.deleteImportedSession(sessionId, scopeKey);

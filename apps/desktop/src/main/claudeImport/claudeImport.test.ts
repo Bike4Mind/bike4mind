@@ -709,7 +709,11 @@ describe('web session sync', () => {
     services = [];
   });
 
-  async function setup(apis: Map<string, WebApi>, initial: SessionScope | null = ACCOUNT_A) {
+  async function setup(
+    apis: Map<string, WebApi>,
+    initial: SessionScope | null = ACCOUNT_A,
+    webChatModels: readonly string[] | null = ['gpt-5', 'gemini-2.5-pro']
+  ) {
     const root = await mkdtemp(join(tmpdir(), 'web-session-sync-'));
     let scope = initial;
     const store = new SessionStore(join(root, 'sessions'), 'default-model', undefined, () => scope);
@@ -720,6 +724,7 @@ describe('web session sync', () => {
       store,
       scopeKey: () => (scope ? sessionScopeKey(scope) : null),
       pickModel: async () => 'picked-model',
+      webChatModels: async () => webChatModels,
       listSessions: () => store.list(),
       deleteImported: (id, scopeKey) => store.deleteImported(id, scopeKey),
       pickPath: async () => null,
@@ -788,6 +793,19 @@ describe('web session sync', () => {
       const session = await store.get(id);
       expect(session?.messages).toHaveLength(4);
       expect(session?.model).toBe('claude-sonnet-4-5');
+    });
+
+    it.each([
+      ['the server no longer offers it', ['claude-opus']],
+      ['the server list cannot be read', null],
+    ])("starts on the default pick, not the notebook's last model, when %s", async (_, offered) => {
+      const notebooks = oneNotebook();
+      notebooks.nb1.lastUsedModel = 'gpt-5';
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]), ACCOUNT_A, offered);
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.model).toBe('picked-model');
     });
 
     it('falls back to the default pick when the notebook names no model', async () => {

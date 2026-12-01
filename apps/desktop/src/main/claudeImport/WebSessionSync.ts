@@ -47,6 +47,8 @@ export interface WebSyncDeps {
   /** The account the run started under; a switch mid-run makes the store refuse the write. */
   scopeKey: string;
   pickModel: () => Promise<string | undefined>;
+  /** The models the server offers this caller in a synced chat, or null when the list cannot be read. */
+  webChatModels?: () => Promise<readonly string[] | null>;
   now?: () => Date;
 }
 
@@ -325,6 +327,17 @@ function lastUpdatedOf(version: string): string {
 }
 
 /** Re-reads the whole notebook and replaces the desktop copy; quest ids keep message ids stable. */
+/**
+ * The web's last model when the server's synced-chat list still offers it: `lastUsedModel` may predate
+ * a plan change, belong to another payer's policy, or be retired, and a linked send never repairs it.
+ */
+async function offeredLastUsedModel(notebook: WebNotebook, deps: WebSyncDeps): Promise<string | undefined> {
+  const model = notebook.lastUsedModel;
+  if (!model || !deps.webChatModels) return undefined;
+  const offered = await deps.webChatModels();
+  return offered?.includes(model) ? model : undefined;
+}
+
 export async function importNotebook(
   notebook: WebNotebook,
   sessionId: string,
@@ -353,8 +366,8 @@ export async function importNotebook(
   const session: ChatSession = {
     id: sessionId,
     title: deriveTitle(notebook.name),
-    // A copy keeps whatever model it has; a new one continues on the web's, which the server can run.
-    model: existing?.model || notebook.lastUsedModel || (await deps.pickModel()) || '',
+    // A copy keeps whatever model it has; a new one continues on the web's when the server still offers it.
+    model: existing?.model || (await offeredLastUsedModel(notebook, deps)) || (await deps.pickModel()) || '',
     createdAt: notebook.createdAt,
     updatedAt: notebook.updatedAt,
     mode: 'chat',

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { HostCapability } from '@shared/hostProtocol';
+import { currentBillingPayer } from '../main/account/billingPayer';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
@@ -136,6 +137,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       getApiClient: () => auth.getApiClient(),
       getEnvironmentUrl: () => auth.getState().environment.url,
       getUserId: () => auth.getState().user?.id ?? null,
+      // The payer sendLinkedTurn names, so the synced chat picker lists what the turn is admitted under.
+      getBillingOrgId: async () => (await currentBillingPayer()).organization_id ?? null,
       ...(options.models.changed ? { changed: options.models.changed } : {}),
     },
     options.models.local

@@ -775,7 +775,10 @@ describe('ModelCatalog.listWebChat', () => {
   let environmentUrl: string;
   let signedIn: boolean;
   let userId: string;
-  let get: Mock<(path: string, config?: { params?: { cursor?: string } }) => Promise<unknown>>;
+  let payerOrgId: string | null;
+  let get: Mock<
+    (path: string, config?: { params?: { cursor?: string; organization_id?: string } }) => Promise<unknown>
+  >;
   let local: { models: Mock<() => Promise<{ id: string; name: string }[]>> };
   let catalog: ModelCatalog;
 
@@ -783,6 +786,7 @@ describe('ModelCatalog.listWebChat', () => {
     environmentUrl = 'http://localhost:3000';
     signedIn = true;
     userId = 'user-a';
+    payerOrgId = null;
     get = vi.fn().mockResolvedValue({
       data: [textRow('gpt-5'), textRow('o3-mini', { supports_tools: false })],
       next_cursor: null,
@@ -794,6 +798,7 @@ describe('ModelCatalog.listWebChat', () => {
         getApiClient: () => (signedIn ? ({ get } as unknown as AuthenticatedApiClient) : null),
         getEnvironmentUrl: () => environmentUrl,
         getUserId: () => (signedIn ? userId : null),
+        getBillingOrgId: async () => payerOrgId,
       },
       local as never
     );
@@ -874,11 +879,25 @@ describe('ModelCatalog.listWebChat', () => {
     expect(models.map(model => model.id)).toEqual(['local:ollama:qwen']);
   });
 
-  it('forgets the cached list on request', async () => {
+  it('reads the list for the payer a linked turn names, and only then names one', async () => {
     await catalog.listWebChat();
-    catalog.forgetWebChat();
+    expect(get.mock.calls[0]?.[1]?.params).not.toHaveProperty('organization_id');
+    payerOrgId = 'org-b';
     await catalog.listWebChat();
     expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[1]?.[1]?.params?.organization_id).toBe('org-b');
+  });
+
+  it('starts a new read when forced, rather than joining one already in flight', async () => {
+    let finishFirst!: (page: unknown) => void;
+    get.mockReturnValueOnce(new Promise(done => (finishFirst = done)));
+    const first = catalog.listWebChat();
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    const forced = await catalog.listWebChat(true);
+    finishFirst({ data: [textRow('gpt-5')], next_cursor: null });
+    await first;
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(forced.models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
   });
 
   it.each([

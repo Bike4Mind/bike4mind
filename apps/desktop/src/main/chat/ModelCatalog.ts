@@ -44,6 +44,9 @@ const VIDEO_EMPTY_TTL_MS = 60_000;
  */
 const WEB_CHAT_TTL_MS = 60_000;
 
+/** Who a per-caller `/api/v1/models` read is for; see ModelCatalog.caller. */
+type Caller = { key: string; organizationId: string | null };
+
 /** Bounds what that read can add to a turn's start. */
 const VIDEO_MODELS_TIMEOUT_MS = 5_000;
 
@@ -106,6 +109,12 @@ export interface ModelCatalogDeps {
    * so another account on the same server never sees the previous one's list.
    */
   getUserId?(): string | null | undefined;
+  /**
+   * The organization a linked web turn names as its payer, or null when it names none (see
+   * sendLinkedTurn). `/api/v1/models` is read for the same one, so the list matches the policy the
+   * turn is admitted under; it is part of the per-caller key, so a switch re-reads.
+   */
+  getBillingOrgId?(): Promise<string | null>;
   /** The cached hosted list changed without a list() call, after the reasoning read landed late. */
   changed?(): void;
 }
@@ -236,7 +245,7 @@ export class ModelCatalog {
    * always offered.
    */
   private async readReasoning(api: AuthenticatedApiClient): Promise<HostedReasoningById | null> {
-    const rows = await this.publicModelRows(api, 'effort levels');
+    const rows = await this.publicModelRows(api, 'effort levels', await this.caller());
     const page = rows && parseReasoningPage({ data: rows });
     return page ? new Map(page.rows) : null;
   }
@@ -244,31 +253,50 @@ export class ModelCatalog {
   /**
    * Every `/api/v1/models` row for this caller, or null when the read failed or the server does not
    * publish the list. Shared by the effort-level read and the synced web chat list: a window focus
-   * starts both, so a read already on its way for this environment is joined rather than repeated.
+   * starts both, so a read already on its way for this caller is joined rather than repeated, unless
+   * `fresh` asks for one that starts now.
    */
-  private publicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
-    const caller = this.callerKey();
+  private publicModelRows(
+    api: AuthenticatedApiClient,
+    purpose: string,
+    { key: caller, organizationId }: Caller,
+    fresh = false
+  ): Promise<unknown[] | null> {
     const inFlight = this.publicRowsRead;
-    if (inFlight?.caller === caller) return inFlight.rows;
-    const rows = this.readPublicModelRows(api, purpose).finally(() => {
+    if (!fresh && inFlight?.caller === caller) return inFlight.rows;
+    const rows = this.readPublicModelRows(api, purpose, organizationId).finally(() => {
       if (this.publicRowsRead?.rows === rows) this.publicRowsRead = null;
     });
     this.publicRowsRead = { caller, rows };
     return rows;
   }
 
-  /** Identity of a per-caller list: the environment and the account signed in to it. */
-  private callerKey(): string {
-    return `${this.deps.getEnvironmentUrl()}\n${this.deps.getUserId?.() ?? ''}`;
+  /**
+   * Identity of a per-caller list: the environment, the account signed in to it, and the payer it is
+   * read for. The account is read before the payer lookup yields, so it is the one whose API client
+   * the caller already took.
+   */
+  private async caller(): Promise<Caller> {
+    const account = `${this.deps.getEnvironmentUrl()}\n${this.deps.getUserId?.() ?? ''}`;
+    const organizationId = (await this.deps.getBillingOrgId?.()) ?? null;
+    return { key: `${account}\n${organizationId ?? ''}`, organizationId };
   }
 
-  private async readPublicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
+  private async readPublicModelRows(
+    api: AuthenticatedApiClient,
+    purpose: string,
+    organizationId: string | null
+  ): Promise<unknown[] | null> {
     const rows: unknown[] = [];
     let cursor: string | null = null;
     try {
       for (let page = 0; page < PUBLIC_MODELS_MAX_PAGES; page++) {
         const response: unknown = await api.get<unknown>(PUBLIC_MODELS_PATH, {
-          params: { limit: PUBLIC_MODELS_PAGE, ...(cursor ? { cursor } : {}) },
+          params: {
+            limit: PUBLIC_MODELS_PAGE,
+            ...(cursor ? { cursor } : {}),
+            ...(organizationId ? { organization_id: organizationId } : {}),
+          },
           timeout: PUBLIC_MODELS_TIMEOUT_MS,
         });
         const read = readPublicModelPage(response);
@@ -292,17 +320,17 @@ export class ModelCatalog {
   /**
    * What the picker offers in a chat synced with the web: the server's own list for this caller (see
    * selectWebChatModels), with this device's models listed after it as unavailable. Cached per
-   * environment and account, and never answered from cache while signed out; a failed or empty read
-   * is not cached, for the same reason as `list`.
+   * environment, account and payer, and never answered from cache while signed out; a failed or empty
+   * read is not cached, for the same reason as `list`. `force` also skips a read already in flight.
    */
   async listWebChat(force = false): Promise<ChatModelCatalog> {
     const api = this.deps.getApiClient();
-    const caller = this.callerKey();
+    const caller = await this.caller();
     const entry = this.webChatCache;
-    const hit = !force && api && entry?.caller === caller && Date.now() < entry.expiresAt ? entry.models : null;
+    const hit = !force && api && entry?.caller === caller.key && Date.now() < entry.expiresAt ? entry.models : null;
     const [local, rows] = await Promise.all([
       this.listLocal(),
-      api && !hit ? this.publicModelRows(api, 'web chat models') : null,
+      api && !hit ? this.publicModelRows(api, 'web chat models', caller, force) : null,
     ]);
     const unavailable = localModelsForWebChat(local);
     if (hit) return { models: [...hit, ...unavailable] };
@@ -317,15 +345,10 @@ export class ModelCatalog {
       };
     }
     // Only a read for the caller still signed in is kept; one that changed meanwhile is answered but not cached.
-    if (caller === this.callerKey()) {
-      this.webChatCache = { caller, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
+    if (caller.key === (await this.caller()).key) {
+      this.webChatCache = { caller: caller.key, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
     }
     return { models: [...models, ...unavailable] };
-  }
-
-  /** After the server refused a model in a synced chat, so the next picker read asks it again. */
-  forgetWebChat(): void {
-    this.webChatCache = null;
   }
 
   /** Device discovery never depends on the configured server or account. */

@@ -194,6 +194,36 @@ describe('ChatService linked web turns', () => {
       });
     });
 
+    it('names the model when the turn settles failed with no error code and a fresh list lacks it', async () => {
+      const listWebChat = withWebList({ models: [{ id: 'gpt-5', name: 'GPT-5' }] });
+      await sendLinked();
+      streamFor(0).write(
+        frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Your plan does not allow this model.' })
+      );
+      streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: true }));
+      streamFor(0).write(frame('[DONE]'));
+      await waitForEvent('error');
+
+      expect(listWebChat).toHaveBeenCalledWith(true);
+      const message = 'claude-sonnet is not available in this synced chat. Pick another model and send again.';
+      expect(events.find(event => event.type === 'error')).toMatchObject({ messageId: 'bw-q1-r', message });
+      expect((await store.get(SESSION_ID))?.messages.at(-1)).toMatchObject({ id: 'bw-q1-r', error: message });
+    });
+
+    it('keeps the reply and reads no list when a failed settle carries an error code', async () => {
+      const listWebChat = withWebList({ models: [] });
+      await sendLinked();
+      streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Blocked.' }));
+      streamFor(0).write(
+        frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: true, error_code: 'content_blocked' })
+      );
+      streamFor(0).write(frame('[DONE]'));
+      await waitForEvent('error');
+
+      expect(listWebChat).not.toHaveBeenCalled();
+      expect(events.find(event => event.type === 'error')).toMatchObject({ message: 'Blocked.' });
+    });
+
     it('does not read the list for a refusal that is not about the request', async () => {
       const listWebChat = withWebList({ models: [] });
       refuse(429);
@@ -359,6 +389,15 @@ describe('ChatService linked web turns', () => {
     const next = await service.send(SESSION_ID, 'next question');
     expect(next).toMatchObject({ ok: false, busy: true });
     expect(turnPosts()).toHaveLength(1);
+  });
+
+  it('says why when a local send moves a synced chat off a server-only model', async () => {
+    deps.models = { cached: () => [{ id: 'gpt-5', name: 'GPT-5' }] } as unknown as ModelCatalog;
+    service = new ChatService(deps);
+    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
+    expect(result.ok && !result.queued && result.notice).toBe(
+      'claude-sonnet only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to GPT-5.'
+    );
   });
 
   it('still forks on the local paths: an edit rewinds the thread and marks it continued', async () => {
