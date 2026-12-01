@@ -394,6 +394,12 @@ export interface ToolContext {
    */
   sessionPreauthorizedLakeIds?: string[];
   /**
+   * Lake ids the caller follows (resolveFollowedLakeIds), resolved once per turn. Present only
+   * while EnableLakeFollow is on; absent filters nothing. A session naming no lake then skips the
+   * public lakes the caller does not follow (dropUnfollowedPublic); a session naming one is unaffected.
+   */
+  followedLakeIds?: string[];
+  /**
    * FabFile ids attached to THIS session whose text was actually delivered into this turn's
    * prompt (the `sessionKnowledgeIds` subset that is both NOT deferred to retrieval and NOT
    * silently dropped by `processFabFilesServer` - see `buildDataSources`'s

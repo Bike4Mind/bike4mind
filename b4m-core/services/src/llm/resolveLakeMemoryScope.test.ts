@@ -46,4 +46,21 @@ describe('resolveLakeMemoryScope', () => {
       })
     ).toEqual(['datalake:other']);
   });
+  it('widens the no-scope branch to unscopedTags, the entitled set minus unfollowed public lakes', () => {
+    const unscopedTags = ENTITLED.slice(0, 1);
+    expect(
+      resolveLakeMemoryScope({ entitledTags: ENTITLED, retrievalTags: [], lakeScopeExplicit: undefined, unscopedTags })
+    ).toEqual(unscopedTags);
+  });
+
+  it('ignores unscopedTags when lakes are selected, so a named unfollowed lake still feeds the card', () => {
+    expect(
+      resolveLakeMemoryScope({
+        entitledTags: ENTITLED,
+        retrievalTags: [ENTITLED[1]],
+        lakeScopeExplicit: undefined,
+        unscopedTags: [ENTITLED[0]],
+      })
+    ).toEqual([ENTITLED[1]]);
+  });
 });

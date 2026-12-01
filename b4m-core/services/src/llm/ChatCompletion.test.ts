@@ -10408,6 +10408,10 @@ describe('ChatCompletionProcess', () => {
       // Lakes the draft-inclusive ATTACHMENT scope reaches. Unset leaves that memo unseeded, so it
       // resolves no lake beyond the retrieval scope and the offer gate never re-reads.
       attachmentLakes?: unknown[];
+      // Resolved lake entries for the access memo (empty by default).
+      lakes?: unknown[];
+      // Seeds the per-turn follow memo; unset leaves the resolver to run against mockDb.
+      followedLakeIds?: string[];
     }) => {
       mockSession.knowledgeIds = opts.knowledgeIds ?? [];
       mockSession.retrievalTags = opts.retrievalTags ?? [];
@@ -10439,7 +10443,7 @@ describe('ChatCompletionProcess', () => {
         dataLakeTags: opts.dataLakeTags ?? [],
         dataLakeTagPrefixes: [],
         scopedTagPrefixes: [],
-        lakes: [],
+        lakes: opts.lakes ?? [],
         admittedPreauthorizedTags: new Set(opts.admittedPreauthorizedTags ?? []),
         ...(opts.excludedByAccessCount !== undefined ? { excludedByAccessCount: opts.excludedByAccessCount } : {}),
       };
@@ -10452,6 +10456,8 @@ describe('ChatCompletionProcess', () => {
           admittedPreauthorizedTags: new Set(),
         };
       }
+      (service as unknown as { followedLakeIdsPromise?: Promise<string[] | undefined> }).followedLakeIdsPromise =
+        'followedLakeIds' in opts ? Promise.resolve(opts.followedLakeIds) : undefined;
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
 
       if (opts.fabPromptMessages || opts.fabFileNotices) {
@@ -10538,6 +10544,9 @@ describe('ChatCompletionProcess', () => {
       const attachedFileIds =
         (buildToolsSpy.mock.instances[0] as unknown as { deps: { attachedFileIds?: string[] } })?.deps
           .attachedFileIds ?? [];
+      const followedLakeIdsDep = (
+        buildToolsSpy.mock.instances[0] as unknown as { deps?: { followedLakeIds?: string[] } } | undefined
+      )?.deps?.followedLakeIds;
       const savedQuest = vi.mocked(mockDb.quests.update).mock.calls.at(-1)?.[0] as {
         promptMeta?: { retrieval?: unknown; offeredTools?: string[] };
       };
@@ -10547,6 +10556,7 @@ describe('ChatCompletionProcess', () => {
 
       return {
         attachedFileIds,
+        followedLakeIdsDep,
         enabledToolsArg,
         getAccessibleFiles,
         contextAndSystemMessages,
@@ -10976,6 +10986,52 @@ describe('ChatCompletionProcess', () => {
             retrievalTags: ['datalake:not-mine'],
           });
           expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: [] });
+        });
+
+        describe('unfollowed public lakes', () => {
+          const lakeEntry = (id: string, publicOnlyReach?: true) => ({
+            id,
+            name: id,
+            slug: id,
+            datalakeTag: `datalake:${id}`,
+            fileTagPrefix: `${id}:`,
+            membership: { kind: 'owned', datalakeTag: `datalake:${id}`, fileTagPrefix: `${id}:`, creatorUserId: 'x' },
+            source: 'dynamic',
+            ...(publicOnlyReach ? { publicOnlyReach } : {}),
+          });
+          const access = {
+            dataLakeTags: ['datalake:mine', 'datalake:pub'],
+            lakes: [lakeEntry('mine'), lakeEntry('pub', true)],
+          };
+
+          it('leaves an unfollowed public lake out of the seed when the session names no lake', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine'] });
+            expect(followedLakeIdsDep).toEqual([]);
+          });
+
+          it('keeps an unfollowed public lake the session names', async () => {
+            const { retrieval } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: ['datalake:pub'],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:pub'] });
+          });
+
+          it('records every lake and hands the tools no follow set when the gate is off', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: undefined,
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine', 'datalake:pub'] });
+            expect(followedLakeIdsDep).toBeUndefined();
+          });
         });
 
         // #3055: excludedLakes travels with the same seed as lakeScope. These pin the presence
