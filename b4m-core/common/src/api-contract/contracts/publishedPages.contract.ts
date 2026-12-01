@@ -118,7 +118,7 @@ export const createPublishedPageUploadContract = defineEndpoint({
   summary: 'Start a published-page upload',
   description:
     'Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with ' +
-    'one presigned upload URL per file. PUT each file to its URL, then call `finalize`. Drafts expire after ' +
+    'one presigned upload URL per uploaded file. PUT each file to its URL, then call `finalize`. Drafts expire after ' +
     'a short time. Republishing an existing slug you own replaces its content. A republish can send only what ' +
     'changed: list unchanged files in `keep` with `base_sha256_index`, and copy stored files in with `file_id` ' +
     'entries (needs `files:read`).',

@@ -2327,7 +2327,7 @@ export interface paths {
     put?: never;
     /**
      * Start a published-page upload
-     * @description Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with one presigned upload URL per file. PUT each file to its URL, then call `finalize`. Drafts expire after a short time. Republishing an existing slug you own replaces its content.
+     * @description Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with one presigned upload URL per uploaded file. PUT each file to its URL, then call `finalize`. Drafts expire after a short time. Republishing an existing slug you own replaces its content. A republish can send only what changed: list unchanged files in `keep` with `base_sha256_index`, and copy stored files in with `file_id` entries (needs `files:read`).
      */
     post: operations['createPublishedPageUpload'];
     delete?: never;
@@ -2347,7 +2347,7 @@ export interface paths {
     put?: never;
     /**
      * Finalize a published-page upload
-     * @description Step 3 of publishing a bundle. Verifies every uploaded file, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the validation `violations`.
+     * @description Step 3 of publishing a bundle. Verifies every uploaded file, re-hashes every `keep` file, copies `file_id` sources, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the validation `violations`.
      */
     post: operations['finalizePublishedPage'];
     delete?: never;
@@ -14867,7 +14867,7 @@ export interface components {
     createPublishedPageUploadResponse201: {
       /** Format: uuid */
       draft_id: string;
-      /** @description One upload URL per file in the request. */
+      /** @description One upload URL per uploaded file; none for `keep` or `file_id` entries. */
       upload_urls: {
         path: string;
         /** @description Send the file bytes to this URL with an HTTP PUT. */
@@ -14934,19 +14934,37 @@ export interface components {
       tags?: string[];
       gated_to_group_id?: string;
       /**
-       * @description Who may comment. Defaults to `none`.
+       * @description Who may comment. Defaults to `none` on a first publish; a republish that omits it keeps the current policy.
        * @enum {string}
        */
       comment_policy?: 'none' | 'open' | 'restricted';
       /** @description Exact https origins allowed to embed the page. */
       embed_origins?: string[];
-      files: {
-        /** @description Path relative to the bundle root, e.g. `index.html`. */
+      /** @description Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`). */
+      files: (
+        | {
+            /** @description Path relative to the bundle root, e.g. `index.html`. */
+            path: string;
+            /** @description Size in bytes. */
+            size: number;
+            mime_type: string;
+          }
+        | {
+            /** @description Path relative to the bundle root. */
+            path: string;
+            /** @description A stored file to copy in server-side. Needs `files:read` and a file you can read that has passed moderation. */
+            file_id: string;
+          }
+      )[];
+      /** @description Files of the current version to carry over unchanged. Requires `base_sha256_index`. */
+      keep?: {
+        /** @description A path of the current version to carry over unchanged. */
         path: string;
-        /** @description Size in bytes. */
-        size: number;
-        mime_type: string;
+        /** @description The SHA-256 of that file in the current version; the server re-hashes it. */
+        sha256: string;
       }[];
+      /** @description The `index.html` SHA-256 of the version this republish was built on. Finalize answers 409 if the page has moved on. */
+      base_sha256_index?: string;
     };
     /**
      * @example {
@@ -43781,7 +43799,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`). */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43804,6 +43822,29 @@ export interface operations {
           'application/json': components['schemas']['createPublishedPageUploadResponse403'];
         };
       };
+      /** @description A `file_id` names a file that does not exist or you cannot read (`file_source_not_found`). */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
       /** @description The path does not serve this HTTP method. */
       405: {
         headers: {
@@ -43817,7 +43858,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug is published by another user. */
+      /** @description The slug is published by another user, `base_sha256_index` is not the current version or the page does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43840,7 +43881,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, or the publish quota is used up. */
+      /** @description The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, the publish quota is used up, a `keep` entry is not in the current version with that SHA-256 (`keep_mismatch`), or a `file_id` was blocked by moderation (`file_source_blocked`). */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43957,7 +43998,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`). */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43980,7 +44021,7 @@ export interface operations {
           'application/json': components['schemas']['finalizePublishedPageResponse403'];
         };
       };
-      /** @description The draft does not exist, has expired, or was not created by the caller. */
+      /** @description The draft does not exist, has expired, or was not created by the caller, or a `file_id` is no longer readable (`file_source_not_found`). */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44016,7 +44057,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug was published by another request. */
+      /** @description The slug was published by another request, the page moved on from `base_sha256_index` (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44039,7 +44080,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description A file is missing or does not match, or the page failed validation. */
+      /** @description A file is missing or does not match, a `keep` file no longer has its SHA-256 (`keep_mismatch`), a `file_id` was blocked by moderation (`file_source_blocked`), or the page failed validation. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -31319,7 +31319,7 @@
                 "expires_at"
               ]
             },
-            "description": "One upload URL per file in the request."
+            "description": "One upload URL per uploaded file; none for `keep` or `file_id` entries."
           }
         },
         "required": [
@@ -31478,7 +31478,7 @@
               "open",
               "restricted"
             ],
-            "description": "Who may comment. Defaults to `none`."
+            "description": "Who may comment. Defaults to `none` on a first publish; a republish that omits it keeps the current policy."
           },
           "embed_origins": {
             "type": "array",
@@ -31491,32 +31491,86 @@
           "files": {
             "type": "array",
             "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Path relative to the bundle root, e.g. `index.html`."
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Size in bytes."
+                    },
+                    "mime_type": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "size",
+                    "mime_type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Path relative to the bundle root."
+                    },
+                    "file_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$",
+                      "description": "A stored file to copy in server-side. Needs `files:read` and a file you can read that has passed moderation."
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "file_id"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`)."
+          },
+          "keep": {
+            "type": "array",
+            "items": {
               "type": "object",
               "properties": {
                 "path": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Path relative to the bundle root, e.g. `index.html`."
+                  "description": "A path of the current version to carry over unchanged."
                 },
-                "size": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Size in bytes."
-                },
-                "mime_type": {
+                "sha256": {
                   "type": "string",
-                  "minLength": 1
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "The SHA-256 of that file in the current version; the server re-hashes it."
                 }
               },
               "required": [
                 "path",
-                "size",
-                "mime_type"
+                "sha256"
               ],
               "additionalProperties": false
             },
-            "minItems": 1,
-            "maxItems": 50
+            "maxItems": 50,
+            "description": "Files of the current version to carry over unchanged. Requires `base_sha256_index`."
+          },
+          "base_sha256_index": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The `index.html` SHA-256 of the version this republish was built on. Finalize answers 409 if the page has moved on."
           }
         },
         "required": [
@@ -102575,7 +102629,7 @@
       "post": {
         "operationId": "createPublishedPageUpload",
         "summary": "Start a published-page upload",
-        "description": "Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with one presigned upload URL per file. PUT each file to its URL, then call `finalize`. Drafts expire after a short time. Republishing an existing slug you own replaces its content.",
+        "description": "Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with one presigned upload URL per uploaded file. PUT each file to its URL, then call `finalize`. Drafts expire after a short time. Republishing an existing slug you own replaces its content. A republish can send only what changed: list unchanged files in `keep` with `base_sha256_index`, and copy stored files in with `file_id` entries (needs `files:read`).",
         "tags": [
           "Published pages"
         ],
@@ -102671,11 +102725,65 @@
             }
           },
           "403": {
-            "description": "The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction.",
+            "description": "The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/createPublishedPageUploadResponse403"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A `file_id` names a file that does not exist or you cannot read (`file_source_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
@@ -102749,7 +102857,7 @@
             }
           },
           "409": {
-            "description": "The slug is published by another user.",
+            "description": "The slug is published by another user, `base_sha256_index` is not the current version or the page does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -102803,7 +102911,7 @@
             }
           },
           "422": {
-            "description": "The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, or the publish quota is used up.",
+            "description": "The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, the publish quota is used up, a `keep` entry is not in the current version with that SHA-256 (`keep_mismatch`), or a `file_id` was blocked by moderation (`file_source_blocked`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -102991,7 +103099,7 @@
       "post": {
         "operationId": "finalizePublishedPage",
         "summary": "Finalize a published-page upload",
-        "description": "Step 3 of publishing a bundle. Verifies every uploaded file, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the validation `violations`.",
+        "description": "Step 3 of publishing a bundle. Verifies every uploaded file, re-hashes every `keep` file, copies `file_id` sources, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the validation `violations`.",
         "tags": [
           "Published pages"
         ],
@@ -103090,7 +103198,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction.",
+            "description": "The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -103144,7 +103252,7 @@
             }
           },
           "404": {
-            "description": "The draft does not exist, has expired, or was not created by the caller.",
+            "description": "The draft does not exist, has expired, or was not created by the caller, or a `file_id` is no longer readable (`file_source_not_found`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -103222,7 +103330,7 @@
             }
           },
           "409": {
-            "description": "The slug was published by another request.",
+            "description": "The slug was published by another request, the page moved on from `base_sha256_index` (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -103276,7 +103384,7 @@
             }
           },
           "422": {
-            "description": "A file is missing or does not match, or the page failed validation.",
+            "description": "A file is missing or does not match, a `keep` file no longer has its SHA-256 (`keep_mismatch`), a `file_id` was blocked by moderation (`file_source_blocked`), or the page failed validation.",
             "content": {
               "application/json": {
                 "schema": {
