@@ -114,7 +114,8 @@ const ClaudeCodeMarketplaceTab: FC<ClaudeCodeMarketplaceTabProps> = ({ owner, pl
     <Stack spacing={2}>
       <Typography level="body-sm">
         Add {owner.name}&apos;s approved Skill Market skills to Claude Code as plugins. New approved versions and
-        removals from the market reach Claude Code when the marketplace refreshes (see updates below), not instantly.
+        removals from the market reach Claude Code when the marketplace refreshes (see updates below), not instantly,
+        and only while you still have access.
       </Typography>
 
       <Stack spacing={1}>
@@ -182,9 +183,10 @@ const ClaudeCodeMarketplaceTab: FC<ClaudeCodeMarketplaceTabProps> = ({ owner, pl
         <Typography level="body-xs" data-testid="skill-claude-code-marketplace-setup">
           Claude Code registers this marketplace only after <code>claude</code> has started once with these settings: an
           interactive session (log in and trust the folder), or <code>claude -p &quot;hi&quot;</code> from a script.
-          Until then, <code>claude plugin marketplace update</code> says the marketplace is not found.{' '}
-          <code>claude plugin marketplace add &lt;url&gt;</code> can&apos;t send the key, so use the settings entry
-          above instead.
+          Until then, <code>claude plugin marketplace update</code> says the marketplace is not found. If it still says
+          not found after that first start, run <code>claude</code> (or <code>claude -p &quot;hi&quot;</code>) once
+          more. <code>claude plugin marketplace add &lt;url&gt;</code> can&apos;t send the key, so use the settings
+          entry above instead.
         </Typography>
         {pluginName ? (
           <>
@@ -211,6 +213,14 @@ const ClaudeCodeMarketplaceTab: FC<ClaudeCodeMarketplaceTabProps> = ({ owner, pl
         ) : null}
         <Typography level="body-xs" textColor="text.tertiary">
           {pluginName ? 'Or run' : 'Run'} <code>/plugin</code> to browse every skill in the marketplace.
+        </Typography>
+        <Typography level="body-xs" textColor="text.tertiary" data-testid="skill-claude-code-marketplace-leave-note">
+          Leaving the organization or Space, or revoking the key, stops updates. It does not remove skills you already
+          installed. Remove them with{' '}
+          <code>
+            claude plugin uninstall {pluginName ?? '<plugin>'}@{marketplace}
+          </code>
+          .
         </Typography>
       </Stack>
 
