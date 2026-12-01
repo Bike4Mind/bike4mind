@@ -28,18 +28,21 @@ afterAll(async () => {
 });
 
 describe.skipIf(!sandboxAvailable())('shell approval with the sandbox on', () => {
-  it.each(['$CMD', 'git bisect run ./check.sh'])(
-    'runs %s without asking, since the sandbox bounds it',
-    async command => {
-      const off = await shellApproval('bash_execute', { command }, sandboxOff);
-      const on = await shellApproval('bash_execute', { command }, sandboxOn);
+  it('runs a command it cannot follow without asking, since the sandbox bounds it', async () => {
+    const off = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOff);
+    const on = await shellApproval('bash_execute', { command: '$CMD' }, sandboxOn);
 
-      expect(off.askInAuto).toBe(true);
-      expect(on.askInAuto).toBeUndefined();
-      expect(on.askInFull).toBeUndefined();
-      expect(on.sandboxed).toBe(true);
-    }
-  );
+    expect(off.askInAuto).toBe(true);
+    expect(on.askInAuto).toBeUndefined();
+    expect(on.askInFull).toBeUndefined();
+    expect(on.sandboxed).toBe(true);
+  });
+
+  it('still asks when the part it cannot follow is git, which can discard work inside the folder', async () => {
+    const prompt = await shellApproval('bash_execute', { command: 'git reset --hard HEAD~1' }, sandboxOn);
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.askInAuto).toBe(true);
+  });
 
   it('contains code the scan cannot read, rather than sending it outside the sandbox', async () => {
     const command = 'F=/elsewhere/x.txt; eval "echo x > $F"';

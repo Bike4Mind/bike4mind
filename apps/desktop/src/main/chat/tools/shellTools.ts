@@ -36,6 +36,7 @@ import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import {
+  gitUnread,
   networkReason,
   rememberSandboxPlan,
   requestsUnsandboxed,
@@ -522,6 +523,8 @@ export async function shellApproval(
   const escape = offered && network === null && requestsUnsandboxed(input);
   const sandboxed = offered && network === null && !escape;
   rememberSandboxPlan(planKey, sandboxed);
+  // Whether the sandbox settles what the scan could not follow.
+  const contained = sandboxed && !gitUnread(scan);
   const escapeReason =
     typeof input[UNSANDBOXED_REASON_INPUT] === 'string' ? (input[UNSANDBOXED_REASON_INPUT] as string).trim() : '';
 
@@ -673,16 +676,16 @@ export async function shellApproval(
           shellReason(
             'unfollowable',
             'Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.',
-            // The sandbox bounds where it can act whatever it runs.
-            { auto: unfollowable && !sandboxed, full: unfollowable && !sandboxed }
+            // The sandbox bounds where it can act whatever it runs; see `gitUnread` for the exception.
+            { auto: unfollowable && !contained, full: unfollowable && !contained }
           ),
         ]
       : []),
     ...(gitUnlisted.length > 0
       ? [
           shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
-            auto: !sandboxed,
-            full: !sandboxed,
+            auto: true,
+            full: true,
           }),
         ]
       : []),

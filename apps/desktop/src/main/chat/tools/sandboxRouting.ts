@@ -138,7 +138,8 @@ export function networkReason(scan: ShellScan): string | null {
   return null;
 }
 
-export function commandNetworkReason(text: string): string | null {
+/** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
+function programOf(text: string): { program: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
   let at = 0;
   while (
@@ -148,14 +149,32 @@ export function commandNetworkReason(text: string): string | null {
     at++;
   }
   const raw = words[at];
-  if (!raw) return null;
-  const program = basename(raw);
+  return raw ? { program: basename(raw), args: words.slice(at + 1) } : null;
+}
+
+export function commandNetworkReason(text: string): string | null {
+  const parsed = programOf(text);
+  if (!parsed) return null;
+  const { program, args } = parsed;
   if (NETWORK_PROGRAMS.has(program)) return program;
   const subcommands = NETWORK_SUBCOMMANDS.get(program);
   if (!subcommands) return null;
-  const sub = words.slice(at + 1).find(word => !word.startsWith('-'));
+  const sub = args.find(word => !word.startsWith('-'));
   if (sub === undefined) return BARE_INSTALLS.has(program) ? program : null;
   return subcommands.has(sub) ? `${program} ${sub}` : null;
+}
+
+/**
+ * Whether git is among the parts the scan could not read. The sandbox bounds where a command writes, but
+ * git's damage lands inside the folder it may write (`reset --hard`, `clean -fdx`), so that still asks.
+ */
+export function gitUnread(scan: ShellScan): boolean {
+  // An unread the scan pins on no part could be in any of them.
+  const unattributed =
+    scan.unreadScript === true || (scan.unread === true && !scan.commands.some(entry => entry.unread));
+  return scan.commands.some(
+    entry => (unattributed || entry.unread === true) && programOf(entry.text)?.program === 'git'
+  );
 }
 
 /** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */

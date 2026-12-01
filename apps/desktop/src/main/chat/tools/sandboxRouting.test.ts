@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   commandNetworkReason,
+  gitUnread,
   networkReason,
   rememberSandboxPlan,
   sandboxFailureNote,
@@ -73,6 +74,17 @@ describe('networkReason', () => {
   it('routes a script outside when any part needs the network', () => {
     expect(networkReason(scanOf(['git status', 'git pull']))).toBe('git pull');
     expect(networkReason(scanOf(['git status', 'pnpm test']))).toBeNull();
+  });
+});
+
+describe('gitUnread', () => {
+  it('names git among the parts the scan could not read', () => {
+    expect(gitUnread(scanOf(['git reset --hard HEAD~1'], { unread: true }))).toBe(true);
+    const scan = scanOf(['git diff --name-only', 'xargs wc -l'], { unread: true });
+    scan.commands[1] = { ...scan.commands[1], unread: true } as ShellScan['commands'][number];
+    expect(gitUnread(scan)).toBe(false);
+    scan.commands[0] = { ...scan.commands[0], unread: true } as ShellScan['commands'][number];
+    expect(gitUnread(scan)).toBe(true);
   });
 });
 
