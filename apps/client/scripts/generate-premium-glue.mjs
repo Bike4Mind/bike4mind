@@ -1746,31 +1746,86 @@ function generatePartnerSignupHooks(packages) {
 
 const MODEL_SOURCE_RE = /\.(?:ts|tsx|mts|cts)$/;
 const MODEL_SOURCE_SKIP = /(?:\.test\.|\.spec\.|\.d\.ts$)/;
-const MODEL_SOURCE_SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '__tests__', '__test__']);
-const MODEL_REGISTRATION_RE = /\bmodel\s*(?:<[^()]*?>)?\s*\(\s*(?:(['"`])([A-Za-z_$][\w$]*)\1|([A-Za-z_$][\w$]*)\s*,)/g;
+const MODEL_SOURCE_SKIP_DIRS = new Set(['node_modules', 'dist', '__tests__', '__test__']);
+const MONGOOSE_NAMED_IMPORT_RE = /\bimport\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*['"]mongoose['"]/g;
+const MODEL_NAME_LITERAL_RE = /^\s*(['"`])([A-Za-z_$][\w$]*)\1/;
+const MODEL_NAME_IDENTIFIER_RE = /^\s*([A-Za-z_$][\w$]*)\s*[,)]/;
 
-// Model names an overlay's source registers with `model('Name', ...)`, or `model(NAME, ...)` where the
-// same file has `const NAME = 'Name'`. Read from disk rather than imported, so a process that never
-// loads the overlay's models still knows about them.
+// Same-length copy of `source` with comments and string contents blanked, so a match in it is real
+// code; the argument is then read from the original source at the same offset.
+// ponytail: no regex-literal or `${}` handling, a template literal is blanked whole.
+function blankCommentsAndStrings(source) {
+  let out = '';
+  for (let i = 0; i < source.length;) {
+    const c = source[i];
+    let end;
+    if (source.startsWith('//', i)) {
+      end = source.indexOf('\n', i);
+    } else if (source.startsWith('/*', i)) {
+      end = source.indexOf('*/', i + 2);
+      if (end !== -1) end += 2;
+    } else if (c === '"' || c === "'" || c === '`') {
+      end = i + 1;
+      while (end < source.length && source[end] !== c) end += source[end] === '\\' ? 2 : 1;
+      end += 1;
+    } else {
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (end === -1 || end > source.length) end = source.length;
+    out += source.slice(i, end).replace(/[^\n]/g, ' ');
+    i = end;
+  }
+  return out;
+}
+
+// Matches `mongoose.model(`, plus a bare `model(` (or its alias) only in a file that imports it from
+// mongoose, so another library's `.model(` or a local `model()` helper is not read as a registration.
+// ponytail: a `connection.model(` registration is not read; no overlay uses one, add it here if one does.
+function modelCallPattern(source) {
+  const local = [...source.matchAll(MONGOOSE_NAMED_IMPORT_RE)].flatMap(([, specifiers]) =>
+    specifiers
+      .split(',')
+      .map(s => s.trim().match(/^model(?:\s+as\s+([\w$]+))?$/))
+      .filter(Boolean)
+      .map(m => m[1] ?? 'model')
+  );
+  const callees = ['\\bmongoose\\s*\\.\\s*model', ...local.map(name => `(?<![.\\w$])${name.replace(/\$/g, '\\$')}`)];
+  return new RegExp(`(?:${callees.join('|')})\\s*(?:<[^()]*?>)?\\s*\\(`, 'g');
+}
+
+// Model names an overlay's src/ registers with mongoose `model('Name', ...)`, or `model(NAME, ...)`
+// where the same file has `const NAME = 'Name'`. Read from disk rather than imported, so a process that
+// never loads the overlay's models still knows about them. A name it cannot read is logged, not guessed.
 function declaredModelNames(pkg) {
   const names = new Set();
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!MODEL_SOURCE_SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name));
+        if (!entry.name.startsWith('.') && !MODEL_SOURCE_SKIP_DIRS.has(entry.name)) walk(path);
       } else if (entry.isFile() && MODEL_SOURCE_RE.test(entry.name) && !MODEL_SOURCE_SKIP.test(entry.name)) {
-        const source = readFileSync(join(dir, entry.name), 'utf8')
-          .replace(/\/\*[\s\S]*?\*\//g, '')
-          .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
-        for (const [, , literal, identifier] of source.matchAll(MODEL_REGISTRATION_RE)) {
-          const name =
-            literal ?? source.match(new RegExp(`\\bconst ${identifier}\\s*=\\s*(['"\`])([A-Za-z_$][\\w$]*)\\1`))?.[2];
+        const source = readFileSync(path, 'utf8');
+        const code = blankCommentsAndStrings(source);
+        const literalAt = offset => source.slice(offset).match(MODEL_NAME_LITERAL_RE)?.[2];
+        for (const call of code.matchAll(modelCallPattern(source))) {
+          const argAt = call.index + call[0].length;
+          const identifier = source.slice(argAt).match(MODEL_NAME_IDENTIFIER_RE)?.[1];
+          const constant = identifier && code.match(new RegExp(`\\bconst ${identifier}\\s*=`));
+          const name = literalAt(argAt) ?? (constant ? literalAt(constant.index + constant[0].length) : undefined);
           if (name) names.add(name);
+          else
+            console.warn(
+              `[codegen] ${pkg.name}: cannot read the model name passed to mongoose.model() in ${relative(PREMIUM_DIR, path)}; ` +
+                'it is left out of premiumDeclaredModelNames. Use a string literal or a same-file const.'
+            );
         }
       }
     }
   };
-  walk(join(PREMIUM_DIR, pkg.dir));
+  const srcDir = join(PREMIUM_DIR, pkg.dir, 'src');
+  if (existsSync(srcDir)) walk(srcDir);
   return names;
 }
 
