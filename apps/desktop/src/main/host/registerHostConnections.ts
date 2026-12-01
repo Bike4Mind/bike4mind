@@ -7,28 +7,19 @@ import type { HostEntry } from '@shared/hostConnection';
 import { hostEntryServes } from '@shared/hostServes';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { accountOf } from '../../host/auth/hostAccount';
-import {
-  HostServer,
-  createInProcessTransport,
-  type HostControl,
-  type HostEventSource,
-  type HostServerLogger,
-  type HostServerRuntime,
-} from '../../host/server';
+import { createInProcessTransport, type HostServer, type HostServerLogger } from '../../host/server';
 import type { ShrinkImage } from '../chat/attachments';
 import { appWindows } from '../windows';
 import { AttachmentUploader } from './AttachmentUploader';
 import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint, type SystemSignals } from './ConnectionManager';
 
 export type LocalHost = {
-  runtime: HostServerRuntime;
-  events: HostEventSource;
+  /** This machine's host as composeHost built it, control included. */
+  server: HostServer;
   logger: HostServerLogger;
 };
 
 export type HostConnectionsOptions = {
-  /** The local host's `host/*` side; the handshake every host goes through needs it. */
-  control: HostControl;
   auth: { getState(): AuthState };
   onAuthStateChanged(listener: (state: AuthState) => void): () => void;
   version: string;
@@ -72,8 +63,7 @@ function broadcast(hosts: HostEntry[]): void {
  * is checked again; a local host shares Desktop's sign-in and is left alone.
  */
 export function registerHostConnections(local: LocalHost, options: HostConnectionsOptions): ConnectionManager {
-  const { logger } = local;
-  const server = new HostServer(local.runtime, local.events, logger, options.control);
+  const { server, logger } = local;
   const manager = new ConnectionManager({
     // A fresh id per launch: a host tells this run's connections from an earlier run's.
     client: { clientId: randomUUID(), clientName: 'Bike4Mind Desktop', clientVersion: options.version },

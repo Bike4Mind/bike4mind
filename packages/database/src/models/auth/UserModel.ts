@@ -2515,6 +2515,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // security-relevant mutations (password reset, MFA change, OAuth unlink)
     // to invalidate every previously-issued token server-side.
     tokenVersion: { type: Number, default: 0 },
+    // Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts).
+    roleAssignmentVersion: { type: Number, select: false },
     // force password change on first login (admin-created users)
     forcePasswordChangeRequired: { type: Boolean, default: false },
 

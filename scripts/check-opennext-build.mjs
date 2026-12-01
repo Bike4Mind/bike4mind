@@ -125,12 +125,47 @@ export function missingTracedFiles({ files, standaloneNextDir, bundleNextDir }) 
   return missing;
 }
 
+const INIT_IMPORT_PATTERN = /outer:await import\("\.\/([^"/]+)"\)/g;
+
+export function parseInitImport(source) {
+  const files = [...source.matchAll(INIT_IMPORT_PATTERN)].map(match => match[1]);
+  if (files.length !== 1) {
+    throw new Error(
+      `Expected exactly one \`outer:await import("./<file>")\` in infra/nextServerInit.ts, found ${files.length}. ` +
+        'If the init import changed shape, update INIT_IMPORT_PATTERN in scripts/check-opennext-build.mjs.'
+    );
+  }
+  return files[0];
+}
+
+// SST's wrapper imports the handler's base name plus the first of .js/.mjs/.cjs present (buildHandlerWrapper in
+// platform function.ts); the init import in infra/nextServerInit.ts must name that same file, or every init fails.
+export function serverInitImportProblem(origin, bundleDir, initImport) {
+  const { name } = path.posix.parse(initImport);
+  const expectedHandler = `${name}.handler`;
+  const fix = 'Point the import in infra/nextServerInit.ts at the new handler file.';
+  if (origin?.handler !== expectedHandler) {
+    return `the default server function's handler is "${origin?.handler}", but infra/nextServerInit.ts imports ./${initImport} during Lambda init, which needs "${expectedHandler}". ${fix}`;
+  }
+  const sstFile = ['.js', '.mjs', '.cjs']
+    .map(ext => name + ext)
+    .find(file => fs.existsSync(path.join(bundleDir, file)));
+  if (!sstFile) {
+    return `${initImport}, which infra/nextServerInit.ts imports during Lambda init, is missing from the default server bundle. ${fix}`;
+  }
+  if (sstFile !== initImport) {
+    return `SST's wrapper will import ./${sstFile} from the default server bundle, but infra/nextServerInit.ts imports ./${initImport} during Lambda init. ${fix}`;
+  }
+  return undefined;
+}
+
 const mib = bytes => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
 // Returns the process exit code so every outcome leaves through the one exit below.
 function main() {
   const version = parseOpenNextVersion(fs.readFileSync(path.join(repoRoot, 'infra/web.ts'), 'utf8'));
   const command = openNextBuildCommand(version);
+  const initImport = parseInitImport(fs.readFileSync(path.join(repoRoot, 'infra/nextServerInit.ts'), 'utf8'));
 
   fs.rmSync(path.join(appDir, '.open-next'), { recursive: true, force: true });
 
@@ -160,11 +195,20 @@ function main() {
   console.log(`\nOpenNext build finished in ${elapsed}s`);
 
   const outputFile = path.join(appDir, '.open-next/open-next.output.json');
-  const bundles = lambdaBundles(JSON.parse(fs.readFileSync(outputFile, 'utf8')));
+  const output = JSON.parse(fs.readFileSync(outputFile, 'utf8'));
+  const bundles = lambdaBundles(output);
   if (!hasDefaultBundle(bundles)) {
     console.error('ERROR: open-next.output.json lists no default server function bundle.');
     return 1;
   }
+
+  const defaultBundle = path.join(appDir, bundles.find(({ name }) => name === 'default').bundle);
+  const initProblem = serverInitImportProblem(output.origins?.default, defaultBundle, initImport);
+  if (initProblem) {
+    console.error(`ERROR: ${initProblem}`);
+    return 1;
+  }
+  console.log(`OK: the default server handler file is ${initImport}, which infra/nextServerInit.ts loads during init`);
 
   const sizes = bundles.map(({ name, bundle }) => ({
     name,
