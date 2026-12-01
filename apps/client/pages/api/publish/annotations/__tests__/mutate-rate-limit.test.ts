@@ -47,12 +47,12 @@ import handler from '../[publicId]/[id]';
 
 const LIMIT = 30;
 
-async function fire(method: 'PATCH' | 'DELETE', user: string) {
+async function fire(method: 'PATCH' | 'DELETE', user: string, id = 'a1') {
   const { req, res } = createMocks(
     {
       method,
-      url: '/api/publish/annotations/pub1/a1',
-      query: { publicId: 'pub1', id: 'a1' },
+      url: `/api/publish/annotations/pub1/${id}`,
+      query: { publicId: 'pub1', id },
       body: method === 'PATCH' ? { resolved: true } : undefined,
       headers: { 'x-test-user': user, 'content-type': 'application/json' },
     } as never,
@@ -78,17 +78,19 @@ describe('legacy annotation edit/delete rate limit', () => {
     const over = await fire(method, 'user-1');
     expect(over._getStatusCode()).toBe(429);
     expect(over._getHeaders()['retry-after']).toBeDefined();
+    expect(over._getJSONData()).toEqual(expect.objectContaining({ error: expect.any(String) }));
     expect(service).toHaveBeenCalledTimes(LIMIT);
   });
 
-  it('counts edits and deletes together, per user', async () => {
+  it('counts edits and deletes together, per user, across annotations', async () => {
     for (let i = 0; i < LIMIT / 2; i++) {
-      await fire('PATCH', 'user-1');
-      await fire('DELETE', 'user-1');
+      await fire('PATCH', 'user-1', `a${i}`);
+      await fire('DELETE', 'user-1', `b${i}`);
     }
-    expect((await fire('PATCH', 'user-1'))._getStatusCode()).toBe(429);
-    expect((await fire('DELETE', 'user-1'))._getStatusCode()).toBe(429);
-    expect((await fire('PATCH', 'user-2'))._getStatusCode()).toBe(200);
+    expect((await fire('PATCH', 'user-1', 'c1'))._getStatusCode()).toBe(429);
+    expect((await fire('DELETE', 'user-1', 'c2'))._getStatusCode()).toBe(429);
+    expect(counters.get('rate-limit:user-1:publish-annotations-mutate')).toBe(LIMIT + 2);
+    expect((await fire('PATCH', 'user-2', 'c1'))._getStatusCode()).toBe(200);
   });
 
   it('leaves the response under the limit unchanged', async () => {
