@@ -25,23 +25,29 @@ const { llm, picker } = vi.hoisted(() => {
         listeners.clear();
       },
     },
-    picker: { open: false, listeners: new Set<() => void>() },
+    picker: { open: false, closes: 0, listeners: new Set<() => void>() },
   };
 });
 
 vi.mock('@client/app/contexts/LLMContext', () => ({ useLLM: llm }));
 vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', async () => {
   const { useSyncExternalStore } = await import('react');
-  return {
-    useAdvancedAISettings: (selector: (state: { showAdvancedSettings: boolean }) => boolean) =>
-      useSyncExternalStore(
-        listener => {
-          picker.listeners.add(listener);
-          return () => picker.listeners.delete(listener);
-        },
-        () => selector({ showAdvancedSettings: picker.open })
-      ),
-  };
+  const useAdvancedAISettings = (selector: (state: { showAdvancedSettings: boolean }) => boolean) =>
+    useSyncExternalStore(
+      listener => {
+        picker.listeners.add(listener);
+        return () => picker.listeners.delete(listener);
+      },
+      () => selector({ showAdvancedSettings: picker.open })
+    );
+  useAdvancedAISettings.getState = () => ({
+    showAdvancedSettings: picker.open,
+    setShowAdvancedSettings: (open: boolean) => {
+      if (!open) picker.closes++;
+      picker.open = open;
+    },
+  });
+  return { useAdvancedAISettings };
 });
 
 import { ModelSwitchStep } from './ModelSwitchStep';
@@ -76,6 +82,7 @@ function setPicker(open: boolean) {
 afterEach(() => {
   llm.reset();
   picker.open = false;
+  picker.closes = 0;
   picker.listeners.clear();
 });
 
@@ -147,5 +154,39 @@ describe('ModelSwitchStep', () => {
     unmount();
     llm.setState({ model: 'model-b', hasExplicitSessionModelSelection: true });
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  // The runner unmounts the step on Skip, a jump or a pause; only a pick moves it on through `complete`.
+  it('closes the picker when the step is left with it still open', () => {
+    picker.open = true;
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.open).toBe(false);
+    expect(picker.closes).toBe(1);
+  });
+
+  it('leaves the picker to close itself when the step ends on a pick', () => {
+    picker.open = true;
+    const { complete, unmount } = renderStep();
+    act(() => llm.setState({ model: 'model-b', hasExplicitSessionModelSelection: true }));
+    expect(complete).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(picker.open).toBe(true);
+    expect(picker.closes).toBe(0);
+  });
+
+  it('still closes the picker after an image model pick, which does not complete the step', () => {
+    picker.open = true;
+    const { complete, unmount } = renderStep();
+    act(() => llm.setState({ model: ImageModels.GPT_IMAGE_1, hasExplicitSessionModelSelection: true }));
+    unmount();
+    expect(complete).not.toHaveBeenCalled();
+    expect(picker.open).toBe(false);
+  });
+
+  it('leaves a closed picker alone when the step is left', () => {
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.closes).toBe(0);
   });
 });

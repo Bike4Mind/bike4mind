@@ -84,11 +84,16 @@ export function cardSide(
   return moved ? undefined : step.placement;
 }
 
-/** Heads the bridge card, which closes the module, where a step shows its count. */
-export const bridgeHeading = (script: TutorialScript) => {
-  const count = script.steps.filter(s => s.type !== 'bridge').length;
-  if (count === 0) return 'All done';
-  return `All done: ${count} ${count === 1 ? 'step' : 'steps'} complete`;
+const NONE_SKIPPED: ReadonlySet<string> = new Set();
+const stepCount = (n: number) => `${n} ${n === 1 ? 'step' : 'steps'}`;
+
+/** Heads the bridge card, which closes the module, where a step shows its count. Skipped steps are not complete. */
+export const bridgeHeading = (script: TutorialScript, skipped: ReadonlySet<string> = NONE_SKIPPED) => {
+  const counted = script.steps.filter(s => s.type !== 'bridge');
+  if (counted.length === 0) return 'All done';
+  const skips = counted.filter(s => skipped.has(s.id)).length;
+  const done = `All done: ${stepCount(counted.length - skips)} complete`;
+  return skips ? `${done}, ${skips} skipped` : done;
 };
 
 export interface TutorialRunnerProps {
@@ -213,10 +218,11 @@ export function TutorialRunner({
   }, [missing, stop]);
 
   // Bound to the step it was handed to, so a late or repeated event cannot skip the step after it.
+  // Returns whether it moved the walk on.
   const completeFrom = useCallback(
     (fromId: string) => {
       const current = store.getState().active;
-      if (current?.moduleId !== script.id || current.stepId !== fromId) return;
+      if (current?.moduleId !== script.id || current.stepId !== fromId) return false;
       const next = script.steps[script.steps.findIndex(s => s.id === fromId) + 1];
       if (next) {
         store.getState().goTo(next.id);
@@ -225,6 +231,7 @@ export function TutorialRunner({
         report(fromId, 'finished');
         store.getState().end();
       }
+      return true;
     },
     [store, report, script]
   );
@@ -318,6 +325,20 @@ export function TutorialRunner({
     [stepId]
   );
 
+  // This walk's skipped steps, for the bridge heading. A walk resumed after a reload remembers none.
+  const walk = active?.sessionId ?? null;
+  const [skipped, setSkipped] = useState({ walk, ids: NONE_SKIPPED });
+  if (skipped.walk !== walk) setSkipped({ walk, ids: NONE_SKIPPED });
+  const markSkipped = useCallback((id: string, isSkipped: boolean) => {
+    setSkipped(prev => {
+      if (prev.ids.has(id) === isSkipped) return prev;
+      const ids = new Set(prev.ids);
+      if (isSkipped) ids.add(id);
+      else ids.delete(id);
+      return { ...prev, ids };
+    });
+  }, []);
+
   const skipping = useRef(false);
   const skip = useCallback(async () => {
     const current = store.getState().active;
@@ -335,6 +356,7 @@ export function TutorialRunner({
       // The walk may have ended or moved on while the turn was seeded.
       if (after?.moduleId !== script.id || after.stepId !== step.id) return;
       clearStalePrompt(script, current.sessionId);
+      markSkipped(step.id, true);
       completeFrom(step.id);
     } catch (error) {
       const change = moduleChangeOf(error);
@@ -343,7 +365,7 @@ export function TutorialRunner({
     } finally {
       skipping.current = false;
     }
-  }, [store, step, script, quests, advance, completeFrom, endChanged]);
+  }, [store, step, script, quests, advance, completeFrom, markSkipped, endChanged]);
   const sheetFileId = useCallback(async () => {
     const { fileId } = await transport.sheet({ moduleId: script.id });
     // The server issues a fresh copy when the user deleted theirs or the CSV changed; the File Browser would miss it.
@@ -376,7 +398,7 @@ export function TutorialRunner({
         onShowSteps={onShowSteps}
         onSkip={skippable && step.type !== 'bridge' ? () => void skip() : undefined}
         progress={progress}
-        heading={progress ? undefined : bridgeHeading(script)}
+        heading={progress ? undefined : bridgeHeading(script, skipped.ids)}
       >
         <Step
           key={step.id}
@@ -384,7 +406,10 @@ export function TutorialRunner({
           next={script.steps[script.steps.findIndex(s => s.id === step.id) + 1]}
           sessionId={active.sessionId}
           quests={quests ?? NO_QUESTS}
-          complete={() => completeFrom(step.id)}
+          complete={() => {
+            // A skipped step jumped back to and then done counts as complete after all.
+            if (completeFrom(step.id)) markSkipped(step.id, false);
+          }}
           advance={advance}
           startModule={onStartModule}
           exit={onExit}

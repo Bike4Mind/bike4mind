@@ -8,8 +8,10 @@ import { ModelSwitchStep } from './ModelSwitchStep';
 
 // The real LLM store, so these cover what storage keeps and what leaving the notebook restores.
 vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', () => ({
-  useAdvancedAISettings: (selector: (state: { showAdvancedSettings: boolean }) => boolean) =>
-    selector({ showAdvancedSettings: false }),
+  useAdvancedAISettings: Object.assign(
+    (selector: (state: { showAdvancedSettings: boolean }) => boolean) => selector({ showAdvancedSettings: false }),
+    { getState: () => ({ showAdvancedSettings: false, setShowAdvancedSettings: () => {} }) }
+  ),
 }));
 
 const STEP: TutorialStep = {

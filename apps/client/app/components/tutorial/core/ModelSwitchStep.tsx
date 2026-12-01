@@ -17,6 +17,9 @@ import type { TutorialStepProps } from '../types';
  * keeps and what leaving the notebook restores (see `selectSessionModel` and `partialize` in LLMContext). That
  * holds however the walk ends, reload included, because the default is never written. The notebook keeps the
  * pick through its server-side `lastUsedModel`.
+ *
+ * Leaving the step any other way (Skip, a jump, pausing) closes a picker still open, or it would cover the next card.
+ * A pick is left alone: the picker closes itself on a pick.
  */
 type LLMState = ReturnType<typeof useLLM.getState>;
 
@@ -45,13 +48,23 @@ export function ModelSwitchStep({ complete, setAnchor, markDone }: TutorialStepP
   useEffect(() => {
     completeRef.current = complete;
   });
+  const picked = useRef(false);
   useEffect(
     () =>
       useLLM.subscribe((state, prior) => {
         if (state.model === prior.model || !state.hasExplicitSessionModelSelection) return;
         keepPriorDefault(state, prior);
-        if (!isImageModel(state.model)) completeRef.current();
+        if (isImageModel(state.model)) return;
+        picked.current = true;
+        completeRef.current();
       }),
+    []
+  );
+  useEffect(
+    () => () => {
+      const settings = useAdvancedAISettings.getState();
+      if (!picked.current && settings.showAdvancedSettings) settings.setShowAdvancedSettings(false);
+    },
     []
   );
 
