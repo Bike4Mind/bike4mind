@@ -9,10 +9,11 @@ import {
 import { parseDeployCommit } from '@bike4mind/server-utils/utils/deployCommit';
 
 const COMMIT_RELATION_TEXT: Record<NonNullable<DlqTriageEvidence['commitRelation']>, string> = {
-  'same-commit': 'When triaged, the consumer was still running the commit that failed.',
+  'same-commit':
+    'When triaged, the consumer was still running the core commit that failed; a different build of that core commit would look the same.',
   'different-commit':
-    'When triaged, the consumer had been redeployed from a different commit; a redeploy alone does not show a fix.',
-  unknown: 'Whether the consumer still runs the commit that failed was unknown when triaged.',
+    'When triaged, the consumer had been redeployed from a different core commit; a redeploy alone does not show a fix.',
+  unknown: 'Whether the consumer still runs the core commit that failed was unknown when triaged.',
 };
 
 export async function sampleDlqConsumerLogs(
@@ -123,7 +124,7 @@ export function buildDlqTriageEvidence(input: {
       category === 'bug'
         ? {
             title: 'Investigate a recorded dead-letter consumer failure',
-            body: `Recorded category: bug. Immutable consumer version: ${consumerVersion}. Failed on commit: ${failedCommit}. ${COMMIT_RELATION_TEXT[commitRelation]} Fix relationship: unavailable. Coverage: partial SQS sample. Confirm the same deployed consumer version and a merged/deployed fix before replay. No message bodies, raw errors, entity IDs or logs are included.`,
+            body: `Recorded category: bug. Immutable consumer version: ${consumerVersion}. Failed on core commit: ${failedCommit}. ${COMMIT_RELATION_TEXT[commitRelation]} Fix relationship: unavailable. Coverage: partial SQS sample. Confirm the same deployed consumer version and a merged/deployed fix before replay. No message bodies, raw errors, entity IDs or logs are included.`,
           }
         : null,
   };

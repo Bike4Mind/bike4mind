@@ -42,9 +42,10 @@ const EXPIRY_LABEL: Record<DlqTriageEvidence['expiry']['status'], string> = {
 };
 
 const COMMIT_RELATION_LABEL: Record<NonNullable<DlqTriageEvidence['commitRelation']>, string> = {
-  'same-commit': 'Still on the commit that failed when triaged.',
-  'different-commit': 'Redeployed since the failure when triaged; a redeploy alone does not show a fix.',
-  unknown: 'Whether it still ran the failing commit was unknown when triaged.',
+  'same-commit': 'Still on the core commit that failed when triaged; a different build of it would look the same.',
+  'different-commit':
+    'Redeployed from a different core commit since the failure when triaged; a redeploy alone does not show a fix.',
+  unknown: 'Whether it still ran the failing core commit was unknown when triaged.',
 };
 const shortCommit = (commit: string | undefined) => (commit && commit !== 'unknown' ? commit.slice(0, 12) : 'unknown');
 
@@ -145,7 +146,7 @@ export function DlqTriageRecommendation({ queueLabel, messageId }: { queueLabel:
             </Typography>
             {evidence.failureSource === 'recorded' && evidence.commitRelation && (
               <Typography level="body-xs" data-testid={`dlq-triage-commit-${messageId}`}>
-                Failed on commit {shortCommit(evidence.failedCommit)}; consumer ran{' '}
+                Failed on core commit {shortCommit(evidence.failedCommit)}; consumer ran{' '}
                 {shortCommit(evidence.runningCommit)}. {COMMIT_RELATION_LABEL[evidence.commitRelation]}
               </Typography>
             )}

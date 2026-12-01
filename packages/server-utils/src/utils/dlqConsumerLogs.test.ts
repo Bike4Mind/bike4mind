@@ -82,7 +82,16 @@ describe('resolveConsumerLogs', () => {
     for (const targets of [[fnArn('a', 'live')], [fnArn('a'), fnArn('b')]]) {
       resetConsumerLogsCacheForTests();
       mappings(...targets);
-      expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerDeployedAt');
+      lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+        FunctionName: 'a',
+        LastModified: '2026-01-02T00:00:00.000+0000',
+        Version: '$LATEST',
+        LastUpdateStatus: 'Successful',
+        Environment: { Variables: { B4M_DEPLOY_COMMIT: 'c'.repeat(40) } },
+      });
+      const ambiguous = await resolveConsumerLogs(QUEUE_URL);
+      expect(ambiguous).not.toHaveProperty('consumerDeployedAt');
+      expect(ambiguous).not.toHaveProperty('consumerCommit');
     }
     for (const LastUpdateStatus of ['InProgress', 'Failed'] as const) {
       resetConsumerLogsCacheForTests();
@@ -91,8 +100,11 @@ describe('resolveConsumerLogs', () => {
         FunctionName: 'a',
         LastModified: '2026-01-02T00:00:00.000+0000',
         LastUpdateStatus,
+        Environment: { Variables: { B4M_DEPLOY_COMMIT: 'c'.repeat(40) } },
       });
-      expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerDeployedAt');
+      const pending = await resolveConsumerLogs(QUEUE_URL);
+      expect(pending).not.toHaveProperty('consumerDeployedAt');
+      expect(pending).not.toHaveProperty('consumerCommit');
     }
   });
 
