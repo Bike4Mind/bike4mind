@@ -30327,6 +30327,17 @@
                     "public"
                   ]
                 },
+                "published": {
+                  "type": "boolean",
+                  "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+                },
+                "published_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+                },
                 "created_at": {
                   "type": "string",
                   "description": "ISO 8601 timestamp."
@@ -30355,6 +30366,8 @@
                 "session_id",
                 "project_id",
                 "visibility",
+                "published",
+                "published_url",
                 "created_at",
                 "updated_at",
                 "content"
@@ -30388,6 +30401,8 @@
               "session_id": "<sessionId>",
               "project_id": null,
               "visibility": "private",
+              "published": false,
+              "published_url": null,
               "created_at": "2026-10-01T12:00:00.000Z",
               "updated_at": "2026-10-02T09:30:00.000Z",
               "content": null
@@ -30475,6 +30490,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30503,6 +30529,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30521,6 +30549,8 @@
           "session_id": "<sessionId>",
           "project_id": null,
           "visibility": "private",
+          "published": false,
+          "published_url": null,
           "created_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-02T09:30:00.000Z",
           "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -30673,6 +30703,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30701,6 +30742,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30719,6 +30762,8 @@
           "session_id": "<sessionId>",
           "project_id": null,
           "visibility": "private",
+          "published": false,
+          "published_url": null,
           "created_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-02T09:30:00.000Z",
           "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -30803,6 +30848,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30831,6 +30887,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -31059,6 +31117,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -31087,6 +31156,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -31105,6 +31176,8 @@
           "session_id": "<sessionId>",
           "project_id": null,
           "visibility": "private",
+          "published": false,
+          "published_url": null,
           "created_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-02T09:30:00.000Z",
           "content": "graph TD; A[Sign up] --> B[Verify email] --> C[Done]"
@@ -31223,6 +31296,17 @@
                     "public"
                   ]
                 },
+                "published": {
+                  "type": "boolean",
+                  "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+                },
+                "published_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+                },
                 "created_at": {
                   "type": "string",
                   "description": "ISO 8601 timestamp."
@@ -31251,6 +31335,8 @@
                 "session_id",
                 "project_id",
                 "visibility",
+                "published",
+                "published_url",
                 "created_at",
                 "updated_at",
                 "content"
@@ -31284,6 +31370,8 @@
               "session_id": "<sessionId>",
               "project_id": null,
               "visibility": "private",
+              "published": false,
+              "published_url": null,
               "created_at": "2026-10-01T12:00:00.000Z",
               "updated_at": "2026-10-02T09:30:00.000Z",
               "content": null
@@ -63322,6 +63410,17 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$",
+              "description": "List the models a call billed to this organization can use (its model policy applies). Omitted: the organization a call with no `organization_id` bills. You must be a member."
+            },
+            "required": false,
+            "description": "List the models a call billed to this organization can use (its model policy applies). Omitted: the organization a call with no `organization_id` bills. You must be a member.",
+            "name": "organization_id",
+            "in": "query"
           }
         ],
         "responses": {
@@ -63331,6 +63430,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/listModelsResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The organization-billed API key's organization no longer exists, or its holder left it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
@@ -63398,11 +63551,11 @@
             }
           },
           "403": {
-            "description": "The API key does not hold any of the required scopes, or the account is suspended (`errorCode: account_suspended`).",
+            "description": "The caller cannot bill the named `organization_id`, or an organization-billed API key named another one (`errorCode: \"billing_organization_mismatch\"`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
@@ -63411,6 +63564,42 @@
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -74867,7 +75056,7 @@
       "get": {
         "operationId": "listSessionQuests",
         "summary": "List a session's quests",
-        "description": "Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.",
+        "description": "Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.",
         "tags": [
           "Sessions"
         ],
@@ -74908,11 +75097,26 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc",
+              "description": "Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for."
+            },
+            "required": false,
+            "description": "Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for.",
+            "name": "order",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "One page of quests, oldest first.",
+            "description": "One page of quests, in the requested `order` (oldest first by default).",
             "content": {
               "application/json": {
                 "schema": {
@@ -75116,7 +75320,7 @@
             }
           },
           "422": {
-            "description": "`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given.",
+            "description": "`limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were given, with the same `order`.",
             "content": {
               "application/json": {
                 "schema": {

@@ -71,15 +71,8 @@ packages/server-utils/src/utils/invokeMcpHandler.test.ts
 packages/server-utils/src/utils/systemPrompts/defaults.ts
 apps/client/types/react-syntax-highlighter.d.ts
 apps/desktop/src/main/chat/approvalScope.test.ts
-apps/workers/src/queueHandlers/agentExecutor.agentExtensions.ts
 apps/workers/src/queueHandlers/agentExecutor.buildFirstIterationQuery.test.ts
 apps/workers/src/queueHandlers/agentExecutor.sessionToolPolicy.test.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/briefContextInjector.test.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/briefContextInjector.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/decomposeGuard.test.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/decomposeGuard.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/planCompletionGuard.test.ts
-apps/workers/src/queueHandlers/agentExecutorUtils/planCompletionGuard.ts
 apps/workers/src/queueHandlers/agentExecutorUtils/toolPermissions.test.ts
 b4m-core/agents/src/deepAgent/runtime/toolbelts.ts
 b4m-core/common/CHANGELOG.md

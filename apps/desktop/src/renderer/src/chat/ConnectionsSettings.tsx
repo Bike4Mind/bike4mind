@@ -7,7 +7,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/hostConnection';
 import { useHostEntries } from '../host/hostRegistry';
-import { accountLine, hostStatusView } from '../host/hostPresentation';
+import { accountLine, hostStatusView, localHostNeedsAttention } from '../host/hostPresentation';
 import { useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useNow } from '../host/useNow';
@@ -76,7 +76,7 @@ function HostRow({
   const desktopVersion = useDesktopVersion();
   const operation = useHostOperation(entry.hostId);
   const now = useNow();
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   const installing = operation.status === 'running';
   const statusLabel = installing ? (operation.kind === 'install' ? 'Installing' : 'Updating') : view.label;
@@ -116,10 +116,21 @@ function HostRow({
             {view.detail}
           </Typography>
         )}
-        {state.status === 'failed' && (
-          <HostErrorDetail failure={state.failure} alias={alias} testId="connections-host-failure" />
+        {/* One failure, one red block: a local install failure already explains the failed state. */}
+        {state.status === 'failed' && !(entry.kind === 'local' && operation.status === 'failed') && (
+          <HostErrorDetail
+            failure={state.failure}
+            hostKind={entry.kind}
+            alias={alias}
+            testId="connections-host-failure"
+          />
         )}
-        <HostOperationNotice operation={operation} alias={alias} testId="connections-host-operation" />
+        <HostOperationNotice
+          operation={operation}
+          hostKind={entry.kind}
+          alias={alias}
+          testId="connections-host-operation"
+        />
         <HostActions entry={entry} testIdPrefix="connections-action" />
       </Stack>
     </Sheet>
@@ -179,6 +190,12 @@ export function ConnectionsSettings() {
   const entries = useHostEntries();
   const { aliases, error } = useSshAliases(entries);
   const hosts = useMemo(() => remoteHosts(entries), [entries]);
+  const local = entries.find(entry => entry.kind === 'local');
+  const desktopVersion = useDesktopVersion();
+  const localOperation = useHostOperation(local?.hostId ?? '');
+  // This computer gets a row only while its daemon needs the user (see localHostNeedsAttention).
+  const localShown =
+    local !== undefined && localHostNeedsAttention(local, desktopVersion, localOperation.status === 'idle');
   const descriptions = useAliasDescriptions(aliases);
   const unadded = (aliases ?? []).filter(entry => entry.hostId === null);
   const aliasOf = (entry: HostEntry): string | null =>
@@ -191,6 +208,7 @@ export function ConnectionsSettings() {
           {error}
         </Alert>
       )}
+      {local && localShown && <HostRow entry={local} alias={null} description={undefined} />}
       {hosts.map(entry => (
         <HostRow
           key={entry.hostId}
@@ -202,7 +220,7 @@ export function ConnectionsSettings() {
       {unadded.map(entry => (
         <AliasRow key={entry.alias} alias={entry.alias} description={descriptions.get(entry.alias)} />
       ))}
-      {hosts.length === 0 && unadded.length === 0 && aliases !== null && (
+      {hosts.length === 0 && unadded.length === 0 && aliases !== null && !localShown && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="connections-empty">
           No hosts found. Add a Host entry to ~/.ssh/config and it appears here. Desktop connects with your SSH keys or
           agent and never asks for a password.

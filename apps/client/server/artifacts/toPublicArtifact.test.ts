@@ -33,7 +33,7 @@ const FULL_DOC = {
 
 describe('toPublicArtifact', () => {
   it('publishes exactly the allowlisted fields', () => {
-    const out = toPublicArtifact(FULL_DOC, 'graph TD; A-->B');
+    const out = toPublicArtifact(FULL_DOC, 'graph TD; A-->B', null);
 
     expect(Object.keys(out).sort()).toEqual(
       [
@@ -42,6 +42,8 @@ describe('toPublicArtifact', () => {
         'description',
         'id',
         'project_id',
+        'published',
+        'published_url',
         'session_id',
         'status',
         'tags',
@@ -62,14 +64,24 @@ describe('toPublicArtifact', () => {
     expect(ArtifactResourceSchema.safeParse(out).success).toBe(true);
   });
 
+  it('reports the published page URL when one exists', () => {
+    const out = toPublicArtifact(FULL_DOC, null, 'https://app.example.com/p/u/owner-1/signup-flow');
+
+    expect(out).toMatchObject({ published: true, published_url: 'https://app.example.com/p/u/owner-1/signup-flow' });
+    expect(ArtifactResourceSchema.safeParse(out).success).toBe(true);
+  });
+
   it('turns absent optionals into null and keeps a list item content-free', () => {
     const out = toPublicArtifact(
       { id: 'a', type: 'html', title: 't', createdAt: FULL_DOC.createdAt, updatedAt: FULL_DOC.createdAt },
+      null,
       null
     );
 
     expect(out).toMatchObject({
       description: null,
+      published: false,
+      published_url: null,
       version: 1,
       version_tag: null,
       status: 'draft',

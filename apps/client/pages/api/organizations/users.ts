@@ -1,7 +1,7 @@
 import { TableQuery } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import { convertIds, Organization, User, UserActivityCounter, convertPipelineForDocumentDB } from '@bike4mind/database';
+import { convertIds, Organization, User, UserActivityCounter } from '@bike4mind/database';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { mongoose } from '@bike4mind/database';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -198,7 +198,7 @@ const handler = baseApi().get(
         });
       }
 
-      const data = await User.aggregate(convertPipelineForDocumentDB(pipeline)).exec();
+      const data = await User.aggregate(pipeline).exec();
 
       const aggregatesDataPipeline = [
         ...userQuery,
@@ -292,7 +292,7 @@ const handler = baseApi().get(
         { $project: { _id: 0, total: 1, totalLogins: 1, totalExports: 1, totalDownloads: 1 } },
       ];
 
-      const aggregatesData = await User.aggregate(convertPipelineForDocumentDB(aggregatesDataPipeline)).exec();
+      const aggregatesData = await User.aggregate(aggregatesDataPipeline).exec();
 
       const aggregates = { total: 0, totalLogins: 0, totalExports: 0, totalDownloads: 0 };
       if (aggregatesData.length) {
@@ -316,7 +316,7 @@ const handler = baseApi().get(
         },
       ];
 
-      const subscriptions = await Organization.aggregate(convertPipelineForDocumentDB(subscriptionsPipeline)).exec();
+      const subscriptions = await Organization.aggregate(subscriptionsPipeline).exec();
 
       const meta = { pagination: pagination.get(aggregates.total), aggregates, subscriptions };
 

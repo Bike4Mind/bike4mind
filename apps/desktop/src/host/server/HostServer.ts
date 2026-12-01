@@ -60,6 +60,7 @@ export type HostServerRuntime = Pick<
   | 'sessionStatuses'
   | 'draftDefaults'
   | 'listModels'
+  | 'listWebChatModels'
   | 'queuedMessages'
   | 'cancelQueued'
   | 'sendQueuedNow'
@@ -321,7 +322,12 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
-      'model/list': async ({ force }) => ({ models: await runtime.listModels(force ?? false) }),
+      'model/list': async ({ force, scope }) => ({
+        models:
+          scope === 'webChat'
+            ? await runtime.listWebChatModels(force === true)
+            : await runtime.listModels(force ?? false),
+      }),
       'draft/defaults': async () => ({ defaults: await runtime.draftDefaults() }),
       'taskDecision/list': async () => ({ decisions: await runtime.listTaskDecisions() }),
       'session/configure': async ({ sessionId, patch }) => {

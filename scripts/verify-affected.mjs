@@ -3,9 +3,11 @@
 // The local "verify before pushing" loop: typecheck (tsgo, the same
 // `typecheck` CI gates on), test and lint only what this branch changed against
 // $TURBO_SCM_BASE (default origin/main). CI's test-shards job makes the same selection for a PR
-// (scripts/ci-affected-tests.mjs, through selectAffected below).
+// (scripts/ci-affected-tests.mjs, through selectAffected below). Every run also starts with CI's
+// repo guards except actionlint (scripts/repo-guards.sh), and a run with `test` adds the repo-scan
+// tests (see planRepoChecks).
 //
-//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--dry] [turbo args...]
+//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--no-guards] [--dry] [turbo args...]
 //
 // Package selection is the packages owning a changed file plus their dependents, widened by the
 // cross-package inputs in turbo.json: @bike4mind/workers typechecks apps/client source,
@@ -115,8 +117,24 @@ export function planLint(changedFiles, fileExists) {
   return files.length ? { mode: 'files', files } : { mode: 'skip' };
 }
 
+// The checks package selection cannot scope. The guards are CI's `repo-guards` job minus actionlint;
+// the repo-scan tests (`*.repo.test.*`, CI's misc leg) read files outside their package, such as
+// apps/workers, and import built core packages that the affected `test` run may not have built.
+// With no merge-base the guards get an empty base and skip their changed-lines checks.
+export function planRepoChecks({ tasks, guards }, mergeBase, concurrency = []) {
+  return {
+    guards: guards ? ['bash', ['scripts/repo-guards.sh', '--base', mergeBase ?? '']] : null,
+    repoScan: tasks.includes('test')
+      ? [
+          ['pnpm', ['run', 'turbo:core:build', ...concurrency]],
+          ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
+        ]
+      : [],
+  };
+}
+
 export function parseArgs(argv) {
-  const options = { tasks: DEFAULT_TASKS, lint: true, dry: false, turboArgs: [] };
+  const options = { tasks: DEFAULT_TASKS, lint: true, guards: true, dry: false, turboArgs: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--tasks') {
@@ -124,6 +142,7 @@ export function parseArgs(argv) {
       options.tasks = argv[++i].split(',').filter(Boolean);
     } else if (arg.startsWith('--tasks=')) options.tasks = arg.slice('--tasks='.length).split(',').filter(Boolean);
     else if (arg === '--no-lint') options.lint = false;
+    else if (arg === '--no-guards') options.guards = false;
     else if (arg === '--dry') options.dry = true;
     else options.turboArgs.push(arg);
   }
@@ -172,6 +191,14 @@ function concurrencyArgs(turboArgs) {
   return [`--concurrency=${process.env.TURBO_CONCURRENCY || '25%'}`];
 }
 
+// The user's own --concurrency (either form), or the default, for a turbo run that takes no other
+// turbo args.
+export function forwardedConcurrency(turboArgs) {
+  const i = turboArgs.findIndex(arg => arg === '--concurrency' || arg.startsWith('--concurrency='));
+  if (i === -1) return concurrencyArgs([]);
+  return turboArgs[i] === '--concurrency' ? turboArgs.slice(i, i + 2) : [turboArgs[i]];
+}
+
 function run(command, args, dry) {
   console.log(`\n$ ${[command, ...args].join(' ')}`);
   if (dry) return;
@@ -194,6 +221,9 @@ function main() {
   const changedFiles = mergeBase ? changedFilesSince(mergeBase) : [];
   const turbo = readTurboJson();
   const fullRun = !mergeBase || needsFullRun(changedFiles, turbo);
+  const repoChecks = planRepoChecks(options, mergeBase, forwardedConcurrency(options.turboArgs));
+
+  if (repoChecks.guards) run(...repoChecks.guards, options.dry);
 
   if (options.tasks.length) {
     const filters = [];
@@ -220,6 +250,8 @@ function main() {
       run('pnpm', ['run', 'typecheck:infra:local'], options.dry);
     }
   }
+
+  for (const command of repoChecks.repoScan) run(...command, options.dry);
 
   if (!options.lint) return;
   const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };

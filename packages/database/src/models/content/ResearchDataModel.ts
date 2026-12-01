@@ -2,7 +2,6 @@ import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import BaseRepository from '@bike4mind/db-core';
 import { IResearchData, IResearchDataRepository, IResearchDataWithFiles } from '@bike4mind/common';
-import { convertPipelineForDocumentDB } from '../../utils/documentdb-compat';
 
 const ResearchDataSchema = new mongoose.Schema(
   {
@@ -119,7 +118,7 @@ class ResearchDataRepository extends BaseRepository<IResearchData> implements IR
       },
     ];
 
-    const result = await this.researchDataModel.aggregate(convertPipelineForDocumentDB(pipeline));
+    const result = await this.researchDataModel.aggregate(pipeline);
     return result;
   }
 

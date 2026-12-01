@@ -109,7 +109,7 @@ const SpaceDetailPage: React.FC = () => {
   const { enabled, ready } = useSpacesEnabled();
   const { data: space, isPending, isError } = useSpace(id, enabled);
   const leave = useLeaveSpace(id);
-  useDocumentTitle(space?.name, 'Space');
+  useDocumentTitle(space?.name, ' | Space');
 
   if (!ready) return <Loader />;
   if (!enabled) return <NotFound />;

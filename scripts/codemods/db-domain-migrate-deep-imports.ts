@@ -99,9 +99,6 @@ export function resolveNewPath(moduleSpec: string, domainMap: DomainMap): string
   // @bike4mind/database/src/models  →  root barrel
   if (moduleSpec === `${DEEP_PREFIX}/models`) return '@bike4mind/database';
 
-  // @bike4mind/database/src/utils/documentdb-compat  →  root barrel (per Q2 decision)
-  if (moduleSpec === `${DEEP_PREFIX}/utils/documentdb-compat`) return '@bike4mind/database';
-
   // Fallback: any other /src/** path (src/types, src/utils/*, etc.) → root barrel
   return '@bike4mind/database';
 }

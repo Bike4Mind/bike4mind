@@ -142,6 +142,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'claimExecution').mockResolvedValue(true as never);
   vi.spyOn(repo, 'updateConnectionId').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markComplete').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'incrementCreditsUsed').mockResolvedValue(undefined as never);

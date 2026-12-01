@@ -29,6 +29,7 @@ import {
   shadowDetectionSignalTrip,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
+  type DetectionCaseBrief,
   type ShadowDetectionAccount,
   type ShadowDetectionAccountStatus,
   type ShadowDetectionAction,
@@ -46,6 +47,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
+  EMPTY_ADMIN_REASON,
   AdminPermissionAction,
   AiSuggestion,
   ADMIN_REASON_PRESETS,
@@ -85,9 +87,11 @@ import {
   useShadowDetections,
   type ShadowDetectionBulkVerdictResult,
   type CampaignGroupRow,
+  type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
+import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
@@ -187,13 +191,16 @@ const VISIBLE_USER_IDS = 2;
 /**
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
- * accounts (so one verdict can settle them together), and the display name of each verdict's reviewer.
+ * accounts (so one verdict can settle them together), the display name of each verdict's reviewer, and
+ * each row's case brief with the facts of the accounts it covers.
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
   burstPeers: ReadonlyMap<string, ShadowDetectionBurstPeers>;
   related: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   reviewers: ReviewerNames;
+  briefs: ReadonlyMap<string, DetectionCaseBrief>;
+  caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -979,8 +986,12 @@ const advisorySuggestion = (
 const CAPPED_GROUP_HINT = 'This group was cut to its stored cap, so it cannot be saved as a watch.';
 
 // Choices are keyed by the row they were made for, so "Save and next" starts the next row blank while
-// the reason draft (inside ActionDialog) carries over.
+// a reason the admin typed (inside ActionDialog) carries over; see ReasonOrigin for a brief's own text.
 type RowChoice<T> = { rowId: string; value: T } | null;
+
+// Where the reason draft came from, so only a brief's own text is ever replaced or cleared.
+type ReasonOrigin =
+  { origin: 'empty' } | { origin: 'admin' } | { origin: 'brief'; rowId: string; verdict: ShadowDetectionVerdict };
 
 const VerdictDialog: React.FC<VerdictDialogProps> = ({
   row,
@@ -997,10 +1008,21 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
 }) => {
   const single = useShadowDetectionVerdict();
   const bulk = useShadowDetectionBulkVerdict();
-  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(
+  const brief = context.briefs.get(row.id);
+  // An unreviewed row opens with the brief's recommended verdict and reason; the admin still confirms.
+  const briefPrefill = !row.verdict && !initialVerdict && !initialOverriding ? brief : undefined;
+  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict | null>>(
     initialVerdict ? { rowId: row.id, value: initialVerdict } : null
   );
+  const pickVerdict = useCallback(
+    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
+    [row.id, setVerdictChoice]
+  );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
+  const [briefVerdictChoice, setBriefVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
+  const [reasonOrigin, setReasonOrigin] = useState<ReasonOrigin>(
+    initialReason ? { origin: 'admin' } : { origin: 'empty' }
+  );
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
   // request names the assessment and the server records the decision.
   const [aiOriginChoice, setAiOriginChoice] = useState<RowChoice<{ overrideReason?: AiOverrideReason }>>(
@@ -1018,7 +1040,31 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
-  const verdict = forRow(verdictChoice);
+  const verdictTouched = verdictChoice?.rowId === row.id;
+  const seedReason = (next: ReasonOrigin, draft: AdminReasonDraft) => {
+    setReasonOrigin(next);
+    setReasonSeed(draft);
+    setFormKey(key => key + 1);
+  };
+  // A brief seeds this row only while its recommendation agrees with any verdict the admin picked.
+  const seedableVerdict =
+    briefPrefill?.recommendedVerdict && (!verdictTouched || verdictChoice.value === briefPrefill.recommendedVerdict)
+      ? briefPrefill.recommendedVerdict
+      : null;
+  const seededForThisRow = reasonOrigin.origin === 'brief' && reasonOrigin.rowId === row.id;
+  const seedStale =
+    reasonOrigin.origin === 'brief' &&
+    (!seededForThisRow || (verdictTouched && verdictChoice.value !== reasonOrigin.verdict));
+  // Typed text is never touched. A brief's own text follows the row and the verdict: re-seeded for the
+  // next row's brief, cleared when there is none or the admin grades against it. Late briefs seed too.
+  if (briefPrefill && seedableVerdict && (reasonOrigin.origin === 'empty' || seedStale)) {
+    seedReason({ origin: 'brief', rowId: row.id, verdict: seedableVerdict }, caseBriefReason(briefPrefill));
+    if (!verdictTouched) setBriefVerdictChoice({ rowId: row.id, value: seedableVerdict });
+  } else if (seedStale) {
+    seedReason({ origin: 'empty' }, EMPTY_ADMIN_REASON);
+  }
+  // The brief's verdict stays picked once seeded, even after the admin rewrites the reason.
+  const verdict = verdictTouched ? verdictChoice.value : forRow(briefVerdictChoice);
   const conflict = forRow(conflictChoice);
   const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
     rowId: row.id,
@@ -1029,10 +1075,6 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   }
   const related = relatedSnapshot.rowId === row.id ? relatedSnapshot.rows : EMPTY_RELATED;
   const applyRelated = related.length > 0 && forRow(skipRelatedChoice) !== true;
-  const pickVerdict = useCallback(
-    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
-    [row.id]
-  );
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
@@ -1109,6 +1151,8 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
       initialReason={reasonSeed}
       formKey={formKey}
+      onReasonEdit={() => setReasonOrigin({ origin: 'admin' })}
+      reasonMaxRows={brief ? 6 : undefined}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
       pending={pending}
@@ -1126,6 +1170,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       }
       data-testid="shadow-detection-verdict-dialog"
     >
+      {brief && <DetectionCaseBriefSection brief={brief} accounts={context.caseAccounts} now={now} />}
       <Stack gap={0.5}>
         <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
           {row.summary}
@@ -1226,7 +1271,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
           slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
         />
       )}
-      <AbuseNextStep userIds={row.userIds} />
+      {!brief && <AbuseNextStep userIds={row.userIds} />}
       <SignalList row={row} />
       {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
         <ShadowDetectionAssessmentPanel
@@ -1235,11 +1280,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
           onAccept={proposed => {
             pickVerdict(proposed);
             setAiOriginChoice({ rowId: row.id, value: {} });
-            setReasonSeed(ACCEPTED_AI_REASON);
-            setFormKey(key => key + 1);
+            seedReason({ origin: 'admin' }, ACCEPTED_AI_REASON);
           }}
           onOverride={overrideReason => {
-            setVerdictChoice(null);
+            setVerdictChoice({ rowId: row.id, value: null });
             setAiOriginChoice({ rowId: row.id, value: overrideReason ? { overrideReason } : {} });
           }}
           onLatestAssessment={onLatestAssessment}
@@ -1351,14 +1395,18 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accounts = detections.data?.accounts;
   const burstPeers = detections.data?.burstPeers;
   const reviewers = detections.data?.reviewers;
+  const briefs = detections.data?.briefs;
+  const caseAccounts = detections.data?.caseAccounts;
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
       burstPeers: new Map((burstPeers ?? []).map(peers => [peers.detectionId, peers])),
       related: relatedUnreviewed(listed ?? []),
       reviewers: new Map((reviewers ?? []).map(reviewer => [reviewer.userId, reviewer.name])),
+      briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
+      caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
     }),
-    [listed, accounts, burstPeers, reviewers]
+    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts]
   );
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
   // Keep this order shared with Save and next; groups can span table pages.
@@ -1456,11 +1504,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => (
-        <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-          {row.summary}
-        </Typography>
-      ),
+      render: row => <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />,
     },
     {
       id: 'wouldAction',
