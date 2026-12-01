@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type {
+  ChatHeldRelay,
   ChatMessage,
   ChatModelOption,
   ChatSession,
@@ -751,6 +752,25 @@ describe('orchestrate mode in the chat shell', () => {
     expect(hidden()).toBe(false);
     // Drafts outlive the shell, so leave none behind for the next test.
     type('');
+  });
+
+  it('keeps the composer shown while a relay is held for the parent, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const held: ChatHeldRelay = {
+      id: 'held-1',
+      sessionId: PARENT.id,
+      text: 'from another chat',
+      relay: { fromSessionId: 'other', fromTitle: 'Other chat', hops: 1 },
+      heldAt: '2026-01-01T00:00:00.000Z',
+      reason: 'other-project',
+    };
+    Object.assign(window.b4m.chat, { getHeldRelays: async (id: string) => (id === PARENT.id ? [held] : []) });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('held-relay-card')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
   });
 
   it('keeps the ambient settle off while the window is filled', async () => {

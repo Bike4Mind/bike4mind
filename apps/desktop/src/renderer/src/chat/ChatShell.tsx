@@ -1076,11 +1076,13 @@ export function ChatShell({
 
   // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
   // back; Esc in an empty composer or a session switch tucks it again at the current request count.
+  // A held relay keeps it shown: its card lives in the composer region and nothing else signals it.
   const [composerTuck, setComposerTuck] = useState({ sessionId: activeId, at: composerFocus });
   if (composerTuck.sessionId !== activeId) setComposerTuck({ sessionId: activeId, at: composerFocus });
   const composerTucked =
     orchestrating &&
     orchestratorPrefs.hideComposer &&
+    heldRelays.held.length === 0 &&
     (composerTuck.sessionId !== activeId || composerFocus === composerTuck.at);
   const tuckComposer = useCallback(
     () => setComposerTuck({ sessionId: activeId, at: composerFocus }),
