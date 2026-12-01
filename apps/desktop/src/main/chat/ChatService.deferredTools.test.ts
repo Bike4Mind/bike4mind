@@ -458,6 +458,8 @@ describe('ChatService deferred tools', () => {
     const stored = await store.get(id);
     const records = stored?.messages.filter(message => message.toolState).map(message => message.toolState?.tools);
     expect(records).toHaveLength(2);
+    // The shared folder changed the guidance, so the second record sends it again.
+    expect(JSON.stringify(third.messages).match(/<system-reminder>/g)).toHaveLength(2);
 
     // The turn after the change re-marks the second request's rolling breakpoint, which the change's
     // blocks could push past the provider's lookback.
@@ -534,10 +536,8 @@ describe('ChatService deferred tools', () => {
         const replay = await turn(id, 'continue after service restart');
         expect(headHash(replay)).toBe(headHash(second));
         expectDeclaredBeforeUse(replay);
-        // After a removal the next turn's record drops the withdrawn tool, so it replays a second reminder.
-        expect(JSON.stringify(replay.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(
-          change === 'tool_removal' ? 2 : 1
-        );
+        // The next turn's record after a removal drops the withdrawn tool but keeps the guidance, so it is not repeated.
+        expect(JSON.stringify(replay.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(1);
         expect(replay.messages.map(unmarked)).toContainEqual(unmarked(result));
         expectChangesDeclared(replay);
       }
@@ -552,6 +552,23 @@ describe('ChatService deferred tools', () => {
       const next = await turn(id, 'again');
       expectChangesDeclared(next);
       expect(JSON.stringify(changes(next))).not.toContain('mcp__echo_echo');
+    });
+
+    it('sends a tool change between turns without repeating unchanged guidance', async () => {
+      const { id } = await service.createSession();
+      const first = await turn(id, 'hello');
+      bindings = [echo];
+      const added = await turn(id, 'again');
+      const next = await turn(id, 'once more');
+
+      const guidance = (request: Body) =>
+        JSON.stringify(request.messages).match(/Your tools and access from this turn on:/g) ?? [];
+      expect(guidance(first)).toHaveLength(1);
+      expect(JSON.stringify(changes(added))).toContain('tool_addition');
+      expect(guidance(added)).toHaveLength(1);
+      const unmarked = ({ cache: _cache, ...rest }: WireMessage) => rest;
+      expect(next.messages.slice(0, added.messages.length).map(unmarked)).toEqual(added.messages.map(unmarked));
+      expectChangesDeclared(next);
     });
   });
 
