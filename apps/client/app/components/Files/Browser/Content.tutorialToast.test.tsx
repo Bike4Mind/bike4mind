@@ -20,11 +20,13 @@ const testFile = {
   createdAt: '2026-01-01T00:00:00Z',
 } as unknown as IFabFileDocument;
 
-const updateSessionMutate = vi.fn();
+// Stands in for a real mutation: the add-to-session toast only fires from its onSuccess.
+const updateSessionMutate = vi.fn((_session: unknown, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
 const bulkDeleteMutate = vi.fn();
 const confirmRun = vi.fn();
 const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const mockWalk = vi.hoisted(() => ({ active: false }));
+const mockSession = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
 vi.mock('sonner', () => ({ toast: mockToast }));
 vi.mock('../../tutorial/core/walkActive', () => ({ isCoreTutorialWalkActive: () => mockWalk.active }));
 
@@ -51,7 +53,7 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
   useLLM: (selector: (s: { model: string }) => unknown) => selector({ model: 'gpt' }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
-  useSessions: () => ({ currentSessionId: 's1', currentSession: null }),
+  useSessions: () => ({ currentSessionId: 's1', currentSession: mockSession.current }),
   useWorkBenchFiles: () => [],
   useWorkBenchStore: { getState: () => ({ setWorkBenchFiles: vi.fn() }) },
 }));
@@ -120,12 +122,23 @@ describe('FileBrowserContent add toast', () => {
   beforeEach(() => {
     mockToast.success.mockReset();
     mockWalk.active = false;
+    mockSession.current = null;
   });
 
   it('raises the add toast at the top during a tour, off the Send button the next step names', () => {
     mockWalk.active = true;
     addFile();
     expect(mockToast.success).toHaveBeenCalledWith(expect.any(String), { position: 'top-center' });
+  });
+
+  // The tour always runs in a saved notebook, so this is the add that actually happens at its attach step:
+  // one toast from the session update, one unconditional. Both have to clear Send.
+  it('raises both add toasts at the top when the notebook is saved, as it is during a tour', () => {
+    mockWalk.active = true;
+    mockSession.current = { id: 's1', name: 'Tutorial' };
+    addFile();
+    expect(mockToast.success).toHaveBeenCalledTimes(2);
+    for (const [, options] of mockToast.success.mock.calls) expect(options).toEqual({ position: 'top-center' });
   });
 
   it("keeps the toaster's own placement outside a tour", () => {

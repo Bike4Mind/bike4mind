@@ -2,7 +2,8 @@ import type { TutorialStep } from '@bike4mind/common';
 
 const SEND = 'send-message-btn';
 const COMPOSER = '[data-testid="session-bottom-container"]';
-// The composer with the status line above it.
+// The whole session bottom: the composer, the status line above it, and the account notices above that,
+// so a credit or model notice on screen widens the card's keep-out by its height too.
 const COMPOSER_AND_STATUS = '[data-testid="session-bottom"]';
 
 export const FIRST_STEPS_STEPS: TutorialStep[] = [
