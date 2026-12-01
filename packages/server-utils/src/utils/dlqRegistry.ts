@@ -467,18 +467,6 @@ const DLQ_REGISTRY = [
     describe: entityAt('Agent', 'agentId'),
   },
   {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    description: 'Triages recent security alerts into issue tracker tickets.',
-    replay: 'unsafe',
-    replayNote:
-      'Matching open issues are updated rather than duplicated, but a replay runs a fresh triage and can post the Slack summary again.',
-    owner: 'Security ops',
-    describe: entityAt('Scan snapshot', 'snapshotId'),
-  },
-  {
     label: 'overwatch-analytics',
     displayName: 'Overwatch Analytics',
     application: 'OverwatchAnalytics',

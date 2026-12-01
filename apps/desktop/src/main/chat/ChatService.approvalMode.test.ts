@@ -318,7 +318,11 @@ describe('ChatService approval modes', () => {
       streams[0].write(toolTurn('c2', 'bash_execute', { command: "bash -lc 'echo hi'", cwd: root }));
       streams[0].write(frame('[DONE]'));
 
-      await vi.waitUntil(() => calls('error').length === 2, { timeout: 5000, interval: 10 });
+      // The hard floor refuses sudo before the mode is read; the wrapper is refused when it would run.
+      await vi.waitUntil(() => calls('denied').length === 1 && calls('error').length === 1, {
+        timeout: 5000,
+        interval: 10,
+      });
       expect(calls('awaiting-approval')).toHaveLength(0);
       expect(calls('done')).toHaveLength(0);
     });

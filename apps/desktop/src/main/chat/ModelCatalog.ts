@@ -1,7 +1,9 @@
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
   CompletionReasoningEffortSchema,
+  parsePricingWindow,
   supportsOneHourPromptCache,
+  type OffPeakPricing,
   type ReasoningEffort,
   type VideoModel,
 } from '@bike4mind/common';
@@ -10,6 +12,7 @@ import type { ModelListOptions } from '../modelServers/ModelServerRegistry';
 import { parseVideoModels } from './media/videoModels';
 import { hostedControls, withOllamaContext } from './modelControls';
 import { supportsReasoningEffort } from './reasoningEffort';
+import { localModelsForWebChat, readPublicModelPage, selectWebChatModels } from './webChatModels';
 import { currentLocalContext, OllamaLocal } from './OllamaLocal';
 
 /**
@@ -37,6 +40,15 @@ const CACHE_TTL_MS = 5 * 60_000;
  */
 const VIDEO_EMPTY_TTL_MS = 60_000;
 
+/**
+ * The synced web chat list is read again on window focus (see useWebChatModelCatalog), so this only
+ * bounds how often focus costs a round trip; short, so a model the web stops offering drops quickly.
+ */
+const WEB_CHAT_TTL_MS = 60_000;
+
+/** Who a per-caller `/api/v1/models` read is for; see ModelCatalog.caller. */
+type Caller = { key: string; organizationId: string | null };
+
 /** Bounds what that read can add to a turn's start. */
 const VIDEO_MODELS_TIMEOUT_MS = 5_000;
 
@@ -56,6 +68,7 @@ interface WireModel {
   thinkingAlwaysOn?: unknown;
   dispatchProfile?: unknown;
   pricing?: unknown;
+  offPeak?: unknown;
   disabled?: unknown;
 }
 
@@ -94,6 +107,17 @@ export interface ModelCatalogDeps {
   getApiClient(): AuthenticatedApiClient | null;
   /** Cache identity: switching environments must not show the previous server's models. */
   getEnvironmentUrl(): string;
+  /**
+   * The signed-in account, when known. Lists read per caller (`/api/v1/models`) are keyed by it as well,
+   * so another account on the same server never sees the previous one's list.
+   */
+  getUserId?(): string | null | undefined;
+  /**
+   * The organization a linked web turn names as its payer, or null when it names none (see
+   * sendLinkedTurn). `/api/v1/models` is read for the same one, so the list matches the policy the
+   * turn is admitted under; it is part of the per-caller key, so a switch re-reads.
+   */
+  getBillingOrgId?(): Promise<string | null>;
   /** The cached hosted list changed without a list() call, after the reasoning read landed late. */
   changed?(): void;
 }
@@ -125,6 +149,10 @@ export class ModelCatalog {
   private imageCache: { environmentUrl: string; models: string[]; expiresAt: number } | null = null;
 
   private videoCache: { environmentUrl: string; models: VideoModel[]; expiresAt: number } | null = null;
+
+  private publicRowsRead: { caller: string; rows: Promise<unknown[] | null> } | null = null;
+
+  private webChatCache: { caller: string; models: ChatModelOption[]; expiresAt: number } | null = null;
 
   constructor(
     private readonly deps: ModelCatalogDeps,
@@ -220,30 +248,110 @@ export class ModelCatalog {
    * always offered.
    */
   private async readReasoning(api: AuthenticatedApiClient): Promise<HostedReasoningById | null> {
-    const reasoning = new Map<string, HostedReasoning>();
+    const rows = await this.publicModelRows(api, 'effort levels', await this.caller());
+    const page = rows && parseReasoningPage({ data: rows });
+    return page ? new Map(page.rows) : null;
+  }
+
+  /**
+   * Every `/api/v1/models` row for this caller, or null when the read failed or the server does not
+   * publish the list. Shared by the effort-level read and the synced web chat list: a window focus
+   * starts both, so a read already on its way for this caller is joined rather than repeated, unless
+   * `fresh` asks for one that starts now.
+   */
+  private publicModelRows(
+    api: AuthenticatedApiClient,
+    purpose: string,
+    { key: caller, organizationId }: Caller,
+    fresh = false
+  ): Promise<unknown[] | null> {
+    const inFlight = this.publicRowsRead;
+    if (!fresh && inFlight?.caller === caller) return inFlight.rows;
+    const rows = this.readPublicModelRows(api, purpose, organizationId).finally(() => {
+      if (this.publicRowsRead?.rows === rows) this.publicRowsRead = null;
+    });
+    this.publicRowsRead = { caller, rows };
+    return rows;
+  }
+
+  /**
+   * Identity of a per-caller list: the environment, the account signed in to it, and the payer it is
+   * read for. The account is read before the payer lookup yields, so it is the one whose API client
+   * the caller already took.
+   */
+  private async caller(): Promise<Caller> {
+    const account = `${this.deps.getEnvironmentUrl()}\n${this.deps.getUserId?.() ?? ''}`;
+    const organizationId = (await this.deps.getBillingOrgId?.()) ?? null;
+    return { key: `${account}\n${organizationId ?? ''}`, organizationId };
+  }
+
+  private async readPublicModelRows(
+    api: AuthenticatedApiClient,
+    purpose: string,
+    organizationId: string | null
+  ): Promise<unknown[] | null> {
+    const rows: unknown[] = [];
     let cursor: string | null = null;
     try {
       for (let page = 0; page < PUBLIC_MODELS_MAX_PAGES; page++) {
         const response: unknown = await api.get<unknown>(PUBLIC_MODELS_PATH, {
-          params: { limit: PUBLIC_MODELS_PAGE, ...(cursor ? { cursor } : {}) },
+          params: {
+            limit: PUBLIC_MODELS_PAGE,
+            ...(cursor ? { cursor } : {}),
+            ...(organizationId ? { organization_id: organizationId } : {}),
+          },
           timeout: PUBLIC_MODELS_TIMEOUT_MS,
         });
-        const read = parseReasoningPage(response);
+        const read = readPublicModelPage(response);
         if (!read) return null;
-        for (const [id, row] of read.rows) reasoning.set(id, row);
+        rows.push(...read.rows);
         cursor = read.nextCursor;
         if (!cursor) break;
       }
       if (cursor) {
         this.deps.logger.warn(
-          `CHAT: effort levels read stopped at ${PUBLIC_MODELS_MAX_PAGES} pages; later models keep the fallback levels`
+          `CHAT: ${purpose} read stopped at ${PUBLIC_MODELS_MAX_PAGES} pages; later models are left out`
         );
       }
     } catch (err) {
-      this.deps.logger.debug(`CHAT: effort levels unavailable: ${err instanceof Error ? err.message : 'unknown'}`);
+      this.deps.logger.debug(`CHAT: ${purpose} unavailable: ${err instanceof Error ? err.message : 'unknown'}`);
       return null;
     }
-    return reasoning;
+    return rows;
+  }
+
+  /**
+   * What the picker offers in a chat synced with the web: the server's own list for this caller (see
+   * selectWebChatModels), with this device's models listed after it as unavailable. Cached per
+   * environment, account and payer, and never answered from cache while signed out; a failed or empty
+   * read is not cached, for the same reason as `list`. `force` also skips a read already in flight.
+   */
+  async listWebChat(force = false): Promise<ChatModelCatalog> {
+    const api = this.deps.getApiClient();
+    const caller = await this.caller();
+    const entry = this.webChatCache;
+    const hit = !force && api && entry?.caller === caller.key && Date.now() < entry.expiresAt ? entry.models : null;
+    const [local, rows] = await Promise.all([
+      this.listLocal(),
+      api && !hit ? this.publicModelRows(api, 'web chat models', caller, force) : null,
+    ]);
+    const unavailable = localModelsForWebChat(local);
+    if (hit) return { models: [...hit, ...unavailable] };
+    if (!api) return { models: unavailable, error: 'Sign in to see the models this chat can use.' };
+    const models = rows ? selectWebChatModels(rows) : [];
+    if (models.length === 0) {
+      this.webChatCache = null;
+      if (rows) this.deps.logger.warn('CHAT: server listed no text models for web chats');
+      return {
+        models: unavailable,
+        error: rows ? 'This server offers no models for this chat.' : 'Could not load the model list from this server.',
+      };
+    }
+    // Only a read for the caller still signed in is kept; one that changed meanwhile is answered but not cached.
+    if (caller.key === (await this.caller()).key) {
+      this.webChatCache = { caller: caller.key, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
+    }
+    return { models: [...models, ...unavailable] };
   }
 
   /** Device discovery never depends on the configured server or account. */
@@ -426,7 +534,7 @@ export function selectUsableModels(wire: unknown, reasoning?: HostedReasoningByI
         ...(model.backend === 'ollama' && model.can_think === true ? { thinkingToggle: true } : {}),
         ...(alwaysThinks ? { thinkingAlwaysOn: true } : {}),
         ...(model.disabled === true ? { disabled: true } : {}),
-        ...pricingOf(model.pricing),
+        ...pricingOf(model.pricing, model.offPeak),
         controls,
       };
     });
@@ -463,8 +571,12 @@ export function parseReasoningPage(
   return { rows, nextCursor: typeof nextCursor === 'string' && nextCursor ? nextCursor : null };
 }
 
-/** Only well-formed tiers, so a malformed row prices nothing rather than a wrong figure. */
-function pricingOf(wire: unknown): Pick<ChatModelOption, 'pricing'> {
+/**
+ * Only well-formed tiers, so a malformed row prices nothing rather than a wrong figure. The off-peak
+ * schedule rides along only with a price and only when well-formed; without it the model prices at
+ * its list (peak) rate, as offPeakMultiplierAt treats a malformed one.
+ */
+function pricingOf(wire: unknown, offPeak: unknown): Pick<ChatModelOption, 'pricing' | 'offPeak'> {
   if (!wire || typeof wire !== 'object') return {};
   const pricing: NonNullable<ChatModelOption['pricing']> = {};
   const rate = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
@@ -484,7 +596,21 @@ function pricingOf(wire: unknown): Pick<ChatModelOption, 'pricing'> {
       ...(cacheWrite !== undefined ? { cache_write: cacheWrite } : {}),
     };
   }
-  return Object.keys(pricing).length > 0 ? { pricing } : {};
+  if (Object.keys(pricing).length === 0) return {};
+  return isOffPeakPricing(offPeak) ? { pricing, offPeak } : { pricing };
+}
+
+function isOffPeakPricing(wire: unknown): wire is OffPeakPricing {
+  if (!wire || typeof wire !== 'object') return false;
+  const { multiplier, peakWindows } = wire as { multiplier?: unknown; peakWindows?: unknown };
+  return (
+    typeof multiplier === 'number' &&
+    multiplier > 0 &&
+    multiplier < 1 &&
+    Array.isArray(peakWindows) &&
+    peakWindows.length > 0 &&
+    peakWindows.every(window => parsePricingWindow(window) !== null)
+  );
 }
 
 /**

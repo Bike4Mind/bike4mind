@@ -71,7 +71,6 @@ import {
   redactNestedSecrets,
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
-import { SecopsTriageConfigSchema } from '../types/entities/SecopsTriageTypes';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
@@ -812,9 +811,6 @@ export const SettingKeySchema = z.enum([
   // SRE AGENT SETTINGS
   'sreAgentConfig',
 
-  // SECOPS TRIAGE SETTINGS
-  'secopsTriageConfig',
-
   // PER-USER API RATE LIMITS, TUNABLE PER SUBSCRIPTION TIER
   'apiRateLimitFreePerMin',
   'apiRateLimitBasicPerMin',
@@ -1224,8 +1220,8 @@ export interface BaseSetting {
    * Opt-in: allow a NON-ADMIN authenticated caller to read this setting through
    * GET /api/settings/fetch. Fail-closed and independent of `isSensitive`: that flag is
    * opt-OUT, so an operational setting nobody remembered to tag (sreAgentConfig,
-   * secopsTriageConfig, contextTelemetryAlerts, prReportIdentityMap) was served to every
-   * user. Tag a setting here only when non-admin client code actually reads it.
+   * contextTelemetryAlerts, prReportIdentityMap) was served to every user. Tag a setting
+   * here only when non-admin client code actually reads it.
    * Experimental-group flags and `publicSafe` keys are readable already -- see
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
@@ -8903,17 +8899,6 @@ export const settingsMap = {
     category: 'Admin',
     order: 121,
     schema: ContextTelemetryAlertsSchema,
-  }),
-  secopsTriageConfig: makeObjectSetting({
-    key: 'secopsTriageConfig',
-    name: 'SecOps Triage Config',
-    hideFromSettingsList: true, // edited from the Security page's Scans view
-    defaultValue: SecopsTriageConfigSchema.parse({}),
-    description:
-      'Configuration for SecOps triage: files a GitHub issue for each critical or high finding reported by a security scan through the system GitHub connection, and closes it when the finding is gone. Disabled by default.',
-    category: 'SecOps',
-    order: 131,
-    schema: SecopsTriageConfigSchema,
   }),
   overwatchRollupSync: makeObjectSetting({
     key: 'overwatchRollupSync',

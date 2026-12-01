@@ -5,6 +5,7 @@ import {
   adapterModelIds,
   adapterPriceLadders,
   adapterPriceTiers,
+  adapterScheduledModelIds,
   staticPriceBackends,
 } from './adapterPriceLiterals';
 
@@ -164,5 +165,14 @@ describe('adapterBuildPricedModelIds', () => {
 
   it('leaves out a model the build ships no price for', async () => {
     expect((await adapterBuildPricedModelIds()).has('no-such-model')).toBe(false);
+  });
+});
+
+describe('adapterScheduledModelIds', () => {
+  it('holds exactly the models whose literal carries an off-peak schedule', async () => {
+    expect([...(await adapterScheduledModelIds())].sort()).toEqual([
+      ChatModels.DEEPSEEK_FLASH,
+      ChatModels.DEEPSEEK_V4_PRO,
+    ]);
   });
 });

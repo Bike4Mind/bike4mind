@@ -26,7 +26,7 @@ const CREDITS_PER_MINUTE = estimateElevenLabsConversationalCost(60).creditsToRes
 const VOICE_COST_HINT = `About ${CREDITS_PER_MINUTE.toLocaleString('en-US')} credits/min, billed by the second`;
 // The up-front hold POST /api/voice/v2/sessions takes (unused credits are refunded on end).
 const HOLD_CREDITS = estimateElevenLabsConversationalCost(MAX_SESSION_SECONDS).creditsToReserve;
-const VOICE_HOLD_HINT = `Needs ${HOLD_CREDITS.toLocaleString('en-US')} credits to start; unused credits are refunded`;
+const VOICE_HOLD_HINT = `Voice calls need ${HOLD_CREDITS.toLocaleString('en-US')} credits to start. Unused credits are refunded.`;
 const START_LABEL = 'Voice (v2 \u2014 any model)';
 
 const SILENT_BARS: number[] = new Array(16).fill(0);

@@ -1,4 +1,4 @@
-import { CreditTransaction } from '@bike4mind/database';
+import { CreditTransaction, safeDropIndex } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 const migration: MigrationFile = {
@@ -6,9 +6,9 @@ const migration: MigrationFile = {
   name: 'migrate old credits txn history',
 
   up: async () => {
-    // Remove old index. New index will be created automatically by mongoose
-    const dropResult = await CreditTransaction.collection.dropIndex('stripePaymentIntentId_1');
-    console.log(`Dropped index: ${JSON.stringify(dropResult)}`);
+    // A database built after the schema dropped this index never had it. The DatabaseMigrator builds the
+    // replacement after the migrations run.
+    await safeDropIndex(CreditTransaction.collection, 'stripePaymentIntentId_1');
 
     // Backfill 'type' as 'purchase' for old transactions that lack it.
     const result = await CreditTransaction.updateMany({ type: { $exists: false } }, { $set: { type: 'purchase' } });

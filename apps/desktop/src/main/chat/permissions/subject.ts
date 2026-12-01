@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import type { ApprovalPrompt } from '../tools/types';
 import { requiresExactShellRule } from '../tools/shellScan';
 import { MCP_TOOL_PREFIX } from '../mcp/names';
+import { hardFloor } from './hardFloor';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubject, cleanToolName } from './rules';
 
 const SHELL_TOOLS = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
@@ -94,7 +95,7 @@ export function permissionSubject(
  * The rules the card's "Always allow" would save for this call, in the same syntax as Claude
  * Code's settings; empty when no rule can say what the card shows.
  *
- * Never for an irreversible call, a card with a choice or one asked in every mode, and never for
+ * Never for an irreversible or hard-floor call, a card with a choice or one asked in every mode, and never for
  * a shell command reaching outside the shared folders or one the scan cannot read: a rule for
  * those would either not cover the next identical call or cover far more than the user was shown.
  * A fetch saves the bare `WebFetch` (every site) and a desktop tool its bare name: the user is
@@ -102,6 +103,8 @@ export function permissionSubject(
  */
 export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPrompt): string[] {
   if (prompt.irreversible || prompt.choice || prompt.askInFull || prompt.allowOnce) return [];
+  // No allow rule covers a hard-floor call, so one saved from its card would never apply.
+  if (hardFloor(prompt).kind !== 'clear') return [];
   if (subject.mcp) return [`mcp__${subject.mcp.server}__${cleanToolName(subject.mcp.tool)}`];
   if (subject.shell) {
     const { commands, directories, ungranted } = subject.shell;
@@ -136,4 +139,19 @@ export function describeRule(rule: CompiledRule): string {
     ? `${rule.source.label} (${rule.source.path.replace(homedir(), '~')})`
     : rule.source.label;
   return `${rule.text} in ${where}`;
+}
+
+/** Command, process or arithmetic substitution: its output becomes words no saved rule text shows. */
+const SUBSTITUTION = /\$\(|`|[<>]\(/;
+
+/**
+ * The rules "Allow in this project" saves, from `everySessionRules` for the same call: only when every
+ * rule is a prefix, so a one-off command with a SHA or an id in it is never saved where it would never
+ * match again, and never when a part takes words from a substitution, since a rule saved for every
+ * session of a project should read as exactly what it lets run.
+ */
+export function projectRules(rules: readonly string[], subject: PermissionSubject): string[] {
+  if (rules.length === 0 || !rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule))) return [];
+  if (subject.shell?.commands.some(command => SUBSTITUTION.test(command.text))) return [];
+  return [...rules];
 }
