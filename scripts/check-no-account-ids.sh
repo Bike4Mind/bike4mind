@@ -23,6 +23,9 @@
 
 set -euo pipefail
 
+# GNU grep takes its slow matcher for \b in a UTF-8 locale: over 40s on the full tree, under 1s in C.
+export LC_ALL=C
+
 STAGED=false
 if [ "${1:-}" = "--staged" ]; then STAGED=true; fi
 

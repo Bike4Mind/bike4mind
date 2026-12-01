@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   needsFullRun,
@@ -5,6 +6,7 @@ import {
   packagesReachedByForeignInputs,
   parseArgs,
   planLint,
+  planRepoChecks,
   readTurboJson,
   resolveForeignInput,
   selectAffected,
@@ -12,6 +14,7 @@ import {
 } from '../verify-affected.mjs';
 
 const turbo = readTurboJson();
+const rootPackage = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const packageDirs = {
   '@bike4mind/client': 'apps/client',
   '@bike4mind/workers': 'apps/workers',
@@ -147,12 +150,47 @@ describe('parseArgs', () => {
     expect(parseArgs(['--tasks', 'typecheck', '--no-lint', '--concurrency=4'])).toEqual({
       tasks: ['typecheck'],
       lint: false,
+      guards: true,
       dry: false,
       turboArgs: ['--concurrency=4'],
     });
   });
 
+  it('turns the repo guards off with --no-guards only', () => {
+    expect(parseArgs([]).guards).toBe(true);
+    expect(parseArgs(['--no-guards'])).toMatchObject({ guards: false, lint: true, turboArgs: [] });
+  });
+
   it('rejects --tasks with no value', () => {
     expect(() => parseArgs(['--tasks'])).toThrow(/--tasks needs a value/);
+  });
+});
+
+describe('planRepoChecks', () => {
+  const guards = ['bash', ['scripts/repo-guards.sh', '--base', 'abc123']];
+  const repoScan = [
+    ['pnpm', ['run', 'turbo:core:build', '--concurrency=2']],
+    ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
+  ];
+
+  it('runs the guards and builds core before the repo-scan tests for plain `pnpm verify`', () => {
+    expect(planRepoChecks(parseArgs([]), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan });
+  });
+
+  it('runs the guards but not the repo-scan tests for the pre-push hook', () => {
+    const [, script, ...args] = rootPackage.scripts['pre-push'].split(' ');
+    expect(script).toBe('scripts/verify-affected.mjs');
+    expect(planRepoChecks(parseArgs(args), 'abc123', ['--concurrency=2'])).toEqual({ guards, repoScan: [] });
+  });
+
+  it('honours --no-guards', () => {
+    expect(planRepoChecks(parseArgs(['--no-guards']), 'abc123', ['--concurrency=2'])).toEqual({
+      guards: null,
+      repoScan,
+    });
+  });
+
+  it("leaves the base to the guards script's own default without a merge-base", () => {
+    expect(planRepoChecks(parseArgs([]), undefined).guards).toEqual(['bash', ['scripts/repo-guards.sh']]);
   });
 });

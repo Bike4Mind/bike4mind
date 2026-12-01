@@ -1,0 +1,174 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readJobs, readSteps } from './ciWorkflowText';
+
+/**
+ * scripts/repo-guards.sh, the checks of ci.yml's `repo-guards` job that `pnpm verify` and the
+ * pre-push hook also run. The behaviour cases copy the real script into a sandbox whose check
+ * scripts are stubs, so they cover the aggregation and argument passing, not the checks.
+ */
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const SCRIPT = path.join(REPO_ROOT, 'scripts', 'repo-guards.sh');
+const source = fs.readFileSync(SCRIPT, 'utf8');
+const ci = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+const BASH = spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim() || '/bin/bash';
+
+const checkScripts = [...new Set([...source.matchAll(/scripts\/([\w.-]+\.(?:sh|mjs|py))/g)].map(m => m[1]))].filter(
+  name => name !== 'repo-guards.sh'
+);
+const unittestFiles = [...source.matchAll(/-p '(test_\w+\.py)'/g)].map(m => m[1]);
+
+const sandboxes: string[] = [];
+
+afterEach(() => {
+  while (sandboxes.length) fs.rmSync(sandboxes.pop()!, { recursive: true, force: true });
+});
+
+// Each stub prints its own name and arguments and exits 1 when listed in `failing`.
+function makeSandbox(failing: string[] = []): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-guards-'));
+  sandboxes.push(dir);
+  const scripts = path.join(dir, 'scripts');
+  fs.mkdirSync(scripts);
+  fs.copyFileSync(SCRIPT, path.join(scripts, 'repo-guards.sh'));
+  for (const name of checkScripts) {
+    const code = failing.includes(name) ? 1 : 0;
+    const body = name.endsWith('.sh')
+      ? `echo "${name} $*"\nexit ${code}\n`
+      : name.endsWith('.mjs')
+        ? `console.log('${name}', process.argv.slice(2).join(' '));\nprocess.exit(${code});\n`
+        : `import sys\nprint('${name}', ' '.join(sys.argv[1:]))\nsys.exit(${code})\n`;
+    fs.writeFileSync(path.join(scripts, name), body);
+  }
+  for (const name of unittestFiles) {
+    const assertion = failing.includes(name) ? 'False' : 'True';
+    fs.writeFileSync(
+      path.join(scripts, name),
+      `import unittest\n\n\nclass Stub(unittest.TestCase):\n    def test_stub(self):\n        self.assertTrue(${assertion})\n`
+    );
+  }
+  return dir;
+}
+
+function runGuards(dir: string, args: string[], { gha = false } = {}) {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GITHUB_ACTIONS;
+  if (gha) env.GITHUB_ACTIONS = 'true';
+  return spawnSync(BASH, [path.join(dir, 'scripts', 'repo-guards.sh'), ...args], { cwd: dir, env, encoding: 'utf8' });
+}
+
+describe('repo-guards job in ci.yml', () => {
+  const body = readJobs(ci).find(job => job.name === 'repo-guards')?.body ?? '';
+  const steps = readSteps(body);
+  const guardStep = steps.find(step => /^\s*run: bash scripts\/repo-guards\.sh /m.test(step)) ?? '';
+
+  it('runs the script with the resolved base and the PR head', () => {
+    expect(guardStep, 'repo-guards does not run scripts/repo-guards.sh').not.toBe('');
+    expect(guardStep).toMatch(/run: bash scripts\/repo-guards\.sh --base "\$GUARD_BASE" --head "\$GUARD_HEAD"$/m);
+    expect(guardStep).toMatch(/GUARD_BASE: \$\{\{ steps\.guard-base\.outputs\.base \}\}$/m);
+    expect(guardStep).toMatch(/GUARD_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+    expect(steps.some(step => /id: guard-base$/m.test(step) && step.includes('resolve-guard-base.sh'))).toBe(true);
+  });
+
+  it('passes the account-id deny lists through', () => {
+    expect(guardStep).toMatch(/DENY_ACCOUNT_IDS: \$\{\{ vars\.DENY_ACCOUNT_IDS \}\}$/m);
+    expect(guardStep).toMatch(/DENY_BRAND_DOMAINS: \$\{\{ vars\.DENY_BRAND_DOMAINS \}\}$/m);
+  });
+
+  it('does not also run an absorbed check as its own step', () => {
+    const absorbed = [...checkScripts, ...unittestFiles].filter(name => name !== 'resolve-guard-base.sh');
+    const others = steps.filter(step => step !== guardStep);
+    for (const name of absorbed) {
+      expect(
+        others.filter(step => step.includes(name)),
+        `${name} runs twice`
+      ).toEqual([]);
+    }
+  });
+});
+
+describe('scripts/repo-guards.sh', () => {
+  it('finds the check scripts it stubs', () => {
+    expect(checkScripts).toContain('check-deploy-contract.py');
+    expect(unittestFiles).toContain('test_selfhost_backup.py');
+  });
+
+  it('exits 0 when every check passes', () => {
+    const r = runGuards(makeSandbox(), ['--base', 'base-sha', '--head', 'head-sha']);
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/^ok .* deploy-contract$/m);
+    expect(r.stdout).not.toMatch(/^FAIL/m);
+  });
+
+  it('runs every check after a failure, then names each failure with its output', () => {
+    const r = runGuards(makeSandbox(['check-no-baseapi.sh', 'check-deploy-contract.py']), ['--base', 'b']);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/^FAIL .* no-baseapi$/m);
+    expect(r.stdout).toMatch(/^FAIL .* deploy-contract$/m);
+    expect(r.stdout).toMatch(/^ok .* no-account-ids$/m);
+    expect(r.stdout).toContain('=== FAILED: no-baseapi (bash scripts/check-no-baseapi.sh)\ncheck-no-baseapi.sh');
+    expect(r.stdout).toContain('=== FAILED: deploy-contract (python3 scripts/check-deploy-contract.py)');
+    expect(r.stdout).toContain('2 check(s) failed');
+  });
+
+  it('fails on a failing python unittest file', () => {
+    const r = runGuards(makeSandbox(['test_selfhost_backup.py']), ['--base', 'b']);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/^FAIL .* selfhost-backup-tests$/m);
+  });
+
+  it('passes --base to the changed-lines checks and --head to the migration-id check', () => {
+    const r = runGuards(makeSandbox(['check-no-control-bytes.sh', 'check-migration-ids.mjs']), [
+      '--base',
+      'base-sha',
+      '--head',
+      'head-sha',
+    ]);
+    expect(r.stdout).toContain('check-no-control-bytes.sh --changed base-sha');
+    expect(r.stdout).toContain('check-migration-ids.mjs --base base-sha --head head-sha');
+  });
+
+  it('passes an empty base through and skips the migration-id check on an empty head', () => {
+    const r = runGuards(makeSandbox(['check-no-control-bytes.sh']), ['--base', '', '--head', '']);
+    expect(r.stdout).toMatch(/^check-no-control-bytes\.sh --changed $/m);
+    expect(r.stdout).toMatch(/^skip +migration-ids/m);
+  });
+
+  it('scans everything and skips the migration-id check with no merge-base to default to', () => {
+    const r = runGuards(makeSandbox(['check-no-smart-punctuation.sh']), []);
+    expect(r.stderr).toContain('no merge-base with origin/main');
+    expect(r.stdout).toMatch(/^check-no-smart-punctuation\.sh --changed $/m);
+    expect(r.stdout).toMatch(/^skip +migration-ids/m);
+  });
+
+  it('groups each check and annotates each failure under GitHub Actions', () => {
+    const r = runGuards(makeSandbox(['check-deploy-contract.py']), ['--base', 'b'], { gha: true });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/^::group::no-baseapi \(\d+s\)$/m);
+    expect(r.stdout).toMatch(
+      /^::error title=Repo Guards \/ deploy-contract::python3 scripts\/check-deploy-contract\.py exited 1$/m
+    );
+    expect(r.stdout.match(/^::group::/gm)?.length).toBe(r.stdout.match(/^::endgroup::/gm)?.length);
+  });
+
+  it('pauses workflow commands while repeating failures, so a check annotates only once', () => {
+    const r = runGuards(makeSandbox(['check-deploy-contract.py']), ['--base', 'b'], { gha: true });
+    const token = /^::stop-commands::(\S+)$/m.exec(r.stdout)?.[1];
+    expect(token, 'no ::stop-commands:: before the repeat').toBeDefined();
+    const paused = r.stdout.slice(r.stdout.indexOf(`::stop-commands::${token}`), r.stdout.indexOf(`::${token}::`));
+    expect(paused).toContain('=== FAILED: deploy-contract');
+    expect(runGuards(makeSandbox(['check-deploy-contract.py']), ['--base', 'b']).stdout).not.toContain('::');
+  });
+
+  it('rejects an unknown argument or a flag with no value', () => {
+    expect(runGuards(makeSandbox(), ['--bogus']).status).toBe(2);
+    expect(runGuards(makeSandbox(), ['--base']).status).toBe(2);
+  });
+});

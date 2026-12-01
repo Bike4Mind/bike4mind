@@ -158,7 +158,7 @@ The MongoDB version tests run against is pinned in the root `package.json` (`con
 
 | Task | Command | Notes |
 |---|---|---|
-| Verify a branch | `pnpm verify` | Typecheck, tests and lint for what your branch changed only |
+| Verify a branch | `pnpm verify` | Typecheck, tests and lint for what your branch changed only, plus CI's repo guards and repo-scan tests |
 | Typecheck | `pnpm turbo:typecheck` | TypeScript 7 as `tsgo`, as CI gates; `pnpm turbo:typecheck:tsc` is pure tsc 5.9 (nightly) |
 | Run all tests | `pnpm turbo:test` | Parallel across packages |
 | Test one package | `pnpm --filter <package> test` | e.g. `pnpm --filter @bike4mind/agents test` |
@@ -282,7 +282,7 @@ All of these are required and blocking:
 | **Lockfile Integrity** | No integrity-less tarballs, and no [overlay paths](#premium-overlays-and-the-tracked-lockfile), in `pnpm-lock.yaml` | `bash scripts/check-no-overlay-lockfile.sh` |
 | **CLA** | You've signed the CLA | one-time, via bot |
 
-Run typecheck, lint, and tests locally before pushing - it's dramatically faster than round-tripping through CI. `pnpm verify` does all three for just what your branch changed.
+Run typecheck, lint, and tests locally before pushing - it's dramatically faster than round-tripping through CI. `pnpm verify` does all three for just what your branch changed, and also runs CI's repo guards (`bash scripts/repo-guards.sh`) and the whole-repo `test:repo` lane. The pre-push hook runs the guards and the affected typecheck.
 
 Two notes specific to fork PRs:
 
