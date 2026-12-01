@@ -31,7 +31,8 @@ type PlanOrg = {
 };
 export type PlanUserIds = Record<Exclude<AdminUserPlan, 'free'>, string[]>;
 
-// The filter's ids feed an `_id: { $in }` match, so they have to fit one query document.
+// The filter's ids feed an `_id: { $in }` match, so they have to fit one query document. Free is
+// `_id: { $nin }` over both lists, which no index serves: that list and its count scan every user.
 export const PLAN_USERS_MAX = 50_000;
 
 const ORG_PLAN_FIELDS = 'userId users.userId users.permissions adminUserIds';
