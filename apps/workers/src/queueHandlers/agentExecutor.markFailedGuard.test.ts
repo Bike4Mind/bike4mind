@@ -13,9 +13,13 @@ describe('agentExecutor failure writes', () => {
   });
 
   it('routes every failure write through markFailedIfActive inside markFailedWithRetry', () => {
-    expect(source.match(/markFailedIfActive\(/g)?.length).toBeGreaterThanOrEqual(3);
-    const helper = source.slice(source.indexOf('async function failExecution('));
-    expect(helper.slice(0, 500)).toMatch(/markFailedWithRetry\(\(\) => agentExecutionRepository\.markFailedIfActive\(/);
+    const sites = [...source.matchAll(/markFailedIfActive\(/g)];
+    // Floor so a scanner that stops matching fails loudly instead of passing on nothing.
+    expect(sites.length).toBeGreaterThanOrEqual(3);
+    const unwrapped = sites
+      .filter(m => !/markFailedWithRetry\(\s*\(\) => agentExecutionRepository\.$/.test(source.slice(0, m.index)))
+      .map(m => source.slice(m.index, m.index + 80));
+    expect(unwrapped).toEqual([]);
   });
 
   it('passes the Lambda context to every failExecution call', () => {

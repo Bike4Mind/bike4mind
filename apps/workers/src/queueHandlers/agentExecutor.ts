@@ -511,9 +511,15 @@ async function failExecution(
   error: Parameters<typeof agentExecutionRepository.markFailedIfActive>[1],
   context?: Context
 ): Promise<boolean> {
-  return markFailedWithRetry(() => agentExecutionRepository.markFailedIfActive(executionId, error), logger, {
-    getRemainingMs: context ? () => context.getRemainingTimeInMillis() : undefined,
-  });
+  const written = await markFailedWithRetry(
+    () => agentExecutionRepository.markFailedIfActive(executionId, error),
+    logger,
+    {
+      getRemainingMs: context ? () => context.getRemainingTimeInMillis() : undefined,
+    }
+  );
+  if (!written) logger.info('[Fail] Execution already terminal, failure write skipped', { executionId });
+  return written;
 }
 
 /**
