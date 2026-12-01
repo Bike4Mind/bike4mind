@@ -499,6 +499,17 @@ describe('skipping a step', () => {
     expect(t.advance).not.toHaveBeenCalled();
   });
 
+  it('seeds the turn when the copy the user sent was refused', async () => {
+    const t = transport();
+    // How the client settles a refused send (createOptimisticQuest): an error bubble the server never saw.
+    const refused = { id: 'optimistic-quest-s1', prompt: 'What next?', status: 'done', _optimistic: true };
+    renderRunner(t, [refused], { skippable: true });
+    begin('ask');
+    fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+    expect(t.advance).toHaveBeenCalledWith({ moduleId: 'demo', sessionId: 's1', turn: 1 });
+  });
+
   it('stays on the step and says so when seeding fails', async () => {
     const t = transport();
     t.advance.mockRejectedValueOnce(new Error('network'));
