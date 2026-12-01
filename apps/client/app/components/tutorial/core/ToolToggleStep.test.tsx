@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
 import type { TutorialStepProps } from '../types';
 
-const { llm } = vi.hoisted(() => {
-  type State = { tools: string[] };
-  let state: State = { tools: [] };
+const { llm, config } = vi.hoisted(() => {
+  type State = { tools: string[]; toolMode: string; model: string };
+  const initial = (): State => ({ tools: [], toolMode: 'smart', model: 'model-a' });
+  let state: State = initial();
   const listeners = new Set<() => void>();
   return {
     llm: {
@@ -18,24 +19,31 @@ const { llm } = vi.hoisted(() => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      reset: (tools: string[] = []) => {
-        state = { tools };
+      reset: (patch: Partial<State> = {}) => {
+        state = { ...initial(), ...patch };
         listeners.clear();
       },
+    },
+    config: {
+      availability: undefined as Record<string, boolean> | undefined,
+      modelInfo: undefined as { id: string; supportsTools: boolean }[] | undefined,
     },
   };
 });
 
-const { config } = vi.hoisted(() => ({ config: { availability: undefined as Record<string, boolean> | undefined } }));
+const defaultModels = () => [{ id: 'model-a', supportsTools: true }];
+
 vi.mock('@client/app/hooks/data/settings', () => ({
   useConfig: () => ({ data: { toolAvailability: config.availability } }),
 }));
-
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({
+  useModelInfo: () => ({ data: config.modelInfo }),
+}));
 vi.mock('@client/app/contexts/LLMContext', async () => {
   const { useSyncExternalStore } = await import('react');
   return {
     useLLM: Object.assign(
-      (selector: (state: { tools: string[] }) => unknown) =>
+      (selector: (state: ReturnType<typeof llm.getState>) => unknown) =>
         useSyncExternalStore(llm.subscribe, () => selector(llm.getState())),
       llm
     ),
@@ -66,10 +74,13 @@ function renderStep(step: TutorialStep = STEP) {
   return { ...props, ...view };
 }
 
-afterEach(() => {
+const setup = () => {
   llm.reset();
   config.availability = undefined;
-});
+  config.modelInfo = defaultModels();
+};
+setup();
+afterEach(setup);
 
 describe('ToolToggleStep', () => {
   it('waits for the toggle, without completing on its own', () => {
@@ -84,6 +95,24 @@ describe('ToolToggleStep', () => {
     const { complete } = renderStep();
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hold Next back in Fast mode, where the tools panel disables every tool', () => {
+    llm.reset({ toolMode: 'fast' });
+    renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeEnabled();
+  });
+
+  it('does not hold Next back for a model without tool support', () => {
+    config.modelInfo = [{ id: 'model-a', supportsTools: false }];
+    renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeEnabled();
+  });
+
+  it('keeps Next held back while model info has not loaded', () => {
+    config.modelInfo = undefined;
+    renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
   });
 
   it('enables Next once the tool is on, and completes on Next', () => {
@@ -101,15 +130,28 @@ describe('ToolToggleStep', () => {
     expect(llm.getState().tools).toEqual(['web_search']);
   });
 
+  it('puts the tool back on a reload or tab close, which run no effect cleanup', () => {
+    renderStep();
+    act(() => llm.setState({ tools: ['web_search', 'deep_research'] }));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(llm.getState().tools).toEqual(['web_search']);
+  });
+
   it('leaves a tool that was already on', () => {
-    llm.reset(['deep_research']);
+    llm.reset({ tools: ['deep_research'] });
     const { unmount } = renderStep();
+    window.dispatchEvent(new Event('pagehide'));
     unmount();
     expect(llm.getState().tools).toEqual(['deep_research']);
   });
 
   it('renders nothing for a step with no tool param', () => {
     renderStep({ ...STEP, params: undefined });
+    expect(screen.queryByTestId('tutorial-step-next')).toBeNull();
+  });
+
+  it('renders nothing for a tool id that is not a core tool', () => {
+    renderStep({ ...STEP, params: { tool: 'deep_reserach' } });
     expect(screen.queryByTestId('tutorial-step-next')).toBeNull();
   });
 });
