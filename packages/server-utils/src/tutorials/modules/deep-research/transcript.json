@@ -1,0 +1,83 @@
+[
+  {
+    "prompt": "Compare solar and wind power for a small town. What should its council weigh up?",
+    "reply": "## Solar and wind for a small town\n\n**Summary:** Neither wins outright. Solar suits steady sunshine and rooftop space, wind suits open, breezy sites, and many towns do best with a mix.\n\n### What the council should weigh\n\n1. **Local resource.** Check sunshine hours and average wind speed at the actual sites before comparing costs.\n2. **Cost over time.** Solar has lower upkeep. Wind turbines need more maintenance but can produce through the night and in winter.\n3. **Land and neighbors.** Solar needs area, wind needs distance from homes for noise and shadow flicker.\n4. **Grid fit.** The two often peak at different times, so together they smooth out supply.\n5. **Funding.** Look for grants and community-ownership schemes that change the payback period.\n\n### Suggested next step\n\nMeasure wind and sun at two or three candidate sites for a year, then price a solar-led and a mixed option side by side.\n\n*Sources are listed in the research panel above.*",
+    "deepResearchState": {
+      "topic": "Solar and wind power for a small town",
+      "depth": 2,
+      "completed": true,
+      "completedSteps": 6,
+      "totalExpectedSteps": 6,
+      "startTime": 1767225600000,
+      "endTime": 1767225720000,
+      "nextSearchQueries": [],
+      "findings": [
+        {
+          "text": "Solar output tracks sunshine hours and needs little maintenance.",
+          "source": "https://example.org/solar-basics"
+        },
+        {
+          "text": "Wind output depends strongly on site wind speed and can continue after dark.",
+          "source": "https://example.org/wind-basics"
+        },
+        {
+          "text": "Mixed solar and wind systems smooth out supply because their peaks differ.",
+          "source": "https://example.org/hybrid-grids"
+        }
+      ],
+      "activities": [
+        {
+          "type": "search",
+          "status": "complete",
+          "message": "Searching for solar and wind comparisons for small towns",
+          "timestamp": "2026-01-01T00:00:05Z",
+          "depth": 1
+        },
+        {
+          "type": "extract",
+          "status": "complete",
+          "message": "Reading sources on site requirements and upkeep",
+          "timestamp": "2026-01-01T00:00:20Z",
+          "depth": 1
+        },
+        {
+          "type": "analyze",
+          "status": "complete",
+          "message": "Comparing cost, land use and grid fit",
+          "timestamp": "2026-01-01T00:00:45Z",
+          "depth": 2
+        },
+        {
+          "type": "synthesis",
+          "status": "complete",
+          "message": "Writing the report",
+          "timestamp": "2026-01-01T00:00:80Z",
+          "depth": 2
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://example.org/solar-basics",
+          "title": "Solar power basics",
+          "description": "How solar output depends on sunshine, space and upkeep.",
+          "status": "complete",
+          "timestamp": "2026-01-01T00:00:12Z"
+        },
+        {
+          "url": "https://example.org/wind-basics",
+          "title": "Wind power basics",
+          "description": "How site wind speed, noise and distance shape a wind project.",
+          "status": "complete",
+          "timestamp": "2026-01-01T00:00:25Z"
+        },
+        {
+          "url": "https://example.org/hybrid-grids",
+          "title": "Mixing solar and wind",
+          "description": "Why combined systems give steadier supply.",
+          "status": "complete",
+          "timestamp": "2026-01-01T00:00:40Z"
+        }
+      ]
+    }
+  }
+]
