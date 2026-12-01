@@ -174,6 +174,7 @@ export class GeminiBackend implements ICompletionBackend {
         rank: 15,
         releaseDate: '2025-08-26',
         trainingCutoff: '2025-05-01',
+        deprecationDate: '2027-03-15',
         description:
           "Google's Gemini 2.5 Flash image generation and editing model (Nano Banana). Supports text-to-image, image editing with natural language, multi-image composition, and character consistency.",
       },
@@ -201,6 +202,94 @@ export class GeminiBackend implements ICompletionBackend {
         description:
           "Google's Gemini 4 Neon, a thinking model for agentic and coding work with text, image, audio, video and PDF input.",
       },
+      {
+        id: ChatModels.GEMINI_4_HYDROGEN,
+        type: 'text',
+        name: 'Gemini 4 Hydrogen',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 1.5 / 1000000, output: 7.5 / 1000000, cache_read: 0.075 / 1000000 }, // $1.50/1M input, $7.50/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-11-12',
+        description:
+          "Google's Gemini 4 Hydrogen, a lower-cost Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      {
+        id: ChatModels.GEMINI_4_CARBON,
+        type: 'text',
+        name: 'Gemini 4 Carbon',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 32768, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.1 / 1000000 }, // $2/1M input, $10/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-11-10',
+        description:
+          "Google's Gemini 4 Carbon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      {
+        id: ChatModels.GEMINI_4_ARGON,
+        type: 'text',
+        name: 'Gemini 4 Argon',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 32768, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.1 / 1000000 }, // $2/1M input, $10/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-10-13',
+        description: "Google's Gemini 4 Argon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      // Gemini 3.8
+      {
+        id: ChatModels.GEMINI_3_8_FLASH,
+        type: 'text',
+        name: 'Gemini 3.8 Flash',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 0.75 / 1000000, output: 3.75 / 1000000, cache_read: 0.075 / 1000000 }, // $0.75/1M input, $3.75/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-09-02',
+        description:
+          "Google's Gemini 3.8 Flash, the current Flash model for agentic and coding work at Flash latency and cost.",
+      },
       // Gemini 3.5
       {
         id: ChatModels.GEMINI_3_5_FLASH,
@@ -227,6 +316,28 @@ export class GeminiBackend implements ICompletionBackend {
         releaseDate: '2026-05-19',
         description:
           "Google's most intelligent Flash model, delivering sustained frontier performance on agentic and coding tasks, built on state-of-the-art reasoning.",
+      },
+      {
+        id: ChatModels.GEMINI_3_5_FLASH_LITE,
+        type: 'text',
+        name: 'Gemini 3.5 Flash Lite',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 0.3 / 1000000, output: 2.5 / 1000000, cache_read: 0.03 / 1000000 }, // $0.30/1M input, $2.50/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 7,
+        trainingCutoff: '2026-03-01',
+        releaseDate: '2026-07-21',
+        description: "Google's Gemini 3.5 Flash Lite, the current low-latency, high-volume Flash-Lite model.",
       },
       // Gemini 3.1
       {
@@ -402,9 +513,9 @@ export class GeminiBackend implements ICompletionBackend {
         type: 'text',
         name: 'Gemini 2.5 Pro',
         backend: ModelBackend.Gemini,
-        contextWindow: 2097152, // 2M context window
+        contextWindow: 1048576, // 1M context window
         supportsImageVariation: false,
-        max_tokens: 8192,
+        max_tokens: 65536,
         can_stream: true,
         can_think: true,
         pricing: {

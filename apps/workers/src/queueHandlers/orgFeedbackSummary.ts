@@ -50,7 +50,7 @@ import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { Resource } from 'sst';
 import { z } from 'zod';
 
-const DEFAULT_SUMMARY_MODEL = ChatModels.CLAUDE_4_5_HAIKU_BEDROCK;
+const DEFAULT_SUMMARY_MODEL = ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 const SUMMARY_MAX_TOKENS = 2000;
 const SUMMARY_TIMEOUT_MS = 60_000;
 const MIN_SUMMARY_BUDGET_MS = 120_000;

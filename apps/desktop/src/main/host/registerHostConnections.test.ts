@@ -13,6 +13,7 @@ const handlers = new Map<string, (...args: unknown[]) => unknown>();
 vi.mock('electron', () => ({
   ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
   BrowserWindow: { getAllWindows: () => [] },
+  app: { on: () => undefined },
 }));
 
 class FakeWebContents extends EventEmitter {
@@ -70,6 +71,7 @@ function setUp(control: HostControl = signedOutControl) {
       onAuthStateChanged: () => () => undefined,
       version: '1.2.3',
       signals: { isOnline: () => true, onWake: () => () => undefined, onOnline: () => () => undefined },
+      attachments: { shrink: () => null, pickFiles: async () => [] },
     }
   );
   const request = handlers.get(IPC_CHANNELS.hostRequest);

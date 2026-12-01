@@ -453,6 +453,11 @@ export const infraHolders = {
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   Migration: { kind: 'noUserData', note: 'Database migration bookkeeping.' },
+  MigrationLock: {
+    kind: 'noUserData',
+    note: 'Migration runner lease; `owner` is a random id for one runner process, not a person.',
+    unrelatedPaths: ['owner'],
+  },
   OrgGitHubConnection: {
     kind: 'holder',
     references: [
@@ -505,6 +510,7 @@ export const infraHolders = {
       { path: 'users.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'adminUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'billingManagerUserIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'removedUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'userDetails.id', matchBy: 'userId', action: 'pullFromArray' },
     ],
     unrelatedPaths: [

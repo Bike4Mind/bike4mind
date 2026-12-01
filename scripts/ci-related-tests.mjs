@@ -100,8 +100,8 @@ export async function discoverRelated(vitest, changedFiles, readerSeeds, traceOt
 
 export async function runRelated({ plan, script, shard = '', root = repoRoot, create, run = spawnSync }) {
   if (!['test', 'test:integration'].includes(script)) throw new Error('invalid client test lane');
-  if (shard && !/^--shard=[1-3]\/3$/.test(shard)) throw new Error('invalid shard');
-  if (script === 'test:integration' && shard) throw new Error('integration lane is not sharded');
+  const shardParts = /^--shard=([1-9])\/([1-9])$/.exec(shard);
+  if (shard && (!shardParts || Number(shardParts[1]) > Number(shardParts[2]))) throw new Error('invalid shard');
   // The vitest CLI defaults NODE_ENV to 'test'; createVitest() does not, and Vite then sets it to
   // 'development', which the in-process run and the full-suite fallback below would both inherit.
   process.env.NODE_ENV ??= 'test';

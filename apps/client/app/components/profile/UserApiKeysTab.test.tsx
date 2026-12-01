@@ -192,7 +192,7 @@ describe('UserApiKeysTab - revoked keys', () => {
 });
 
 describe('UserApiKeysTab - legacy keys', () => {
-  const endsAt = '2027-04-01T00:00:00.000Z';
+  const endsAt = '2027-04-01T12:00:00.000Z';
   const legacyKey = { ...activeKey, legacy: true, legacyEndsAt: endsAt };
   const newerKey = { ...activeKey, id: 'key-3', name: 'Scoped key', legacy: false, legacyEndsAt: null };
 

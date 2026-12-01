@@ -12,6 +12,7 @@ export enum OrganizationTabs {
   Integrations = 'integrations',
   Billing = 'billing',
   Domains = 'domains',
+  Spaces = 'spaces',
   ApiKeys = 'api-keys',
   Settings = 'settings',
   Audit = 'audit',
@@ -114,6 +115,9 @@ export const canManageOrgDomains = (
   organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
 ): boolean => !!organization && !organization.personal && permissionGate('manageMembers')(currentUser, organization);
 
+/** Spaces: `organizations/[id]/spaces/*` share the Domains gate. The page also requires EnableSpaces. */
+export const canViewOrgSpaces = canManageOrgDomains;
+
 export interface OrgTabAccess {
   canManageOrg: boolean;
   canViewUsage: boolean;
@@ -124,6 +128,8 @@ export interface OrgTabAccess {
   canManageConnectors: boolean;
   canManageApiKeys: boolean;
   canManageDomains: boolean;
+  /** `canViewOrgSpaces` with the EnableSpaces flag folded in by the page. */
+  canViewSpaces?: boolean;
   canViewAudit?: boolean;
   /**
    * Owner, current manager or platform admin. Such a caller gets an owner-only tab they cannot open
@@ -144,6 +150,7 @@ export const ORG_TAB_AUDIENCE: Readonly<Partial<Record<OrganizationTabs, 'owner'
   [OrganizationTabs.Integrations]: 'managers',
   [OrganizationTabs.Billing]: 'owner',
   [OrganizationTabs.Domains]: 'managers',
+  [OrganizationTabs.Spaces]: 'managers',
   [OrganizationTabs.ApiKeys]: 'managers',
   [OrganizationTabs.Audit]: 'managers',
   [OrganizationTabs.Settings]: 'managers',
@@ -178,6 +185,7 @@ export const resolveAccessibleTab = (selected: OrganizationTabs, access: OrgTabA
   if (!access.canManageGroups && selected === OrganizationTabs.Groups) return OrganizationTabs.Overview;
   if (!access.canManageApiKeys && selected === OrganizationTabs.ApiKeys) return OrganizationTabs.Overview;
   if (!access.canManageDomains && selected === OrganizationTabs.Domains) return OrganizationTabs.Overview;
+  if (!access.canViewSpaces && selected === OrganizationTabs.Spaces) return OrganizationTabs.Overview;
   // Billing has its own gate rather than riding canManageOrg; see canViewOrgBilling.
   if (!access.canViewBilling && selected === OrganizationTabs.Billing) return OrganizationTabs.Overview;
   return selected;

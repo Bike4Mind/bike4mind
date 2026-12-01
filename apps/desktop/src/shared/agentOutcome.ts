@@ -1,4 +1,10 @@
-import { isTurnBudgetStop, type ChatMessage, type ChatSession, type ChatSessionSummary } from './chat';
+import {
+  HOST_STOPPED_STOP,
+  isTurnBudgetStop,
+  type ChatMessage,
+  type ChatSession,
+  type ChatSessionSummary,
+} from './chat';
 import { mentionedRefs } from './githubRefs';
 import { latestTodos, todoProgress } from './todos';
 
@@ -44,7 +50,8 @@ export function classifyMessagesOutcome(messages: readonly ChatMessage[]): Child
   if (isTurnBudgetStop(last.stopReason)) return 'turn-budget';
   if (last.stopReason === 'context_limit') return 'context-limit';
   if (last.stopReason === 'max_tokens') return 'max-tokens';
-  if (last.stopReason === 'aborted') return 'aborted';
+  // A turn the host stopped under is reported as stopped, never as finished: it did not get to answer.
+  if (last.stopReason === 'aborted' || last.stopReason === HOST_STOPPED_STOP) return 'aborted';
   return 'finished';
 }
 

@@ -1595,7 +1595,7 @@ export interface paths {
     put?: never;
     /**
      * Create a research config
-     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules recurring runs.
+     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are rejected with 422. A `cadence` other than `off` schedules recurring runs.
      */
     post: operations['createDataLakeResearchConfig'];
     delete?: never;
@@ -2869,7 +2869,7 @@ export interface paths {
     put?: never;
     /**
      * Submit a new version of a Skill Market listing
-     * @description Submits the source skill's current content as the listing's next version. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
+     * @description Submits the source skill's current content as the listing's next version. With `from_skill_id`, an administrator of the listing's organization or Space submits their own imported copy instead. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
      */
     post: operations['submitSkillMarketListingVersion'];
     delete?: never;
@@ -10743,6 +10743,13 @@ export interface components {
           };
           /** @description When the approval was requested, in Unix milliseconds. It lapses after 15 minutes. */
           ts: number;
+          /** @description Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval. */
+          customConnector?: {
+            /** @description The connection the call goes to, as named in the product. */
+            displayName: string;
+            /** @description The host the connection sends the call to. */
+            urlHost: string;
+          };
         };
       }[];
       next_cursor: string | null;
@@ -16210,6 +16217,17 @@ export interface components {
         created_at: string;
       };
     };
+    submitSkillMarketListingVersionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'stale_base' | 'pending_by_other';
+    };
     /**
      * @default {}
      * @example {}
@@ -16217,6 +16235,10 @@ export interface components {
     submitSkillMarketListingVersionRequest: {
       /** @description Replaces the listing tags once the version is accepted. */
       tags?: string[];
+      /** @description Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space. */
+      from_skill_id?: string;
+      /** @description Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
     };
     importSkillMarketListingResponse200: {
       skill: {
@@ -19326,6 +19348,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -19483,11 +19511,17 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. */
+      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21407,6 +21441,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21521,6 +21561,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21569,6 +21615,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21672,6 +21724,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -49418,7 +49476,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can submit, and only while still in the organization. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49477,7 +49535,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The listing is withdrawn or delisted. */
+      /** @description The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and is not the one this submission was based on. `pending_by_other`: another person's version is waiting for review. Retry either with `overwrite: true` once the caller has confirmed. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49497,7 +49555,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse409'];
         };
       };
       /** @description Request failed validation. */

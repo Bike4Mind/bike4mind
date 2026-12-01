@@ -1,4 +1,4 @@
-import { IMAGE_SIZE_CONSTRAINTS, ImageModels } from '../models';
+import { IMAGE_SIZE_CONSTRAINTS, ImageModels, isModelDeprecated } from '../models';
 import { z } from 'zod';
 import { ModelIdSchema, MAX_MODEL_ID_LENGTH } from './modelId';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
@@ -181,11 +181,32 @@ export const LEGACY_IMAGE_MODEL_MAP: Record<string, (typeof ALL_IMAGE_MODELS)[nu
   'grok-2-image-gen': ImageModels.GROK_IMAGINE_IMAGE_QUALITY, // intermediate xAI image id -> current id
 };
 
-/** The current id for a legacy/retired image model id; any other value is returned unchanged. */
+/**
+ * Image models still served until a provider shutdown date, with the successor each redirects to
+ * from that UTC day (the day getAvailableModels stops listing it). Resolved per request, so these
+ * need no LLMContext persist bump. Must match DEPRECATED_MODEL_MAP and REDIRECT_NOT_BEFORE in
+ * llm-adapters/src/resolveDeprecatedModel.ts, which resolveDeprecatedModel.test.ts enforces.
+ */
+export const SCHEDULED_IMAGE_MODEL_SUNSETS: Readonly<
+  Record<string, { from: string; successor: (typeof ALL_IMAGE_MODELS)[number] }>
+> = {
+  [ImageModels.GPT_IMAGE_2]: { from: '2027-02-10', successor: ImageModels.GPT_IMAGE_2_5_SUNBURST },
+  [ImageModels.GEMINI_2_5_FLASH_IMAGE]: { from: '2027-03-15', successor: ImageModels.GEMINI_3_1_FLASH_IMAGE },
+};
+
+const hasOwn = (table: object, key: string) => Object.prototype.hasOwnProperty.call(table, key);
+
+/**
+ * The current id for a legacy/retired image model id, following a scheduled sunset once its date
+ * has passed; any other value is returned unchanged. Takes one argument so it can be a
+ * z.preprocess callback.
+ */
 export function resolveLegacyImageModel<T>(model: T): T | (typeof ALL_IMAGE_MODELS)[number] {
-  return typeof model === 'string' && Object.prototype.hasOwnProperty.call(LEGACY_IMAGE_MODEL_MAP, model)
-    ? LEGACY_IMAGE_MODEL_MAP[model]
-    : model;
+  if (typeof model !== 'string') return model;
+  const current = hasOwn(LEGACY_IMAGE_MODEL_MAP, model) ? LEGACY_IMAGE_MODEL_MAP[model] : model;
+  const sunset = hasOwn(SCHEDULED_IMAGE_MODEL_SUNSETS, current) ? SCHEDULED_IMAGE_MODEL_SUNSETS[current] : undefined;
+  if (sunset && isModelDeprecated({ deprecationDate: sunset.from })) return sunset.successor;
+  return current;
 }
 
 /** Upper bound on `n` for one image generation request, whichever provider renders it. */

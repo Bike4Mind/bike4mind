@@ -137,9 +137,7 @@ interface ToolUseEvent {
 
 const TEMPERATURE_ONLY_MODELS = [
   ChatModels.CLAUDE_4_5_SONNET,
-  ChatModels.CLAUDE_4_1_OPUS,
   ChatModels.CLAUDE_4_5_HAIKU,
-  ChatModels.CLAUDE_4_5_OPUS,
   ChatModels.CLAUDE_4_6_SONNET,
   ChatModels.CLAUDE_4_6_OPUS,
 ];
@@ -499,168 +497,6 @@ export class AnthropicBackend implements ICompletionBackend {
   private getModelInfoList(): ModelInfo[] {
     return [
       {
-        id: ChatModels.CLAUDE_3_OPUS,
-        type: 'text',
-        name: 'Claude 3 Opus',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 4096,
-        can_stream: true,
-        pricing: {
-          200000: { input: 15 / 1000000, output: 75 / 1000000 }, // $15 / 1M Input tokens, $75 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 4,
-        trainingCutoff: '2023-08-01',
-        deprecationDate: '2025-06-30',
-        description:
-          "Anthropic's top-tier Claude 3 model with exceptional reasoning and analysis capabilities. Best for research and complex intellectual tasks.",
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_HAIKU_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.5 Haiku',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.8 / 1000000, output: 4.0 / 1000000 }, // $0.80 / 1M Input tokens, $4.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 5,
-        supportsTools: true,
-        trainingCutoff: '2024-07-01',
-        deprecationDate: '2026-02-19',
-        description:
-          "Anthropic's fast and efficient Claude 3.5 Haiku model with improved reasoning capabilities. Cost-effective for high-volume tasks.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 3 / 1000000, output: 15 / 1000000 }, // $3.00 / 1M Input tokens, $15.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic's balanced Claude 3.5 Sonnet model with enhanced capabilities and improved reasoning. Great all-around performance.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_7_SONNET_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.7 Sonnet',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 3 / 1000000, output: 15 / 1000000 }, // $3.00 / 1M Input tokens, $15.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-11-01',
-        deprecationDate: '2025-10-28',
-        description:
-          "Anthropic's highly capable Claude 3.7 model with excellent reasoning and tool use. Great for complex tasks requiring nuanced understanding.",
-      },
-      {
-        id: ChatModels.CLAUDE_4_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 32000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: {
-            input: 15 / 1000000, // $15 per 1M input tokens
-            output: 75 / 1000000, // $75 per 1M output tokens
-          },
-        },
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        trainingCutoff: '2024-10-01',
-        releaseDate: '2025-05-23',
-        description:
-          "Anthropic's most advanced Claude 4 model with hybrid reasoning and frontier intelligence. Excellent for coding, agentic search, and creative writing.",
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_1_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4.1',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 32000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 15 / 1000000, output: 75 / 1000000 }, // $15 / 1M Input tokens, $75 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-08-01',
-        releaseDate: '2025-08-06',
-        description: 'Claude 4.1 Opus with Anthropic. Iteration with improved performance and reliability.',
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_SONNET,
-        type: 'text',
-        name: 'Claude Sonnet 4',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 16384,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: {
-            input: 3 / 1000000, // $3 per 1M input tokens
-            output: 15 / 1000000, // $15 per 1M output tokens
-          },
-        },
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        trainingCutoff: '2024-10-01',
-        releaseDate: '2025-05-23',
-        // Retired upstream by Anthropic - the dated snapshot claude-sonnet-4-20250514 no longer
-        // accepts completions and returns a legacy-model error. A past deprecationDate hides it
-        // from the picker; resolveDeprecatedModelId upgrades any session/agent still pinned to it.
-        deprecationDate: '2026-06-01',
-        description:
-          "Anthropic's high-performance Claude 4 model optimized for balanced speed and capability. Excellent for coding and production workloads.",
-      },
-      {
         id: ChatModels.CLAUDE_4_5_SONNET,
         type: 'text',
         name: 'Claude Sonnet 4.5',
@@ -711,35 +547,12 @@ export class AnthropicBackend implements ICompletionBackend {
         supportsImageVariation: false,
       },
       {
-        id: ChatModels.CLAUDE_4_5_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4.5',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 64000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 5 / 1000000, output: 25 / 1000000 }, // $5 / 1M Input tokens, $25 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-07-01',
-        releaseDate: '2025-11-25',
-        description:
-          'Claude 4.5 Opus with Anthropic. Top-tier extended thinking model with excellent performance for complex reasoning, coding, and creative tasks.',
-        isSlowModel: true,
-      },
-      {
         id: ChatModels.CLAUDE_4_6_SONNET,
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 16384,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
         can_stream: true,
         can_think: true,
         pricing: {
@@ -899,13 +712,63 @@ export class AnthropicBackend implements ICompletionBackend {
         trainingCutoff: '2026-01-01',
         releaseDate: '2026-07-01',
         description:
-          "Anthropic's most capable model, built for complex, long-running asynchronous tasks. Sustains days-long agentic work and delivers notably stronger vision than prior Claude models.",
+          "Anthropic's first Fable model, built for complex, long-running asynchronous tasks. Sustains days-long agentic work and delivers notably stronger vision than prior Claude models.",
         isSlowModel: true,
         // GA as of 2026-07-01 ("Claude Fable 5 is once again available"). Previously gated
         // behind Fable/Mythos access this deployment's key lacked; access has since
         // been granted, so the model is now selectable. Its safety classifiers can return
         // stop_reason: 'refusal' on benign requests - those are routed to Opus 5 via the
         // existing fallback machinery (its seeded refusalFallback + the refusal throw below).
+      },
+      {
+        id: ChatModels.CLAUDE_FABLE_5_1,
+        type: 'text',
+        name: 'Claude Fable 5.1',
+        backend: ModelBackend.Anthropic,
+        supportsImageVariation: false,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        thinkingStyle: 'adaptive',
+        pricing: {
+          // Cache hits are 0.025x input on Fable 5.1, not the default 0.1x; the 5m cache write is the default 1.25x.
+          1_000_000: { input: 10 / 1_000_000, output: 50 / 1_000_000, cache_read: 0.25 / 1_000_000 }, // $10 / 1M Input tokens, $50 / 1M Output tokens
+        },
+        supportsVision: true,
+        logoFile: 'Anthropic_logo.png',
+        rank: 0,
+        supportsTools: true,
+        trainingCutoff: '2026-06-01',
+        releaseDate: '2026-09-01',
+        description:
+          "Anthropic's previous Fable model for complex, long-running agentic work, with adaptive thinking and a 1M-token context window.",
+        isSlowModel: true,
+      },
+      {
+        id: ChatModels.CLAUDE_FABLE_5_2,
+        type: 'text',
+        name: 'Claude Fable 5.2',
+        backend: ModelBackend.Anthropic,
+        supportsImageVariation: false,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        thinkingStyle: 'adaptive',
+        pricing: {
+          // Cache hits are 0.025x input on Fable 5.2, not the default 0.1x; the 5m cache write is the default 1.25x.
+          1_000_000: { input: 8 / 1_000_000, output: 40 / 1_000_000, cache_read: 0.2 / 1_000_000 }, // $8 / 1M Input tokens, $40 / 1M Output tokens
+        },
+        supportsVision: true,
+        logoFile: 'Anthropic_logo.png',
+        rank: 0,
+        supportsTools: true,
+        trainingCutoff: '2026-06-01',
+        releaseDate: '2026-11-09',
+        description:
+          "Anthropic's most capable model for demanding reasoning and long-horizon agentic work, with adaptive thinking and a 1M-token context window.",
+        isSlowModel: true,
       },
       {
         id: ChatModels.CLAUDE_5_OPUS,

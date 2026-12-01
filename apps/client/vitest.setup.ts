@@ -134,10 +134,11 @@ vi.mock('sst', () => ({
     SLACK_CLIENT_SECRET: { value: 'test-slack-client-secret' },
     SLACK_OAUTH_REDIRECT_URI: { value: 'http://localhost:3000/api/slack/oauth/callback' },
     OVERWATCH_INGEST_ENABLED: { value: 'true' },
-    OVERWATCH_INGEST_URL: { value: 'https://app.bike4mind.com/api/overwatch/v1/events' },
+    OVERWATCH_INGEST_URL: { value: 'https://overwatch.invalid/api/overwatch/v1/events' },
     OVERWATCH_INGEST_KEY: { value: 'b4m_live_testkey1234567890abcdef12345678' },
     OVERWATCH_PRODUCT_INGEST_KEYS: { value: 'not-configured' },
-    B4M_ANALYTICS_ENABLED: { value: 'true' },
+    // Off so no client test posts to an ingest host; the analytics suites mock Config with it on.
+    B4M_ANALYTICS_ENABLED: { value: 'false' },
     OVERWATCH_PSEUDONYM_SALT: { value: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001' },
   },
 }));

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  HOST_ERROR_CODES,
   HostConnectError,
   HostRequestError,
   type HostCloseReason,
@@ -72,6 +73,7 @@ describe('failureForExit', () => {
   it.each<[number | null, HostConnectFailureKind]>([
     [HOST_EXIT_CODES.unsupportedPlatform, 'unsupportedPlatform'],
     [HOST_EXIT_CODES.nodeTooOld, 'nodeTooOld'],
+    [HOST_EXIT_CODES.nodeMissing, 'nodeMissing'],
     [HOST_EXIT_CODES.daemonVersionMismatch, 'daemonVersionMismatch'],
     [HOST_EXIT_CODES.daemonStartTimeout, 'daemonStartTimeout'],
     [HOST_EXIT_CODES.daemonAlreadyRunning, 'lost'],
@@ -116,6 +118,44 @@ describePosix('createProcessTransport', () => {
     transport.close();
   });
 
+  it("answers the host's own requests, whose ids never collide with the client's", async () => {
+    // On the client's request id 1, the host first asks the client a request of its own (id
+    // h:1, then h:2 for an unknown method) and only then answers id 1 with what came back.
+    const asking = nodeSpec(`
+      const send = message => process.stdout.write(JSON.stringify(message) + '\\n');
+      let clientRequest = null;
+      const answers = [];
+      lines.on('line', line => {
+        const message = JSON.parse(line);
+        if ('method' in message) {
+          clientRequest = message;
+          send({ jsonrpc: '2.0', id: 'h:1', method: 'client/screen.capture', params: {} });
+          send({ jsonrpc: '2.0', id: 'h:2', method: 'client/teleport', params: {} });
+          return;
+        }
+        answers.push(message);
+        if (answers.length === 2) send({ jsonrpc: '2.0', id: clientRequest.id, result: { answers } });
+      });
+    `);
+    const transport = await createProcessTransport(asking);
+    transport.onRequest(async method => {
+      if (method !== 'client/screen.capture') {
+        throw new HostRequestError({ code: HOST_ERROR_CODES.methodNotFound, message: 'unknown' });
+      }
+      return { mediaType: 'image/png', base64: 'AA==' };
+    });
+
+    const result = await transport.request('host/info');
+
+    expect(result).toEqual({
+      answers: [
+        { jsonrpc: '2.0', id: 'h:1', result: { mediaType: 'image/png', base64: 'AA==' } },
+        { jsonrpc: '2.0', id: 'h:2', error: { code: HOST_ERROR_CODES.methodNotFound, message: 'unknown' } },
+      ],
+    });
+    transport.close();
+  });
+
   it("rejects pending requests with the exit's failure and tells close listeners", async () => {
     const transport = await createProcessTransport(
       exitWith(255, 'ssh: connect to host devbox port 22: Connection refused\n')
@@ -143,6 +183,22 @@ describePosix('createProcessTransport', () => {
     const tail = reason.initiator === 'host' ? reason.failure.stderrTail : '';
     expect(tail).toHaveLength(STDERR_TAIL_LENGTH);
     expect(tail.endsWith('END')).toBe(true);
+  });
+
+  it('rejects a request it cannot encode, and leaves nothing for a later close to reject', async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    try {
+      const transport = await createProcessTransport(nodeSpec(`lines.on('line', () => undefined);`));
+      await expect(transport.request('host/info', { size: 1n })).rejects.toThrow(TypeError);
+      transport.close();
+      await until(() => !isAlive(transport.pid));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', record);
+    }
   });
 
   it('kills the child on close and rejects what was pending', async () => {

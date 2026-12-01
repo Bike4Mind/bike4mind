@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 
 // Runs the OpenNext build that sst.aws.Nextjs runs for apps/client, then fails if
-// any Lambda bundle it emits is over Lambda's 250 MiB unzipped limit.
+// any Lambda bundle it emits is over Lambda's 250 MiB unzipped limit, or if a file
+// the route traces list did not reach the server function.
 //
 // A deploy is otherwise the first thing to run this build, inside `sst deploy`,
 // after every infra resource the Nextjs component depends on has been created.
 // `next build` reads no `Resource.*` value, so it needs no SST_RESOURCE_* env and
 // no AWS credentials, and runs here without a stage.
 //
-// The command is the default sst 4.17.1 picks when infra/web.ts sets no
-// `buildCommand` (normalizeBuildCommand in platform/src/components/aws/nextjs.ts),
-// and the version is read from infra/web.ts so the two cannot drift.
+// The command is the `buildCommand` infra/web.ts sets, built by the same function
+// (scripts/opennext-build-command.mjs) from the version pinned in infra/web.ts, so
+// the two cannot drift.
 //
 // Env a deploy sets that this build does not mirror: ENABLE_SOURCE_MAPS only turns on
 // browser source maps (static assets, not a Lambda bundle), and the *_BUCKET_NAME vars
@@ -23,42 +24,27 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packagedRouteFiles } from '../apps/client/scripts/pruneServerTrace.mjs';
+import { openNextBuildCommand } from './opennext-build-command.mjs';
+
+export { openNextBuildCommand };
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(repoRoot, 'apps/client');
 
 export const LAMBDA_UNZIPPED_LIMIT_BYTES = 250 * 1024 * 1024;
 
-const OPEN_NEXT_VERSION_PATTERN = /\bopenNextVersion:\s*(['"`])([^'"`\n]+)\1/g;
+const OPEN_NEXT_VERSION_PATTERN = /\bopenNextVersion\s*[:=]\s*(['"`])([^'"`\n]+)\1/g;
 
 export function parseOpenNextVersion(source) {
   const versions = [...source.matchAll(OPEN_NEXT_VERSION_PATTERN)].map(match => match[2]);
   if (versions.length !== 1) {
     throw new Error(
-      `Expected exactly one string-literal \`openNextVersion: '<x.y.z>'\` in infra/web.ts, found ${versions.length}. ` +
+      `Expected exactly one string-literal \`openNextVersion = '<x.y.z>'\` in infra/web.ts, found ${versions.length}. ` +
         'If the pin moved (e.g. into a constant), update OPEN_NEXT_VERSION_PATTERN in scripts/check-opennext-build.mjs.'
     );
   }
   return versions[0];
-}
-
-// Numeric segments only: openNextBuildCommand validates x.y.z before calling this.
-function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff) return diff;
-  }
-  return 0;
-}
-
-export function openNextBuildCommand(version) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`openNextVersion "${version}" is not an exact x.y.z version.`);
-  }
-  const packageName = compareVersions(version, '3.1.3') <= 0 ? 'open-next' : '@opennextjs/aws';
-  return `npx --yes ${packageName}@${version} build`;
 }
 
 // Mirrors what sst 4.17.1 zips (Function createZipAsset in
@@ -114,6 +100,29 @@ export function hasDefaultBundle(bundles) {
 // `sizes` is [{ name, bytes }]. The limit is inclusive: a bundle of exactly `limit` bytes fits.
 export function findOversized(sizes, limit = LAMBDA_UNZIPPED_LIMIT_BYTES) {
   return sizes.filter(({ bytes }) => bytes > limit);
+}
+
+// What OpenNext leaves out of a server function whatever the traces say: EXCLUDED_PACKAGES and the
+// non-Linux platform filter in its build/copyTracedFiles.ts, as of the version infra/web.ts pins.
+const OPEN_NEXT_NEVER_COPIES = [
+  /\/node_modules\/(?:caniuse-lite|sharp|@img|typescript|next\/dist\/compiled\/(?:babel|babel-packages|amphtml-validator))(?:\/|$)/,
+  /\/node_modules\/(?:@[^/]+\/)?(?:[^/]+-)?(?:darwin|win32|freebsd)-[^/]+\//,
+];
+
+// `files` are traced paths relative to the app's .next directory, and may climb out of it.
+// The postbuild trace prune keeps each traced file in one route trace only, which is safe while
+// OpenNext reads every route trace into this one function. A file listed here and absent from the
+// bundle means that stopped being true, and the route that needs it would fail at request time.
+export function missingTracedFiles({ files, standaloneNextDir, bundleNextDir }) {
+  const missing = [];
+  for (const file of files) {
+    if (OPEN_NEXT_NEVER_COPIES.some(pattern => pattern.test(`/${file}`))) continue;
+    // OpenNext copies from the standalone tree and skips what is not a file or link there.
+    const source = fs.lstatSync(path.join(standaloneNextDir, file), { throwIfNoEntry: false });
+    if (!source || source.isDirectory()) continue;
+    if (!fs.lstatSync(path.join(bundleNextDir, file), { throwIfNoEntry: false })) missing.push(file);
+  }
+  return missing;
 }
 
 const mib = bytes => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
@@ -178,6 +187,26 @@ function main() {
     return 1;
   }
   console.log(`\nOK: every bundle is under ${mib(LAMBDA_UNZIPPED_LIMIT_BYTES)} unzipped`);
+
+  const packagePath = path.relative(repoRoot, appDir);
+  const standaloneNextDir = path.join(appDir, '.next/standalone', packagePath, '.next');
+  const traced = packagedRouteFiles(path.join(appDir, '.next'), standaloneNextDir);
+  const missing = missingTracedFiles({
+    files: traced,
+    standaloneNextDir,
+    bundleNextDir: path.join(appDir, sizes.find(({ name }) => name === 'default').bundle, packagePath, '.next'),
+  });
+  if (missing.length) {
+    console.error(
+      `\nERROR: ${missing.length} of ${traced.size} files the route traces list are not in the default server function, e.g.:\n` +
+        missing
+          .slice(0, 10)
+          .map(file => `  ${file}`)
+          .join('\n')
+    );
+    return 1;
+  }
+  console.log(`OK: all ${traced.size} files the route traces list are in the default server function`);
   return 0;
 }
 
