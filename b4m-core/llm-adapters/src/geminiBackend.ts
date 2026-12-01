@@ -149,6 +149,7 @@ export class GeminiBackend implements ICompletionBackend {
       name: toolName,
       arguments: JSON.stringify(toolArgs),
       id: toolId,
+      ...(thoughtSignature ? { thought_signature: thoughtSignature } : {}),
     });
   }
 
