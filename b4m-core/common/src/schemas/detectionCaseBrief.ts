@@ -1,0 +1,133 @@
+import { z } from 'zod';
+
+/**
+ * The deterministic case brief the admin Detections page shows beside a shadow detection (see
+ * ./shadowDetection.ts): a conclusion, the plain-English reasons behind it, and what to do. Built
+ * server-side by packages/server-utils/src/security/detectionCaseBrief/caseBrief.ts from the facts
+ * below; nothing here acts on an account.
+ */
+
+export const DETECTION_CASE_ACCOUNT_STATUSES = ['active', 'suspended', 'deleted', 'missing'] as const;
+
+/** Shape flags read from an account's address and username; each is a farming marker on its own. */
+export const detectionCaseShapeSchema = z.object({
+  /** A plus tag that looks random (canonicalEmail isRandomLookingTag). */
+  randomPlusTag: z.boolean(),
+  /** A Gmail local part dotted so heavily that it reads as a variant of another mailbox. */
+  dottedGmail: z.boolean(),
+  disposableDomain: z.boolean(),
+  /** A per-user subdomain of a privacy relay (x@me.alias.example), which mints addresses at will. */
+  aliasDomain: z.boolean(),
+  /** A name followed by a hex counter (signupRiskScore looksGeneratedLocalPart). */
+  generatedLocalPart: z.boolean(),
+  /** A username typed as a run along one keyboard row. */
+  keyboardMashUsername: z.boolean(),
+});
+export type DetectionCaseShape = z.infer<typeof detectionCaseShapeSchema>;
+
+/** One account a listed detection (or its burst peers) names, with the facts its brief reads. */
+export const detectionCaseAccountSchema = z.object({
+  userId: z.string(),
+  status: z.enum(DETECTION_CASE_ACCOUNT_STATUSES),
+  /** Local part masked (`ab***@example.test`); null with no address. */
+  maskedEmail: z.string().nullable(),
+  /** The full address, for the review dialog. */
+  email: z.string().nullable(),
+  username: z.string().nullable(),
+  signedUpAt: z.date().nullable(),
+  /** Credits spent in the last 30 days, from usage events. Never derived from the balance. */
+  spent30d: z.number(),
+  /** The signup grant (signup plus unlock credits); null when the account has no grant record. */
+  grantCredits: z.number().nullable(),
+  /** Current balance; context only, since a held grant leaves it at 0 without any spend. */
+  balance: z.number().nullable(),
+  activeApiKeys: z.number().int(),
+  shape: detectionCaseShapeSchema,
+});
+export type DetectionCaseAccount = z.infer<typeof detectionCaseAccountSchema>;
+
+export const DETECTION_CASE_CONCLUSIONS = ['likely_abuse', 'likely_legitimate', 'needs_review'] as const;
+export type DetectionCaseConclusion = (typeof DETECTION_CASE_CONCLUSIONS)[number];
+
+/** Stable keys, so the page and tests can match a reason without parsing its text. */
+export const DETECTION_CASE_REASON_KEYS = [
+  'single_account',
+  'shared_device',
+  'no_shared_device',
+  'ip_only_match',
+  'shared_carrier_network',
+  'disposable_domain',
+  'alias_domain',
+  'random_plus_tags',
+  'dotted_gmail',
+  'keyboard_mash_username',
+  'generated_local_part',
+  'sibling_drained_grant',
+  'same_name',
+  'same_first_name',
+  'distinct_names',
+  'no_farming_markers',
+  'little_spend',
+  'significant_spend',
+  'close_signups',
+] as const;
+export type DetectionCaseReasonKey = (typeof DETECTION_CASE_REASON_KEYS)[number];
+
+export const detectionCaseReasonSchema = z.object({
+  key: z.enum(DETECTION_CASE_REASON_KEYS),
+  text: z.string(),
+});
+export type DetectionCaseReason = z.infer<typeof detectionCaseReasonSchema>;
+
+export const detectionCaseActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('suspend'), userIds: z.array(z.string()).min(1) }),
+  z.object({ kind: z.literal('block_domain'), domain: z.string(), userIds: z.array(z.string()).min(1) }),
+  z.object({ kind: z.literal('none') }),
+]);
+export type DetectionCaseAction = z.infer<typeof detectionCaseActionSchema>;
+
+/** An account's place in one case: whether the detection names it or it is a burst peer. */
+export const detectionCaseMemberSchema = z.object({
+  userId: z.string(),
+  role: z.enum(['named', 'peer']),
+  /** Minutes to the nearest other account's signup in this case; null when either time is unknown. */
+  gapMinutes: z.number().nullable(),
+  sharesDevice: z.boolean(),
+});
+export type DetectionCaseMember = z.infer<typeof detectionCaseMemberSchema>;
+
+const briefBase = {
+  /** One line for the table row. */
+  headline: z.string(),
+  reasons: z.array(detectionCaseReasonSchema),
+  members: z.array(detectionCaseMemberSchema),
+};
+
+export const detectionCaseBriefSchema = z.discriminatedUnion('conclusion', [
+  z.object({
+    ...briefBase,
+    conclusion: z.literal('likely_abuse'),
+    recommendedVerdict: z.literal('confirmed_abuse'),
+    recommendedAction: detectionCaseActionSchema,
+  }),
+  z.object({
+    ...briefBase,
+    conclusion: z.literal('likely_legitimate'),
+    recommendedVerdict: z.literal('legitimate_human'),
+    recommendedAction: z.object({ kind: z.literal('none') }),
+  }),
+  z.object({
+    ...briefBase,
+    conclusion: z.literal('needs_review'),
+    /** No verdict is suggested: the evidence does not point either way. */
+    recommendedVerdict: z.null(),
+    recommendedAction: z.object({ kind: z.literal('none') }),
+  }),
+]);
+export type DetectionCaseBrief = z.infer<typeof detectionCaseBriefSchema>;
+
+export const detectionCaseBriefEntrySchema = z.object({
+  detectionId: z.string(),
+  brief: detectionCaseBriefSchema,
+});
+export type DetectionCaseBriefEntry = z.infer<typeof detectionCaseBriefEntrySchema>;

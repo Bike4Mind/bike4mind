@@ -132,6 +132,8 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   accounts: [],
   burstPeers: [],
   reviewers: [],
+  caseAccounts: [],
+  briefs: [],
   ...over,
 });
 
@@ -1621,6 +1623,123 @@ describe('ShadowDetectionsTab explanations', () => {
       'Suspend each account from its user page'
     );
     expect(screen.queryByTestId('shadow-detection-next-step-link')).toBeNull();
+  });
+});
+
+describe('ShadowDetectionsTab case brief', () => {
+  const FIRST = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+  const SECOND = 'cccccccccccccccccccccccc';
+  const shape = {
+    randomPlusTag: true,
+    dottedGmail: false,
+    disposableDomain: false,
+    aliasDomain: false,
+    generatedLocalPart: false,
+    keyboardMashUsername: false,
+  };
+  const caseAccount = (userId: string, email: string, spent30d: number) => ({
+    userId,
+    status: 'active' as const,
+    maskedEmail: `${email.slice(0, 2)}***@example.test`,
+    email,
+    username: email.split('@')[0],
+    signedUpAt: '2026-10-30T09:00:00.000Z',
+    spent30d,
+    grantCredits: 2000,
+    balance: 0,
+    activeApiKeys: 1,
+    shape,
+  });
+  const abuseBrief = {
+    conclusion: 'likely_abuse' as const,
+    headline: '2 accounts on one device; random plus-tag on 2 accounts',
+    reasons: [
+      { key: 'shared_device' as const, text: '2 accounts signed in from the same device' },
+      { key: 'random_plus_tags' as const, text: 'Random plus-tag on 2 accounts' },
+    ],
+    members: [
+      { userId: FIRST, role: 'named' as const, gapMinutes: 2, sharesDevice: true },
+      { userId: SECOND, role: 'named' as const, gapMinutes: 2, sharesDevice: true },
+    ],
+    recommendedVerdict: 'confirmed_abuse' as const,
+    recommendedAction: { kind: 'suspend' as const, userIds: [FIRST, SECOND] },
+  };
+  const withBrief = (brief: ShadowDetectionListResponse['briefs'][number]['brief']) =>
+    list({
+      caseAccounts: [
+        caseAccount(FIRST, 'first+k3x9qz7w2m@example.test', 0),
+        caseAccount(SECOND, 'second@example.test', 1831),
+      ],
+      briefs: [{ detectionId: DETECTION_ID, brief }],
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.search = {};
+    m.currentUser = { isAdmin: true };
+    m.advisory = { data: undefined };
+    m.assessments = [];
+  });
+
+  it('shows the conclusion and one-line brief in the row Summary', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+    renderTab();
+    expect(screen.getByTestId(`detection-case-brief-chip-${DETECTION_ID}`).textContent).toBe('Likely abuse');
+    expect(screen.getByTestId(`detection-case-brief-row-${DETECTION_ID}`).textContent).toContain(
+      '2 accounts on one device; random plus-tag on 2 accounts'
+    );
+  });
+
+  it('opens the dialog with the brief on top, its verdict picked and its reasons as the reason', async () => {
+    m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+    renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    const brief = within(dialog).getByTestId('detection-case-brief');
+    expect(
+      brief.compareDocumentPosition(within(dialog).getByTestId('shadow-detection-dialog-current-verdict')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(within(brief).getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> suspend 2 accounts'
+    );
+    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(
+      'Case brief: Likely abuse. 2 accounts signed in from the same device; Random plus-tag on 2 accounts.'
+    );
+    expect(within(dialog).queryByTestId('shadow-detection-next-step')).toBeNull();
+  });
+
+  it('picks nothing when the brief needs a look', async () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        withBrief({
+          conclusion: 'needs_review',
+          headline: 'Network match only, no shared device',
+          reasons: [{ key: 'ip_only_match', text: 'Linked by network only, with no shared device' }],
+          members: abuseBrief.members.map(member => ({ ...member, sharesDevice: false })),
+          recommendedVerdict: null,
+          recommendedAction: { kind: 'none' },
+        })
+      )
+    );
+    renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    expect(within(dialog).getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: review the accounts below before grading'
+    );
+    for (const option of ['confirmed_abuse', 'legitimate_human', 'legitimate_automation', 'insufficient_evidence']) {
+      expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
+    }
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+  });
+
+  it('falls back to the detector summary alone when the list has no briefs', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    renderTab();
+    expect(screen.queryByTestId(`detection-case-brief-row-${DETECTION_ID}`)).toBeNull();
+    expect(screen.getByText('3 signups from one IP in 180 minutes')).toBeTruthy();
   });
 });
 
