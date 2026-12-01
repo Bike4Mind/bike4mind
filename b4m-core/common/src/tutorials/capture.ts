@@ -8,7 +8,11 @@ export interface TutorialTurn {
   toolResults?: { tool_use_id: string; content: string; is_error?: boolean }[];
   /** The turn on which the user's own copy of the sheet rides as the quest's attachment. */
   attachSheet?: boolean;
-  /** The Deep Research progress panel as it ended, replayed with no job and no credits. */
+  /**
+   * The Deep Research progress panel as it ended, replayed with no job and no credits. Carried by `toTranscript`
+   * for a script that authors a module; core's draft capture (`scrubPlainTranscript`) drops it, as it does tool
+   * results and UI side effects.
+   */
   deepResearchState?: IChatHistoryItem['deepResearchState'];
 }
 
