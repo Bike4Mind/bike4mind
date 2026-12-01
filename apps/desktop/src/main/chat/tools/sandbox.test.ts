@@ -219,7 +219,7 @@ describe('network and launching in the profile', () => {
 
     expect(profile).toContain(`(deny file-write* (regex #"${dotGit}$"))`);
     expect(profile).toContain(
-      `(deny file-write* (regex #"${dotGit}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$)"))`
+      `(deny file-write* (regex #"${dotGit}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$|commondir$)"))`
     );
     expect(profile).toContain('(regex #"^/Users/someone/main/[.]git/((modules/');
   });
@@ -333,6 +333,13 @@ describe('gitDirectories', () => {
         worktree
       );
       expect(outside.ok).toBe(false);
+    });
+
+    it('cannot write commondir to point git at another config', async () => {
+      expect((await run('echo elsewhere > .git/commondir', [main], main)).ok).toBe(false);
+      expect(
+        (await run(`echo elsewhere > ${join(main, '.git', 'worktrees', 'wt', 'commondir')}`, [worktree], worktree)).ok
+      ).toBe(false);
     });
 
     it('cannot rename the git folder away and back to write its config', async () => {

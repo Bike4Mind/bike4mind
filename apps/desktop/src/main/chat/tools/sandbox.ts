@@ -197,7 +197,7 @@ function profileRegexLiteral(value: string): string {
  * linked worktrees' folders. Anchored at those levels so a branch named `config` under `refs/` stays writable.
  */
 function gitControl(gitDirectory: string): string {
-  return `${gitDirectory}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$)`;
+  return `${gitDirectory}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$|commondir$)`;
 }
 
 function expandHome(value: string): string {
@@ -364,6 +364,7 @@ export async function gitDirectories(roots: readonly string[]): Promise<GitDirec
       if (!roots.some(granted => isInside(granted, folder))) writable.add(folder);
       guarded.add(join(folder, 'config'));
       guarded.add(join(folder, 'config.worktree'));
+      guarded.add(join(folder, 'commondir'));
     }
     guarded.add(join(located.commonDirectory, 'hooks'));
   }
