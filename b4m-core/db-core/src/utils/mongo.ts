@@ -181,9 +181,11 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
   const maxPoolSize = process.env.MONGODB_MAX_POOL_SIZE ? parseInt(process.env.MONGODB_MAX_POOL_SIZE, 10) : 2;
 
   const options: ConnectOptions = {
-    // A Lambda cold start skips mongoose's per-model collection creates and index builds; the
-    // DatabaseMigrator builds them once per deploy (apps/workers/src/database/manageDatabase.ts).
-    ...(isServerlessRuntime() ? { autoIndex: false, autoCreate: false } : { autoIndex: true }),
+    // sst.config.ts sets the flag on stages whose deploy runs the DatabaseMigrator, which builds every
+    // collection and index (apps/workers/src/database/manageDatabase.ts), so connecting skips them.
+    ...(process.env.MONGODB_MIGRATOR_BUILDS_INDEXES === 'true'
+      ? { autoIndex: false, autoCreate: false }
+      : { autoIndex: true }),
     minPoolSize: isServerlessRuntime() ? 0 : 1,
     // One connection per request is likely enough; 2 may be more than needed.
     maxPoolSize,

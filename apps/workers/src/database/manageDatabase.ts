@@ -12,8 +12,8 @@ import { contextToLogs } from '@bike4mind/server-utils/utils/logger';
 // @bike4mind/database barrel and overlay models, so the collection and index sync covers them.
 import '@bike4mind/server-utils/dataSubject/registry/index';
 
-// Lambdas connect with autoIndex/autoCreate off (db-core mongo.ts), so these handlers create every
-// model's collection before the migrations write and build every schema index after them.
+// On deploys that invoke these handlers, Lambdas connect with autoIndex/autoCreate off (db-core mongo.ts),
+// so they create every model's collection before the migrations write and build every schema index after.
 export const createDatabase = async (_event: unknown, context: Context) => {
   const logger = new Logger().withMetadata(contextToLogs(context));
   logger.log(`createDatabase: ${Config.STAGE}`);

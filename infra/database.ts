@@ -1,5 +1,5 @@
 import { appFilesBucket, fabFileBucket, generatedImagesBucket } from './buckets';
-import { DEFAULT_LAMBDA_ENVIRONMENT, isPreviewStage } from './constants';
+import { DEFAULT_LAMBDA_ENVIRONMENT, isPreviewStage, migratorRunsOnDeploy } from './constants';
 import { appUrlForLambdaEnv } from './router';
 import { allSecrets, secrets } from './secrets';
 import { lambdaVpc } from './vpc';
@@ -77,37 +77,41 @@ const cleaner = isPreviewStage
 // existing users has completed, or those users are (transiently) trapped on the interstitial. The
 // Invocation resource settles only when the migration Lambda returns, so depending on it orders the
 // web deploy strictly after migrations. See web.ts.
-const migratorInvocation =
-  process.env.CI === 'true' && !$dev
-    ? new aws.lambda.Invocation(
-        'DatabaseMigratorInvocation',
-        {
-          input: JSON.stringify({
-            stage: $app.stage,
-            timestamp: Date.now(),
-            action: 'migration',
-          }),
-          functionName: migrator.name,
-        },
-        // A migration that writes FabFiles fires the S3 upload-complete handler and the chunk and
-        // vectorize workers. Running it before those Lambdas carry the new code lets the old code
-        // reject the new rows (e.g. a sourceType enum value it does not know yet).
-        { dependsOn: [fabFileBucketNotification, fabFileChunkQueueSubscription, fabFileVectorizeQueueSubscription] }
-      )
-    : undefined;
+const migratorInvocation = migratorRunsOnDeploy
+  ? new aws.lambda.Invocation(
+      'DatabaseMigratorInvocation',
+      {
+        input: JSON.stringify({
+          stage: $app.stage,
+          timestamp: Date.now(),
+          action: 'migration',
+        }),
+        functionName: migrator.name,
+      },
+      // A migration that writes FabFiles fires the S3 upload-complete handler and the chunk and
+      // vectorize workers. Running it before those Lambdas carry the new code lets the old code
+      // reject the new rows (e.g. a sourceType enum value it does not know yet).
+      { dependsOn: [fabFileBucketNotification, fabFileChunkQueueSubscription, fabFileVectorizeQueueSubscription] }
+    )
+  : undefined;
 
 // Only run seeding on preview environments (PR deployments)
 // This runs when IS_PREVIEW environment variable is set to 'true'
-if (process.env.CI === 'true' && !$dev && process.env.IS_PREVIEW === 'true') {
-  new aws.lambda.Invocation('DatabaseSeederInvocation', {
-    input: JSON.stringify({
-      stage: $app.stage,
-      timestamp: Date.now(),
-      action: 'seed',
-      isPreview: true,
-    }),
-    functionName: seeder.name,
-  });
+if (migratorInvocation && process.env.IS_PREVIEW === 'true') {
+  // The seeder writes into collections and unique indexes the migrator creates.
+  new aws.lambda.Invocation(
+    'DatabaseSeederInvocation',
+    {
+      input: JSON.stringify({
+        stage: $app.stage,
+        timestamp: Date.now(),
+        action: 'seed',
+        isPreview: true,
+      }),
+      functionName: seeder.name,
+    },
+    { dependsOn: [migratorInvocation] }
+  );
 }
 
 export const databaseManagement = {

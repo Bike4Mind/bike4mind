@@ -10,6 +10,8 @@ const isStagingStage = $app.stage === 'dev';
  * Crons that should also run on previews (infra/cron.ts) are created unconditionally.
  */
 export const runsScheduledJobs = ['production', 'dev'].includes($app.stage);
+/** Whether this deploy invokes the DatabaseMigrator (infra/database.ts); manual and `sst dev` deploys do not. */
+export const migratorRunsOnDeploy = process.env.CI === 'true' && !$dev;
 /** Stages that run at full production scale (reserved concurrency, full memory, etc.).
  * Declared in @bike4mind/infra so the admin System Secrets page reads the same roster. */
 import { PRODUCTION_STAGES } from '@bike4mind/infra';

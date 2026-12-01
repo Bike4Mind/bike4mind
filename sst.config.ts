@@ -125,6 +125,18 @@ export default $config({
       lookup: name => aws.ssm.getParameter({ name }).then(result => result.value),
     });
 
+    // Where the deploy runs the DatabaseMigrator, it builds every collection and index, so connectDB
+    // (b4m-core/db-core mongo.ts) skips mongoose's on-connect builds. Must register before ./infra loads.
+    const { migratorRunsOnDeploy } = await import('./infra/constants');
+    if (migratorRunsOnDeploy) {
+      $transform(sst.aws.Function, args => {
+        args.environment = $output(args.environment).apply(environment => ({
+          ...environment,
+          MONGODB_MIGRATOR_BUILDS_INDEXES: 'true',
+        }));
+      });
+    }
+
     const {
       fabFileBucket,
       generatedImagesBucket,
