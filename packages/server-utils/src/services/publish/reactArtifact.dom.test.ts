@@ -11,7 +11,7 @@ import {
   buildReactArtifactBundle,
   transpileReactModuleProgram,
 } from './transpileReactArtifact';
-import { LUCIDE_WRAPPER_FN } from '@client/app/utils/reactArtifactDeps';
+import { LUCIDE_WRAPPER_FN } from '../../app/utils/reactArtifactDeps';
 
 const COUNTER = `import { useState } from 'react';
 function Counter() {

@@ -1,5 +1,5 @@
 import { REACT_BLESSED_SCRIPT_PATHS, PUBLISH_REACT_DEP_SCRIPTS } from '@bike4mind/common';
-import { checkHasDefaultExport } from '@bike4mind/server-utils/app/utils/artifactParser';
+import { checkHasDefaultExport } from '../../app/utils/artifactParser';
 import {
   braceSpan,
   findRelativeImport,
@@ -8,13 +8,13 @@ import {
   scanImportStatements,
   stripTypeOnlyImports,
   type ImportStatement,
-} from '@client/app/utils/importStatements';
-import { LUCIDE_WRAPPER_FN } from '@client/app/utils/reactArtifactDeps';
+} from '@bike4mind/utils/importStatements';
+import { LUCIDE_WRAPPER_FN } from '../../app/utils/reactArtifactDeps';
 import {
   ARTIFACT_MODULE_RUNTIME_FACTORY_SRC,
   createArtifactModuleResolver,
-} from '@client/app/utils/reactArtifactModules';
-import { PUBLISH_HOST } from '@bike4mind/server-utils/services/publish/validateBundle';
+} from '../../app/utils/reactArtifactModules';
+import { PUBLISH_HOST } from './validateBundle';
 
 /**
  * Publish-time React transpiler (issue #21): converts a single-file React/JSX artifact into a
@@ -85,7 +85,7 @@ function getBabel(): Promise<typeof import('@babel/standalone')> {
 const WS = /\s/;
 const RELATIVE_SPECIFIER = /^\.\.?\//;
 
-// Statement boundaries and the type-only strip come from @client/app/utils/importStatements, whose
+// Statement boundaries and the type-only strip come from @bike4mind/utils/importStatements, whose
 // factory source the sandbox preview (apps/client/pages/api/react-artifact-sandbox.ts) evaluates in
 // the browser. The import-rewrite callback below is NOT shared: the sandbox keeps its own (it drops
 // every react import, where this one binds non-hook names). Which imports are real (relative,

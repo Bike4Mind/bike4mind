@@ -39,7 +39,7 @@ import {
   buildReactArtifactBundle,
   ReactArtifactTranspileError,
   UnsupportedReactDependencyError,
-} from './transpileReactArtifact';
+} from '@bike4mind/server-utils/services/publish/transpileReactArtifact';
 import type { PublishUser } from './checkScopePermission';
 
 /**
