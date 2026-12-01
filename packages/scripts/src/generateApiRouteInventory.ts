@@ -18,6 +18,7 @@ import {
   formatCallerPath,
   isFallbackRoute,
   isInsideRepo,
+  isOverlayCallerPath,
   matchCallerPath,
   renderInventoryMarkdown,
   routeFromFile,
@@ -91,6 +92,7 @@ function attachCallers(records: RouteRecord[]): UnresolvedCall[] {
     const caller = path.posix.relative(CALLER_DIR, file);
     const reached = new Set<string>();
     for (const callerPath of extractApiPaths(file, read(file))) {
+      if (isOverlayCallerPath(callerPath)) continue;
       const routes = matchCallerPath(callerPath, matchers);
       if (routes.every(isFallbackRoute)) {
         unresolved.push({ path: formatCallerPath(callerPath), caller });

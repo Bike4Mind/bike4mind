@@ -84,6 +84,16 @@ describe('TutorialOffer', () => {
     expect(useTutorialPicker.getState().requestedTrack).toBe('basics');
   });
 
+  it('points to the account menu, where the tutorials entry lives', () => {
+    renderOffer();
+    act(() => vi.advanceTimersByTime(CALM_SETTLE_MS));
+    const offer = screen.getByTestId('tutorial-offer');
+    expect(offer).toHaveTextContent(
+      'A few short steps, each one skippable. Leave any time and pick it up later from the account menu, under Tutorials.'
+    );
+    expect(offer).not.toHaveTextContent('from Help');
+  });
+
   it('opens the picker from See all tutorials', () => {
     renderOffer();
     act(() => vi.advanceTimersByTime(CALM_SETTLE_MS));

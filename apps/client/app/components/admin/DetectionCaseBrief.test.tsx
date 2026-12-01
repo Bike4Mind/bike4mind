@@ -1,0 +1,203 @@
+import React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import type { DetectionCaseBrief } from '@bike4mind/common';
+import { getThemeConfig } from '@client/app/utils/themes';
+import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
+
+vi.mock('@tanstack/react-router', () => ({
+  useRouter: () => undefined,
+  Link: ({
+    to,
+    params,
+    children,
+    ...rest
+  }: {
+    to: string;
+    params: Record<string, string>;
+    children: React.ReactNode;
+  }) => (
+    <a href={to.replace('$userId', params.userId)} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+import {
+  CONCLUSION_DISPLAY,
+  DetectionCaseBriefSection,
+  PREFILL_REASON_MAX_LENGTH,
+  caseBriefReason,
+  recommendationText,
+} from './DetectionCaseBrief';
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+const TestWrapper = ({ children }: { children: React.ReactNode }) => (
+  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+);
+
+const NAMED = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+const PEER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const NOW = new Date('2026-11-01T12:00:00Z').getTime();
+
+const account = (over: Partial<DetectionCaseAccountRow>): DetectionCaseAccountRow => ({
+  userId: NAMED,
+  status: 'active',
+  maskedEmail: 'ho***@mailinator.com',
+  username: 'hovibo',
+  signedUpAt: '2026-11-01T11:00:00.000Z',
+  spent30d: 1831.4,
+  grantCredits: 2000,
+  balance: 0,
+  activeApiKeys: 2,
+  shape: {
+    randomPlusTag: false,
+    dottedGmail: false,
+    disposableDomain: true,
+    aliasDomain: false,
+    generatedLocalPart: false,
+    keyboardMashUsername: false,
+  },
+  ...over,
+});
+
+const brief: DetectionCaseBrief = {
+  conclusion: 'likely_abuse',
+  headline: '2 accounts on one device; disposable email domain (mailinator.com) on 2 accounts',
+  reasons: [
+    { key: 'shared_device', text: '2 accounts signed in from the same device' },
+    { key: 'disposable_domain', text: 'Disposable email domain (mailinator.com) on 2 accounts' },
+  ],
+  members: [
+    { userId: NAMED, role: 'named', gapMinutes: 4, sharesDevice: true },
+    { userId: PEER, role: 'peer', gapMinutes: 4, sharesDevice: true },
+  ],
+  recommendedVerdict: 'confirmed_abuse',
+  recommendedAction: { kind: 'block_domain', domain: 'mailinator.com', userIds: [NAMED, PEER] },
+};
+
+const accounts = new Map([
+  [NAMED, account({})],
+  [PEER, account({ userId: PEER, maskedEmail: 'me***@mailinator.com', status: 'suspended', spent30d: 0 })],
+]);
+
+describe('DetectionCaseBriefSection', () => {
+  it('shows the conclusion, the reasons as bullets and the recommendation', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    const section = screen.getByTestId('detection-case-brief');
+    expect(within(section).getByTestId('detection-case-brief-conclusion').textContent).toBe('Likely abuse');
+    const bullets = within(section).getByTestId('detection-case-brief-reasons');
+    expect(
+      within(bullets)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual(['2 accounts signed in from the same device', 'Disposable email domain (mailinator.com) on 2 accounts']);
+    expect(within(section).getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> block mailinator.com and suspend its 2 accounts'
+    );
+  });
+
+  it('lists every account in the case, peers included, linked to its user page', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    const named = screen.getByTestId(`detection-case-brief-account-${NAMED}`);
+    expect(within(named).getByTestId(`detection-case-brief-user-link-${NAMED}`).getAttribute('href')).toBe(
+      `/admin/users/${NAMED}`
+    );
+    expect(named.textContent).toContain('ho***@mailinator.com');
+    expect(named.textContent).toContain('Shared device');
+    const spent = within(named).getByTestId(`detection-case-brief-spent-${NAMED}`);
+    expect(within(spent).getByText('1,831')).toBeTruthy();
+    expect(within(spent).getByText('of 2,000')).toBeTruthy();
+    expect(within(named).getByTestId(`detection-case-brief-gap-${NAMED}`).textContent).toBe('+4 min');
+
+    const peer = screen.getByTestId(`detection-case-brief-account-${PEER}`);
+    expect(peer.textContent).toContain('me***@mailinator.com');
+    expect(peer.textContent).toContain('Same IP, same window');
+    expect(peer.textContent).toContain('Suspended');
+  });
+
+  it('shows the whole masked address, username and key count, with no gap or keys column', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    const link = screen.getByTestId(`detection-case-brief-user-link-${NAMED}`);
+    expect(link.getAttribute('title')).toBe('ho***@mailinator.com');
+    const headers = within(screen.getByTestId('detection-case-brief-accounts'))
+      .getAllByRole('columnheader')
+      .map(header => header.textContent);
+    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'Status']);
+    const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
+    expect(domain.textContent).toBe('@mailinator.com');
+    expect(domain.previousElementSibling?.textContent).toBe('ho***');
+    expect(screen.getByTestId(`detection-case-brief-keys-${NAMED}`).textContent).toBe('2 API keys');
+    expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
+  });
+
+  it('renders the reasons as a bulleted list', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reasons').tagName).toBe('UL');
+  });
+
+  it('shows the user id and dashes for an account without facts', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={new Map()} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId(`detection-case-brief-account-${NAMED}`).textContent).toContain(NAMED);
+  });
+});
+
+describe('recommendationText', () => {
+  it('names the verdict and the suspension', () => {
+    expect(recommendationText({ ...brief, recommendedAction: { kind: 'suspend', userIds: [NAMED] } })).toBe(
+      'Recommended: Confirmed abuse -> suspend 1 account'
+    );
+  });
+
+  it('says there is nothing to do on the accounts for a legitimate case', () => {
+    expect(
+      recommendationText({
+        ...brief,
+        conclusion: 'likely_legitimate',
+        recommendedVerdict: 'legitimate_human',
+        recommendedAction: { kind: 'none' },
+      })
+    ).toBe('Recommended: Legitimate human -> no account action');
+  });
+});
+
+describe('caseBriefReason', () => {
+  it('builds a reason from the conclusion and the top reasons', () => {
+    expect(caseBriefReason(brief)).toEqual({
+      preset: null,
+      note: 'Case brief: Likely abuse. 2 accounts signed in from the same device; Disposable email domain (mailinator.com) on 2 accounts.',
+    });
+  });
+
+  it('keeps at most three reasons and stays compact', () => {
+    const many = {
+      ...brief,
+      reasons: [
+        { key: 'shared_device' as const, text: 'Shared device' },
+        { key: 'random_plus_tags' as const, text: 'Random plus-tag on 2 accounts' },
+        { key: 'close_signups' as const, text: 'Signed up 2 minutes apart' },
+        { key: 'little_spend' as const, text: 'Little spend' },
+      ],
+    };
+    expect(caseBriefReason(many).note).toBe(
+      'Case brief: Likely abuse. Shared device; Random plus-tag on 2 accounts; Signed up 2 minutes apart.'
+    );
+    const long = {
+      ...brief,
+      reasons: Array.from({ length: 3 }, () => ({ ...brief.reasons[1], text: 'x'.repeat(90) })),
+    };
+    expect(caseBriefReason(long).note.length).toBeLessThanOrEqual(PREFILL_REASON_MAX_LENGTH);
+    expect(caseBriefReason(long).note).toBe(`Case brief: Likely abuse. ${'x'.repeat(90)}.`);
+  });
+});
+
+describe('CONCLUSION_DISPLAY', () => {
+  it('labels every conclusion in the same "Likely ..." / "Needs review" register', () => {
+    expect(Object.values(CONCLUSION_DISPLAY).map(display => display.label)).toEqual([
+      'Likely abuse',
+      'Likely legitimate',
+      'Needs review',
+    ]);
+  });
+});

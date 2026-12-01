@@ -293,9 +293,16 @@ import {
   suggestionRequestMessages,
 } from './nextPrompt';
 import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
-import { isLinkedReplyRunning, isLinkedWebSend } from '@shared/webLinkedChat';
+import { isLinkedReplyRunning, isLinkedWebSend, isLinkedWebSession } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
-import { LinkedReplySlots, sessionTurnsEndpoint, stopSessionTurn, streamSessionTurn } from './webLinkedTurn';
+import {
+  LinkedReplySlots,
+  SessionTurnRequestError,
+  sessionTurnsEndpoint,
+  stopSessionTurn,
+  streamSessionTurn,
+} from './webLinkedTurn';
+import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
   isValidSessionId,
@@ -334,7 +341,7 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
-import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
+import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -1516,6 +1523,11 @@ export class ChatService {
 
   listModels(force: boolean | 'local' = false): Promise<ChatModelCatalog> {
     return this.deps.models?.list(force) ?? Promise.resolve({ models: [] });
+  }
+
+  /** The picker's list in a chat synced with the web: what the server runs there. See ModelCatalog.listWebChat. */
+  listWebChatModels(force = false): Promise<ChatModelCatalog> {
+    return this.deps.models?.listWebChat(force) ?? Promise.resolve({ models: [] });
   }
 
   async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
@@ -3951,6 +3963,7 @@ export class ChatService {
     let replyId: string | null = null;
     let questId: string | null = null;
     let failed = false;
+    let failedCode: string | undefined;
     let settled = false;
     // Events are applied one after another: the prompt's store write must land before the reply's.
     let applying = Promise.resolve();
@@ -4023,6 +4036,7 @@ export class ChatService {
             if (event.type === 'settled' && event.quest_id === questId) {
               settled = true;
               failed = event.failed;
+              failedCode = event.error_code;
             }
           });
         },
@@ -4041,8 +4055,10 @@ export class ChatService {
       const messageId: string = replyId;
       report({ kind: 'text', text: slots.text });
       if (failed) {
-        // A refusal that settles as `done` explains itself in the reply slots.
-        const message = slots.text || 'The server could not complete this reply.';
+        // A plan or org-policy refusal of the model settles in-stream with no error_code (see
+        // sessionTurns.contract.ts, 403); any other refusal that settles explains itself in the reply slots.
+        const unoffered = failedCode ? null : await this.unofferedWebChatModel(session.model);
+        const message = unoffered ?? (slots.text || 'The server could not complete this reply.');
         await storeReply({ content: '', error: message });
         this.emit({ type: 'error', sessionId, messageId, message });
         return 'failed';
@@ -4059,18 +4075,38 @@ export class ChatService {
       return stopReason ? 'aborted' : 'completed';
     } catch (err) {
       await applying.catch(() => undefined);
-      const message = err instanceof Error ? err.message : String(err);
-      this.deps.logger.warn(`CHAT: linked web turn failed: ${message}`);
+      const reason = err instanceof Error ? err.message : String(err);
+      this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
       if (!replyId) {
-        report({ kind: 'refused', error: message });
+        const refusedModel =
+          err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
+            ? await this.unofferedWebChatModel(session.model)
+            : null;
+        report({ kind: 'refused', error: refusedModel ?? reason });
         return 'failed';
       }
       // A quest that started and never settled keeps running on the server after the stream is
       // lost, so the chat stays busy until a sync sees it settle.
-      await storeReply({ error: message }, !settled);
-      this.emit({ type: 'error', sessionId, messageId: replyId, message });
+      await storeReply({ error: reason }, !settled);
+      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
     }
+  }
+
+  /**
+   * The words for a refused synced-chat send when the server no longer offers its model, or null when
+   * it still does (the refusal was about something else) or the list cannot be read to tell. Reads
+   * the list fresh, which also drops the stale copy the picker would otherwise keep offering.
+   */
+  private async unofferedWebChatModel(model: string): Promise<string | null> {
+    if (!this.deps.models) return null;
+    const catalog = await this.deps.models.listWebChat(true).catch((err: unknown) => {
+      this.deps.logger.debug(
+        `CHAT: web chat model re-read after a refusal failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return null;
+    });
+    return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
@@ -4825,10 +4861,12 @@ export class ChatService {
     await this.deps.store.setModel(session.id, replacement);
     const name = available.find(model => model.id === replacement)?.name ?? replacement;
     this.deps.logger.warn(`CHAT: ${session.model} is not available here; using ${replacement}`);
-    return {
-      session: { ...session, model: replacement },
-      notice: `${session.model} is not available on this server. Switched this conversation to ${name}.`,
-    };
+    // A synced chat's picker offers server-only models, which a local send (an attachment, a skill,
+    // notes or an edit; see isLinkedWebSend) cannot use: say why rather than calling it unavailable.
+    const notice = isLinkedWebSession(session)
+      ? `${session.model} only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to ${name}.`
+      : `${session.model} is not available on this server. Switched this conversation to ${name}.`;
+    return { session: { ...session, model: replacement }, notice };
   }
 
   /**
@@ -9157,7 +9195,7 @@ export class ChatService {
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
-    const forProject = projectRoot ? projectRules(everywhere) : [];
+    const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
     const answer = await gate.request(
       sessionId,
       allowanceKey,
@@ -11299,14 +11337,6 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
       ? { parts: parts.uncovered.map(shownPart) }
       : {}),
   };
-}
-
-/**
- * The rules "Allow in this project" saves: only when every rule is a prefix, so a one-off command with a
- * SHA or an id in it is never saved where it would never match again.
- */
-function projectRules(rules: readonly string[]): string[] {
-  return rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule)) ? [...rules] : [];
 }
 
 /** Why a question-style card was closed unanswered; a racing click or recheck counts as the close. */

@@ -178,8 +178,18 @@ function Outcome({ state }: { state: ChatArtifactPublish }) {
  *    reported, including 'unknown' when the server never confirmed, because guessing in either
  *    direction is a claim about who can see the content.
  */
-export function ArtifactPublishControl({ artifact }: { artifact: ChatArtifactView }) {
-  const [open, setOpen] = useState(false);
+export function ArtifactPublishControl({
+  artifact,
+  defaultOpen = false,
+  onClose,
+}: {
+  artifact: ChatArtifactView;
+  /** Start with the form open, for a caller whose own button already asked for it. */
+  defaultOpen?: boolean;
+  /** Called on Cancel, so such a caller can take the form away again. */
+  onClose?: () => void;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [visibility, setVisibility] = useState<ChatArtifactPublishVisibility>('private');
   const [step, setStep] = useState<ChatArtifactPublishProgress['step'] | null>(null);
   // `artifact.publish` is the state a transcript card arrives with; this holds whatever this
@@ -318,7 +328,10 @@ export function ArtifactPublishControl({ artifact }: { artifact: ChatArtifactVie
             variant="outlined"
             color="neutral"
             disabled={busy}
-            onClick={() => setOpen(false)}
+            onClick={() => {
+              setOpen(false);
+              onClose?.();
+            }}
             data-testid="artifact-publish-close-btn"
           >
             Cancel
