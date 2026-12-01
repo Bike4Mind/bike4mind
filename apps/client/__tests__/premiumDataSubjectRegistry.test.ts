@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /** The data-subject registry imports the generated file statically, so it must exist (empty) with nothing mounted. */
 
@@ -41,10 +41,20 @@ function writeOverlay(dir: string, contributions: Record<string, unknown>) {
   writeFileSync(join(linkDir, 'package.json'), JSON.stringify({ name }));
 }
 
-function runCodegen() {
-  // CI is forced off: the script hard-fails a hydrated-but-unlinked tree when CI === 'true'.
-  return spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, CI: '' } });
+function runCodegen(ci = '') {
+  // CI is off unless a test asks for it: the script hard-fails a hydrated-but-unlinked tree when CI === 'true'.
+  return spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, CI: ci } });
 }
+
+function writeSource(dir: string, file: string, source: string) {
+  const path = join(sandbox, 'packages/premium', dir, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, source);
+}
+
+const MODEL_SOURCE = `import { mongoose } from '@bike4mind/database';
+export const Widget = mongoose.model<{ name: string }>('Widget', new mongoose.Schema({ name: String }));
+`;
 
 function generate() {
   const result = runCodegen();
@@ -94,5 +104,38 @@ describe('premium data subject registry', () => {
     const result = runCodegen();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(/dataSubjectRegistryExport/);
+  });
+});
+
+describe('overlay mongoose models outside the data subject registry', () => {
+  it('fails CI codegen when an overlay registers models without declaring the export', () => {
+    writeOverlay('alpha', {});
+    writeSource('alpha', 'src/server/models/WidgetModel.ts', MODEL_SOURCE);
+    const result = runCodegen('true');
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/"@bike4mind\/premium-alpha" registers mongoose models .*dataSubjectRegistryExport/);
+  });
+
+  it('warns without failing outside CI', () => {
+    writeOverlay('alpha', {});
+    writeSource(
+      'alpha',
+      'src/WidgetModel.ts',
+      `import { model, Schema } from 'mongoose';\nmodel('Widget', new Schema({}));\n`
+    );
+    const result = runCodegen();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toMatch(/registers mongoose models/);
+  });
+
+  it('accepts an overlay that declares the export, and ignores models registered only in tests', () => {
+    writeOverlay('alpha', { dataSubjectRegistryExport: '@bike4mind/premium-alpha/data-subject' });
+    writeSource('alpha', 'src/server/models/WidgetModel.ts', MODEL_SOURCE);
+    writeOverlay('beta', {});
+    writeSource('beta', 'src/widget.test.ts', MODEL_SOURCE);
+    writeSource('beta', 'src/__tests__/fixture.ts', MODEL_SOURCE);
+    const result = runCodegen('true');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toMatch(/registers mongoose models/);
   });
 });

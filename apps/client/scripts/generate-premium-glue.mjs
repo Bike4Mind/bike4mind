@@ -831,10 +831,7 @@ function generateToolStringMap(packages, { key, file, typeName, exportName }) {
   const entries = [...merged].map(([toolId, { label }]) => `  ${JSON.stringify(toolId)}: ${JSON.stringify(label)},`);
   const body = entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
-  writeFile(
-    outPath,
-    `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`
-  );
+  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
 }
 
 // --- Generate entitlement grants ---
@@ -1248,7 +1245,10 @@ function relativeOverlayImport(pkg, exportFrom, field, outPath) {
         `subpath. A bare specifier can't be used from ${relative(REPO_ROOT, dirname(outPath))}.`
     );
   }
-  let rel = relative(dirname(outPath), sourceFile).split(sep).join('/').replace(/\.tsx?$/, '');
+  let rel = relative(dirname(outPath), sourceFile)
+    .split(sep)
+    .join('/')
+    .replace(/\.tsx?$/, '');
   if (!rel.startsWith('.')) rel = `./${rel}`;
   return rel;
 }
@@ -1586,6 +1586,35 @@ function generateDataSubjectRegistry(packages) {
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${declaration} = [\n${items}\n];\n`);
 }
 
+const MONGOOSE_MODEL_CALL = /\bmongoose\s*\.\s*model\s*(?:<[^()]*?>)?\s*\(\s*['"`]/;
+const BARE_MODEL_CALL = /(?<![.\w])model\s*(?:<[^()]*?>)?\s*\(\s*['"`]/;
+const MODEL_IMPORT = /import\s*\{[^}]*\bmodel\b[^}]*\}\s*from\s*['"]mongoose['"]/;
+const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx)$/;
+const NOT_SHIPPED = /(?:\.d\.ts|\.(?:test|spec)\.[^/]*)$/;
+const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', '.turbo', '__tests__', '__fixtures__']);
+
+function registersMongooseModels(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRS.has(entry.name) && registersMongooseModels(path)) return true;
+      continue;
+    }
+    if (!entry.isFile() || !SOURCE_FILE.test(entry.name) || NOT_SHIPPED.test(entry.name)) continue;
+    const source = readFileSync(path, 'utf8');
+    if (MONGOOSE_MODEL_CALL.test(source) || (MODEL_IMPORT.test(source) && BARE_MODEL_CALL.test(source))) return true;
+  }
+  return false;
+}
+
+// The DatabaseMigrator (apps/workers/src/database/manageDatabase.ts) builds collections and indexes, and data-subject
+// export and erasure classify models, only for the models the data-subject registry imports.
+function findModelsOutsideRegistry(packages) {
+  return packages.filter(
+    p => !p.contributions.dataSubjectRegistryExport && registersMongooseModels(join(PREMIUM_DIR, p.dir))
+  );
+}
+
 // Premium packages can contribute agent-executor extensions (b4mContributions.agentExtensionsExport
 // -> a module exporting `agentExtensions: AgentExtensionContribution`): a per-surface orchestration
 // profile and tool-map guards. The workers' executor registry imports this file statically, so like
@@ -1630,7 +1659,10 @@ function generateAgentExtensions(packages) {
 // factories). server-utils' lib/settings/registerContributedSettings.ts imports this file for its side effect on
 // both the server and the client, so it must exist in BOTH forms and stay serializable data. Whatever the
 // export module imports reaches the client bundle: no server-only imports, and no secret defaults.
-const ADMIN_SETTINGS_REGISTER_MODULE = join(REPO_ROOT, 'packages/server-utils/src/lib/settings/registerContributedSettings');
+const ADMIN_SETTINGS_REGISTER_MODULE = join(
+  REPO_ROOT,
+  'packages/server-utils/src/lib/settings/registerContributedSettings'
+);
 
 function generateAdminSettings(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumAdminSettings.generated.ts');
@@ -2303,6 +2335,19 @@ for (const pkg of packages) {
 // Fail hard so the link breakage surfaces as a red pipeline, not a quiet regression.
 if (linkedPackages.length < packages.length && process.env.CI === 'true') {
   console.error('[codegen] refusing to emit absent glue for a hydrated-but-unlinked overlay in CI');
+  process.exit(1);
+}
+
+const modelsOutsideRegistry = findModelsOutsideRegistry(linkedPackages);
+for (const pkg of modelsOutsideRegistry) {
+  console.warn(
+    `[codegen] WARNING: "${pkg.name}" registers mongoose models but declares no ` +
+      `b4mContributions.dataSubjectRegistryExport, so the DatabaseMigrator creates none of their collections or ` +
+      `indexes and data subject export and erasure skip them. Declare the export.`
+  );
+}
+if (modelsOutsideRegistry.length > 0 && process.env.CI === 'true') {
+  console.error('[codegen] refusing to build an overlay whose mongoose models the data-subject registry cannot see');
   process.exit(1);
 }
 
