@@ -117,7 +117,7 @@
     <string name="brief_empty_body">Your assistant can summarize what happened, what it handled and what needs you.</string>
     <string name="brief_compose">Compose a brief</string>
     <string name="brief_timed_out_title">Still working on it</string>
-    <string name="brief_timed_out_body">This is taking longer than usual. Refresh to check again.</string>
+    <string name="brief_timed_out_body">This is taking longer than usual. Pull down to check again.</string>
     <string name="brief_composing">Putting your brief together</string>
     <string name="brief_failed_title">The brief didn\'t finish</string>
     <string name="brief_failed_body">Something went wrong while putting it together.</string>
