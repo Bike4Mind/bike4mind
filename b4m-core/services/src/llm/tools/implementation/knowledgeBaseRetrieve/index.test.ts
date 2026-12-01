@@ -2077,6 +2077,22 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     expect(head).toContain('Slides: 1-1 of 3');
   });
 
+  it('takes the chunk total from a slide-count walk that reached the end, without a count query', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'one '.repeat(50).trim()}` },
+      { id: 'c2', text: `Slide 2: ${'two '.repeat(50).trim()}` },
+      { id: 'c3', text: `Slide 3: ${'three '.repeat(50).trim()}` },
+    ];
+    const ctx = ctxFor(rows);
+    const repo = ctx.db.fabfilechunks as unknown as { countByFabFileId: ReturnType<typeof vi.fn> };
+
+    const head = await run(ctx, { max_chars: 100 });
+
+    expect(head).toContain('Slides: 1-1 of 3');
+    expect(head).toContain('Chunks: 3 (1 read)');
+    expect(repo.countByFabFileId).not.toHaveBeenCalled();
+  });
+
   it('does not read a marker inside a longer word at the chunk-seam rescan', async () => {
     // `PowerSlide 9: ` sits where the seam rescan begins; matched from there, its lookbehind saw a
     // string start rather than the `r` before it.

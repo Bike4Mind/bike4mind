@@ -462,6 +462,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             // Slide numbers past the delivered window: they count toward the total only.
             const unreadSlides: number[] = [];
             let unreadCarry = '';
+            let unreadChunks = 0;
             let chunksRead = 0;
             let cursor: string | undefined;
             let hitPageCap = false;
@@ -524,6 +525,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               if (budgetMet && isDeck) {
                 unreadCarry = joined.slice(-SLIDE_MARKER_TAIL);
                 for (const row of rows.slice(rows.indexOf(lastRead) + 1)) {
+                  unreadChunks++;
                   const scan = slidesAfter(unreadCarry, row.text);
                   unreadSlides.push(...scan.slides);
                   unreadCarry = scan.carry;
@@ -567,6 +569,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 if (scanCursor !== undefined && !(nextCursor > scanCursor)) break;
                 scanCursor = nextCursor;
                 for (const row of rows) {
+                  unreadChunks++;
                   const scan = slidesAfter(unreadCarry, row.text);
                   unreadSlides.push(...scan.slides);
                   unreadCarry = scan.carry;
@@ -605,7 +608,12 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             // reporting chunks-read as "Chunks" would tell the model a partial file was the whole one.
             // Skipped when the walk exhausted the file, where chunksRead already IS that count - which is
             // the normal shape for a file inside the budget, and this runs once per delivered file.
-            const totalChunks = exhausted ? chunksRead : await chunkRepo.countByFabFileId(file.id);
+            // A deck walk that reached the end has counted the rest, so it is skipped there too.
+            const totalChunks = exhausted
+              ? chunksRead
+              : deckTotalKnown
+                ? chunksRead + unreadChunks
+                : await chunkRepo.countByFabFileId(file.id);
             const fileTags = file.tags?.map(t => t.name).join(', ') || 'none';
             const leftUnread = chunksRead < totalChunks;
             const chunkLabel = leftUnread ? `${totalChunks} (${chunksRead} read)` : `${totalChunks}`;

@@ -139,7 +139,12 @@ export const getFileContent = async (
         const errorMessage = error instanceof Error ? error.message : String(error);
         throw new CorruptedFileError(fabFile.fileName, 'PPTX', errorMessage);
       }
-      content = (await extractPptxSlideTexts(zip, logger)).join('\n\n');
+      try {
+        content = (await extractPptxSlideTexts(zip, logger)).join('\n\n');
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        throw new CorruptedFileError(fabFile.fileName, 'PPTX', errorMessage);
+      }
       break;
     }
     case SupportedFabFileMimeTypes.TXT_PLAIN:

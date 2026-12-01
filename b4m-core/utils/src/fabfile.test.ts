@@ -246,6 +246,19 @@ describe('getFileContent PPTX extraction', () => {
 
     await expect(getFileContent(deckFile, { storage, logger })).rejects.toThrow(/deck\.pptx.*corrupted/);
   });
+
+  it('reports a slide entry that fails to inflate as corrupted', async () => {
+    const zip = new JSZip();
+    const name = 'ppt/slides/slide1.xml';
+    zip.file(name, `<p:sld><a:t>${'x'.repeat(2000)}</a:t></p:sld>`);
+    const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // The local header's name is followed directly by the compressed data (no extra field here).
+    const dataAt = bytes.indexOf(name) + name.length;
+    bytes.fill(0xff, dataAt, dataAt + 16);
+    mockAxiosGet.mockResolvedValue({ data: bytes });
+
+    await expect(getFileContent(deckFile, { storage, logger })).rejects.toThrow(/deck\.pptx.*corrupted/);
+  });
 });
 
 describe('getFileContent password-protected PDF', () => {
