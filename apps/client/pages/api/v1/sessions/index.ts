@@ -32,6 +32,7 @@ import {
   NotFoundError,
   canUseSurface,
   getWorkspaceSurface,
+  ADMIN_ASSISTANT_SURFACE,
 } from '@bike4mind/common';
 import { surfaceAccessForRequest } from '@server/entitlements/surfaceAccess';
 import { projectService } from '@bike4mind/services';
@@ -96,6 +97,9 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     getWorkspaceSurface(body.surface) &&
     !canUseSurface(await surfaceAccessForRequest(req)(), body.surface)
   ) {
+    throw new ForbiddenError('You do not have access to that workspace');
+  }
+  if (body.surface === ADMIN_ASSISTANT_SURFACE && req.user.isAdmin !== true) {
     throw new ForbiddenError('You do not have access to that workspace');
   }
 
