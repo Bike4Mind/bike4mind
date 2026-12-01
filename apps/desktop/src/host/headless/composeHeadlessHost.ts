@@ -1,15 +1,11 @@
-import { join } from 'node:path';
 import type { AuthState } from '@shared/auth';
 import type { HostCapability } from '@shared/hostProtocol';
-import { AttachmentStore } from '../../main/chat/AttachmentStore';
-import { ModelCatalog } from '../../main/chat/ModelCatalog';
 import { createHeadlessHostAuth, type HeadlessHostAuth, type HeadlessHostAuthOptions } from '../auth/HeadlessHostAuth';
 import { ensurePrivateDirectory } from '../auth/privateDirectory';
-import { HostRuntime } from '../HostRuntime';
-import { createHostPermissionStack } from '../permissionStack';
 import type { HostEnvironment, HostEventSink } from '../ports';
-import { hostProtectedLocations } from '../protection';
-import { createHostControl, HostEventRelay, HostServer } from '../server';
+import type { HostServer } from '../server';
+import type { HostRuntime } from '../HostRuntime';
+import { composeHost } from '../composeHost';
 import { loadHostId } from '../hostIdentity';
 import type { HostLogger } from './logging';
 
@@ -86,61 +82,34 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     appName: 'Bike4Mind Host',
     platform: process.platform,
   };
-  const protection = hostProtectedLocations(environment, logger);
-  const { skills, permissions } = createHostPermissionStack({ environment, protection, auth, logger });
-  const attachmentsDirectory = join(dataDirectory, 'attachments');
-  const models = new ModelCatalog(
-    {
-      logger,
-      getApiClient: () => auth.getApiClient(),
-      getEnvironmentUrl: () => auth.getState().environment.url,
-    },
-    // No local model servers on this host: the hosted list is the whole catalog.
-    { models: async () => [] }
-  );
-
-  const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
-  const runtime = new HostRuntime({
+  const host = composeHost({
     environment,
-    events: relay.tee(noWindowSink),
     auth,
     logger,
-    protection,
-    collaborators: {
-      attachments: new AttachmentStore(attachmentsDirectory, logger),
-      models,
-      permissions,
-      skills,
-      // Attachments sit inside the data directory but hold only what the user attached; see registerChat.
-      shareableUnderProtected: [attachmentsDirectory],
+    control: {
+      hostId: async () => hostId,
+      version,
+      homeDirectory,
+      capabilities: HEADLESS_HOST_CAPABILITIES,
+      account: () => auth.status().account,
+      startSignIn: () => auth.startSignIn(),
+      onAuthStateChanged: listener => {
+        authListeners.add(listener);
+        return () => authListeners.delete(listener);
+      },
     },
+    // No local model servers on this host: the hosted list is the whole catalog.
+    models: { local: { models: async () => [] } },
+    events: noWindowSink,
   });
-
-  const control = createHostControl({
-    hostId: async () => hostId,
-    version,
-    homeDirectory,
-    capabilities: HEADLESS_HOST_CAPABILITIES,
-    account: () => auth.status().account,
-    startSignIn: () => auth.startSignIn(),
-    onAuthStateChanged: listener => {
-      authListeners.add(listener);
-      return () => authListeners.delete(listener);
-    },
-  });
-  const server = new HostServer(runtime, relay, logger, control);
 
   return {
     hostId,
-    server,
-    runtime,
+    server: host.server,
+    runtime: host.runtime,
     auth,
     dispose: () => {
-      server.dispose();
-      runtime.service.dispose();
-      void runtime.uploads?.dispose();
-      skills.dispose();
-      permissions.dispose();
+      host.dispose();
       auth.dispose();
     },
   };

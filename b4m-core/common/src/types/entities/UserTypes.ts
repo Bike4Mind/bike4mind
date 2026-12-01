@@ -662,6 +662,8 @@ export interface IUser extends ICreditHolder {
    * rejected server-side on all verify paths (REST, websocket, refresh).
    */
   tokenVersion: number;
+  /** Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts). */
+  roleAssignmentVersion?: number;
 
   /**
    * When true, the user must change their password before accessing the application.

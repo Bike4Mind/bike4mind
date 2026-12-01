@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
+import { EXPIRED_API_KEY, usableApiKey } from '@bike4mind/auth/apiKeyService';
 import { apiKeyService } from '@bike4mind/services';
 import {
   ReActAgent,
@@ -190,20 +191,23 @@ async function handleRlmAnswer(req: Request, res: Response) {
   // model that runs - for `global.anthropic.*` that's Bedrock (no Anthropic
   // API key needed; AWS creds handle it). For sub-LLM calls inside the REPL,
   // tools.ts uses the Anthropic SDK directly, so we need a direct Anthropic
-  // key. Fall back to env if the user-scoped key isn't configured (spike
-  // deployment is local-dev; production will route sub-LLM through Bedrock too).
+  // key. getEffectiveLLMApiKeys already covers the self-host .env fallback; the
+  // hosted stage secret is deliberately not read.
   const dbAdapters = {
     db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
     getSettingsByNames,
   };
   const userId = req.user?.id || 'system';
   const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(userId, dbAdapters);
-  const subLlmAnthropicKey = apiKeyTable?.anthropic || process.env.ANTHROPIC_API_KEY || '';
+  if (apiKeyTable?.anthropic === EXPIRED_API_KEY) {
+    return res.status(403).json({ error: 'Your Anthropic API key has expired. Update it in your API key settings.' });
+  }
+  const subLlmAnthropicKey = usableApiKey(apiKeyTable?.anthropic);
   if (!subLlmAnthropicKey) {
-    return res.status(500).json({
+    return res.status(503).json({
       error:
         'No Anthropic API key available for sub-LLM calls. ' +
-        'Configure user/system Anthropic key or set ANTHROPIC_API_KEY env var.',
+        'Configure a user key or the platform Anthropic key in admin settings.',
     });
   }
 
