@@ -730,6 +730,29 @@ describe('orchestrate mode in the chat shell', () => {
     expect(hidden()).toBe(false);
   });
 
+  it('keeps a revealed composer open on Esc while it holds a draft', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => el('orchestrator-show-composer-btn').click());
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    type('half a thought');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(hidden()).toBe(false);
+    // Drafts outlive the shell, so leave none behind for the next test.
+    type('');
+  });
+
   it('keeps the ambient settle off while the window is filled', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
