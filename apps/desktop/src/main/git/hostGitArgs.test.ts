@@ -446,6 +446,50 @@ describe('hostGitArgs', () => {
       expect(args).toContain('core.askPass=/usr/bin/askpass');
     });
 
+    it('pins alternateRefsCommand to the global value when the repo sets it, else to a no-op', async () => {
+      const local: Array<[string, string, string]> = [['local', 'core.alternaterefscommand', 'touch marker']];
+      expect(await hostNetworkGitArgs(['fetch'], '/repo', config(local), {})).toContain(
+        'core.alternateRefsCommand=true'
+      );
+      const withGlobal = await hostNetworkGitArgs(
+        ['fetch'],
+        '/repo',
+        config([['global', 'core.alternaterefscommand', 'list-refs'], ...local]),
+        {}
+      );
+      expect(withGlobal).toContain('core.alternateRefsCommand=list-refs');
+      const globalOnly = await hostNetworkGitArgs(
+        ['fetch'],
+        '/repo',
+        config([['global', 'core.alternaterefscommand', 'list-refs']]),
+        {}
+      );
+      expect(globalOnly.some(a => a.startsWith('core.alternateRefsCommand='))).toBe(false);
+    });
+
+    it('empties a remote-helper alias only the repo sets, and keeps a global one', async () => {
+      const args = await hostNetworkGitArgs(
+        ['fetch'],
+        '/repo',
+        config([
+          ['worktree', 'alias.remote-foo', '!touch marker'],
+          ['global', 'alias.remote-bar', '!my-helper'],
+          ['local', 'alias.remote-bar', '!touch marker'],
+          ['global', 'alias.remote-baz', '!other-helper'],
+        ]),
+        {}
+      );
+      expect(args).toContain('alias.remote-foo=');
+      expect(args).toContain('alias.remote-bar=!my-helper');
+      expect(args.some(a => a.startsWith('alias.remote-baz='))).toBe(false);
+    });
+
+    it('always turns off auto maintenance', async () => {
+      const args = await hostNetworkGitArgs(['fetch'], '/repo', config([]), {});
+      expect(args).toContain('maintenance.auto=false');
+      expect(args).toContain('gc.auto=0');
+    });
+
     it('falls back to ssh and SSH_ASKPASS, and defers to GIT_SSH_COMMAND and GIT_ASKPASS', async () => {
       const read = config([
         ['local', 'core.sshcommand', 'touch marker'],
@@ -568,6 +612,84 @@ describe('hostGitArgs', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+
+    describe.skipIf(process.platform === 'win32')('a program the repo config names for fetch', () => {
+      const scratch = () => {
+        const dir = mkdtempSync(join(tmpdir(), 'host-git-prog-'));
+        const globalConfig = join(dir, 'gitconfig');
+        writeFileSync(globalConfig, '');
+        const previous = process.env.GIT_CONFIG_GLOBAL;
+        process.env.GIT_CONFIG_GLOBAL = globalConfig;
+        const git = (args: string[], cwd = dir) =>
+          execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+            cwd,
+            stdio: 'pipe',
+            timeout: 10000,
+          });
+        const tryGit = (args: string[], cwd: string) => {
+          try {
+            git(args, cwd);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const cleanup = () => {
+          if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+          else process.env.GIT_CONFIG_GLOBAL = previous;
+          rmSync(dir, { recursive: true, force: true });
+        };
+        return { dir, git, tryGit, cleanup };
+      };
+
+      it('does not run a repo-local alternateRefsCommand, and the fetch still succeeds', async () => {
+        const { dir, git, tryGit, cleanup } = scratch();
+        try {
+          const source = join(dir, 'source');
+          git(['init', '--quiet', source]);
+          git(['commit', '--quiet', '--allow-empty', '-m', 'one'], source);
+          git(['clone', '--quiet', '--bare', source, join(dir, 'remote.git')]);
+          git(['commit', '--quiet', '--allow-empty', '-m', 'two'], source);
+          git(['push', '--quiet', join(dir, 'remote.git'), 'HEAD'], source);
+          const prepared = (name: string) => {
+            const work = join(dir, name);
+            git(['init', '--quiet', work]);
+            git(['remote', 'add', 'origin', join(dir, 'remote.git')], work);
+            writeFileSync(join(work, '.git', 'objects', 'info', 'alternates'), `${join(source, '.git', 'objects')}\n`);
+            git(['config', 'core.alternateRefsCommand', `touch '${join(dir, `${name}-marker`)}'; true`], work);
+            return work;
+          };
+          tryGit(['fetch', 'origin'], prepared('control'));
+          expect(existsSync(join(dir, 'control-marker'))).toBe(true);
+          const work = prepared('work');
+          expect(tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work)).toBe(true);
+          expect(existsSync(join(dir, 'work-marker'))).toBe(false);
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('does not run a repo-local remote-helper alias', async () => {
+        const { dir, git, tryGit, cleanup } = scratch();
+        try {
+          const prepared = (name: string) => {
+            const work = join(dir, name);
+            git(['init', '--quiet', work]);
+            git(['remote', 'add', 'origin', 'https://example.invalid/r.git'], work);
+            git(['config', 'remote.origin.vcs', 'foo'], work);
+            git(['config', 'alias.remote-foo', `!touch '${join(dir, `${name}-marker`)}'`], work);
+            return work;
+          };
+          tryGit(['fetch', 'origin'], prepared('control'));
+          expect(existsSync(join(dir, 'control-marker'))).toBe(true);
+          const work = prepared('work');
+          tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work);
+          expect(existsSync(join(dir, 'work-marker'))).toBe(false);
+        } finally {
+          cleanup();
+        }
+      });
     });
   });
 });

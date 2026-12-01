@@ -79,7 +79,7 @@ export type ConfigEntry = { scope: string; key: string; value: string; submodule
 export type ScopedConfigReader = (cwd: string) => Promise<ConfigEntry[]>;
 
 const NETWORK_KEYS =
-  '^(credential\\.(.*\\.)?helper|core\\.sshcommand|core\\.askpass|core\\.gitproxy|remote\\..+\\.(uploadpack|receivepack))$';
+  '^(credential\\.(.*\\.)?helper|core\\.sshcommand|core\\.askpass|core\\.gitproxy|core\\.alternaterefscommand|alias\\.remote-.+|remote\\..+\\.(uploadpack|receivepack))$';
 
 /** Repository settings that name a program git runs while it reads or writes work-tree files. */
 const PROGRAM_KEYS =
@@ -219,9 +219,10 @@ const readProgramConfig: ProgramConfigReader = async directory => {
 };
 
 /**
- * Overrides for a git call that touches the network: the base set, plus credential, ssh and
- * askpass settings restricted to the user's own system/global config. Needs git 2.26+ for
- * `--show-scope`; on an older git the lookup fails and no credential helper is kept.
+ * Overrides for a git call that touches the network: the base set, plus credential, ssh, askpass,
+ * alternate-refs and `remote-<name>` alias settings restricted to the user's own system/global config,
+ * and auto maintenance off. Needs git 2.26+ for `--show-scope`; on an older git the lookup fails and no
+ * credential helper is kept.
  *
  * `env` is this process's environment; for a WSL folder only what crosses into Linux counts.
  */
@@ -249,6 +250,17 @@ export async function hostNetworkGitArgs(
   if (!env.GIT_ASKPASS && setByRepo('core.askpass')) {
     overrides.push('-c', `core.askPass=${lastTrusted('core.askpass') ?? env.SSH_ASKPASS ?? ''}`);
   }
+  // `true` lists no alternate tips; an empty value is still run as a command.
+  if (setByRepo('core.alternaterefscommand')) {
+    overrides.push('-c', `core.alternateRefsCommand=${lastTrusted('core.alternaterefscommand') ?? 'true'}`);
+  }
+  // A remote's `vcs` or a rewritten URL makes git run `git remote-<name>`, which resolves to an alias of that name.
+  const repoAliases = new Set(
+    entries.filter(entry => entry.key.startsWith('alias.') && !TRUSTED_SCOPES.has(entry.scope)).map(entry => entry.key)
+  );
+  for (const key of repoAliases) overrides.push('-c', `${key}=${lastTrusted(key) ?? ''}`);
+  // Auto maintenance would run gc, whose multi-valued gc.recentObjectsHook a `-c` cannot reset.
+  overrides.push('-c', 'maintenance.auto=false', '-c', 'gc.auto=0');
   // git keeps the first value of these, so a later `-c` cannot pin them: the transport that runs one is refused instead.
   const repoSets = (pattern: RegExp) =>
     entries.some(entry => pattern.test(entry.key) && !TRUSTED_SCOPES.has(entry.scope));

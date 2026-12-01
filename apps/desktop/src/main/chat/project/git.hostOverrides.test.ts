@@ -100,13 +100,17 @@ describe('git host overrides', () => {
 
   it('adds the network overrides to fetch', async () => {
     execFile.mockImplementation((_cmd, args, _opts, cb) =>
-      args[0] === 'config' ? cb(null, 'local\0core.sshcommand\ntouch marker\0') : cb(null, { stdout: '', stderr: '' })
+      args[0] === 'config'
+        ? cb(null, 'local\0core.sshcommand\ntouch marker\0local\0core.alternaterefscommand\ntouch marker\0')
+        : cb(null, { stdout: '', stderr: '' })
     );
     await fetchRemoteFor('/repo-net', 'origin/main');
     const fetchCall = execFile.mock.calls.find(([, args]) => args.includes('fetch'));
     expect(fetchCall?.[1].slice(0, HOST_GIT_CONFIG_ARGS.length)).toEqual([...HOST_GIT_CONFIG_ARGS]);
     expect(fetchCall?.[1]).toContain('credential.helper=');
     expect(fetchCall?.[1]).toContain('core.sshCommand=ssh');
+    expect(fetchCall?.[1]).toContain('core.alternateRefsCommand=true');
+    expect(fetchCall?.[1]).toContain('maintenance.auto=false');
     expect(execFile.mock.calls.map(([file, args]) => [file, args[0]])).toEqual([
       ['C:\\Git\\cmd\\git.exe', 'config'],
       ['C:\\Git\\cmd\\git.exe', '-c'],
