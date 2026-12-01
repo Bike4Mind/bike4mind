@@ -257,6 +257,7 @@ function SaveStatus({ artifact }: { artifact: ChatArtifactView }) {
 export function ArtifactCard({
   artifact,
   fill = false,
+  showPublish = true,
 }: {
   /** A reply's artifact carries the model's identifier; a library row does not. */
   artifact: ChatArtifactView & Pick<ChatArtifact, 'identifier'>;
@@ -265,6 +266,8 @@ export function ArtifactCard({
    * view, whose own header already names the artifact. A type drawn only as source shows it open.
    */
   fill?: boolean;
+  /** False where the caller offers publishing itself, as the Artifacts place's actions row does. */
+  showPublish?: boolean;
 }) {
   const [showSource, setShowSource] = useState(() => fill && !RENDERED_TYPES.has(artifact.type));
   // Passed straight to MermaidArtifact as its failure callback: a useState setter is stable,
@@ -422,9 +425,11 @@ export function ArtifactCard({
         {/* Sharing sits below saving and reads as a separate act, because it is one: the row
             above happened on its own as the turn finished, and nothing below here happens
             until the user asks for it. */}
-        <Box sx={{ mt: 0.5 }}>
-          <ArtifactPublishControl artifact={artifact} />
-        </Box>
+        {showPublish && (
+          <Box sx={{ mt: 0.5 }}>
+            <ArtifactPublishControl artifact={artifact} />
+          </Box>
+        )}
       </Box>
     </Sheet>
   );
