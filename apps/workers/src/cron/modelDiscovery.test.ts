@@ -18,6 +18,8 @@ const {
   connectDB,
   whenCatalogSeeded,
   sourceFactories,
+  getAvailableModels,
+  logExpiringModels,
 } = vi.hoisted(() => {
   // One stub instance per source name, so two builds of the adapters produce
   // arrays that compare equal and the registry stays inspectable by name.
@@ -29,6 +31,8 @@ const {
     return stubs.get(name);
   };
   return {
+    getAvailableModels: vi.fn(async () => [] as unknown[]),
+    logExpiringModels: vi.fn(),
     runModelDiscovery: vi.fn(),
     publishModelPriceSnapshot: vi.fn(async () => {}),
     emitMetrics: vi.fn(async () => {}),
@@ -74,6 +78,11 @@ vi.mock('@bike4mind/services', () => ({
     DEFAULT_BUDGET_MS: 600_000,
     ...sourceFactories,
   },
+}));
+vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
+  getAvailableModels,
+  logExpiringModels,
 }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics }));
 vi.mock('./modelPriceSnapshotWriter', () => ({ publishModelPriceSnapshot }));
@@ -152,6 +161,20 @@ describe('hosted cron handler', () => {
       fromWorker.sources.map((s: { name: string }) => s.name)
     );
     expect(fromCron.resolveDispatch).toBe(fromWorker.resolveDispatch);
+  });
+
+  it('logs expiring models from the static tables after the run', async () => {
+    const models = [{ id: 'model-a' }];
+    getAvailableModels.mockResolvedValueOnce(models);
+    await handler({});
+    expect(getAvailableModels).toHaveBeenCalledWith(null);
+    expect(logExpiringModels).toHaveBeenCalledWith(models);
+  });
+
+  it('does not fail the run when the expiring-model check throws', async () => {
+    getAvailableModels.mockRejectedValueOnce(new Error('catalog unavailable'));
+    await expect(handler({})).resolves.toMatchObject({ statusCode: 200 });
+    expect(logExpiringModels).not.toHaveBeenCalled();
   });
 
   it('emits the run metrics', async () => {

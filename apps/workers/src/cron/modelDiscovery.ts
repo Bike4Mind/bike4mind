@@ -14,6 +14,7 @@
 import type { Context } from 'aws-lambda';
 import { connectDB } from '@bike4mind/database';
 import { modelDiscoveryService } from '@bike4mind/services';
+import { getAvailableModels, logExpiringModels } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitDiscoveryMetrics, emitDiscoveryRunFailure } from '@workers/modelDiscovery/metrics';
@@ -49,6 +50,17 @@ function budgetFrom(context?: Context): number {
   return Math.min(modelDiscoveryService.DEFAULT_BUDGET_MS, Math.max(MIN_BUDGET_MS, remainingMs - BUDGET_HEADROOM_MS));
 }
 
+/** Static adapter tables and the sunset map only (null user); a failure must not fail the discovery run. */
+export async function warnExpiringModels(): Promise<void> {
+  try {
+    logExpiringModels(await getAvailableModels(null));
+  } catch (error) {
+    logger.warn('[model-discovery] expiring-model check failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export async function handler(event: ModelDiscoveryEvent = {}, context?: Context) {
   const stage = Resource.App.stage;
   let connected = false;
@@ -64,6 +76,8 @@ export async function handler(event: ModelDiscoveryEvent = {}, context?: Context
     // A skipped run did nothing and wrote no run document; emitting its zeros
     // would make a lease contention look like a discovery that found nothing.
     if (result.outcome !== 'skipped') await emitDiscoveryMetrics(result, stage, HOST);
+
+    await warnExpiringModels();
 
     logger.info('[model-discovery] run complete', {
       outcome: result.outcome,
