@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { arityPrefix } from '../tools/bashArity';
 import type { ApprovalLogEntry } from './ApprovalLog';
+import { isFloorCode } from './hardFloor';
 
 /**
  * A digest of the approval log a user can hand to a maintainer: which calls asked, why, and how
@@ -118,6 +119,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
+    case 'floor':
+      return 'hard floor';
     case 'system':
       return `system: ${decidedBy.reason}`;
   }
@@ -174,10 +177,14 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     .sort((a, b) => a - b);
 
   const rows = new Map<string, PatternRow>();
+  const floorKeys = new Set<string>();
+  const rowKey = (row: PatternRow): string => `${row.tool}\x00${row.pattern}\x00${row.project ?? ''}`;
   for (const entry of asked) {
     const project = entry.project ? basename(entry.project) : null;
+    const floorHeld = (entry.askedFor ?? []).some(isFloorCode);
     for (const pattern of entryPatterns(entry)) {
       const key = `${entry.tool}\x00${pattern}\x00${project ?? ''}`;
+      if (floorHeld) floorKeys.add(key);
       const row = rows.get(key) ?? { tool: entry.tool, pattern, project, asked: 0, allowed: 0, denied: 0 };
       row.asked++;
       if (entry.approval.outcome === 'allowed') row.allowed++;
@@ -188,7 +195,9 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
   const prompted = [...rows.values()].sort((a, b) => b.asked - a.asked || a.pattern.localeCompare(b.pattern));
 
   const refused = entries.filter(
-    entry => entry.approval.decidedBy.kind === 'system' && entry.approval.decidedBy.reason === 'error'
+    entry =>
+      entry.approval.decidedBy.kind === 'floor' ||
+      (entry.approval.decidedBy.kind === 'system' && entry.approval.decidedBy.reason === 'error')
   );
 
   return {
@@ -205,7 +214,10 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     deciders: counted('decider', entries.map(deciderLabel)),
     reasons: counted('reason', asked.map(reasonLabel)),
     prompted: prompted.slice(0, TOP_ROWS),
-    alwaysAllowed: prompted.filter(row => row.asked >= 2 && row.denied === 0).slice(0, TOP_ROWS),
+    // A floor-held pattern asks however often it is allowed, so it is no candidate for a rule.
+    alwaysAllowed: prompted
+      .filter(row => row.asked >= 2 && row.denied === 0 && !floorKeys.has(rowKey(row)))
+      .slice(0, TOP_ROWS),
     refusals: counted(
       'pattern',
       refused.flatMap(entry => entryPatterns(entry).map(pattern => `${entry.tool}: ${pattern}`))

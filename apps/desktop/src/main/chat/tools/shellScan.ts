@@ -3545,8 +3545,8 @@ export function splitString(tokens: readonly string[]): SplitString | null {
   return null;
 }
 
-/** The command a wrapper runs, with the wrapper's own words dropped. */
-function withoutWrappers(tokens: readonly string[]): string[] {
+/** The command a wrapper runs, with the wrapper's own words dropped. Exported for the hard floor. */
+export function withoutWrappers(tokens: readonly string[]): string[] {
   return tokens.slice(wrappedStart(tokens));
 }
 

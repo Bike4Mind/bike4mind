@@ -57,7 +57,7 @@ describe('shell approval stop codes', () => {
     ['git -c gpg.program=x commit -m x', true, true],
     ['cat .env; git commit -S -m x', true, true],
     ['cat .env; ls', true, false],
-    ['echo hi > .env', false, false],
+    ['echo hi > .env', true, true],
     ["eval '$X'", false, false],
     ['source ./x.sh', false, false],
     ['ls /etc', false, false],
