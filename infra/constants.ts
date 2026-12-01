@@ -9,10 +9,10 @@ const isStagingStage = $app.stage === 'dev';
  * rule quota, which every preview in the account shares.
  * Crons that should also run on previews (infra/cron.ts) are created unconditionally.
  */
-export const runsScheduledJobs = ['production', 'dev'].includes($app.stage);
+export const runsScheduledJobs = SCHEDULED_JOB_STAGES.includes($app.stage);
 /** Stages that run at full production scale (reserved concurrency, full memory, etc.).
  * Declared in @bike4mind/infra so the admin System Secrets page reads the same roster. */
-import { PRODUCTION_STAGES } from '@bike4mind/infra';
+import { PRODUCTION_STAGES, SCHEDULED_JOB_STAGES } from '@bike4mind/infra';
 export { PRODUCTION_STAGES };
 
 /** Stage default for log groups set in `infra/`; must match `resolveDefaultLogging` in b4m-core/infra. */
