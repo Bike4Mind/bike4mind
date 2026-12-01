@@ -386,6 +386,56 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.getByTestId('datalake-research-rules-error').textContent).toMatch(/300 characters/);
     });
 
+    describe('site lists and a move made while the form is open', () => {
+      const open = () => {
+        const spies = renderPanel({
+          configs: [config({ trustedDomains: [], reviewDomains: ['example.com'], blockedDomains: ['spam.net'] })],
+        });
+        fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+        return spies;
+      };
+      const moved = config({
+        trustedDomains: [],
+        reviewDomains: ['example.com'],
+        blockedDomains: ['spam.net', 'new.org'],
+      });
+
+      it('does not send the old lists when the form never touched them', () => {
+        const spies = open();
+        spies.rerender({ configs: [moved] });
+        fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+
+        const sent = spies.onUpdate.mock.calls[0][1];
+        expect(sent).not.toHaveProperty('trustedDomains');
+        expect(sent).not.toHaveProperty('reviewDomains');
+        expect(sent).not.toHaveProperty('blockedDomains');
+      });
+
+      it('sends a list the form edited, and only that list', () => {
+        const spies = open();
+        spies.rerender({ configs: [moved] });
+        addSite('review', 'added.io');
+        fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
+
+        const sent = spies.onUpdate.mock.calls[0][1];
+        expect(sent.reviewDomains).toEqual(['example.com', 'added.io']);
+        expect(sent).not.toHaveProperty('trustedDomains');
+        expect(sent).not.toHaveProperty('blockedDomains');
+      });
+
+      it('checks reachability against the saved lists for lists it does not send', () => {
+        const spies = renderPanel({
+          configs: [config({ trustedDomains: [], reviewDomains: [], unlistedSources: 'drop' })],
+        });
+        fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
+        spies.rerender({
+          configs: [config({ trustedDomains: [], reviewDomains: ['fresh.com'], unlistedSources: 'drop' })],
+        });
+        expect(screen.queryByTestId('datalake-research-unlisted-error')).toBeNull();
+        expect(screen.getByTestId('datalake-research-save-btn')).toBeEnabled();
+      });
+    });
+
     it('round-trips a saved rule through edit and save', () => {
       const spies = renderPanel({
         configs: [config({ itemRules: [{ condition: 'it is a press release', action: 'block' }] })],
@@ -521,7 +571,7 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.queryByTestId('datalake-research-unlisted-error')).not.toBeInTheDocument();
     });
 
-    it('sends the three lists as arrays and edits them without the Advanced section', () => {
+    it('sends an edited list as an array, without the Advanced section, and leaves the others out', () => {
       const onUpdate = vi.fn().mockResolvedValue(undefined);
       renderPanel({
         configs: [
@@ -542,12 +592,11 @@ describe('DataLakeResearchPanel', () => {
 
       expect(onUpdate).toHaveBeenCalledWith(
         'config-1',
-        expect.objectContaining({
-          trustedDomains: ['a.com'],
-          reviewDomains: ['b.com'],
-          blockedDomains: ['c.com', 'd.org'],
-        })
+        expect.objectContaining({ blockedDomains: ['c.com', 'd.org'] })
       );
+      const sent = onUpdate.mock.calls[0][1];
+      expect(sent).not.toHaveProperty('trustedDomains');
+      expect(sent).not.toHaveProperty('reviewDomains');
     });
 
     it('shows each non-empty list on the saved card as coloured chips, four then a count', () => {

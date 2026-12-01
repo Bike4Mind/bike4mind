@@ -10,8 +10,10 @@ import {
   canonicalItemRules,
   deriveLegacyAllowedDomains,
   isSameDomainSet,
+  normalizeDomainEntry,
   normalizeDomainList,
   RESEARCH_CONFIG_NAME_MAX_CHARS,
+  RESEARCH_DOMAIN_LIST_MAX,
   RESEARCH_FEED_URL_MAX_CHARS,
   RESEARCH_ITEM_RULE_CONDITION_MAX_CHARS,
   RESEARCH_ITEM_RULES_MAX,
@@ -23,6 +25,7 @@ import {
   researchAutoAdmitChange,
   researchConfigChange,
   researchSchedulePausedChange,
+  researchSiteMovedChange,
 } from '../dataLakeService/diffLakeConfig';
 import type { LakeGrant, ManageActor } from '../dataLakeService/manageRule';
 import {
@@ -40,6 +43,7 @@ import {
   LEVER_EQUALITY,
 } from './researchConfigChanges';
 import { normalizeResearchLevers, type ResearchLeversDraft } from './researchLevers';
+import { hostMatchesDomain, matchSource } from './sourceFilter';
 import { firstResearchRunAt, nextResearchRunAfter, normalizeReviewBacklogLimit } from './researchSchedule';
 
 /**
@@ -510,6 +514,100 @@ export async function setResearchSchedulePaused(
       target: { kind: 'researchConfig', id: configId },
       changes: [researchSchedulePausedChange(updated.name, paused)],
       leverChanges: [{ lever: 'schedulePaused', before: existing.schedulePaused === true, after: paused }],
+    },
+    { db, logger }
+  );
+  return updated;
+}
+
+export type ResearchSiteList = 'trusted' | 'review' | 'blocked' | 'none';
+
+const SITE_LIST_LABELS: Record<ResearchSiteList, string> = {
+  trusted: 'Always use',
+  review: 'Ask me first',
+  blocked: 'Never use',
+  none: 'no list',
+};
+
+const SITE_LIST_FIELDS = {
+  trusted: 'trustedDomains',
+  review: 'reviewDomains',
+  blocked: 'blockedDomains',
+} as const;
+
+/**
+ * Moves one site between the three source lists. Like `setResearchSchedulePaused` it does not go
+ * through `updateResearchConfig`, so unrelated levers are never re-validated, but it re-runs the
+ * invariants a list move can break and refuses rather than writes.
+ */
+export async function moveResearchSite(
+  configId: string,
+  lake: LakeConfigAuditLakeRef,
+  input: { domain: string; list: ResearchSiteList },
+  actor: ManageActor,
+  grants: readonly LakeGrant[],
+  { db, logger, audit }: ResearchConfigAdapters
+): Promise<IDataLakeResearchConfigDocument> {
+  const existing = await db.dataLakeResearchConfigs.findByIdInLake(configId, lake.id);
+  if (!existing) throw new NotFoundError('Research configuration not found');
+
+  const host = normalizeDomainEntry(typeof input.domain === 'string' ? input.domain : '');
+  if (!host) throw new BadRequestError('That is not a site address', { field: 'domain' });
+
+  const without = (list: readonly string[]) => list.filter(entry => normalizeDomainEntry(entry) !== host);
+  const lists = {
+    trustedDomains: without(existing.trustedDomains),
+    reviewDomains: without(existing.reviewDomains),
+    blockedDomains: without(existing.blockedDomains),
+  };
+  if (input.list !== 'none') {
+    const field = SITE_LIST_FIELDS[input.list];
+    if (lists[field].length >= RESEARCH_DOMAIN_LIST_MAX) {
+      throw new BadRequestError(
+        `${SITE_LIST_LABELS[input.list]} already holds ${RESEARCH_DOMAIN_LIST_MAX} sites. Remove one first.`,
+        { field }
+      );
+    }
+    lists[field] = [...lists[field], host];
+  }
+
+  const next: ResearchRunLevers = { ...existing, autoAdmitTrusted: existing.autoAdmitTrusted === true, ...lists };
+  if (input.list === 'trusted' || input.list === 'review') {
+    if (matchSource(`https://${host}/`, next).verdict === 'blocked') {
+      const parent = next.blockedDomains.find(domain => hostMatchesDomain(host, domain)) ?? host;
+      throw new BadRequestError(`${parent} is on Never use, which covers this site`, { field: 'domain' });
+    }
+  }
+  assertSourcesReachable(next);
+  assertAutoAdmitEntriesSafe(next);
+
+  const nothingMoved = (Object.keys(lists) as (keyof typeof lists)[]).every(key =>
+    isSameDomainSet(lists[key], existing[key])
+  );
+  if (nothingMoved) return existing;
+
+  const updated = await db.dataLakeResearchConfigs.updateConfig(configId, lake.id, {
+    ...lists,
+    allowedDomains: deriveLegacyAllowedDomains(next),
+    lastUpdatedByUserId: actor.userId,
+  });
+  if (!updated) throw new NotFoundError('Research configuration not found');
+
+  const { leverChanges } = diffResearchConfig(researchConfigStateOf(existing), {
+    ...researchConfigStateOf(existing),
+    name: updated.name,
+    levers: next,
+  });
+  await recordLakeConfigChange(
+    {
+      actor,
+      lake,
+      grants,
+      action: 'update-research-config',
+      ...audit,
+      target: { kind: 'researchConfig', id: configId },
+      changes: [researchSiteMovedChange(updated.name, host, SITE_LIST_LABELS[input.list])],
+      leverChanges,
     },
     { db, logger }
   );

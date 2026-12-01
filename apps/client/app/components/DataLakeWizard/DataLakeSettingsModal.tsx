@@ -34,6 +34,8 @@ import {
   useDeleteDataLakeResearchConfig,
   useLakeConfigHistory,
   useUndoLakeConfigChange,
+  useLakeProposalHostCounts,
+  useMoveResearchSite,
   useReviewDataLakeProposal,
   reviewProposalFailureMessage,
   serverRefusalMessage,
@@ -247,10 +249,16 @@ export function DataLakeSettingsModal({
   const showProposalsTab = !!lake?.canManage && !proposals.isForbidden;
   // Research (#1682) is fetched only while its tab is open, like spend and history: unlike the
   // Proposals queue there is nothing about it the tab label needs to count.
+  // The Proposals tab reads the same configs and runs, to show which site list a card's host is on.
+  const needsResearchData = tab === 'research' || tab === 'proposals';
   const researchConfigs = useDataLakeResearchConfigs(lake?.id ?? null, {
-    enabled: !!lake?.canManage && tab === 'research',
+    enabled: !!lake?.canManage && needsResearchData,
   });
-  const researchRuns = useDataLakeResearchRuns(lake?.id ?? null, { enabled: !!lake?.canManage && tab === 'research' });
+  const researchRuns = useDataLakeResearchRuns(lake?.id ?? null, { enabled: !!lake?.canManage && needsResearchData });
+  const proposalHostCounts = useLakeProposalHostCounts(lake?.id ?? null, {
+    enabled: !!lake?.canManage && tab === 'proposals',
+  });
+  const moveResearchSite = useMoveResearchSite(lake?.id ?? '');
   const createResearchConfig = useCreateDataLakeResearchConfig(lake?.id ?? '');
   const updateResearchConfig = useUpdateDataLakeResearchConfig(lake?.id ?? '');
   const deleteResearchConfig = useDeleteDataLakeResearchConfig(lake?.id ?? '');
@@ -322,7 +330,6 @@ export function DataLakeSettingsModal({
   // The radio edits this; Save applies it. Re-seeded with the form, so Cancel discards it.
   const [draftVisibility, setDraftVisibility] = useState<LakeVisibilityChoice>('private');
   const [researchDirty, setResearchDirty] = useState(false);
-  const [proposalsDirty, setProposalsDirty] = useState(false);
   // Snapshotted with the form, not rebuilt from the live `lake`: a background refetch that brings in
   // someone else's rename would otherwise count as an edit here.
   const [seed, setSeed] = useState<ReturnType<typeof formSeed> | null>(null);
@@ -420,7 +427,7 @@ export function DataLakeSettingsModal({
   // Escape, the backdrop and the close button all come through here; Cancel and a successful save
   // close directly, since both are the user deciding what happens to the edits.
   const requestClose = () => {
-    if (settingsDirty || researchDirty || proposalsDirty) setConfirmDiscardOpen(true);
+    if (settingsDirty || researchDirty) setConfirmDiscardOpen(true);
     else onClose();
   };
   const discardAndClose = () => {
@@ -967,14 +974,12 @@ export function DataLakeSettingsModal({
                     }
                   />
                 </TabPanel>
-                {/* Kept mounted, guarded and keyed like the Research panel below, because a
-                    half-typed decline reason is this panel's own state too. It reports that
-                    reason as dirty state, and an unmount here would lose the text. */}
+                {/* Kept mounted like the Research panel below: a skipped card holds its decline for a
+                    few seconds, and an unmount would send it early. */}
                 {showProposalsTab && (
                   <TabPanel value="proposals" sx={{ p: 0 }} keepMounted>
                     <DataLakeProposalsPanel
                       key={lake?.id}
-                      onDirtyChange={setProposalsDirty}
                       view={proposalsView}
                       onViewChange={view => {
                         if (lake?.id) setProposalsViewFor({ lakeId: lake.id, view });
@@ -999,6 +1004,10 @@ export function DataLakeSettingsModal({
                       }
                       onRestore={proposalId => reviewProposal.mutate({ proposalId, decision: 'restore' })}
                       pendingCanonicalSourceKeys={pendingCanonicalSourceKeys}
+                      configs={researchConfigs.data}
+                      runs={researchRuns.data}
+                      hostCounts={proposalHostCounts.data}
+                      onMoveSite={(move, options) => moveResearchSite.mutate(move, options)}
                     />
                   </TabPanel>
                 )}
