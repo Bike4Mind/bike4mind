@@ -198,8 +198,10 @@ describe('SRE tracking actions admin audit', () => {
 });
 
 describe('GitHub issue number backfill', () => {
+  // No id: the writes must key on the route id, not on the lean id virtual.
   const unnumberedIssueDoc = (status: string) => ({
     ...trackingDoc(status),
+    id: undefined,
     source: 'GITHUB_ISSUE',
     sourceRef: 'https://github.com/acme/app/issues/7',
   });
@@ -227,6 +229,16 @@ describe('GitHub issue number backfill', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(h.backfillGithubIssueNumber).toHaveBeenCalledWith(TRACKING_ID, 7);
     expect(h.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('issue-state self-heals a doc without repoSlug by the route id', async () => {
+    h.findFullById.mockResolvedValue({ ...unnumberedIssueDoc('analyzing'), repoSlug: undefined });
+    const { req, res } = createMocks({ method: 'GET', query: { id: TRACKING_ID } });
+
+    await (issueStateHandler as unknown as Route)(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.setGithubIssueStateById).toHaveBeenCalledWith(TRACKING_ID, 'open');
   });
 
   it('retry writes only the issue number, never the status it read', async () => {
