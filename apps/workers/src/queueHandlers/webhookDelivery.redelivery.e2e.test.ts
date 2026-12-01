@@ -226,6 +226,43 @@ describe('webhookDelivery redelivery', () => {
     expect(h.fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('takes over a pending claim left by a receive that recorded nothing', async () => {
+    h.fetchMock.mockResolvedValue(respond(200));
+    await Cache.create({
+      key: DEDUP_KEY,
+      result: {
+        status: 'pending',
+        owner: 'crashed',
+        deliveryId: 'del-1',
+        startedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        eventType: 'pull_request',
+      },
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+
+    await expect(receive()).resolves.toBeUndefined();
+
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+    expect((await Cache.findOne({ key: DEDUP_KEY }).lean())?.result).toMatchObject({ status: 'completed' });
+    expect(await WebhookDelivery.findOne({ deliveryId: 'del-1' }).lean()).toMatchObject({ status: 'success' });
+  });
+
+  it('sends again once an unreleased claim has gone stale', async () => {
+    h.fetchMock.mockResolvedValueOnce(respond(503)).mockResolvedValueOnce(respond(200));
+    vi.spyOn(cacheRepository, 'casDeleteDedup').mockRejectedValueOnce(new Error('cache delete unavailable'));
+
+    await expect(receive()).rejects.toThrow('HTTP 503');
+    await expect(receive()).rejects.toThrow('pending');
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+
+    const staleAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    await Cache.updateOne({ key: DEDUP_KEY }, { $set: { 'result.startedAt': staleAt } });
+    await expect(receive()).resolves.toBeUndefined();
+
+    expect(h.fetchMock).toHaveBeenCalledTimes(2);
+    expect((await Cache.findOne({ key: DEDUP_KEY }).lean())?.result).toMatchObject({ status: 'completed' });
+  });
+
   it('acks redelivery of a permanent endpoint failure', async () => {
     h.fetchMock.mockResolvedValue(respond(404));
 

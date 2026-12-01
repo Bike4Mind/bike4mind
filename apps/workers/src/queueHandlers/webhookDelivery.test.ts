@@ -45,6 +45,7 @@ vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
 }));
 
 import { WebhookDeliveryStatus } from '@bike4mind/common';
+import { ConflictError } from '@bike4mind/common';
 import { dispatch } from './webhookDelivery';
 import { configureSecretsAtRest } from '@bike4mind/utils/security';
 
@@ -152,7 +153,10 @@ describe('webhookDelivery dispatch', () => {
     expect(h.casDeleteDedup).not.toHaveBeenCalled();
 
     h.claimDedup.mockResolvedValue({ claimed: false, existingData: { status: 'pending', owner: 'original' } });
-    await expect(runDispatch()).rejects.toThrow('claim is pending');
+    await expect(runDispatch()).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('claim is pending'),
+    });
     expect(h.fetchMock).toHaveBeenCalledOnce();
     expect(h.incrementConsecutiveFailuresAtomic).toHaveBeenCalledOnce();
   });
@@ -226,6 +230,58 @@ describe('webhookDelivery dispatch', () => {
     expect(h.findDelivery).toHaveBeenCalledWith('del-1', 'sub-1');
     expect(h.fetchMock).not.toHaveBeenCalled();
     expect(h.casUpdateDedup).not.toHaveBeenCalled();
+  });
+
+  describe('pending claim held by another receive', () => {
+    const pendingAgo = (ms: number, owner = 'crashed') => ({
+      claimed: false,
+      existingData: { status: 'pending', owner, startedAt: new Date(Date.now() - ms).toISOString() },
+    });
+
+    it('defers a fresh pending claim as a conflict without a takeover or a POST', async () => {
+      h.claimDedup.mockResolvedValue(pendingAgo(5 * 1000, 'other'));
+
+      await expect(runDispatch()).rejects.toBeInstanceOf(ConflictError);
+
+      expect(h.casUpdateDedup).not.toHaveBeenCalled();
+      expect(h.fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('takes over a stale pending claim and delivers', async () => {
+      h.claimDedup.mockResolvedValue(pendingAgo(5 * 60 * 1000));
+
+      await expect(runDispatch()).resolves.toBeUndefined();
+
+      const pending = h.claimDedup.mock.calls[0][1];
+      expect(h.casUpdateDedup).toHaveBeenNthCalledWith(
+        1,
+        'webhook-delivery-evt-1-sub-1',
+        'owner',
+        'crashed',
+        expect.objectContaining({ status: 'pending', owner: pending.owner }),
+        60 * 60 * 1000
+      );
+      expect(pending.owner).not.toBe('crashed');
+      expect(h.fetchMock).toHaveBeenCalledOnce();
+      expect(h.recordAttempt).toHaveBeenCalledWith(expect.objectContaining({ status: WebhookDeliveryStatus.Success }));
+      expect(h.casUpdateDedup).toHaveBeenLastCalledWith(
+        'webhook-delivery-evt-1-sub-1',
+        'owner',
+        pending.owner,
+        expect.objectContaining({ status: 'completed' }),
+        60 * 60 * 1000
+      );
+    });
+
+    it('defers as a conflict when another receive wins the stale takeover', async () => {
+      h.claimDedup.mockResolvedValue(pendingAgo(5 * 60 * 1000));
+      h.casUpdateDedup.mockResolvedValue(false);
+
+      await expect(runDispatch()).rejects.toBeInstanceOf(ConflictError);
+
+      expect(h.casUpdateDedup).toHaveBeenCalledOnce();
+      expect(h.fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   it('retains accepted history without changing a replacement claim', async () => {

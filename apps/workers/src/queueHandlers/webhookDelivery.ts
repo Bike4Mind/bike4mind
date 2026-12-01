@@ -28,6 +28,7 @@ import { Logger } from '@bike4mind/observability';
 import { decryptStoredSecret } from '@bike4mind/server-utils/security/tokenEncryption';
 import { fetchPinned, SsrfError, validateTargetUrl } from '@bike4mind/server-utils/utils/ssrfProtection';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { ConflictError } from '@bike4mind/server-utils/utils/errors';
 import {
   buildSignedWebhookHeaders,
   PERMANENT_FAILURE_CODES,
@@ -80,6 +81,10 @@ const DEDUP_KEY_PREFIX = 'webhook-delivery-';
  */
 const DEDUP_TTL_MS = 60 * 60 * 1000;
 
+// Must stay above the handler's 30s Lambda timeout and below the queue's 2-minute visibility timeout
+// (infra/queues.ts): a redelivery then finds a dead receive's claim stale, an overlapping duplicate does not.
+const STALE_CLAIM_MS = 60 * 1000;
+
 /**
  * Maximum retries before giving up
  */
@@ -121,17 +126,14 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   // Only the first Lambda to reach this point will successfully claim the key
   const dedupKey = `${DEDUP_KEY_PREFIX}${payload.eventId}-${payload.subscriptionId}`;
   const claimOwner = randomUUID();
-  const claimResult = await cacheRepository.claimDedup(
-    dedupKey,
-    {
-      status: 'pending',
-      owner: claimOwner,
-      deliveryId: payload.deliveryId,
-      startedAt: new Date().toISOString(),
-      eventType: payload.eventType,
-    },
-    DEDUP_TTL_MS
-  );
+  const pendingClaim = {
+    status: 'pending',
+    owner: claimOwner,
+    deliveryId: payload.deliveryId,
+    startedAt: new Date().toISOString(),
+    eventType: payload.eventType,
+  };
+  const claimResult = await cacheRepository.claimDedup(dedupKey, pendingClaim, DEDUP_TTL_MS);
 
   if (!claimResult.claimed) {
     logger.info('Delivery already claimed by another worker', {
@@ -162,7 +164,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       await finishClaim(dedupKey, receipt.owner, payload, 'completed');
       return;
     }
-    throw new RetryableError('Delivery claim is pending; defer without sending another POST');
+    if (!(await takeOverStaleClaim(dedupKey, receipt, pendingClaim))) {
+      throw new ConflictError('Delivery claim is pending; defer without sending another POST');
+    }
+    logger.warn('Took over a stale webhook delivery claim', {
+      staleOwner: receipt?.owner,
+      staleStartedAt: receipt?.startedAt,
+    });
   }
 
   const attempt: DeliveryAttempt = { outcome: 'retryable' };
@@ -476,8 +484,25 @@ async function finishClaim(
 }
 
 /**
+ * Replace a pending claim older than STALE_CLAIM_MS with this receive's claim, guarded on its old owner so
+ * only one redelivery wins. Returns false when the claim is fresh, malformed, or changed hands.
+ */
+async function takeOverStaleClaim(
+  dedupKey: string,
+  receipt: Record<string, unknown> | undefined,
+  claim: Record<string, unknown>
+): Promise<boolean> {
+  const startedAt = typeof receipt?.startedAt === 'string' ? Date.parse(receipt.startedAt) : NaN;
+  if (typeof receipt?.owner !== 'string' || !Number.isFinite(startedAt) || Date.now() - startedAt <= STALE_CLAIM_MS) {
+    return false;
+  }
+  return cacheRepository.casUpdateDedup(dedupKey, 'owner', receipt.owner, claim, DEDUP_TTL_MS);
+}
+
+/**
  * Drop this receive's `pending` claim so the SQS redelivery can claim it and retry. The owner guard
- * leaves any newer claim alone. A surviving pending claim defers redelivery instead of acking it.
+ * leaves any newer claim alone. A claim that survives a failed release defers redelivery until it is
+ * stale, then a redelivery takes it over.
  */
 async function releaseClaim(dedupKey: string, owner: string, logger: Logger): Promise<void> {
   try {
