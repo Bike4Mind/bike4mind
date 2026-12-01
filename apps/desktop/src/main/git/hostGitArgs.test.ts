@@ -484,10 +484,39 @@ describe('hostGitArgs', () => {
       expect(args.some(a => a.startsWith('alias.remote-baz='))).toBe(false);
     });
 
-    it('always turns off auto maintenance', async () => {
+    it('always turns off auto maintenance and command autocorrection', async () => {
       const args = await hostNetworkGitArgs(['fetch'], '/repo', config([]), {});
       expect(args).toContain('maintenance.auto=false');
       expect(args).toContain('gc.auto=0');
+      expect(args).toContain('help.autocorrect=0');
+    });
+
+    it('disables every config-defined hook, whichever scope names it', async () => {
+      const args = await hostNetworkGitArgs(
+        ['fetch'],
+        '/repo',
+        config([
+          ['local', 'hook.lint.command', 'touch marker'],
+          ['global', 'hook.a.b.event', 'reference-transaction'],
+          ['local', 'hook.lint.event', 'reference-transaction'],
+        ]),
+        {}
+      );
+      expect(args.filter(a => a.startsWith('hook.'))).toEqual(['hook.lint.enabled=false', 'hook.a.b.enabled=false']);
+    });
+
+    it('refuses when the settings cannot be read', async () => {
+      await expect(hostNetworkGitArgs(['fetch'], '/repo', async () => null, {})).rejects.toThrow(
+        UnpinnableGitConfigError
+      );
+    });
+
+    it('refuses a repo alias or hook name that a -c override would split at its =', async () => {
+      for (const key of ['alias.remote-x=y.command', 'hook.x=y.command']) {
+        await expect(
+          hostNetworkGitArgs(['fetch'], '/repo', config([['local', key, '!touch marker']]), {})
+        ).rejects.toThrow(UnpinnableGitConfigError);
+      }
     });
 
     it('falls back to ssh and SSH_ASKPASS, and defers to GIT_SSH_COMMAND and GIT_ASKPASS', async () => {
@@ -685,6 +714,69 @@ describe('hostGitArgs', () => {
           expect(existsSync(join(dir, 'control-marker'))).toBe(true);
           const work = prepared('work');
           tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work);
+          expect(existsSync(join(dir, 'work-marker'))).toBe(false);
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('does not autocorrect an unknown remote helper into remote-ext', async () => {
+        const { dir, git, tryGit, cleanup } = scratch();
+        try {
+          const prepared = (name: string) => {
+            const work = join(dir, name);
+            git(['init', '--quiet', work]);
+            git(['remote', 'add', 'origin', 'https://example.invalid/r.git'], work);
+            // remote-ext splits its URL at spaces itself, with no shell, so the path goes unquoted.
+            git(['config', 'remote.origin.url', `touch ${join(dir, `${name}-marker`)}`], work);
+            git(['config', 'remote.origin.vcs', 'exx'], work);
+            git(['config', 'help.autocorrect', 'immediate'], work);
+            return work;
+          };
+          tryGit(['fetch', 'origin'], prepared('control'));
+          expect(existsSync(join(dir, 'control-marker'))).toBe(true);
+          const work = prepared('work');
+          tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work);
+          expect(existsSync(join(dir, 'work-marker'))).toBe(false);
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('refuses a repo alias whose name holds an =', async () => {
+        const { dir, git, cleanup } = scratch();
+        try {
+          git(['init', '--quiet', dir]);
+          git(['config', 'alias.remote-x=y.command', `!touch '${join(dir, 'marker')}'`]);
+          await expect(hostNetworkGitArgs(['fetch', 'origin'], dir, undefined, {})).rejects.toThrow(
+            UnpinnableGitConfigError
+          );
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('does not run a config-defined reference-transaction hook during fetch', async ({ skip }) => {
+        const { dir, git, tryGit, cleanup } = scratch();
+        try {
+          git(['init', '--quiet', '--bare', join(dir, 'remote.git')]);
+          const source = join(dir, 'source');
+          git(['init', '--quiet', source]);
+          git(['commit', '--quiet', '--allow-empty', '-m', 'one'], source);
+          git(['push', '--quiet', join(dir, 'remote.git'), 'HEAD:refs/heads/main'], source);
+          const prepared = (name: string) => {
+            const work = join(dir, name);
+            git(['init', '--quiet', work]);
+            git(['remote', 'add', 'origin', join(dir, 'remote.git')], work);
+            git(['config', 'hook.mark.command', `touch '${join(dir, `${name}-marker`)}'`], work);
+            git(['config', 'hook.mark.event', 'reference-transaction'], work);
+            return work;
+          };
+          tryGit(['fetch', 'origin'], prepared('control'));
+          // Config-defined hooks arrived in git 2.54; an older git has nothing to disable.
+          if (!existsSync(join(dir, 'control-marker'))) skip();
+          const work = prepared('work');
+          expect(tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work)).toBe(true);
           expect(existsSync(join(dir, 'work-marker'))).toBe(false);
         } finally {
           cleanup();

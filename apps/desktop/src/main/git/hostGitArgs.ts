@@ -76,10 +76,10 @@ export function crossingEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** `submodule` marks an entry read from a checked-out submodule's config rather than the repository's own. */
 export type ConfigEntry = { scope: string; key: string; value: string; submodule?: boolean };
-export type ScopedConfigReader = (cwd: string) => Promise<ConfigEntry[]>;
+export type ScopedConfigReader = (cwd: string) => Promise<ConfigEntry[] | null>;
 
 const NETWORK_KEYS =
-  '^(credential\\.(.*\\.)?helper|core\\.sshcommand|core\\.askpass|core\\.gitproxy|core\\.alternaterefscommand|alias\\.remote-.+|remote\\..+\\.(uploadpack|receivepack))$';
+  '^(credential\\.(.*\\.)?helper|core\\.sshcommand|core\\.askpass|core\\.gitproxy|core\\.alternaterefscommand|alias\\.remote-.+|hook\\..+|remote\\..+\\.(uploadpack|receivepack))$';
 
 /** Repository settings that name a program git runs while it reads or writes work-tree files. */
 const PROGRAM_KEYS =
@@ -119,15 +119,16 @@ async function scopedConfig(
   });
 }
 
-const readScopedConfig: ScopedConfigReader = async directory =>
-  (await scopedConfig(directory, NETWORK_KEYS, false)) ?? [];
-
 // Apple Git reports its bundled config (which sets the osxkeychain helper) as `unknown`.
 const TRUSTED_SCOPES = new Set(['system', 'global', 'unknown']);
 
 export type ProgramConfigReader = (cwd: string) => Promise<ConfigEntry[] | null>;
 // The call it guards fails without it, so it may take as long as that call would.
 const PROGRAM_READ_TIMEOUT_MS = 20_000;
+
+const readScopedConfig: ScopedConfigReader = directory =>
+  scopedConfig(directory, NETWORK_KEYS, false, PROGRAM_READ_TIMEOUT_MS);
+
 const MAX_SUBMODULE_DEPTH = 8;
 const GITLINK = /^160000 [0-9a-f]+ \d\t(.+)$/s;
 
@@ -218,11 +219,16 @@ const readProgramConfig: ProgramConfigReader = async directory => {
   return entries;
 };
 
+const HOOK_SETTING = /^hook\.(.+)\.[^.]+$/s;
+const UNREADABLE_NETWORK_CONFIG =
+  'The app could not confirm which programs a fetch in this repository would run, so it did not contact the remote.';
+
 /**
  * Overrides for a git call that touches the network: the base set, plus credential, ssh, askpass,
  * alternate-refs and `remote-<name>` alias settings restricted to the user's own system/global config,
- * and auto maintenance off. Needs git 2.26+ for `--show-scope`; on an older git the lookup fails and no
- * credential helper is kept.
+ * config-defined hooks disabled, and auto maintenance and command autocorrection off. Throws
+ * UnpinnableGitConfigError when git cannot list those settings (git before 2.26 has no `--show-scope`)
+ * or a repository alias or hook name cannot be overridden with `-c`.
  *
  * `env` is this process's environment; for a WSL folder only what crosses into Linux counts.
  */
@@ -235,6 +241,7 @@ export async function hostNetworkGitArgs(
 ): Promise<string[]> {
   const env = wslLocation(cwd, platform) ? crossingEnv(hostEnv) : hostEnv;
   const entries = await readConfig(cwd);
+  if (entries === null) throw new UnpinnableGitConfigError(UNREADABLE_NETWORK_CONFIG);
   const trusted = entries.filter(entry => TRUSTED_SCOPES.has(entry.scope));
   const setByRepo = (key: string) => entries.some(entry => entry.key === key && !TRUSTED_SCOPES.has(entry.scope));
   const lastTrusted = (key: string) => trusted.filter(entry => entry.key === key).at(-1)?.value;
@@ -258,7 +265,18 @@ export async function hostNetworkGitArgs(
   const repoAliases = new Set(
     entries.filter(entry => entry.key.startsWith('alias.') && !TRUSTED_SCOPES.has(entry.scope)).map(entry => entry.key)
   );
-  for (const key of repoAliases) overrides.push('-c', `${key}=${lastTrusted(key) ?? ''}`);
+  for (const key of repoAliases) {
+    if (key.includes('=') || key.includes('\n')) throw new UnpinnableGitConfigError(UNREADABLE_NETWORK_CONFIG);
+    overrides.push('-c', `${key}=${lastTrusted(key) ?? ''}`);
+  }
+  // git 2.54+ runs `hook.<name>.command` for each `hook.<name>.event` (reference-transaction fires on fetch).
+  const hookNames = new Set(entries.flatMap(entry => HOOK_SETTING.exec(entry.key)?.[1] ?? []));
+  for (const name of hookNames) {
+    if (name.includes('=') || name.includes('\n')) throw new UnpinnableGitConfigError(UNREADABLE_NETWORK_CONFIG);
+    overrides.push('-c', `hook.${name}.enabled=false`);
+  }
+  // Autocorrection would turn an unknown `remote-<name>` helper into a built-in such as remote-ext.
+  overrides.push('-c', 'help.autocorrect=0');
   // Auto maintenance would run gc, whose multi-valued gc.recentObjectsHook a `-c` cannot reset.
   overrides.push('-c', 'maintenance.auto=false', '-c', 'gc.auto=0');
   // git keeps the first value of these, so a later `-c` cannot pin them: the transport that runs one is refused instead.
@@ -270,10 +288,10 @@ export async function hostNetworkGitArgs(
   return [...configArgsFor(cwd, platform), ...overrides, ...args];
 }
 
-/** Thrown when git cannot list the repository's driver programs, or sets one under a name `-c` cannot override. */
+/** Thrown when git cannot list the repository settings that name a program, or sets one under a name `-c` cannot override. */
 export class UnpinnableGitConfigError extends Error {
-  constructor() {
-    super('The repository config sets a filter, diff or merge program the app does not run.');
+  constructor(message = 'The repository config sets a filter, diff or merge program the app does not run.') {
+    super(message);
     this.name = 'UnpinnableGitConfigError';
   }
 }
