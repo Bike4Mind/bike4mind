@@ -117,18 +117,18 @@ describe('DetectionCaseBriefSection', () => {
     expect(peer.textContent).toContain('Suspended');
   });
 
-  it('keeps a masked address on one line, whole in its title, with no separate gap column', () => {
+  it('shows the whole masked address, username and key count, with no gap or keys column', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
     const link = screen.getByTestId(`detection-case-brief-user-link-${NAMED}`);
     expect(link.getAttribute('title')).toBe('ho***@mailinator.com');
     const headers = within(screen.getByTestId('detection-case-brief-accounts'))
       .getAllByRole('columnheader')
       .map(header => header.textContent);
-    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'Keys', 'Status']);
+    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'Status']);
     const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
     expect(domain.textContent).toBe('@mailinator.com');
-    expect(getComputedStyle(domain).flexShrink).toBe('0');
     expect(domain.previousElementSibling?.textContent).toBe('ho***');
+    expect(screen.getByTestId(`detection-case-brief-keys-${NAMED}`).textContent).toBe('2 API keys');
     expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
   });
 

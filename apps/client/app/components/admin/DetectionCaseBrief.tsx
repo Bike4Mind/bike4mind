@@ -117,21 +117,17 @@ const Dash: React.FC = () => <Typography sx={muted}>-</Typography>;
 
 const credits = (value: number) => Math.round(value).toLocaleString();
 
-const shrinkingText = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
-
 /**
- * A masked address on one line where only the masked local part gives way: the domain is the evidence
- * (disposable, alias, shared company domain), so it never truncates.
+ * A masked address that never truncates: the masked local part is short by construction, and both the
+ * mask and the domain (disposable, alias, shared company domain) are evidence.
  */
 const MaskedAddress: React.FC<{ value: string; userId: string }> = ({ value, userId }) => {
   const at = value.lastIndexOf('@');
   const local = at > 0 ? value.slice(0, at) : value;
   const domain = at > 0 ? value.slice(at) : '';
   return (
-    <Box component="span" sx={{ display: 'flex', minWidth: 0, whiteSpace: 'nowrap' }}>
-      <Box component="span" sx={shrinkingText}>
-        {local}
-      </Box>
+    <Box component="span" sx={{ display: 'inline-flex', whiteSpace: 'nowrap' }}>
+      <Box component="span">{local}</Box>
       {domain && (
         <Box component="span" sx={{ flexShrink: 0 }} data-testid={`detection-case-brief-domain-${userId}`}>
           {domain}
@@ -143,37 +139,33 @@ const MaskedAddress: React.FC<{ value: string; userId: string }> = ({ value, use
 
 const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[] => [
   {
-    // Truncates rather than wraps: a masked address broken mid-domain is unreadable. The title keeps it whole.
+    // Stacked lines, none truncated: the username is evidence too (keyboard-mash, generated).
     id: 'account',
     label: 'Account',
+    wrap: true,
     render: ({ member, account }) => (
-      <Stack sx={{ minWidth: 0 }}>
+      <Stack gap={0.25} sx={{ py: 0.5, alignItems: 'flex-start' }}>
         <Link
           to="/admin/users/$userId"
           params={{ userId: member.userId }}
           data-testid={`detection-case-brief-user-link-${member.userId}`}
           title={account?.maskedEmail ?? member.userId}
-          style={{ textDecoration: 'none', minWidth: 0, display: 'block' }}
+          style={{ textDecoration: 'none' }}
         >
-          <Typography level="body-sm" component="span" sx={{ color: 'admin.link', display: 'block' }}>
+          <Typography level="body-sm" component="span" sx={{ color: 'admin.link' }}>
             <MaskedAddress value={account?.maskedEmail ?? member.userId} userId={member.userId} />
           </Typography>
         </Link>
-        <Stack direction="row" gap={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-          <Typography level="body-xs" sx={{ ...muted, ...shrinkingText }}>
+        {(account?.username || member.role === 'peer') && (
+          <Typography level="body-xs" sx={muted}>
             {[account?.username, member.role === 'peer' ? 'Same IP, same window' : null].filter(Boolean).join(' / ')}
           </Typography>
-          {member.sharesDevice && (
-            <Chip
-              size="sm"
-              variant="soft"
-              sx={{ flexShrink: 0 }}
-              data-testid={`detection-case-brief-shared-device-${member.userId}`}
-            >
-              Shared device
-            </Chip>
-          )}
-        </Stack>
+        )}
+        {member.sharesDevice && (
+          <Chip size="sm" variant="soft" data-testid={`detection-case-brief-shared-device-${member.userId}`}>
+            Shared device
+          </Chip>
+        )}
       </Stack>
     ),
   },
@@ -229,19 +221,21 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
       ),
   },
   {
-    id: 'keys',
-    label: 'Keys',
-    numeric: true,
-    width: '4rem',
-    render: ({ account }) => (account ? account.activeApiKeys.toLocaleString() : <Dash />),
-  },
-  {
+    // Active key count sits under the status so the account column keeps the width.
     id: 'status',
     label: 'Status',
     width: '6.5rem',
+    wrap: true,
     render: ({ account }) =>
       account ? (
-        <StatusChip tone={STATUS_DISPLAY[account.status].tone} label={STATUS_DISPLAY[account.status].label} />
+        <Stack gap={0.25} sx={{ alignItems: 'flex-start' }}>
+          <StatusChip tone={STATUS_DISPLAY[account.status].tone} label={STATUS_DISPLAY[account.status].label} />
+          {account.activeApiKeys > 0 && (
+            <Typography level="body-xs" sx={muted} data-testid={`detection-case-brief-keys-${account.userId}`}>
+              {account.activeApiKeys.toLocaleString()} API {account.activeApiKeys === 1 ? 'key' : 'keys'}
+            </Typography>
+          )}
+        </Stack>
       ) : (
         <Dash />
       ),
