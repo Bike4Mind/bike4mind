@@ -86,14 +86,15 @@ Organization and user-profile tabs still require full admin access. Their delega
 
 ## Console tabs
 
-| Tab                                                                                                                                   | Opens with                          |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Modals                                                                                                                                | `settings:manage`                   |
-| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections | `support:read`                      |
-| Subscriptions                                                                                                                         | `support:read` or `credits:adjust`  |
-| Held signup grants                                                                                                                    | `credits:adjust`                    |
-| Tools, Gears, Stuck executions                                                                                                        | `support:read` or `settings:manage` |
-| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                             | `support:read` or `users:moderate`  |
+| Tab                                                                                                                                                                                                | Opens with                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Modals, System health, Identity providers, Slack workspaces, Team                                                                                                                                  | `settings:manage`                   |
+| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections, Analytics, Model metrics, Slack metrics, Revenue & payments | `support:read`                      |
+| Subscriptions                                                                                                                                                                                      | `support:read` or `credits:adjust`  |
+| Held signup grants                                                                                                                                                                                 | `credits:adjust`                    |
+| Tools, Gears, Stuck executions                                                                                                                                                                     | `support:read` or `settings:manage` |
+| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                          | `support:read` or `users:moderate`  |
+| Moderation review, Spaces                                                                                                                                                                          | `users:moderate`                    |
 
 Other tabs require full admin access. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
