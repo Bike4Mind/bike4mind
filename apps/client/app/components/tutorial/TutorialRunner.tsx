@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { setOptimisticQueryData } from '@client/app/utils/react-query';
 import {
@@ -343,10 +344,12 @@ export function TutorialRunner({
       skipping.current = false;
     }
   }, [store, step, script, quests, advance, completeFrom, endChanged]);
-  const sheetFileId = useCallback(
-    async () => (await transport.sheet({ moduleId: script.id })).fileId,
-    [transport, script.id]
-  );
+  const sheetFileId = useCallback(async () => {
+    const { fileId } = await transport.sheet({ moduleId: script.id });
+    // The server issues a fresh copy when the user deleted theirs or the CSV changed; the File Browser would miss it.
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+    return fileId;
+  }, [transport, script.id, queryClient]);
 
   if (!active || !step) return null;
   const Step = steps[step.type] ?? StepFallback;

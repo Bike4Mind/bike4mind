@@ -288,6 +288,17 @@ describe('ci.yml unit-lane buckets', () => {
   });
 });
 
+describe('ci.yml workers DST verification step', () => {
+  // Keyed on a leg name, so moving the workers integration lane without it skips the step on every run.
+  it('is keyed on the leg that runs the apps/workers integration lane', () => {
+    const contents = fs.readFileSync(CI_WORKFLOW, 'utf8');
+    const step = readStep(contents, 'Verify telemetry retention and worker scheduling across DST');
+    const leg = /matrix\.shard\.name == '([^']+)'/.exec(step);
+    expect(leg, 'DST step is not keyed on a leg name').not.toBeNull();
+    expect(laneOwners(contents, 'test:integration', '@bike4mind/workers')).toEqual([leg![1]]);
+  });
+});
+
 describe('ci.yml typecheck leg', () => {
   // The workspace typecheck runs inside the test-shards job, on whichever leg sets the flag. None
   // and the typecheck silently stops gating; two and it runs twice for nothing.
