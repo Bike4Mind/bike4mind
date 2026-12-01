@@ -90,4 +90,11 @@ describe('ByCountrySection', () => {
     expect(screen.getByText('No country counts for this range yet')).toBeInTheDocument();
     expect(screen.queryByTestId('analytics-by-country-table')).not.toBeInTheDocument();
   });
+
+  it('does not call a complete Active users split partial when earlier days lack country counts', () => {
+    // Active users reads only asOfDay, so earlier days without counts do not change its total.
+    renderSection({ data: data({ missingDays: ['2026-06-10', '2026-06-11'] }) });
+    expect(screen.getByTestId('analytics-by-country-table')).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be shown in full/)).not.toBeInTheDocument();
+  });
 });

@@ -166,11 +166,6 @@ export function ByCountrySection({
             testId="analytics-by-country-table"
           />
         </Box>
-        {data && data.missingDays.length > 0 && (
-          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }} data-testid="analytics-by-country-missing">
-            {`${data.missingDays.length} day${data.missingDays.length === 1 ? '' : 's'} in this range ${data.missingDays.length === 1 ? 'has' : 'have'} no country counts yet, so the split cannot be shown in full.`}
-          </Typography>
-        )}
       </Stack>
     );
 
