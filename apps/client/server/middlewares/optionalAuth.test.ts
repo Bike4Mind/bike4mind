@@ -23,6 +23,7 @@ vi.mock('@bike4mind/services', () => ({
     userHasMFAConfigured: (u: { mfa?: { totpEnabled?: boolean } }) => !!u.mfa?.totpEnabled,
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: async () => {
     if (enforcement.readFails) throw new Error('settings read failed');
@@ -30,6 +31,7 @@ vi.mock('@bike4mind/utils', () => ({
   },
   getSettingsValue: (name: string) => name === 'enforceMFA' && enforcement.enforced,
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 import { optionalAuth } from './optionalAuth';
 

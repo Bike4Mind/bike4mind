@@ -182,12 +182,12 @@ vi.mock('@bike4mind/services', async orig => {
       // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
       createSession: (...a: unknown[]) => mockCreateSession(...a),
     },
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -228,6 +228,7 @@ vi.mock('@bike4mind/utils', async orig => {
     SQSService: class {},
   };
 });
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.

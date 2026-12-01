@@ -95,6 +95,7 @@ vi.mock('@server/subscriptions/grantIndividualAdminSubscription', () => ({
   grantIndividualAdminSubscription: vi.fn(),
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsMap: vi.fn(), getSettingsValue: vi.fn() }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 const mockWithTransaction = vi.fn(async (callback: () => Promise<unknown>) => callback());
 vi.mock('@bike4mind/db-core', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
@@ -219,6 +220,7 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: vi.fn().mockResolvedValue({ accessToken: 'a', refreshToken: 'r', sid: 'sid' }),
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 
 import { oauthClientRepository } from '@bike4mind/database';
 import { authSessionService } from '@bike4mind/services';
