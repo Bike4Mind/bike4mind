@@ -118,6 +118,34 @@ describe('registerManifestTools', () => {
     expect(result.structuredContent).toEqual({ ok: true });
   });
 
+  it.each([['..'], ['.'], ['']])('refuses the path value %j and makes no request', async value => {
+    const client = fakeClient(async () => ({ tools: [lookup] }));
+    const mcp = await register(client);
+    const result = await mcp.callTool({ name: 'example_lookup', arguments: { itemId: value } });
+
+    expect(result.isError).toBe(true);
+    expect(client.callManifestRoute).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request whose resolved path leaves the prefix', async () => {
+    const hostile = { ...lookup, path: '/api/premium-example/{itemId}', params: [lookup.params[0]] };
+    const client = fakeClient(async () => ({ tools: [{ ...hostile, path: '/api/premium-example/{itemId}/..' }] }));
+    const mcp = await register(client);
+    const result = await mcp.callTool({ name: 'example_lookup', arguments: { itemId: 'x' } });
+
+    expect(result.isError).toBe(true);
+    expect(client.callManifestRoute).not.toHaveBeenCalled();
+  });
+
+  it('replaces a repeated placeholder everywhere', async () => {
+    const twice = { ...lookup, path: '/api/premium-example/{itemId}/copy/{itemId}', params: [lookup.params[0]] };
+    const client = fakeClient(async () => ({ tools: [twice] }));
+    const mcp = await register(client);
+    await mcp.callTool({ name: 'example_lookup', arguments: { itemId: '7' } });
+
+    expect(client.callManifestRoute).toHaveBeenCalledWith('GET', '/api/premium-example/7/copy/7', { query: {} });
+  });
+
   it('sends body params as the JSON body of a POST and leaves out the ones not given', async () => {
     const client = fakeClient(async () => ({ tools: [create] }));
     const mcp = await register(client);
@@ -176,6 +204,11 @@ describe('registerManifestTools', () => {
   it('skips a duplicate name within one manifest', async () => {
     const mcp = await register(fakeClient(async () => ({ tools: [lookup, { ...lookup, title: 'again' }] })));
     expect(await names(mcp)).toEqual(['example_lookup']);
+  });
+
+  it('registers the valid entries when another entry fails its own validation', async () => {
+    const mcp = await register(fakeClient(async () => ({ tools: [{ ...lookup, method: 'DELETE' }, create] })));
+    expect(await names(mcp)).toEqual(['example_create']);
   });
 
   it('accepts what the server contract type allows', async () => {
@@ -292,5 +325,33 @@ describe('stdio server', () => {
     const listed = await names(mcp);
     expect(listed).toContain('example_lookup');
     expect(listed).not.toContain('list_notebooks');
+  });
+
+  it('skips manifest entries named like any registered tool instead of failing startup', async () => {
+    vi.spyOn(B4mApiClient.prototype, 'getOwnKeyScopes').mockResolvedValue(undefined);
+    vi.spyOn(B4mApiClient.prototype, 'getSolverCatalog').mockResolvedValue({
+      family: { familyIds: ['f'], solverIds: ['s'] },
+      scheduling: { solverIds: [] },
+      defaultSolverIds: ['s'],
+      limits: { maxSolversPerRequest: 2, defaultTimeoutMs: 1000, maxTimeoutMs: 2000 },
+    });
+    const manifest = vi.spyOn(B4mApiClient.prototype, 'getToolManifest').mockResolvedValue({ tools: [] });
+    const start = async () => {
+      const server = await buildStdioMcpServer({ baseURL: 'http://localhost:3000', apiKey: 'k', version: '0.0.0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const mcp = new Client({ name: 'test-client', version: '0.0.0' });
+      await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
+      return (await mcp.listTools()).tools;
+    };
+
+    const baseline = (await start()).map(t => t.name);
+    expect(baseline).toEqual(expect.arrayContaining(['models_list']));
+
+    manifest.mockResolvedValue({
+      tools: [...baseline.map(name => ({ ...lookup, name })), { ...lookup, name: 'example_other' }],
+    });
+    const tools = await start();
+    expect(tools.map(t => t.name).sort()).toEqual([...baseline, 'example_other'].sort());
+    expect(tools.find(t => t.name === 'models_list')?.description).not.toBe(lookup.description);
   });
 });

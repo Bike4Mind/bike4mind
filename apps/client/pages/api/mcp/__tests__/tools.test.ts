@@ -132,6 +132,12 @@ describe('GET /api/mcp/tools', () => {
     expect(h.access).toHaveBeenCalledTimes(1);
   });
 
+  it('hides an entry carrying an inherited entitlement from a session caller without it', async () => {
+    const handler = await loadHandler([entry('example_inherited', { requiredEntitlement: 'example:scoped' })]);
+    h.access.mockResolvedValue({ bypass: false, entitlements: new Set(['example:other']) });
+    expect((await call(handler, { user })).body.tools).toEqual([]);
+  });
+
   it('keeps an entitled entry for a holder and for the admin and developer bypass', async () => {
     const handler = await loadHandler([entry('example_paid', { requiredEntitlement: 'example:pro' })]);
 

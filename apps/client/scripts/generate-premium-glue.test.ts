@@ -334,6 +334,20 @@ describe('generate-premium-glue.mjs', () => {
         },
         'cannot be in the body of a GET',
       ],
+      [
+        'a path with a dot segment',
+        { ...tool, path: '/api/premium-example/../admin/{itemId}' },
+        'cannot contain a "." or ".." segment',
+      ],
+      ['a repeated path placeholder', { ...tool, path: '/api/premium-example/{itemId}/{itemId}' }, 'repeats {itemId}'],
+      [
+        'an object param outside the body',
+        {
+          ...tool,
+          params: [tool.params[0], { name: 'o', type: 'object', description: 'O', required: false, in: 'query' }],
+        },
+        'is an object, so it must be in the body',
+      ],
       ['an unknown method', { ...tool, method: 'DELETE' }, 'method of "example_lookup"'],
       ['an unknown field', { ...tool, secret: 'x' }, 'unknown field "secret"'],
       ['a bad entitlement', { ...tool, requiredEntitlement: 'Not Valid' }, 'requiredEntitlement'],
@@ -368,6 +382,31 @@ describe('generate-premium-glue.mjs', () => {
       const result = run(root);
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('is already declared by package "@fixture/fx"');
+    });
+
+    it('inherits the entitlement from the scopes of an entry that declares none', () => {
+      const gated = { ...scope, requiredEntitlement: 'example:pro' };
+      const { requiredEntitlement: _omit, ...bare } = tool;
+      const root = withTools([bare], [gated]);
+      expect(run(root).status).toBe(0);
+      expect(read(root, MCP_TOOLS)).toContain('"requiredEntitlement": "example:pro"');
+    });
+
+    it('keeps an entry entitlement over the one its scopes carry', () => {
+      const root = withTools([tool], [{ ...scope, requiredEntitlement: 'example:other' }]);
+      expect(run(root).status).toBe(0);
+      expect(read(root, MCP_TOOLS)).toContain('"requiredEntitlement": "example:pro"');
+    });
+
+    it('fails the build when the scopes of an entry carry different entitlements', () => {
+      const { requiredEntitlement: _omit, ...bare } = tool;
+      const scopes = [
+        { ...scope, requiredEntitlement: 'example:pro' },
+        { ...scope, value: 'example:write', requiredEntitlement: 'example:team' },
+      ];
+      const result = run(withTools([{ ...bare, requiredScopes: ['example:read', 'example:write'] }], scopes));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('declare requiredEntitlement on the entry');
     });
 
     it('fails the build when mcpTools is not an array', () => {

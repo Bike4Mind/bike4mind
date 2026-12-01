@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { B4mApiClient } from './b4mApiClient.js';
 import { registerTools, restrictToolsToKeyScopes } from './tools.js';
-import { registerManifestTools } from './manifestTools.js';
+import { discoverManifestTools, registerManifestEntries } from './manifestTools.js';
 import { registerSolverTools } from './solverTools.js';
 import { localModelToolsDeps, registerModelTools, type ModelToolsDeps } from './modelTools.js';
 import { registerResources } from './resources.js';
@@ -51,12 +51,13 @@ export async function buildStdioMcpServer(
 ): Promise<McpServer> {
   const client = new B4mApiClient(options.baseURL, options.configStore, options.apiKey);
   const server = buildMcpServer(options, client);
-  await Promise.all([
+  const [, , manifestEntries] = await Promise.all([
     restrictToolsToKeyScopes(server, client),
     registerSolverTools(server, client),
-    registerManifestTools(server, client),
+    discoverManifestTools(client),
   ]);
   registerModelTools(server, modelTools);
+  registerManifestEntries(server, client, manifestEntries);
   return server;
 }
 

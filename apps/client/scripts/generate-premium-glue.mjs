@@ -1126,12 +1126,14 @@ function generateMcpTools(packages) {
     return value;
   };
 
-  const declaredScopes = new Set();
+  const declaredScopes = new Map();
   for (const pkg of packages) {
     const scopes = pkg.contributions.apiKeyScopes;
     if (!Array.isArray(scopes)) continue;
     for (const scope of scopes) {
-      if (isPlainObject(scope) && typeof scope.value === 'string') declaredScopes.add(scope.value);
+      if (isPlainObject(scope) && typeof scope.value === 'string') {
+        declaredScopes.set(scope.value, scope.requiredEntitlement);
+      }
     }
   }
 
@@ -1169,6 +1171,9 @@ function generateMcpTools(packages) {
       ) {
         fail(pkg, `requiredScopes of "${name}" must be a non-empty array of scope values`);
       }
+      if (path.split('/').some(segment => segment === '.' || segment === '..')) {
+        fail(pkg, `path ${JSON.stringify(path)} of "${name}" cannot contain a "." or ".." segment`);
+      }
       for (const scope of entry.requiredScopes) {
         if (!declaredScopes.has(scope)) {
           fail(pkg, `requiredScopes of "${name}" names "${scope}", which no overlay declares in apiKeyScopes`);
@@ -1187,6 +1192,13 @@ function generateMcpTools(packages) {
           fail(pkg, `requiredEntitlement of "${name}" must be lowercase and match ${GRANT_KEY_RE}`);
         }
         row.requiredEntitlement = entry.requiredEntitlement;
+      } else {
+        const inherited = new Set(row.requiredScopes.map(scope => declaredScopes.get(scope)));
+        if (inherited.size > 1) {
+          fail(pkg, `"${name}" requires scopes with different entitlements; declare requiredEntitlement on the entry`);
+        }
+        const [only] = inherited;
+        if (only !== undefined) row.requiredEntitlement = only;
       }
       if (!Array.isArray(entry.params) || entry.params.length > MCP_PARAMS_MAX) {
         fail(pkg, `params of "${name}" must be an array of at most ${MCP_PARAMS_MAX} entries`);
@@ -1209,6 +1221,8 @@ function generateMcpTools(packages) {
           fail(pkg, `"in" of ${where} must be one of ${MCP_PARAM_LOCATIONS.join(', ')}`);
         if (typeof param.required !== 'boolean') fail(pkg, `required of ${where} must be a boolean`);
         if (param.in === 'path' && !param.required) fail(pkg, `${where} is in the path, so it must be required`);
+        if (param.type === 'object' && param.in !== 'body')
+          fail(pkg, `${where} is an object, so it must be in the body`);
         if (param.in === 'body' && entry.method === 'GET') fail(pkg, `${where} cannot be in the body of a GET`);
         const out = {
           name: param.name,
@@ -1234,6 +1248,9 @@ function generateMcpTools(packages) {
       });
       const placeholders = [...path.matchAll(/\{([^}]*)\}/g)].map(match => match[1]);
       for (const placeholder of placeholders) {
+        if (placeholders.indexOf(placeholder) !== placeholders.lastIndexOf(placeholder)) {
+          fail(pkg, `path of "${name}" repeats {${placeholder}}; each placeholder may appear once`);
+        }
         const match = row.params.find(param => param.name === placeholder && param.in === 'path');
         if (!match)
           fail(pkg, `path of "${name}" has {${placeholder}} but no param with in "path" named "${placeholder}"`);

@@ -33,7 +33,7 @@ const entrySchema = z.looseObject({
   params: z.array(paramSchema),
 });
 
-const manifestSchema = z.looseObject({ tools: z.array(entrySchema) });
+const manifestSchema = z.looseObject({ tools: z.array(z.unknown()) });
 
 type ManifestEntry = z.infer<typeof entrySchema>;
 type ManifestParam = z.infer<typeof paramSchema>;
@@ -64,22 +64,34 @@ function inputShape(params: ManifestParam[]) {
   );
 }
 
-function buildRequest(entry: ManifestEntry, args: Record<string, unknown>) {
+type BuiltRequest =
+  | { error: string }
+  | { error?: undefined; path: string; query: Record<string, unknown>; body?: Record<string, unknown> };
+
+function buildRequest(entry: ManifestEntry, args: Record<string, unknown>): BuiltRequest {
   const query: Record<string, unknown> = {};
   const body: Record<string, unknown> = {};
   let path = entry.path;
   for (const param of entry.params) {
     const value = args[param.name];
     if (param.in === 'path') {
-      path = path.replace(`{${param.name}}`, encodeURIComponent(String(value)));
+      const text = String(value ?? '');
+      if (text === '' || text === '.' || text === '..') {
+        return { error: `Invalid value for "${param.name}": it cannot be empty, "." or "..".` };
+      }
+      path = path.split(`{${param.name}}`).join(encodeURIComponent(text));
     } else if (value !== undefined) {
       (param.in === 'query' ? query : body)[param.name] = value;
     }
   }
+  const prefix = /^\/api\/premium-[a-z0-9-]+\//.exec(entry.path)?.[0];
+  if (!prefix || !new URL(path, 'http://x').pathname.startsWith(prefix)) {
+    return { error: "Refused: the request path would leave the tool's route prefix." };
+  }
   return entry.method === 'GET' ? { path, query } : { path, query, body };
 }
 
-async function discover(client: B4mApiClient): Promise<ManifestEntry[]> {
+async function fetchManifest(client: B4mApiClient): Promise<unknown[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // Axios timeouts do not cover credential loading or OAuth refresh in its interceptors.
@@ -96,19 +108,33 @@ async function discover(client: B4mApiClient): Promise<ManifestEntry[]> {
 }
 
 /**
- * Register the tools the server advertises for this caller at GET /api/mcp/tools. Stdio only, for the
- * same reason as registerSolverTools. Any failure (an older server without the route, a refusal, a
- * timeout, a malformed answer) registers nothing and leaves the session's other tools untouched.
+ * Fetch the tools the server advertises for this caller at GET /api/mcp/tools. Any failure (an older
+ * server without the route, a refusal, a timeout, a malformed answer) yields no entries. Entries that
+ * fail their own validation are skipped one by one.
  */
-export async function registerManifestTools(server: McpServer, client: B4mApiClient): Promise<void> {
-  let entries: ManifestEntry[];
+export async function discoverManifestTools(client: B4mApiClient): Promise<ManifestEntry[]> {
+  let raw: unknown[];
   try {
-    entries = await discover(client);
+    raw = await fetchManifest(client);
   } catch (err) {
     logger.debug(`mcp: manifest tools not offered: ${mapApiError(err, client.baseURL)}`);
-    return;
+    return [];
   }
+  const entries: ManifestEntry[] = [];
+  for (const item of raw) {
+    const parsed = entrySchema.safeParse(item);
+    if (parsed.success) {
+      entries.push(parsed.data);
+    } else {
+      const name = (item as { name?: unknown } | null)?.name;
+      logger.debug(`mcp: manifest tool "${typeof name === 'string' ? name : '?'}" skipped: invalid entry`);
+    }
+  }
+  return entries;
+}
 
+/** Register discovered entries; a name another tool already holds is skipped, so register these last. */
+export function registerManifestEntries(server: McpServer, client: B4mApiClient, entries: ManifestEntry[]): void {
   for (const entry of entries) {
     const scopes = entry.requiredScopes.join(' or ');
     try {
@@ -117,7 +143,9 @@ export async function registerManifestTools(server: McpServer, client: B4mApiCli
         { title: entry.title, description: entry.description, inputSchema: inputShape(entry.params) },
         async (args: Record<string, unknown>) => {
           try {
-            const { path, query, body } = buildRequest(entry, args);
+            const request = buildRequest(entry, args);
+            if (request.error !== undefined) return errorResult(request.error);
+            const { path, query, body } = request;
             return toResult(await client.callManifestRoute(entry.method, path, { query, body }));
           } catch (err) {
             return errorResult(mapApiError(err, client.baseURL, scopes));
@@ -128,4 +156,8 @@ export async function registerManifestTools(server: McpServer, client: B4mApiCli
       logger.debug(`mcp: manifest tool "${entry.name}" skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+}
+
+export async function registerManifestTools(server: McpServer, client: B4mApiClient): Promise<void> {
+  registerManifestEntries(server, client, await discoverManifestTools(client));
 }
