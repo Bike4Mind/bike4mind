@@ -303,7 +303,7 @@ describe('contributed data holder registry', () => {
             references: [{ path: 'ownerId', matchBy: 'userId', action: 'anonymize', exportScope: 'reference' }],
           },
         },
-        /"FixtureScalarNote".*exportScope or identifies set on non-retain references: ownerId/,
+        /"FixtureScalarNote".*exportScope or identifies incompatible with reference action: ownerId/,
       ],
       [
         'identifies on a non-retain reference',
@@ -313,7 +313,7 @@ describe('contributed data holder registry', () => {
             references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', identifies: ['label'] }],
           },
         },
-        /"FixtureScalarNote".*exportScope or identifies set on non-retain references: ownerId/,
+        /"FixtureScalarNote".*exportScope or identifies incompatible with reference action: ownerId/,
       ],
       [
         'a where value the schema does not allow',

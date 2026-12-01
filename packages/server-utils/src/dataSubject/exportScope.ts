@@ -48,7 +48,7 @@ export function viaParentExportScope(
 
 function isOwnRecordMatch({ reference, throughArray }: ReferenceMatch): boolean {
   if (throughArray || reference.exportScope === 'reference') return false;
-  return reference.action === 'deleteDocument' || reference.action === 'retain';
+  return reference.action === 'deleteDocument' || reference.action === 'retain' || reference.exportScope === 'document';
 }
 
 // An `anonymize` reference's `alsoRedact` fields and any reference's `identifies` fields repeat the
