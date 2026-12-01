@@ -290,6 +290,46 @@ describe('catalog signal initial delivery ordering', () => {
     await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
     expect(sendToConnection).toHaveBeenCalledTimes(50);
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+    // One failed check ends the delivery: the rows still queued are not each checked and backed out.
+    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledTimes(1);
+    expect(mockCloseConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { rowCount: 0, batchChecks: 0 },
+    { rowCount: 50, batchChecks: 0 },
+    { rowCount: 51, batchChecks: 1 },
+    { rowCount: 200, batchChecks: 3 },
+  ])(
+    'checks the connection per batch of initial rows, not per row: $rowCount rows',
+    async ({ rowCount, batchChecks }) => {
+      rows = Promise.resolve(
+        Array.from({ length: rowCount }, (_, index) => {
+          const id = index.toString(16).padStart(24, '0');
+          return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+        })
+      );
+      await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+      expect(sendToConnection).toHaveBeenCalledTimes(rowCount);
+      // On entry, after the initial read, then before and after the registration write.
+      expect(mockConnectionFindOne).toHaveBeenCalledTimes(4 + batchChecks);
+      expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('delivers every initial row when one send fails', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 120 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    vi.mocked(sendToConnection).mockImplementationOnce(async () => {
+      throw new Error('transport unavailable');
+    });
+    await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    expect(sendToConnection).toHaveBeenCalledTimes(120);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
   });
 
   it('removes a registration that raced revocation before sending the initial signal', async () => {
