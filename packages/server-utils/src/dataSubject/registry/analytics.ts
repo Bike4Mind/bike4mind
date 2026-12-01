@@ -10,6 +10,15 @@ export const analyticsHolders = {
     kind: 'pseudonymous',
     note: "Cross-product click record keyed by a random hop id, visit ids and the source product's visitor hash; no user id. A signup bound to it records the hop on the User document.",
   },
+  // One row per user-facing operation attempt and its outcome, for adoption measurement.
+  FeatureOperation: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  FeatureOperationCoverage: {
+    kind: 'noUserData',
+    note: 'When attempt recording started for each feature; no user reference.',
+  },
   // Per-user daily activity counters; the charges themselves are on the credit ledger.
   AnalyticsUserDay: {
     kind: 'holder',
