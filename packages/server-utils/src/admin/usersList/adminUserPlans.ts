@@ -13,6 +13,7 @@ import {
 } from '../../lib/subscriptions/types';
 import { Subscription } from '../../models/Subscription';
 import { viewConditions } from '../subscriptionsList/subscriptionViewConditions';
+import { OBJECT_ID } from './adminUsersQuery';
 
 /**
  * The users list's Plan: Paid when a Stripe row Revenue counts (active or past due) reaches the user,
@@ -35,7 +36,6 @@ export const PLAN_USERS_MAX = 50_000;
 
 const ORG_PLAN_FIELDS = 'userId users.userId users.permissions adminUserIds';
 const TERMINAL: string[] = [...TERMINAL_SUBSCRIPTION_STATUSES];
-const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 function planOfRow(row: PlanRow): Exclude<AdminUserPlan, 'free'> | null {
   if (countsTowardMrr(row)) return 'paid';

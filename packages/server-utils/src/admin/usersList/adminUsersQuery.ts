@@ -21,7 +21,7 @@ export function organizationNamesOf(filter: AdminUsersFilter): string[] | null {
   return names.filter(name => name !== UNASSIGNED_ORGANIZATION);
 }
 
-const OBJECT_ID = /^[0-9a-f]{24}$/i;
+export const OBJECT_ID = /^[0-9a-f]{24}$/i;
 // toProviderEndUserId output: what an LLM provider names in a safety notice about one of our users.
 export const PROVIDER_END_USER_ID = /^[0-9a-f]{64}$/i;
 
