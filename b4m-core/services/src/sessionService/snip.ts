@@ -10,6 +10,7 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -52,6 +53,7 @@ export const snipSession = async (userId: string, parameters: SnipSessionParamet
 
   const session = await db.sessions.findByIdAndUserId(sessionId, userId);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'copy');
 
   const message = await db.chatHistories.findBySessionIdAndId(sessionId, messageId);
   if (!message) throw new NotFoundError('Message not found');

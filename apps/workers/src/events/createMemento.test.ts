@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   recordUsage: vi.fn(),
   payerCanFund: vi.fn(),
   availableModels: vi.fn(),
+  findSession: vi.fn(),
 }));
 
 vi.mock('@workers/utils/eventContext', () => ({ withEventContext: (handler: unknown) => handler }));
@@ -22,6 +23,7 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
+  sessionRepository: { findById: h.findSession },
   Memento: { find: vi.fn(() => ({ select: async () => [] })), create: vi.fn(), updateOne: vi.fn() },
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
@@ -44,6 +46,7 @@ vi.mock('@bike4mind/server-utils/utils/mementoEmbedding', () => ({ generateMemen
 vi.mock('@workers/events/recordSessionOperationalUsage', () => ({ recordSessionOperationalUsage: h.recordUsage }));
 vi.mock('@workers/events/sessionOperationalCreditGate', () => ({ payerCanFundSessionOperation: h.payerCanFund }));
 
+import { Memento } from '@bike4mind/database';
 import { apiKeyService } from '@bike4mind/services';
 import { handler } from './createMemento';
 
@@ -68,6 +71,7 @@ describe('createMemento evaluation usage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.payerCanFund.mockResolvedValue(true);
+    h.findSession.mockResolvedValue({ id: 'session-1' });
   });
 
   it("records the evaluation call as the session owner's operational usage", async () => {
@@ -124,5 +128,16 @@ describe('createMemento evaluation usage', () => {
 
     const [{ resolveModelInfo }] = h.payerCanFund.mock.calls[0];
     await expect(resolveModelInfo()).rejects.toThrow('chat-model');
+  });
+
+  it('skips extraction for a temporary session without evaluating or writing', async () => {
+    h.findSession.mockResolvedValue({ id: 'session-1', retentionMode: 'temporary' });
+
+    await run();
+
+    expect(h.payerCanFund).not.toHaveBeenCalled();
+    expect(h.evaluate).not.toHaveBeenCalled();
+    expect(h.recordUsage).not.toHaveBeenCalled();
+    expect(Memento.create).not.toHaveBeenCalled();
   });
 });

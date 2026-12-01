@@ -1,6 +1,7 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
+import { temporarySessionPlugin } from '../../utils/temporarySessionPlugin';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 import {
   ShareableDocumentRepository,
@@ -28,6 +29,8 @@ import {
   SessionOriginChannel,
   tagAttemptDueFilter,
   SessionResponseSchema,
+  SESSION_RETENTION_MODES,
+  INCLUDE_TEMPORARY_SESSIONS_OPTION,
 } from '@bike4mind/common';
 import { softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import User from './UserModel';
@@ -165,6 +168,8 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     systemPromptText: { type: String, required: false },
     systemPromptId: { type: String, required: false },
     surface: { type: String, required: false },
+    // Immutable so no update can promote a temporary chat into a notebook; see temporarySessionPlugin.
+    retentionMode: { type: String, enum: [...SESSION_RETENTION_MODES], required: false, immutable: true },
     enabledTools: [{ type: String, required: false }],
     productionCompositionId: { type: String, required: false },
     disabledTools: [{ type: String, required: false }],
@@ -530,6 +535,21 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       query.session(ctx);
     }
     return query;
+  }
+  async findLatestTemporaryByUserAndSurface(userId: string, surface: string) {
+    return this.sessionModel
+      .findOne({ userId, surface, retentionMode: 'temporary' })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(1);
+  }
+  async findExpiredTemporarySessionIds(createdBefore: Date, limit: number) {
+    const rows = await this.sessionModel
+      .find({ retentionMode: 'temporary', createdAt: { $lt: createdBefore } }, { _id: 1 })
+      .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean();
+    return rows.map(row => String(row._id));
   }
   async searchByUserId(
     search: string | undefined,
@@ -1042,6 +1062,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
 }
 SessionSchema.plugin(softDeletePlugin);
 SessionSchema.plugin(organizationContentPolicyPlugin);
+SessionSchema.plugin(temporarySessionPlugin);
 
 // Optimize session listing - used on homepage and many screens
 SessionSchema.index(
@@ -1113,6 +1134,20 @@ SessionSchema.index(
       'conversationContext.lastUpdated': { $exists: true },
     },
   }
+);
+
+// Temporary sessions only: the cleanup sweep (findExpiredTemporarySessionIds) and the admin panel's
+// current-conversation lookup (findLatestTemporaryByUserAndSurface). Ensured by migration
+// ensure-temporary-session-indexes, since autoIndex is not relied on in production.
+export const SESSION_TEMPORARY_EXPIRY_INDEX_NAME = 'retentionMode_1_createdAt_1_temporary';
+SessionSchema.index(
+  { retentionMode: 1, createdAt: 1 },
+  { name: SESSION_TEMPORARY_EXPIRY_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
+);
+export const SESSION_TEMPORARY_BY_USER_INDEX_NAME = 'userId_1_surface_1_createdAt_-1_temporary';
+SessionSchema.index(
+  { userId: 1, surface: 1, createdAt: -1 },
+  { name: SESSION_TEMPORARY_BY_USER_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
 );
 
 // Index for countActiveVoiceSessionsByUserId - runs on every voice session creation

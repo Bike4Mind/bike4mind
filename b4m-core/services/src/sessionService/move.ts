@@ -3,6 +3,7 @@ import {
   surfaceOwnedFields,
   userSetSessionFields,
   type WorkspaceSessionSettingsTable,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -35,6 +36,7 @@ export const moveSession = async (userId: string, parameters: MoveSessionParamet
 
   const session = await db.sessions.findByIdAndUserId(id, userId);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'move');
 
   const target = await assertSurfaceTransition(session.surface, targetSurface, adapters.resolveSurfaceAccess);
   if (target === (session.surface || null)) return session;

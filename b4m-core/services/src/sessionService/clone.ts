@@ -12,6 +12,7 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { NotFoundError } from '@bike4mind/utils';
 import { secureParameters } from '@bike4mind/utils';
@@ -58,6 +59,7 @@ export const cloneSession = async (
 
   const session = await db.sessions.shareable.findAccessibleById(user, id);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'copy');
 
   // A share/subscribe grant (findAccessibleById also matches on session.users[]/groups[], not just
   // ownership) authorizes reading the session, not walking away with an unredacted copy of whatever

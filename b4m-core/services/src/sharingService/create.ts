@@ -28,6 +28,7 @@ import {
   MAX_ORG_LINK_AVAILABLE,
   MAX_INVITE_ALLOWED_DOMAINS,
   INVITE_HOSTNAME_PATTERN as HOSTNAME_PATTERN,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { pendingOrgInviteRecipients } from './orgSeatReservations';
 import { BadRequestError, ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
@@ -121,6 +122,7 @@ export const createInvite = async (
       break;
     case InviteType.Session:
       doc = await db.sessions.shareable.findShareAccessById(user, id);
+      assertSessionNotTemporary(doc as ISessionDocument | null, 'share');
       name = doc?.name;
       break;
     case InviteType.Organization: {
