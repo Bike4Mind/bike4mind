@@ -68,6 +68,24 @@ red lane is a signal, not a merge gate. Drop it from the `ios` and `android` job
 To get the full pass on a PR that only touches an app, run the workflow from the Actions tab on the PR branch.
 Locally, `MOBILE_E2E_SCOPE=smoke scripts/run-flows.sh <platform>` runs the fast pass.
 
+## Installable builds from CI
+
+CI uploads the builds it tests as workflow artifacts (kept 7 days), on the workflow run's summary page:
+
+| Artifact | Workflow | Contents |
+|---|---|---|
+| `ios-simulator-app` | `mobile-e2e.yml`, `iOS simulator` job | zipped `Bike4Mind.app`, a **simulator** build |
+| `android-debug-apk` | `android.yml` | the debug APK |
+
+The iOS artifact only exists when the `iOS simulator` lane ran (a PR touching `apps/ios`, `apps/mobile-e2e` or the
+workflow, or a push to `main` / manual run); the Android one needs the `android.yml` path filter to match.
+The iOS build runs on a Mac simulator, not on a phone:
+
+```bash
+unzip Bike4Mind-simulator.app.zip && xcrun simctl install booted Bike4Mind.app
+adb install app-debug.apk   # Android
+```
+
 ## Flake policy: quarantine, never delete
 
 A flaky flow must not block merges and must not be deleted (deleting hides the drift it was written to catch).
