@@ -881,8 +881,12 @@ const organizationDetailRoute = createRoute({
   // callback returns to this route carrying slack_connected/slack_error, which OrgSlackIntegration
   // reads loosely. Keep those reads loose, or declare the params here too - a strict schema listing
   // only `tab` and `section` would hide them.
-  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string } => {
-    return { tab: optionalStringParam(search, 'tab'), section: optionalStringParam(search, 'section') };
+  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string; space?: string } => {
+    return {
+      tab: optionalStringParam(search, 'tab'),
+      section: optionalStringParam(search, 'section'),
+      space: optionalStringParam(search, 'space'),
+    };
   },
 });
 

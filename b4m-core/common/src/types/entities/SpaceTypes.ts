@@ -57,7 +57,10 @@ export interface ISpaceRepository extends IBaseRepository<ISpaceDocument> {
   findIdsAdministeredBy: (userId: string) => Promise<string[]>;
   countOwned: (userId: string) => Promise<number>;
   /** Live Spaces whose parent organization is `organizationId`. */
-  listLiveByParentOrganization: (organizationId: string) => Promise<ISpaceDocument[]>;
+  listLiveByParentOrganization: (
+    organizationId: string,
+    options?: { sortByName?: boolean; limit?: number }
+  ) => Promise<ISpaceDocument[]>;
   /** Live Spaces where `userId` holds a member row that joined by domain. */
   listDomainJoinedForUser: (userId: string) => Promise<ISpaceDocument[]>;
   /** `null` when the Space is gone or full, or the user is the owner, a member, or blocked. */

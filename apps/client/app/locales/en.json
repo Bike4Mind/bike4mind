@@ -160,6 +160,7 @@
     },
     "tabs": {
       "domains": "Domains",
+      "spaces": "Spaces",
       "overview": "Overview",
       "members": "Members",
       "library": "Library",
@@ -180,6 +181,7 @@
     },
     "descriptions": {
       "domains": "Manage the email domains associated with your team.",
+      "spaces": "Spaces that belong to this team, who owns them and who is in them. Read-only.",
       "overview": "Plan and credits for this team.",
       "members": "Seats, pending invitations and roles for everyone on the team.",
       "library": "Shared definitions the team owns. They stay available when their author leaves.",
