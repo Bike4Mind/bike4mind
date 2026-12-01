@@ -1980,10 +1980,15 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
   const run = (ctx: ToolContext, params: Record<string, unknown>) =>
     knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ file_id: FILE_ID, ...params }) as Promise<string>;
 
-  it('reports the slide span and total on a default head read, with a way to continue', async () => {
-    const out = await run(ctxFor(deckRows), {});
+  it('reports the slide span without a total on a default head read, with a way to continue', async () => {
+    const ctx = ctxFor(deckRows);
+    const out = await run(ctx, {});
 
-    expect(out).toMatch(/Slides: 1-\d+ of 64/);
+    expect(out).toMatch(/Slides: 1-\d+\n/);
+    expect(out).not.toContain(' of 64');
+    expect(
+      (ctx.db.fabfilechunks as { countByFabFileId: ReturnType<typeof vi.fn> }).countByFabFileId
+    ).toHaveBeenCalled();
     expect(out).toMatch(/More follows: call again with file_id and start_slide=\d+ or offset=8000/);
     expect(out).not.toContain('Slide 40:');
   });
@@ -2073,7 +2078,7 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     expect(fromThree).not.toContain('two two');
 
     // Budget met inside the first chunk, so slides 2 and 3 are only counted, across the same seams.
-    const head = await run(ctxFor(rows), { max_chars: 100 });
+    const head = await run(ctxFor(rows), { offset: 0, max_chars: 100 });
     expect(head).toContain('Slides: 1-1 of 3');
   });
 
@@ -2086,7 +2091,7 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     const ctx = ctxFor(rows);
     const repo = ctx.db.fabfilechunks as unknown as { countByFabFileId: ReturnType<typeof vi.fn> };
 
-    const head = await run(ctx, { max_chars: 100 });
+    const head = await run(ctx, { offset: 0, max_chars: 100 });
 
     expect(head).toContain('Slides: 1-1 of 3');
     expect(head).toContain('Chunks: 3 (1 read)');

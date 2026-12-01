@@ -552,9 +552,10 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               continue;
             }
 
-            // A deck read that stopped at the budget walks on, text unkept, only to learn the slide count.
+            // A ranged deck read that stopped at the budget walks on, text unkept, only to learn the slide
+            // count. A plain head read skips the walk and reports its span without a total.
             let deckTotalKnown = exhausted;
-            if (isDeck && !exhausted && !hitPageCap && windowStart !== undefined) {
+            if (ranged && isDeck && !exhausted && !hitPageCap && windowStart !== undefined) {
               let scanCursor = cursor;
               for (let page = 0; page < KB_RETRIEVE_MAX_CHUNK_PAGES; page++) {
                 const rows = await chunkRepo.findTextsByFabFileId(file.id, {
