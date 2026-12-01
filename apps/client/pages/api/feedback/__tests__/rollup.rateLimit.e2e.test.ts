@@ -56,11 +56,12 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 vi.mock('@bike4mind/database', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database')>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
-  executeFacetCompatible: vi.fn().mockResolvedValue([]),
 }));
 
-import { Cache, executeFacetCompatible } from '@bike4mind/database';
+import { Cache, FeedbackModel } from '@bike4mind/database';
 import handler, { FEEDBACK_ROLLUP_RATE_LIMIT as ROUTE_LIMIT } from '@pages/api/feedback/rollup';
+
+const aggregate = vi.spyOn(FeedbackModel, 'aggregate').mockResolvedValue([] as never);
 
 // The route's own window, and the ceiling Retry-After has to fall under.
 const ONE_MINUTE_MS = 60 * 1000;
@@ -142,12 +143,12 @@ describe('GET /api/feedback/rollup - per-principal rate limit', () => {
 
     expect((await callAs(EXHAUSTED_USER))._getStatusCode()).toBe(200);
 
-    vi.mocked(executeFacetCompatible).mockClear();
+    aggregate.mockClear();
     const limited = await callAs(EXHAUSTED_USER);
     expect(limited._getStatusCode()).toBe(429);
     // The refusal has to come before the aggregate: a limiter that ran the pipeline and then
     // answered 429 would leave the work this route is being bounded for unbounded.
-    expect(executeFacetCompatible).not.toHaveBeenCalled();
+    expect(aggregate).not.toHaveBeenCalled();
     // Pinned to the window, not just positive - Math.max(1, ...) in the middleware makes a bare
     // `> 0` pass for any windowMs, including a mistyped one.
     const retryAfter = Number(limited.getHeader('Retry-After'));

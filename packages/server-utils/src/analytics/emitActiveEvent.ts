@@ -7,7 +7,7 @@ import {
   OVERWATCH_UNKNOWN_SESSION_ID,
   OVERWATCH_VISIT_EVENT,
 } from '@bike4mind/common';
-import type { OverwatchUtm } from '@bike4mind/common';
+import type { OverwatchAnalyticsEvent, OverwatchUtm } from '@bike4mind/common';
 import { Config } from '../utils/config';
 import { emitMetric } from '../utils/cloudwatch';
 import { laneMetadata } from './lane';
@@ -275,7 +275,18 @@ export interface ProductEventOptions {
  * write when a `reportFailure` emit fails.
  */
 export async function emitProductEvent(opts: ProductEventOptions): Promise<void> {
-  if (!isAnalyticsConfigured(opts.productId)) return;
+  const event = buildProductEvent(opts, new Date());
+  if (!event) return;
+  return sendEvent(event, opts.reportFailure);
+}
+
+/**
+ * The event emitProductEvent posts for `opts`, stamped `at`, or undefined when that product is not
+ * configured. Split out so a replay of a lost event (packages/scripts
+ * replayOverwatchBillingEvents.ts) rebuilds it through the same code, with its original time.
+ */
+export function buildProductEvent(opts: ProductEventOptions, at: Date): OverwatchAnalyticsEvent | undefined {
+  if (!isAnalyticsConfigured(opts.productId)) return undefined;
   const candidateMetadata = { ...opts.metadata, ...(opts.userType !== undefined && { userType: opts.userType }) };
   const entries: [string, string | number | boolean][] = [];
   const shape: ProductEventMetadataFields = opts.metadataFields
@@ -303,7 +314,7 @@ export async function emitProductEvent(opts: ProductEventOptions): Promise<void>
     });
   }
   const metadata = Object.fromEntries(entries);
-  return postEvent(
+  return assembleEvent(
     {
       userId: opts.userId ? pseudonymizeUserId(opts.userId) : OVERWATCH_ANONYMOUS_USER_ID,
       sessionId: opts.sessionId ?? OVERWATCH_UNKNOWN_SESSION_ID,
@@ -313,8 +324,8 @@ export async function emitProductEvent(opts: ProductEventOptions): Promise<void>
       ...(Object.keys(metadata).length > 0 && { metadata }),
     },
     opts.productId,
-    opts.eventId,
-    opts.reportFailure
+    opts.eventId ?? crypto.randomUUID(),
+    at
   );
 }
 
@@ -327,27 +338,26 @@ interface EventFields {
   metadata?: Record<string, string | number | boolean>;
 }
 
-async function postEvent(
-  fields: EventFields,
-  productId: string = HOST_PRODUCT_ID,
-  eventId: string = crypto.randomUUID(),
-  reportFailure = false
-): Promise<void> {
-  if (!isAnalyticsConfigured(productId)) return;
-
-  const timestamp = new Date().toISOString();
-
-  const event = {
+function assembleEvent(fields: EventFields, productId: string, eventId: string, at: Date): OverwatchAnalyticsEvent {
+  return {
     eventId,
     schemaVersion: OVERWATCH_ANALYTICS_SCHEMA_VERSION,
     productId,
-    timestamp,
+    timestamp: at.toISOString(),
     ...fields,
   };
+}
 
+async function postEvent(fields: EventFields, productId: string = HOST_PRODUCT_ID): Promise<void> {
+  if (!isAnalyticsConfigured(productId)) return;
+  return sendEvent(assembleEvent(fields, productId, crypto.randomUUID(), new Date()));
+}
+
+async function sendEvent(event: OverwatchAnalyticsEvent, reportFailure = false): Promise<void> {
+  const { productId } = event;
   const url = Config.OVERWATCH_INGEST_URL;
   const key = ingestKeyFor(productId);
-  // isAnalyticsConfigured() above already checked both are set; narrows the type here.
+  // Every caller checked isAnalyticsConfigured() first, so both are set; narrows the type here.
   if (!url || !key) return;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), EMIT_TIMEOUT_MS);

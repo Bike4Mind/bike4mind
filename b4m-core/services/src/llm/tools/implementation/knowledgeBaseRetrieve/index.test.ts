@@ -1960,3 +1960,274 @@ describe('retrieve_knowledge_content turn-wide citation numbering', () => {
     for (const citable of citables) expect(citable.metadata?.citationIndex).toBeUndefined();
   });
 });
+
+describe('retrieve_knowledge_content reads a range of a long document', () => {
+  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  // 64 slides of ~600 chars, one chunk per two slides: far past one 16000-char read.
+  const deckRows = Array.from({ length: 32 }, (_, i) => ({
+    id: `chunk-${String(i).padStart(6, '0')}`,
+    text: [2 * i + 1, 2 * i + 2].map(n => `Slide ${n}: ${`body of slide ${n} `.repeat(30).trim()}`).join('\n\n'),
+  }));
+
+  const ctxFor = (rows: Array<{ id: string; text: string }>, fileOverrides: Record<string, unknown> = {}) => {
+    const ctx = makeContext({ retrievalFilter: {} });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo(rows);
+    (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeFile({ fileName: 'Plan.pptx', mimeType: PPTX, ...fileOverrides })
+    );
+    return ctx;
+  };
+  const run = (ctx: ToolContext, params: Record<string, unknown>) =>
+    knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ file_id: FILE_ID, ...params }) as Promise<string>;
+
+  it('reports the slide span without a total on a default head read, with a way to continue', async () => {
+    const ctx = ctxFor(deckRows);
+    const out = await run(ctx, {});
+
+    expect(out).toMatch(/Slides: 1-\d+\n/);
+    expect(out).not.toContain(' of 64');
+    expect(
+      (ctx.db.fabfilechunks as { countByFabFileId: ReturnType<typeof vi.fn> }).countByFabFileId
+    ).toHaveBeenCalled();
+    expect(out).toMatch(/More follows: call again with file_id and start_slide=\d+ or offset=8000/);
+    expect(out).not.toContain('Slide 40:');
+  });
+
+  it('starts at the requested slide and reaches the last one', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 60, max_chars: 16000 });
+
+    expect(out).toContain('Slides: 60-64 of 64');
+    expect(out).toContain('Slide 64: body of slide 64');
+    expect(out).not.toContain('Slide 59:');
+    expect(out).not.toContain('More follows');
+  });
+
+  it('does not confuse slide 4 with slide 40', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 4, max_chars: 500 });
+
+    expect(out).toContain('Slide 4: body of slide 4');
+    expect(out).toMatch(/Slides: 4-5 of 64/);
+  });
+
+  it('reads from a character offset', async () => {
+    const full = deckRows.map(r => r.text).join('\n');
+    const out = await run(ctxFor(deckRows), { offset: 20000, max_chars: 1000 });
+
+    expect(out).toContain(full.slice(20000, 21000));
+    expect(out).toContain('Range: characters 20000-21000');
+  });
+
+  it('names the valid range for a slide past the end', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 65 });
+
+    expect(out).toContain('Slide 65 is past the last slide with text');
+    expect(out).toContain('(slide 64)');
+  });
+
+  it('names the length for an offset past the end', async () => {
+    const out = await run(
+      ctxFor([{ id: 'c1', text: 'short text' }], { fileName: 'Notes.pdf', mimeType: 'application/pdf' }),
+      {
+        offset: 10,
+      }
+    );
+
+    expect(out).toContain('Offset 10 is past the end');
+    expect(out).toContain('which has 10 characters');
+  });
+
+  it('refuses start_slide on a file that is not a deck without reading it', async () => {
+    const ctx = ctxFor(deckRows, { fileName: 'Notes.pdf', mimeType: 'application/pdf' });
+    const out = await run(ctx, { start_slide: 3 });
+
+    expect(out).toContain('is not a slide deck');
+    expect(
+      (ctx.db.fabfilechunks as { findTextsByFabFileId: ReturnType<typeof vi.fn> }).findTextsByFabFileId
+    ).not.toHaveBeenCalled();
+  });
+
+  it('reads an empty deck as zero chunks rather than a range miss', async () => {
+    const out = await run(ctxFor([]), { start_slide: 1 });
+
+    expect(out).not.toContain('out of range');
+  });
+
+  it('ignores a range when no file_id is given', async () => {
+    const ctx = ctxFor(deckRows);
+    (ctx.db.fabfiles!.search as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [makeFile({ fileName: 'Plan.pptx', mimeType: PPTX })],
+    });
+    const out = (await knowledgeBaseRetrieveTool
+      .implementation(ctx, undefined)
+      .toolFn({ query: 'plan', start_slide: 60 })) as string;
+
+    expect(out).toContain('Slide 1: body of slide 1');
+  });
+
+  it('finds a slide marker the chunker split across two chunks', async () => {
+    // The chunker splits on whitespace, so `Slide 3:` can end one chunk as `Slide` and open the next as `3:`.
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'one '.repeat(50).trim()} Slide` },
+      { id: 'c2', text: `2: ${'two '.repeat(50).trim()} Slide 3:` },
+      { id: 'c3', text: `${'three '.repeat(50).trim()}` },
+    ];
+
+    const fromThree = await run(ctxFor(rows), { start_slide: 3 });
+    expect(fromThree).toContain('Slides: 3-3 of 3');
+    expect(fromThree).toContain('three three');
+    expect(fromThree).not.toContain('two two');
+
+    // Budget met inside the first chunk, so slides 2 and 3 are only counted, across the same seams.
+    const head = await run(ctxFor(rows), { offset: 0, max_chars: 100 });
+    expect(head).toContain('Slides: 1-1 of 3');
+  });
+
+  it('takes the chunk total from a slide-count walk that reached the end, without a count query', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'one '.repeat(50).trim()}` },
+      { id: 'c2', text: `Slide 2: ${'two '.repeat(50).trim()}` },
+      { id: 'c3', text: `Slide 3: ${'three '.repeat(50).trim()}` },
+    ];
+    const ctx = ctxFor(rows);
+    const repo = ctx.db.fabfilechunks as unknown as { countByFabFileId: ReturnType<typeof vi.fn> };
+
+    const head = await run(ctx, { offset: 0, max_chars: 100 });
+
+    expect(head).toContain('Slides: 1-1 of 3');
+    expect(head).toContain('Chunks: 3 (1 read)');
+    expect(repo.countByFabFileId).not.toHaveBeenCalled();
+  });
+
+  it('does not read a marker inside a longer word at the chunk-seam rescan', async () => {
+    // `PowerSlide 9: ` sits where the seam rescan begins; matched from there, its lookbehind saw a
+    // string start rather than the `r` before it.
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'a'.repeat(100)} PowerSlide 9: abcdefg` },
+      { id: 'c2', text: 'Slide 2: last slide' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 2 });
+
+    expect(out).toContain('Slides: 2-2 of 2');
+  });
+
+  it('starts at the next slide when the requested one has no text', async () => {
+    const rows = [{ id: 'c1', text: 'Slide 1: alphaword\n\nSlide 3: gammaword' }];
+
+    const out = await run(ctxFor(rows), { start_slide: 2 });
+
+    expect(out).toContain('Slides: 3-3 of 3');
+    expect(out).toContain('gammaword');
+    expect(out).not.toContain('alphaword');
+  });
+
+  it('does not offer the slide it is already inside as the place to continue', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'big '.repeat(5000).trim()}` },
+      { id: 'c2', text: 'Slide 2: small' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 1, max_chars: 1000 });
+
+    expect(out).toContain('Slides: 1-1 of 2');
+    expect(out).toContain('More follows: call again with file_id and offset=1000');
+    expect(out).not.toContain('start_slide=1');
+  });
+
+  it('refuses an offset past the cap without reading any chunk', async () => {
+    const ctx = ctxFor(deckRows);
+    const out = await run(ctx, { offset: 1_000_001 });
+
+    expect(out).toContain('Offset 1000001 is beyond 1000000');
+    expect(
+      (ctx.db.fabfilechunks as { findTextsByFabFileId: ReturnType<typeof vi.fn> }).findTextsByFabFileId
+    ).not.toHaveBeenCalled();
+  });
+
+  it('offers an offset that a second read honours', async () => {
+    const rows = [{ id: 'c1', text: 'abcdefghij'.repeat(3000) }];
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const first = await run(ctxFor(rows, pdf), { max_chars: 1000 });
+    const next = Number(/More follows: call again with file_id and offset=(\d+)/.exec(first)?.[1]);
+    expect(next).toBe(1000);
+
+    const second = await run(ctxFor(rows, pdf), { offset: next, max_chars: 1000 });
+    expect(second).toContain(`Range: characters ${next}-2000`);
+  });
+
+  it('lets a head read be followed by ranged reads past the retrieve cap, then withholds the hint', async () => {
+    const rows = [{ id: 'c1', text: 'abcdefghij'.repeat(3000) }];
+    const ctx = ctxFor(rows, { fileName: 'Notes.pdf', mimeType: 'application/pdf' });
+    const toolFn = knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn;
+    const call = (params: Record<string, unknown>) =>
+      toolFn({ file_id: FILE_ID, max_chars: 1000, ...params }) as Promise<string>;
+
+    await call({});
+    expect(await call({})).toContain('More follows: call again with file_id and offset=1000');
+    for (const offset of [1000, 2000, 3000]) {
+      expect(await call({ offset })).toContain(`offset=${offset + 1000}`);
+    }
+
+    const last = await call({ offset: 4000 });
+    expect(last).toContain('Range: characters 4000-5000');
+    expect(last).toContain('the range-read limit for this answer is spent');
+    expect(last).not.toContain('call again');
+
+    expect(await call({ offset: 5000 })).toContain('STOP retrieving');
+  });
+
+  it('stops offering offsets once the next one is past the cap', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, text: 'x'.repeat(300_000) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const out = await run(ctxFor(rows, pdf), { offset: 999_500, max_chars: 1000 });
+
+    expect(out).toContain('Range: characters 999500-1000500');
+    expect(out).toContain('offset=1000000');
+    expect(out).toContain('Reads must start at or below 1000000');
+    expect(out).not.toMatch(/offset=(?!1000000\b)\d/);
+  });
+
+  it('offers no resume for a window that starts at the cap and crosses it', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, text: 'x'.repeat(300_000) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const out = await run(ctxFor(rows, pdf), { offset: 1_000_000, max_chars: 1000 });
+
+    expect(out).toContain('Range: characters 1000000-1001000');
+    expect(out).toContain('Reading stops here');
+    expect(out).toContain('the furthest position this tool reads from');
+    expect(out).not.toMatch(/offset=\d/);
+  });
+
+  it('says the cap was hit when the requested slide is not within it', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'x'.repeat(600_000)}` },
+      { id: 'c2', text: 'y'.repeat(600_000) },
+      { id: 'c3', text: 'Slide 5: late' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 5 });
+
+    expect(out).toContain('Slide 5 was not found in the first 1000000 characters');
+    expect(out).toContain('as far as this tool reads');
+  });
+
+  it('treats an empty page after an exactly full one as the end of the file', async () => {
+    // 50 chunks is exactly one page, so the walk learns it is done only from the empty page after it.
+    const rows = Array.from({ length: 50 }, (_, i) => ({ id: `c${String(i).padStart(3, '0')}`, text: 'x'.repeat(9) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const past = await run(ctxFor(rows, pdf), { offset: 600 });
+    expect(past).toContain('Offset 600 is past the end');
+    expect(past).toContain('which has 499 characters');
+
+    const ctx = ctxFor(rows, pdf);
+    const whole = await run(ctx, {});
+    expect(whole).toContain('Chunks: 50 | Characters: 499');
+    expect(
+      (ctx.db.fabfilechunks as { countByFabFileId: ReturnType<typeof vi.fn> }).countByFabFileId
+    ).not.toHaveBeenCalled();
+  });
+});

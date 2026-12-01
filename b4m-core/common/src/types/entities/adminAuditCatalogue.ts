@@ -378,6 +378,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.modal.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.release_note.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.release_note.status_changed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.feature_release.created': { category: 'settings', severity: 'info', write: 'bestEffort' },
+  'settings.feature_release.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.business_link.created': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.business_link.updated': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.business_link.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },

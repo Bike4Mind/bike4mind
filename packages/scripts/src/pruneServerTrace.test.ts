@@ -22,6 +22,8 @@ const KEPT = [
   `${PNPM}/mongoose@8.24.8/node_modules/mongoose/index.js`,
   `${PNPM}/isolated-vm@7.0.1/node_modules/isolated-vm/isolated-vm.js`,
   `${PNPM}/isolated-vm@7.0.1/node_modules/isolated-vm/prebuilds/linux-x64/isolated-vm.abi137.glibc.node`,
+  `${PNPM}/@babel+parser@7.28.5/node_modules/@babel/parser/lib/index.js`,
+  `${PNPM}/@babel+standalone-shim@1.0.0/node_modules/@babel/standalone-shim/index.js`,
 ];
 const PRUNED = [
   `${PNPM}/tiktoken@1.0.22/node_modules/tiktoken/encoders/o200k_base.cjs`,
@@ -37,6 +39,9 @@ const PRUNED = [
   `${PNPM}/isolated-vm@7.0.1/node_modules/isolated-vm/prebuilds/linux-x64/isolated-vm.abi137.glibc.node.bak`,
   `${PNPM}/isolated-vm@7.0.1/node_modules/isolated-vm/prebuilds/darwin-arm64/isolated-vm.abi137.node`,
   '../../node_modules/isolated-vm-775954ddb2422596/prebuilds/linux-arm64/isolated-vm.abi137.glibc.node',
+  `${PNPM}/@babel+standalone@8.0.4/node_modules/@babel/standalone/babel.js`,
+  `${PNPM}/@babel+standalone@8.0.4/node_modules/@babel/standalone/package.json`,
+  '../../node_modules/@babel/standalone-5d41402abc4b2a76',
 ];
 
 let tmpRoot: string;

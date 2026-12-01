@@ -48,6 +48,7 @@ const {
   mockFindContentByVersion,
   mockCanRead,
   mockCanUpdateSession,
+  mockLoadPublishedUrls,
   baseApiOptions,
 } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -66,6 +67,7 @@ const {
   mockFindContentByVersion: vi.fn(),
   mockCanRead: vi.fn(),
   mockCanUpdateSession: vi.fn(),
+  mockLoadPublishedUrls: vi.fn(),
   baseApiOptions: [] as { allowedMethods?: string[]; exemptReadsFromDailyRateLimit?: boolean }[],
 }));
 
@@ -114,6 +116,7 @@ vi.mock('@bike4mind/services', () => ({
   },
   projectService: { get: mockProjectGet },
 }));
+vi.mock('@server/artifacts/loadPublishedUrls', () => ({ loadPublishedUrls: mockLoadPublishedUrls }));
 vi.mock('@bike4mind/database', () => ({
   artifactRepository: { listOwnedBeforeId: mockListOwned, searchOwnedBeforeId: mockSearch, findOne: vi.fn() },
   artifactContentRepository: {
@@ -193,6 +196,7 @@ beforeEach(() => {
   mockUpdate.mockResolvedValue({ artifact: artifactDoc() });
   mockDelete.mockResolvedValue({ success: true });
   mockListOwned.mockResolvedValue({ data: [], hasMore: false });
+  mockLoadPublishedUrls.mockResolvedValue(new Map());
   mockSearch.mockResolvedValue({ data: [], hasMore: false });
   mockListVersions.mockResolvedValue({ data: [], hasMore: false });
   mockFindByVersion.mockResolvedValue({ version: 1, contentId: 'c1', createdAt: new Date('2026-10-01T12:00:00Z') });
@@ -254,6 +258,25 @@ describe('GET /api/v1/artifacts', () => {
     expect(body.next_cursor).toBe(encodeCursor('v1.artifacts', MONGO_ID));
     expect(mockListOwned).toHaveBeenCalledWith('u1', { beforeId: undefined, limit: 1 });
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('looks publish state up once for the whole page and reports it per artifact', async () => {
+    const otherId = 'mermaid-other-2';
+    mockListOwned.mockResolvedValue({ data: [artifactDoc(), artifactDoc({ id: otherId })], hasMore: false });
+    mockLoadPublishedUrls.mockResolvedValue(new Map([[ARTIFACT_ID, 'https://app.example.com/p/u/u1/signup-flow']]));
+    const { req, res } = fire('GET');
+
+    await call(listOrCreate, req, res);
+
+    const body = res._getJSONData();
+    expect(ListArtifactsResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.data[0]).toMatchObject({
+      published: true,
+      published_url: 'https://app.example.com/p/u/u1/signup-flow',
+    });
+    expect(body.data[1]).toMatchObject({ published: false, published_url: null });
+    expect(mockLoadPublishedUrls).toHaveBeenCalledTimes(1);
+    expect(mockLoadPublishedUrls).toHaveBeenCalledWith('u1', [ARTIFACT_ID, otherId]);
   });
 
   it('answers next_cursor null for an empty page even if hasMore is set', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mongoose } from '@bike4mind/database';
+import { ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
 import { DATA_HOLDER_REGISTRY, assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
 import {
   listSchemaLeaves,
@@ -199,6 +200,14 @@ describe('data holder registry', () => {
     )
   )('%s: where %s = %s is a value the schema allows', (modelName, key, value) => {
     expect(whereValueProblem(modelName, key, value)).toBeUndefined();
+  });
+
+  it('AdminAuditLog where.action values are catalogued admin audit actions', () => {
+    const actions = referencesOf(DATA_HOLDER_REGISTRY.AdminAuditLog).flatMap(reference =>
+      reference.where?.action === undefined ? [] : [String(reference.where.action)]
+    );
+    expect(actions.length).toBeGreaterThan(0);
+    expect(actions.filter(action => !(action in ADMIN_AUDIT_CATALOGUE))).toEqual([]);
   });
 
   it.each(

@@ -8,6 +8,7 @@ import {
   FabFile,
   AssistantInstructionModel,
   assistantInstructionRepository,
+  oauthClientRoleAssignmentRepository,
   oauthClientSignInRepository,
   mongoose,
 } from '@bike4mind/database';
@@ -264,6 +265,29 @@ describe('admin erasure against the real data holder registry', () => {
 
       expect(await oauthClientSignInRepository.listByUser(userId)).toEqual([]);
       expect((await oauthClientSignInRepository.listByUser(other)).map(row => row.clientId)).toEqual(['app-a']);
+    }
+  );
+
+  it.each(['self', 'admin'] as const)(
+    'deletes the app roles the person holds and keeps another user rows (%s deletion)',
+    async source => {
+      const { userId, other } = await seedAccount(source);
+      const assignedBy = new mongoose.Types.ObjectId().toString();
+      await oauthClientRoleAssignmentRepository.assign({ userId, clientId: 'app-a', role: 'editor', assignedBy });
+      await oauthClientRoleAssignmentRepository.assign({ userId, clientId: 'app-b', role: 'viewer', assignedBy });
+      await oauthClientRoleAssignmentRepository.assign({
+        userId: other,
+        clientId: 'app-a',
+        role: 'editor',
+        assignedBy,
+      });
+
+      await expect(completeAccountDeletion(userId, { logger: logger as never, erasureRegistry })).resolves.toEqual({
+        deleted: true,
+      });
+
+      expect(await oauthClientRoleAssignmentRepository.listByUser(userId)).toEqual([]);
+      expect((await oauthClientRoleAssignmentRepository.listByUser(other)).map(row => row.clientId)).toEqual(['app-a']);
     }
   );
 
