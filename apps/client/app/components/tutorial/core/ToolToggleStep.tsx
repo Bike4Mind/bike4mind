@@ -1,26 +1,39 @@
 import { useEffect, useRef } from 'react';
 import Button from '@mui/joy/Button';
 import Stack from '@mui/joy/Stack';
-import type { B4MLLMTools } from '@bike4mind/common';
+import { B4MLLMToolsList, type B4MLLMTools } from '@bike4mind/common';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useConfig } from '@client/app/hooks/data/settings';
+import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { isToolKeyMissing } from '@client/app/utils/toolMapping';
 import type { TutorialStepProps } from '../types';
 
 /**
  * Waits for the user to turn on the tool named by `params.tool`, then waits for Next so the card can say what
- * they just switched on. Nothing is sent: this is the toggle, not a run.
+ * they just switched on. Nothing is sent: this is the toggle, not a run. An id that is not a core tool renders
+ * nothing, as a missing one does.
  *
  * A tool left on would spend credits on the user's real chats after the walk, so one this step found off is
- * put back when the step ends. Steps after this one cannot assume the tool is still on.
+ * put back when the step ends, and on a reload or tab close, which run no effect cleanup while `tools` stays
+ * persisted. Steps after this one cannot assume the tool is still on.
  *
- * The tools panel refuses the toggle while the tool's provider key is missing, so Next is not held back then.
+ * Next is not held back when the tools panel would refuse the toggle: the tool's provider key is missing,
+ * Fast mode (the panel disables every tool), or a model without tool support (the panel has no toggle).
  */
 export function ToolToggleStep({ step, complete, markDone }: TutorialStepProps) {
-  const tool = typeof step.params?.tool === 'string' ? (step.params.tool as B4MLLMTools) : undefined;
+  const raw = step.params?.tool;
+  const tool =
+    typeof raw === 'string' && (B4MLLMToolsList as readonly string[]).includes(raw) ? (raw as B4MLLMTools) : undefined;
   const on = useLLM(state => (tool ? state.tools.includes(tool) : false));
+  const toolMode = useLLM(state => state.toolMode);
+  const model = useLLM(state => state.model);
   const { data: serverConfig } = useConfig();
-  const cannotToggle = tool ? isToolKeyMissing(tool, serverConfig?.toolAvailability) : false;
+  const { data: modelInfo } = useModelInfo();
+  // Unsupported only once model info has loaded, so a slow load does not open the gate.
+  const modelHasNoTools = modelInfo !== undefined && !modelInfo.find(m => m.id === model)?.supportsTools;
+  const cannotToggle = tool
+    ? isToolKeyMissing(tool, serverConfig?.toolAvailability) || toolMode === 'fast' || modelHasNoTools
+    : false;
 
   const wasOff = useRef<boolean | undefined>(undefined);
   if (wasOff.current === undefined) wasOff.current = !on;
@@ -29,14 +42,19 @@ export function ToolToggleStep({ step, complete, markDone }: TutorialStepProps) 
     markDone?.(on);
   }, [on, markDone]);
 
-  useEffect(
-    () => () => {
-      if (!tool || !wasOff.current) return;
+  useEffect(() => {
+    if (!tool) return;
+    const restore = () => {
+      if (!wasOff.current) return;
       const { tools } = useLLM.getState();
       if (tools.includes(tool)) useLLM.setState({ tools: tools.filter(t => t !== tool) });
-    },
-    [tool]
-  );
+    };
+    window.addEventListener('pagehide', restore);
+    return () => {
+      window.removeEventListener('pagehide', restore);
+      restore();
+    };
+  }, [tool]);
 
   if (!tool) return null;
   return (
