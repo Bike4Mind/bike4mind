@@ -1960,3 +1960,102 @@ describe('retrieve_knowledge_content turn-wide citation numbering', () => {
     for (const citable of citables) expect(citable.metadata?.citationIndex).toBeUndefined();
   });
 });
+
+describe('retrieve_knowledge_content reads a range of a long document', () => {
+  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  // 64 slides of ~600 chars, one chunk per two slides: far past one 16000-char read.
+  const deckRows = Array.from({ length: 32 }, (_, i) => ({
+    id: `chunk-${String(i).padStart(6, '0')}`,
+    text: [2 * i + 1, 2 * i + 2].map(n => `Slide ${n}: ${`body of slide ${n} `.repeat(30).trim()}`).join('\n\n'),
+  }));
+
+  const ctxFor = (rows: Array<{ id: string; text: string }>, fileOverrides: Record<string, unknown> = {}) => {
+    const ctx = makeContext({ retrievalFilter: {} });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo(rows);
+    (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeFile({ fileName: 'Plan.pptx', mimeType: PPTX, ...fileOverrides })
+    );
+    return ctx;
+  };
+  const run = (ctx: ToolContext, params: Record<string, unknown>) =>
+    knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ file_id: FILE_ID, ...params }) as Promise<string>;
+
+  it('reports the slide span and total on a default head read, with a way to continue', async () => {
+    const out = await run(ctxFor(deckRows), {});
+
+    expect(out).toMatch(/Slides: 1-\d+ of 64/);
+    expect(out).toMatch(/More follows: call again with file_id and start_slide=\d+ or offset=8000/);
+    expect(out).not.toContain('Slide 40:');
+  });
+
+  it('starts at the requested slide and reaches the last one', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 60, max_chars: 16000 });
+
+    expect(out).toContain('Slides: 60-64 of 64');
+    expect(out).toContain('Slide 64: body of slide 64');
+    expect(out).not.toContain('Slide 59:');
+    expect(out).not.toContain('More follows');
+  });
+
+  it('does not confuse slide 4 with slide 40', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 4, max_chars: 500 });
+
+    expect(out).toContain('Slide 4: body of slide 4');
+    expect(out).toMatch(/Slides: 4-5 of 64/);
+  });
+
+  it('reads from a character offset', async () => {
+    const full = deckRows.map(r => r.text).join('\n');
+    const out = await run(ctxFor(deckRows), { offset: 20000, max_chars: 1000 });
+
+    expect(out).toContain(full.slice(20000, 21000));
+    expect(out).toContain('Range: characters 20000-21000');
+  });
+
+  it('names the valid range for a slide past the end', async () => {
+    const out = await run(ctxFor(deckRows), { start_slide: 65 });
+
+    expect(out).toContain('Slide 65 is out of range');
+    expect(out).toContain('it has 64 slides');
+  });
+
+  it('names the length for an offset past the end', async () => {
+    const out = await run(
+      ctxFor([{ id: 'c1', text: 'short text' }], { fileName: 'Notes.pdf', mimeType: 'application/pdf' }),
+      {
+        offset: 10,
+      }
+    );
+
+    expect(out).toContain('Offset 10 is past the end');
+    expect(out).toContain('which has 10 characters');
+  });
+
+  it('refuses start_slide on a file that is not a deck without reading it', async () => {
+    const ctx = ctxFor(deckRows, { fileName: 'Notes.pdf', mimeType: 'application/pdf' });
+    const out = await run(ctx, { start_slide: 3 });
+
+    expect(out).toContain('is not a slide deck');
+    expect(
+      (ctx.db.fabfilechunks as { findTextsByFabFileId: ReturnType<typeof vi.fn> }).findTextsByFabFileId
+    ).not.toHaveBeenCalled();
+  });
+
+  it('reads an empty deck as zero chunks rather than a range miss', async () => {
+    const out = await run(ctxFor([]), { start_slide: 1 });
+
+    expect(out).not.toContain('out of range');
+  });
+
+  it('ignores a range when no file_id is given', async () => {
+    const ctx = ctxFor(deckRows);
+    (ctx.db.fabfiles!.search as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [makeFile({ fileName: 'Plan.pptx', mimeType: PPTX })],
+    });
+    const out = (await knowledgeBaseRetrieveTool
+      .implementation(ctx, undefined)
+      .toolFn({ query: 'plan', start_slide: 60 })) as string;
+
+    expect(out).toContain('Slide 1: body of slide 1');
+  });
+});

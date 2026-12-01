@@ -1,7 +1,7 @@
 import { ToolDefinition } from '../../base/types';
 import { isObjectIdShaped } from '../../base/objectId';
 import { hasLakeArms } from '../../../../dataLakeService/narrowLakeAccessToSession';
-import { citationTagDescription, CitableSource, IFabFileDocument } from '@bike4mind/common';
+import { citationTagDescription, CitableSource, IFabFileDocument, SupportedFabFileMimeTypes } from '@bike4mind/common';
 import { filterRetrievalExcluded, isRetrievalExcluded } from '@bike4mind/utils/retrievalExclusion';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
 import {
@@ -37,6 +37,8 @@ interface KnowledgeBaseRetrieveParams {
   tags?: string[];
   query?: string;
   max_chars?: number;
+  offset?: number;
+  start_slide?: number;
 }
 
 const DEFAULT_MAX_CHARS = 8000;
@@ -46,6 +48,32 @@ const ABSOLUTE_MAX_CHARS = 16000;
 // page cap is a backstop for a file of many near-empty chunks, which would satisfy no budget.
 const KB_RETRIEVE_CHUNK_PAGE_SIZE = 50;
 const KB_RETRIEVE_MAX_CHUNK_PAGES = 200;
+
+// Slide decks are chunked from `Slide N: <text>` lines (see extractPptxSlideTexts in fab-pipeline).
+const SLIDE_MARKER_RE = /(?<=^|\s)Slide (\d+): /g;
+
+interface SlideMarker {
+  at: number;
+  slide: number;
+}
+
+function slideMarkersIn(text: string, from = 0): SlideMarker[] {
+  const markers: SlideMarker[] = [];
+  for (const m of text.slice(from).matchAll(SLIDE_MARKER_RE)) {
+    markers.push({ at: from + (m.index ?? 0), slide: Number(m[1]) });
+  }
+  return markers;
+}
+
+/** The first and last slide a `[start, end)` window of deck text touches, or undefined if it holds none. */
+function slideSpan(markers: SlideMarker[], start: number, end: number): { first: number; last: number } | undefined {
+  const touched = markers.filter(m => m.at < end);
+  const before = touched.filter(m => m.at <= start).at(-1);
+  const inside = touched.filter(m => m.at > start);
+  const first = before ?? inside[0];
+  if (!first) return undefined;
+  return { first: first.slide, last: (inside.at(-1) ?? first).slide };
+}
 
 /**
  * A directly-fetched file is eligible for retrieval only when it is live (not deleted/
@@ -74,7 +102,10 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
       toolFn: async value => {
         const params = value as KnowledgeBaseRetrieveParams;
         await context.onStart?.('retrieve_knowledge_content', params);
-        const { file_id, tags, query, max_chars } = params;
+        const { file_id, tags, query, max_chars, offset, start_slide } = params;
+        // A position only means something inside one file, so the range applies to file_id reads alone.
+        const ranged = !!file_id && (typeof offset === 'number' || typeof start_slide === 'number');
+        const startSlide = typeof start_slide === 'number' ? Math.max(1, Math.floor(start_slide)) : undefined;
         const charBudget = Math.min(max_chars ?? DEFAULT_MAX_CHARS, ABSOLUTE_MAX_CHARS);
 
         retrieveCallCount++;
@@ -373,8 +404,29 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
 
             // Page the chunks and stop as soon as this file's share of the budget is met. Reading every
             // chunk of the file and then slicing hydrated the whole document to throw most of it away.
-            const collected: string[] = [];
-            let collectedChars = 0;
+            const isDeck = file.mimeType === SupportedFabFileMimeTypes.PPTX;
+            const rangeLabel = `${toContentLabel(file.fileName)} (ID: ${file.id})`;
+            const rangeMiss = async (message: string) => {
+              await context.statusUpdate({
+                promptMeta: {
+                  retrieval: { attempted: true, outcome: 'ok', surfaces: ['knowledgeBaseRetrieve'], dataLakeTags: [] },
+                },
+              });
+              return message;
+            };
+            if (ranged && startSlide !== undefined && !isDeck) {
+              return rangeMiss(`${rangeLabel} is not a slide deck, so start_slide does not apply. Use offset instead.`);
+            }
+            // `joined` mirrors the chunks joined by '\n', so offsets index the same text a reader sees.
+            let joined = '';
+            let windowStart: number | undefined = !ranged
+              ? 0
+              : startSlide === undefined
+                ? Math.max(0, Math.floor(offset ?? 0))
+                : undefined;
+            const markers: SlideMarker[] = [];
+            // Slide numbers past the delivered window: they count toward the total only.
+            const unreadSlides: number[] = [];
             let chunksRead = 0;
             let cursor: string | undefined;
             let hitPageCap = false;
@@ -404,15 +456,29 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               cursor = nextCursor;
 
               let budgetMet = false;
+              let lastRead = rows[0];
               for (const row of rows) {
                 chunksRead++;
-                collected.push(row.text);
-                // Separator included: the join below adds one newline between chunks, and omitting it
-                // here would let the assembled text overshoot the budget by the separator count.
-                collectedChars += row.text.length + (collected.length > 1 ? 1 : 0);
-                if (collectedChars >= remainingBudget) {
+                lastRead = row;
+                // Re-scan a short tail too, so a marker split across the chunk boundary is still found.
+                const scanFrom = Math.max(0, joined.length - 16);
+                joined += (chunksRead > 1 ? '\n' : '') + row.text;
+                if (isDeck) {
+                  for (const m of slideMarkersIn(joined, scanFrom)) {
+                    if (!markers.length || m.at > markers[markers.length - 1].at) markers.push(m);
+                  }
+                }
+                if (windowStart === undefined) {
+                  windowStart = markers.find(m => m.slide === startSlide)?.at;
+                }
+                if (windowStart !== undefined && joined.length >= windowStart + remainingBudget) {
                   budgetMet = true;
                   break;
+                }
+              }
+              if (budgetMet && isDeck) {
+                for (const row of rows.slice(rows.indexOf(lastRead) + 1)) {
+                  for (const m of slideMarkersIn(row.text)) unreadSlides.push(m.slide);
                 }
               }
               if (budgetMet) {
@@ -432,9 +498,50 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               continue;
             }
 
-            const readText = collected.join('\n');
-            const truncated = readText.length > remainingBudget;
-            const content = truncated ? readText.slice(0, remainingBudget) : readText;
+            // A deck read that stopped at the budget walks on, text unkept, only to learn the slide count.
+            let deckTotalKnown = exhausted;
+            if (isDeck && !exhausted && !hitPageCap && windowStart !== undefined) {
+              let scanCursor = cursor;
+              for (let page = 0; page < KB_RETRIEVE_MAX_CHUNK_PAGES; page++) {
+                const rows = await chunkRepo.findTextsByFabFileId(file.id, {
+                  limit: KB_RETRIEVE_CHUNK_PAGE_SIZE,
+                  afterChunkId: scanCursor,
+                });
+                if (rows.length === 0) {
+                  deckTotalKnown = true;
+                  break;
+                }
+                const nextCursor = rows[rows.length - 1].id;
+                if (scanCursor !== undefined && !(nextCursor > scanCursor)) break;
+                scanCursor = nextCursor;
+                for (const row of rows) {
+                  for (const m of slideMarkersIn(row.text)) unreadSlides.push(m.slide);
+                }
+                if (rows.length < KB_RETRIEVE_CHUNK_PAGE_SIZE) {
+                  deckTotalKnown = true;
+                  break;
+                }
+              }
+            }
+            const slideCount = Math.max(0, ...markers.map(m => m.slide), ...unreadSlides);
+
+            if (ranged && windowStart === undefined) {
+              return rangeMiss(
+                slideCount > 0
+                  ? `Slide ${startSlide} is out of range for ${rangeLabel}: it has ${slideCount} slides. Retry with start_slide between 1 and ${slideCount}.`
+                  : `Slide ${startSlide} was not found in ${rangeLabel}. Use offset instead.`
+              );
+            }
+            if (ranged && windowStart !== undefined && windowStart >= joined.length && exhausted) {
+              return rangeMiss(
+                `Offset ${windowStart} is past the end of ${rangeLabel}, which has ${joined.length} characters. Retry with an offset below ${joined.length}.`
+              );
+            }
+
+            const start = windowStart ?? 0;
+            const content = joined.slice(start, start + remainingBudget);
+            const end = start + content.length;
+            const truncated = joined.length > end;
 
             // The file's real chunk count, not the number this loop happened to read: after paging,
             // reporting chunks-read as "Chunks" would tell the model a partial file was the whole one.
@@ -456,6 +563,22 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                   ? `${content.length} (truncated at budget)`
                   : `${content.length}`;
 
+            const moreFollows = truncated || leftUnread;
+            const span = isDeck ? slideSpan(markers, start, end) : undefined;
+            let rangeLines = '';
+            if (span) {
+              const of = deckTotalKnown ? ` of ${slideCount}` : '';
+              rangeLines += `Slides: ${span.first}-${span.last}${of}\n`;
+            }
+            if (start > 0 || moreFollows) {
+              rangeLines += `Range: characters ${start}-${end}`;
+              if (moreFollows) {
+                const resume = span ? `start_slide=${span.last} or offset=${end}` : `offset=${end}`;
+                rangeLines += `. More follows: call again with file_id and ${resume}`;
+              }
+              rangeLines += '\n';
+            }
+
             // Untrusted on every part that comes from the document, not just the body: the file
             // name and tag list are attacker-influenced too, and a newline in either would carry a
             // forged marker into the header lines. See renderRetrievedContentBlock.
@@ -468,6 +591,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               `### ${toContentLabel(file.fileName)} (ID: ${file.id})${documentDateClause(file.documentDate)}\n` +
                 `Tags: ${toContentLabel(fileTags)}\n` +
                 `Chunks: ${chunkLabel} | Characters: ${charLabel}\n` +
+                rangeLines +
                 // Deliberately a literal, not RETRIEVED_SECTION_SEPARATOR: this rule divides one
                 // file's metadata from its body, while that constant joins one section to the next.
                 // Same glyph, different jobs - they are free to diverge.
@@ -755,6 +879,18 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 'Maximum characters of content to return (default: 8000, max: 16000). Lower values for quick lookups, higher for detailed reading.',
               minimum: 500,
               maximum: 16000,
+            },
+            offset: {
+              type: 'number',
+              description:
+                'With file_id only: character position to start reading from (default 0). Use the offset from a previous result\'s "More follows" line to read the rest of a long document.',
+              minimum: 0,
+            },
+            start_slide: {
+              type: 'number',
+              description:
+                'With file_id only, for slide decks: the 1-based slide number to start reading from. Results report "Slides: X-Y of N" so you can jump to the slides you still need. Takes precedence over offset.',
+              minimum: 1,
             },
           },
         },
