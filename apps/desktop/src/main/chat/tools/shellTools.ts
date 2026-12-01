@@ -508,7 +508,7 @@ export async function shellApproval(
 
   const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
   const offered = sandboxOffered(context, startDirectory);
-  const planKey = { sessionId: context.sessionId, tool, cwd, command };
+  const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
     const sandboxed = offered && !requestsUnsandboxed(input);
     rememberSandboxPlan(planKey, sandboxed);
@@ -1067,6 +1067,7 @@ export const bashExecute: ToolDefinition = {
     const sandboxed = takeSandboxPlan(
       {
         sessionId: context.sessionId,
+        callId: context.callId,
         tool: 'bash_execute',
         cwd: typeof input.cwd === 'string' ? input.cwd : '',
         command,

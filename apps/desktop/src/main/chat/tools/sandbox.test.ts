@@ -236,6 +236,16 @@ describe('gitDirectories', () => {
     expect(git.protected).toContain(join(main, '.git', 'config'));
   });
 
+  it('finds the repository above a root that is one of its subfolders', async () => {
+    const sub = join(main, 'packages', 'app');
+    mkdirSync(sub, { recursive: true });
+    const git = await gitDirectories([sub]);
+
+    expect(git.writable.map(path => realpathSync(path))).toEqual([join(main, '.git')]);
+    expect(git.protected).toContain(join(main, '.git', 'hooks'));
+    expect(git.protected).toContain(join(main, '.git', 'config'));
+  });
+
   it('adds nothing writable for a repository inside the root, but still guards its hooks', async () => {
     const git = await gitDirectories([main]);
     expect(git.writable).toEqual([]);

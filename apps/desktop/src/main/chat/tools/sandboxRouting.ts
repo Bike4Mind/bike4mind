@@ -110,6 +110,27 @@ const NETWORK_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
 /** Leading words that run the next word as the program. */
 const WRAPPERS = new Set(['command', 'env', 'exec', 'nice', 'nohup', 'time']);
 
+/** Wrapper flags whose value is the next word (`env -u NAME`, `nice -n 10`). */
+const WRAPPER_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-P', '-n', '--adjustment', '-a']);
+
+/**
+ * Per program, the options before the subcommand whose value is the next word, so `git -C ../other push`
+ * reads `push` and `pnpm --filter web add zod` reads `add`. The `--flag=value` form is one word already.
+ */
+const VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ['git', new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])],
+  ['npm', new Set(['--prefix', '-w', '--workspace'])],
+  ['pnpm', new Set(['-C', '--dir', '-F', '--filter', '--workspace-dir'])],
+  ['yarn', new Set(['--cwd'])],
+  ['bun', new Set(['--cwd'])],
+  ['uv', new Set(['--directory', '--project'])],
+  ['poetry', new Set(['-C', '--directory', '-P', '--project'])],
+  ['cargo', new Set(['-C', '-Z', '--config', '--manifest-path'])],
+  ['go', new Set(['-C'])],
+  ['swift', new Set(['--package-path'])],
+  ['composer', new Set(['-d', '--working-dir'])],
+]);
+
 /** Programs whose bare form installs: `yarn` alone is `yarn install`. */
 const BARE_INSTALLS = new Set(['yarn']);
 
@@ -142,14 +163,31 @@ export function networkReason(scan: ShellScan): string | null {
 function programOf(text: string): { program: string; args: string[] } | null {
   const words = text.trim().split(/\s+/).filter(Boolean);
   let at = 0;
-  while (
-    at < words.length &&
-    (WRAPPERS.has(words[at] as string) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at] as string))
-  ) {
+  let wrapped = false;
+  while (at < words.length) {
+    const word = words[at] as string;
+    if (WRAPPERS.has(word)) {
+      wrapped = true;
+    } else if (wrapped && word.startsWith('-')) {
+      if (WRAPPER_VALUE_FLAGS.has(word)) at++;
+    } else if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      break;
+    }
     at++;
   }
   const raw = words[at];
   return raw ? { program: basename(raw), args: words.slice(at + 1) } : null;
+}
+
+/** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */
+function subcommandOf(program: string, args: readonly string[]): string | undefined {
+  const valued = VALUE_OPTIONS.get(program);
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (!word.startsWith('-')) return word;
+    if (valued?.has(word)) at++;
+  }
+  return undefined;
 }
 
 export function commandNetworkReason(text: string): string | null {
@@ -159,7 +197,7 @@ export function commandNetworkReason(text: string): string | null {
   if (NETWORK_PROGRAMS.has(program)) return program;
   const subcommands = NETWORK_SUBCOMMANDS.get(program);
   if (!subcommands) return null;
-  const sub = args.find(word => !word.startsWith('-'));
+  const sub = subcommandOf(program, args);
   if (sub === undefined) return BARE_INSTALLS.has(program) ? program : null;
   return subcommands.has(sub) ? `${program} ${sub}` : null;
 }
@@ -211,13 +249,17 @@ export const SANDBOX_DESCRIPTION =
   'is approved more readily. If one fails because of the sandbox, call again with `unsandboxed: true` ' +
   'and an `unsandboxed_reason`; the user is asked first.';
 
-type PlanKey = { sessionId?: string; tool: string; cwd: string; command: string };
+/**
+ * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
+ * (outside the chat loop) the command text is the key.
+ */
+type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string; command: string };
 
 const MAX_PLANS = 256;
 const plans = new Map<string, boolean>();
 
-function planKey({ sessionId, tool, cwd, command }: PlanKey): string {
-  return [sessionId ?? '', tool, cwd, command].join('\x00');
+function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
+  return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
 }
 
 /** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */

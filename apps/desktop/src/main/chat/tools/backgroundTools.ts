@@ -157,7 +157,13 @@ export const bashBackground: ToolDefinition = {
       roots: context.roots,
       protectedPaths: context.protectedPaths ?? [],
       sandboxed: takeSandboxPlan(
-        { sessionId, tool: 'bash_background', cwd: typeof input.cwd === 'string' ? input.cwd : '', command },
+        {
+          sessionId,
+          callId: context.callId,
+          tool: 'bash_background',
+          cwd: typeof input.cwd === 'string' ? input.cwd : '',
+          command,
+        },
         sandboxOffered(context, cwd),
         requestsUnsandboxed(input)
       ),

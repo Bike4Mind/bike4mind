@@ -1,7 +1,7 @@
 import { accessSync, constants } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -324,8 +324,19 @@ export async function gitDirectories(roots: readonly string[]): Promise<GitDirec
   return { writable: [...writable], protected: [...guarded] };
 }
 
-async function gitDirectoryOf(root: string): Promise<{ gitDirectory: string; commonDirectory: string } | null> {
-  const dotGit = join(root, '.git');
+type LocatedGit = { gitDirectory: string; commonDirectory: string };
+
+/** The repository holding `root`, found as git discovery does: the nearest `.git` at or above it. */
+async function gitDirectoryOf(root: string): Promise<LocatedGit | null> {
+  for (let folder = root; ; folder = dirname(folder)) {
+    const located = await gitDirectoryAt(folder);
+    if (located) return located;
+    if (dirname(folder) === folder) return null;
+  }
+}
+
+async function gitDirectoryAt(folder: string): Promise<LocatedGit | null> {
+  const dotGit = join(folder, '.git');
   let pointer: string;
   try {
     if ((await stat(dotGit)).isDirectory()) return { gitDirectory: dotGit, commonDirectory: dotGit };
@@ -335,7 +346,7 @@ async function gitDirectoryOf(root: string): Promise<{ gitDirectory: string; com
   }
   const named = /^gitdir:\s*(.+?)\s*$/m.exec(pointer)?.[1];
   if (!named) return null;
-  const gitDirectory = resolve(root, named);
+  const gitDirectory = resolve(folder, named);
   let common = gitDirectory;
   try {
     common = resolve(gitDirectory, (await readFile(join(gitDirectory, 'commondir'), 'utf8')).trim());
