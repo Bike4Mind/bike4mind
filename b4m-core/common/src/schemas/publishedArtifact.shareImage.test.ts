@@ -25,12 +25,22 @@ describe('parseShareImageUrl', () => {
     ['numeric TLD', 'https://cdn.example.123/a.png'],
     ['S3 presigned', 'https://bucket.example.com/a.png?X-Amz-Signature=abc&X-Amz-Expires=60'],
     ['GCS presigned', 'https://storage.example.com/a.png?x-goog-signature=abc'],
+    ['CloudFront canned', 'https://d1.example.net/a.png?Expires=1700000000&Signature=abc&Key-Pair-Id=K1'],
+    ['CloudFront custom policy', 'https://d1.example.net/a.png?Policy=eyJ&Signature=abc&Key-Pair-Id=K1'],
+    ['Azure SAS', 'https://acct.blob.example.net/c/a.png?sv=2022-11-02&se=2026-12-31&sr=b&sp=r&sig=abc'],
     ['thumbnail path', 'https://cdn.example.com/publish-thumbnails/pub1/abc.webp'],
     ['thumbnail path, mixed case', 'https://cdn.example.com/Publish-Thumbnails/pub1/abc.webp'],
     ['thumbnail path, percent-encoded', 'https://cdn.example.com/publish%2Dthumbnails/pub1/abc.webp'],
     ['too long', `https://cdn.example.com/${'a'.repeat(SHARE_IMAGE_URL_MAX_LENGTH)}.png`],
   ])('rejects %s', (_label, raw) => {
     expect(parseShareImageUrl(raw)).toBeNull();
+  });
+
+  it.each([
+    ['a lone signature-like key', 'https://cdn.example.com/a.png?sig=v2'],
+    ['an expires key alone', 'https://cdn.example.com/a.png?expires=never'],
+  ])('allows %s', (_label, raw) => {
+    expect(parseShareImageUrl(raw)).not.toBeNull();
   });
 
   it('allows a path that merely contains the word thumbnails', () => {
