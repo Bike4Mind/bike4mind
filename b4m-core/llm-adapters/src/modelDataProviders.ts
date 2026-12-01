@@ -37,25 +37,33 @@ const providers: {
 
 export const modelDataProviders: Readonly<typeof providers> = providers;
 
-let changeListener: ((kind: ModelDataProviderKind) => void) | null = null;
+const changeListeners = new Set<(kind: ModelDataProviderKind) => void>();
 
-export function onModelDataProviderChange(listener: (kind: ModelDataProviderKind) => void): void {
-  changeListener = listener;
+/** Returns an unsubscribe function. index.ts registers one to drop its caches. */
+export function onModelDataProviderChange(listener: (kind: ModelDataProviderKind) => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+function notifyChange(kind: ModelDataProviderKind): void {
+  for (const listener of changeListeners) listener(kind);
 }
 
 export function setModelListRevisionProvider(provider: ModelListRevisionProvider | null): void {
   providers.revision = provider;
-  changeListener?.('revision');
+  notifyChange('revision');
 }
 
 export function setModelPriceRowsProvider(provider: ModelPriceRowsProvider | null): void {
   providers.priceRows = provider;
-  changeListener?.('priceRows');
+  notifyChange('priceRows');
 }
 
 export function setModelCatalogProvider(provider: ModelCatalogProvider | null): void {
   providers.catalog = provider;
-  changeListener?.('catalog');
+  notifyChange('catalog');
 }
 
 /** Whether a catalog provider is wired on THIS module instance; see esmWorkspacePackages.mjs in apps/client. */
