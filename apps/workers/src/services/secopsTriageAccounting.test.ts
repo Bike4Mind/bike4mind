@@ -38,102 +38,113 @@ describe('SecOps queue accounting context', () => {
 });
 
 describe('SecOps accounting recovery', () => {
+  const page = (over: Record<string, unknown> = {}) => ({
+    attempts: [],
+    total: 0,
+    byState: { registered: 0, dispatched: 0, usage_known: 0, unresolved: 0 },
+    ...over,
+  });
   function harness() {
     const context = makeContext();
-    const recover = vi
-      .spyOn(context.accounting, 'recover')
-      .mockResolvedValue({ recorded: 0, unresolved: 0, failed: [] });
-    const diagnostics = vi.spyOn(context.accounting, 'diagnostics').mockResolvedValue({
-      attempts: [],
-      total: 0,
-      byState: { registered: 0, dispatched: 0, usage_known: 0, unresolved: 0 },
-    });
-    return { context, recover, diagnostics };
+    const diagnostics = vi.spyOn(context.accounting, 'diagnostics').mockResolvedValue(page());
+    const settle = vi.spyOn(context.accounting, 'settle').mockResolvedValue(undefined);
+    const recover = vi.spyOn(context.accounting, 'recover');
+    return { context, diagnostics, settle, recover };
   }
 
-  it('finishes recovery before reporting an execution safe to inspect', async () => {
-    const { context, recover, diagnostics } = harness();
-    recover.mockResolvedValueOnce({ recorded: 1, unresolved: 0, failed: [], nextCursor: 'next' });
-    await recoverSecopsTriageAccounting(context);
-    expect(recover).toHaveBeenCalledTimes(2);
-    expect(recover).toHaveBeenLastCalledWith(
-      expect.objectContaining({ executionId: context.attribution.executionId, afterProviderCallId: 'next' })
-    );
-    expect(diagnostics).toHaveBeenCalledOnce();
-  });
-
-  it('permits registered-only receipts but blocks dispatched, unresolved or failed recovery', async () => {
-    const { context, recover, diagnostics } = harness();
-    diagnostics.mockResolvedValueOnce({
-      attempts: [],
-      total: 1,
-      byState: { registered: 1, dispatched: 0, usage_known: 0, unresolved: 0 },
-    });
-    await recoverSecopsTriageAccounting(context);
-    recover.mockResolvedValueOnce({
-      recorded: 0,
-      unresolved: 0,
-      failed: [{ providerCallId: 'call', code: 'lookup_failed' }],
-    });
-    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
-    diagnostics.mockResolvedValueOnce({
-      attempts: [],
-      total: 1,
-      byState: { registered: 0, dispatched: 1, usage_known: 0, unresolved: 0 },
-    });
-    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
-  });
-
-  it('allows durable unresolved receipts only for a completed business execution without erasing them', async () => {
-    const { context, recover, diagnostics } = harness();
-    const pending = {
-      attempts: [],
-      total: 2,
-      byState: { registered: 1, dispatched: 0, usage_known: 0, unresolved: 1 },
-    };
-    diagnostics.mockResolvedValue(pending);
-    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
-    recover.mockResolvedValue({ recorded: 0, unresolved: 1, failed: [] });
-    await expect(recoverSecopsTriageAccounting(context, true)).resolves.toBeUndefined();
-    expect(diagnostics).toHaveBeenLastCalledWith({ limit: 1, executionId: context.attribution.executionId });
-  });
-
-  it.each(['dispatched', 'usage_known', 'failed recovery'])(
-    'still rejects %s for a completed business execution',
-    async state => {
-      const { context, recover, diagnostics } = harness();
-      diagnostics.mockResolvedValue({
-        attempts: [],
+  it('settles known usage across pages and leaves no-send registrations unchanged', async () => {
+    const { context, diagnostics, settle, recover } = harness();
+    const usage = { providerCallId: 'known' };
+    diagnostics.mockResolvedValueOnce(
+      page({
+        attempts: [{ providerCallId: 'known', state: 'usage_known', usage }],
         total: 2,
-        byState: {
-          registered: 0,
-          dispatched: state === 'dispatched' ? 1 : 0,
-          usage_known: state === 'usage_known' ? 1 : 0,
-          unresolved: 1,
-        },
-      });
-      if (state === 'failed recovery')
-        recover.mockResolvedValue({
-          recorded: 0,
-          unresolved: 1,
-          failed: [{ providerCallId: 'call', code: 'persistence_pending' }],
-        });
+        byState: { registered: 1, dispatched: 0, usage_known: 1, unresolved: 0 },
+        nextCursor: 'known',
+      }) as never
+    );
+    diagnostics.mockResolvedValue(
+      page({ total: 1, byState: { registered: 1, dispatched: 0, usage_known: 0, unresolved: 0 } })
+    );
+    await recoverSecopsTriageAccounting(context);
+    expect(settle).toHaveBeenCalledWith('known', usage);
+    expect(diagnostics).toHaveBeenNthCalledWith(2, expect.objectContaining({ afterProviderCallId: 'known' }));
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it.each(['dispatched', 'unresolved'])('settles known usage but keeps mixed %s accounting fenced', async state => {
+    const { context, diagnostics, settle } = harness();
+    const usage = { providerCallId: 'known' };
+    diagnostics.mockResolvedValueOnce(
+      page({
+        attempts: [{ providerCallId: 'known', state: 'usage_known', usage }],
+        total: 2,
+        byState: { registered: 0, dispatched: 0, usage_known: 1, unresolved: 0, [state]: 1 },
+      }) as never
+    );
+    diagnostics.mockResolvedValue(
+      page({ total: 1, byState: { registered: 0, dispatched: 0, usage_known: 0, unresolved: 0, [state]: 1 } })
+    );
+    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
+    expect(settle).toHaveBeenCalledWith('known', usage);
+  });
+
+  it('permits expired registered-only receipts without marking them unresolved', async () => {
+    const { context, diagnostics, settle, recover } = harness();
+    diagnostics.mockResolvedValue(
+      page({ total: 1, byState: { registered: 1, dispatched: 0, usage_known: 0, unresolved: 0 } })
+    );
+    await recoverSecopsTriageAccounting(context);
+    expect(settle).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it.each(['dispatched', 'unresolved'])('fences %s accounting on an incomplete execution', async state => {
+    const { context, diagnostics } = harness();
+    diagnostics.mockResolvedValue(
+      page({ total: 1, byState: { registered: 0, dispatched: 0, usage_known: 0, unresolved: 0, [state]: 1 } })
+    );
+    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
+  });
+
+  it('allows durable unresolved receipts only for completed business work', async () => {
+    const { context, diagnostics } = harness();
+    diagnostics.mockResolvedValue(
+      page({ total: 2, byState: { registered: 1, dispatched: 0, usage_known: 0, unresolved: 1 } })
+    );
+    await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_pending' });
+    await expect(recoverSecopsTriageAccounting(context, true)).resolves.toBeUndefined();
+  });
+
+  it.each(['dispatched', 'usage_known'])(
+    'does not acknowledge incomplete %s receipts even after business completion',
+    async state => {
+      const { context, diagnostics } = harness();
+      diagnostics.mockResolvedValue(
+        page({ total: 1, byState: { registered: 0, dispatched: 0, usage_known: 0, unresolved: 0, [state]: 1 } })
+      );
       await expect(recoverSecopsTriageAccounting(context, true)).rejects.toMatchObject({ reason: 'recovery_pending' });
     }
   );
 
-  it('does not expose a repository error as an accounting reason', async () => {
-    const { context, recover } = harness();
-    recover.mockRejectedValueOnce(new Error('private transport detail'));
+  it.each(['inspection', 'settlement'])('fails closed on %s errors without exposing datastore details', async phase => {
+    const { context, diagnostics, settle } = harness();
+    if (phase === 'inspection') diagnostics.mockRejectedValueOnce(new Error('private transport detail'));
+    else {
+      diagnostics.mockResolvedValueOnce(
+        page({ attempts: [{ providerCallId: 'known', state: 'usage_known', usage: {} }] }) as never
+      );
+      settle.mockRejectedValueOnce(new Error('private transport detail'));
+    }
     await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_failed' });
   });
 
-  it('bounds recovery by the persistence reserve and rejects a nonadvancing cursor', async () => {
-    const { context, recover } = harness();
+  it('bounds recovery by the reserve and rejects nonadvancing cursors', async () => {
+    const { context, diagnostics } = harness();
     context.deadlineAt = Date.now() + 100;
     await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_deadline' });
     context.deadlineAt = Date.now() + 90_000;
-    recover.mockResolvedValue({ recorded: 0, unresolved: 0, failed: [], nextCursor: 'same' });
+    diagnostics.mockResolvedValue(page({ nextCursor: 'same' }));
     await expect(recoverSecopsTriageAccounting(context)).rejects.toMatchObject({ reason: 'recovery_cursor' });
   });
 });

@@ -214,13 +214,152 @@ describe('SecOps read preflight with real execution and accounting persistence',
     expect(h.complete).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps an uncertain business write fenced even after all paid attempts are recorded', async () => {
-    h.createIssue.mockRejectedValueOnce(new Error('write response lost'));
-    await expect(receive()).rejects.toThrow('write response lost');
-    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('running');
+  it('retries a transient business write failure with no repeated paid inference', async () => {
+    h.createIssue.mockRejectedValueOnce(new Error('temporary write failure'));
+    await expect(receive()).rejects.toThrow('temporary write failure');
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('retryable');
     expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
-    await expect(receive()).rejects.toMatchObject({ reason: 'execution_requires_manual_recovery' });
-    expect(h.createIssue).toHaveBeenCalledOnce();
+    await expect(receive()).resolves.toBeUndefined();
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('completed');
+    expect(h.createIssue).toHaveBeenCalledTimes(2);
     expect(h.complete).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('refetches a successfully created issue after its response is lost', async () => {
+    h.createIssue.mockImplementationOnce(async (_repo, issue) => {
+      h.listIssues.mockResolvedValue([{ ...issue, number: 1, state: 'open', labels: [] }]);
+      throw new Error('write response lost');
+    });
+    await expect(receive()).rejects.toThrow('write response lost');
+    await expect(receive()).resolves.toBeUndefined();
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('completed');
+    expect(h.createIssue).toHaveBeenCalledOnce();
+    expect(h.addIssueComment).toHaveBeenCalledOnce();
+    expect(h.complete).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('recovers a completion persistence failure without repeating paid calls', async () => {
+    vi.spyOn(secopsTriageRunRepository, 'completeExecution').mockRejectedValueOnce(
+      new Error('temporary database failure')
+    );
+    await expect(receive()).rejects.toMatchObject({ reason: 'execution_completion_failed' });
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('retryable');
+    const paidCalls = h.complete.mock.calls.length;
+    const receipts = await UsageEvent.countDocuments();
+    await expect(receive()).resolves.toBeUndefined();
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(await UsageEvent.countDocuments()).toBe(receipts);
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('completed');
+  });
+  it('resumes a hard-timeout lease with recorded accounting and no paid resend', async () => {
+    await receive();
+    const paidCalls = h.complete.mock.calls.length;
+    const receipts = await UsageEvent.countDocuments();
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { completed: false, leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    await expect(receive()).resolves.toBeUndefined();
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(await UsageEvent.countDocuments()).toBe(receipts);
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('completed');
+  });
+
+  it.each(['dispatched', 'unresolved'])('keeps an expired execution fenced with %s accounting', async state => {
+    await receive();
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { completed: false, leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    const attempt = await PlatformAttempt.findOne();
+    await PlatformAttempt.collection.updateOne({ _id: attempt!._id }, { $set: { state }, $unset: { usage: '' } });
+    const paidCalls = h.complete.mock.calls.length;
+    const writes = h.createIssue.mock.calls.length;
+    await expect(receive()).rejects.toMatchObject({ reason: 'recovery_pending' });
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(h.createIssue).toHaveBeenCalledTimes(writes);
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('expired');
+  });
+
+  it('resumes expired no-send registrations without converting them to uncertain spend', async () => {
+    await receive();
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { completed: false, leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    const attempt = await PlatformAttempt.findOne();
+    await PlatformAttempt.collection.updateOne(
+      { _id: attempt!._id },
+      {
+        $set: { state: 'registered', leaseExpiresAt: new Date(Date.now() - 1) },
+        $unset: { usage: '', dispatchedAt: '' },
+      }
+    );
+    const paidCalls = h.complete.mock.calls.length;
+    await expect(receive()).resolves.toBeUndefined();
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(await PlatformAttempt.countDocuments({ state: 'registered' })).toBe(1);
+    expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(0);
+  });
+  it('settles known usage alongside expired no-send registrations before retry', async () => {
+    await receive();
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { completed: false, leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    const attempts = await PlatformAttempt.find().sort({ providerCallId: 1 });
+    await PlatformAttempt.collection.updateOne({ _id: attempts[0]._id }, { $set: { state: 'usage_known' } });
+    await UsageEvent.collection.deleteMany({ providerCallId: attempts[0].providerCallId });
+    await PlatformAttempt.collection.updateOne(
+      { _id: attempts[1]._id },
+      {
+        $set: { state: 'registered', leaseExpiresAt: new Date(Date.now() - 1) },
+        $unset: { usage: '', dispatchedAt: '' },
+      }
+    );
+    await UsageEvent.collection.deleteMany({ providerCallId: attempts[1].providerCallId });
+    const paidCalls = h.complete.mock.calls.length;
+    await expect(receive()).resolves.toBeUndefined();
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
+    expect(await PlatformAttempt.countDocuments({ state: 'registered' })).toBe(1);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('acknowledges a lost completion response without reopening or repeating the execution', async () => {
+    const complete = secopsTriageRunRepository.completeExecution.bind(secopsTriageRunRepository);
+    vi.spyOn(secopsTriageRunRepository, 'completeExecution').mockImplementationOnce(async (...args) => {
+      await complete(...args);
+      throw new Error('completion response lost');
+    });
+    await expect(receive()).rejects.toMatchObject({ reason: 'execution_completion_failed' });
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('completed');
+    const paidCalls = h.complete.mock.calls.length;
+    const writes = h.createIssue.mock.calls.length;
+    await expect(receive()).resolves.toBeUndefined();
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(h.createIssue).toHaveBeenCalledTimes(writes);
+  });
+  it.each(['dispatched', 'unresolved'])('settles known usage but fences a mixed %s expired execution', async state => {
+    await receive();
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { completed: false, leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    const attempts = await PlatformAttempt.find().sort({ providerCallId: 1 });
+    await PlatformAttempt.collection.updateOne({ _id: attempts[0]._id }, { $set: { state: 'usage_known' } });
+    await UsageEvent.collection.deleteMany({ providerCallId: attempts[0].providerCallId });
+    await PlatformAttempt.collection.updateOne({ _id: attempts[1]._id }, { $set: { state }, $unset: { usage: '' } });
+    await UsageEvent.collection.deleteMany({ providerCallId: attempts[1].providerCallId });
+    const paidCalls = h.complete.mock.calls.length;
+    const writes = h.createIssue.mock.calls.length;
+    await expect(receive()).rejects.toMatchObject({ reason: 'recovery_pending' });
+    expect(h.complete).toHaveBeenCalledTimes(paidCalls);
+    expect(h.createIssue).toHaveBeenCalledTimes(writes);
+    expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await secopsTriageRunRepository.executionStatus(executionId)).toBe('expired');
   });
 });

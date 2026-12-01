@@ -9,6 +9,7 @@
  * Triggered by: SQS secopsTriageQueue
  */
 
+import { randomUUID } from 'node:crypto';
 import { SQSEvent, Context } from 'aws-lambda';
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
@@ -237,20 +238,32 @@ export const handler = dispatchWithLogger(async (event: SQSEvent, context: Conte
     const accounting = createSecopsTriageAccounting(record, Date.now() + context.getRemainingTimeInMillis(), stage);
     const executionId = accounting.attribution.executionId;
     let executionClaimed = false;
-    const service = createSecopsTriageService(logger, accounting);
+    const ownerToken = randomUUID();
+    let retrying = false;
     try {
       const status = await secopsTriageRunRepository.executionStatus(executionId);
+      if (status === 'running') throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
       await recoverSecopsTriageAccounting(accounting, status === 'completed');
       if (status === 'completed') return;
-      if (status === 'running') throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
+      retrying = status === 'retryable' || status === 'expired';
     } catch (error) {
       if (isPlatformCompletionAccountingError(error)) throw error;
       throw new PlatformCompletionAccountingError('execution_claim_failed', undefined, { cause: error });
     }
-    const preparedRun = await service.prepareRun(payload, githubService, config);
-    if (preparedRun.enrichmentEnabled) {
+    // Retries retain deterministic triage and never repeat a previously paid inference.
+    const runConfig = retrying ? { ...config, llmEnrichment: false } : config;
+    const service = createSecopsTriageService(logger, accounting);
+    const preparedRun = await service.prepareRun(payload, githubService, runConfig);
+    if (preparedRun.enrichmentEnabled || retrying) {
       try {
-        if (!(await secopsTriageRunRepository.claimExecution(executionId))) {
+        if (
+          !(await secopsTriageRunRepository.claimExecution(
+            executionId,
+            ownerToken,
+            retrying,
+            new Date(accounting.deadlineAt + 60_000)
+          ))
+        ) {
           throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
         }
         executionClaimed = true;
@@ -259,13 +272,31 @@ export const handler = dispatchWithLogger(async (event: SQSEvent, context: Conte
         throw new PlatformCompletionAccountingError('execution_claim_failed', undefined, { cause: error });
       }
     }
-    const result = await preparedRun.run(slackBotToken ?? undefined);
-    if (executionClaimed) {
-      try {
-        await secopsTriageRunRepository.completeExecution(executionId);
-      } catch (error) {
-        throw new PlatformCompletionAccountingError('execution_completion_failed', undefined, { cause: error });
+    let result;
+    try {
+      result = await preparedRun.run(slackBotToken ?? undefined);
+      if (executionClaimed) {
+        try {
+          await secopsTriageRunRepository.completeExecution(executionId, ownerToken);
+        } catch (error) {
+          throw new PlatformCompletionAccountingError('execution_completion_failed', undefined, { cause: error });
+        }
       }
+    } catch (error) {
+      if (
+        executionClaimed &&
+        (!isPlatformCompletionAccountingError(error) || error.reason === 'execution_completion_failed')
+      ) {
+        await recoverSecopsTriageAccounting(accounting);
+        try {
+          if ((await secopsTriageRunRepository.executionStatus(executionId)) !== 'completed') {
+            await secopsTriageRunRepository.releaseExecution(executionId, ownerToken);
+          }
+        } catch (releaseError) {
+          throw new PlatformCompletionAccountingError('execution_release_failed', undefined, { cause: releaseError });
+        }
+      }
+      throw error;
     }
     const duration = Date.now() - startTime;
 

@@ -15,6 +15,7 @@ const mockFindWorkspace = vi.fn();
 const mockExecutionStatus = vi.fn();
 const mockClaimExecution = vi.fn();
 const mockCompleteExecution = vi.fn();
+const mockReleaseExecution = vi.fn();
 const mockRecoverAccounting = vi.fn();
 const accountingContext = { attribution: { executionId: 'secops-execution-' + 'a'.repeat(64) } };
 
@@ -64,6 +65,7 @@ vi.mock('@bike4mind/database', () => ({
     executionStatus: (...args: unknown[]) => mockExecutionStatus(...args),
     claimExecution: (...args: unknown[]) => mockClaimExecution(...args),
     completeExecution: (...args: unknown[]) => mockCompleteExecution(...args),
+    releaseExecution: (...args: unknown[]) => mockReleaseExecution(...args),
   },
   slackDevWorkspaceRepository: {
     findByIdWithToken: (...args: unknown[]) => mockFindWorkspace(...args),
@@ -172,6 +174,7 @@ describe('secopsTriageWorker handler', () => {
     mockExecutionStatus.mockResolvedValue(null);
     mockClaimExecution.mockResolvedValue(true);
     mockCompleteExecution.mockResolvedValue(undefined);
+    mockReleaseExecution.mockResolvedValue(undefined);
     mockRecoverAccounting.mockResolvedValue(undefined);
     mockRepoCheck.mockResolvedValue({ ok: true });
     mockDecryptToken.mockReturnValue(null);
@@ -531,13 +534,42 @@ describe('secopsTriageWorker handler', () => {
       });
     });
 
-    it('does not rerun business actions when writing the completion marker fails', async () => {
+    it('retries completion persistence failures with enrichment disabled and an owned claim', async () => {
       mockCompleteExecution.mockRejectedValueOnce(new Error('private persistence detail'));
       await expect(run()).rejects.toMatchObject({ reason: 'execution_completion_failed' });
+      expect(mockReleaseExecution).toHaveBeenCalledWith(accountingContext.attribution.executionId, expect.any(String));
+      mockExecutionStatus.mockResolvedValue('retryable');
+      await expect(run()).resolves.toBeUndefined();
+      expect(mockServiceRun).toHaveBeenCalledTimes(2);
+      expect(mockServicePrepareRun.mock.calls[1][2]).toMatchObject({ llmEnrichment: false });
+      expect(mockClaimExecution).toHaveBeenCalledTimes(2);
+      expect(mockCompleteExecution).toHaveBeenCalledTimes(2);
+    });
+
+    it('releases an ordinary failure only after strict accounting inspection succeeds', async () => {
+      mockServiceRun.mockRejectedValueOnce(new Error('GitHub unavailable'));
+      await expect(run()).rejects.toThrow('GitHub unavailable');
+      expect(mockRecoverAccounting).toHaveBeenCalledTimes(2);
+      expect(mockRecoverAccounting.mock.invocationCallOrder[1]).toBeLessThan(
+        mockReleaseExecution.mock.invocationCallOrder[0]
+      );
+      expect(mockReleaseExecution).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the fence when accounting inspection fails after an ordinary error', async () => {
+      mockServiceRun.mockRejectedValueOnce(new Error('GitHub unavailable'));
+      mockRecoverAccounting
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new PlatformCompletionAccountingError('recovery_failed'));
+      await expect(run()).rejects.toMatchObject({ reason: 'recovery_failed' });
+      expect(mockReleaseExecution).not.toHaveBeenCalled();
+    });
+
+    it('does not recover or mutate accounting while another invocation owns the run', async () => {
       mockExecutionStatus.mockResolvedValue('running');
-      mockClaimExecution.mockResolvedValue(false);
       await expect(run()).rejects.toMatchObject({ reason: 'execution_requires_manual_recovery' });
-      expect(mockServiceRun).toHaveBeenCalledOnce();
+      expect(mockRecoverAccounting).not.toHaveBeenCalled();
+      expect(mockReleaseExecution).not.toHaveBeenCalled();
     });
 
     it.each(['lookup', 'claim'])('wraps %s datastore failure without exposing persistence details', async phase => {

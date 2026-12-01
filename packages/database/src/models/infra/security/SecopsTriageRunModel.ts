@@ -115,6 +115,9 @@ const toItem = (doc: LeanRun): SecopsTriageRunItem => ({
 interface ISecopsTriageExecutionDocument {
   _id: string;
   completed: boolean;
+  ownerToken?: string;
+  retryable?: boolean;
+  leaseExpiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -127,6 +130,9 @@ export const SecopsTriageExecutionModel =
       {
         _id: { type: String, required: true },
         completed: { type: Boolean, required: true, default: false },
+        ownerToken: { type: String },
+        retryable: { type: Boolean, default: false },
+        leaseExpiresAt: { type: Date },
       },
       { timestamps: true, versionKey: false }
     )
@@ -138,14 +144,51 @@ function checkedExecutionId(executionId: string): string {
 }
 
 export class SecopsTriageRunRepository {
-  async executionStatus(executionId: string): Promise<'running' | 'completed' | null> {
+  async executionStatus(executionId: string): Promise<'running' | 'retryable' | 'expired' | 'completed' | null> {
     const execution = await SecopsTriageExecutionModel.findById(checkedExecutionId(executionId)).lean();
-    return execution ? (execution.completed ? 'completed' : 'running') : null;
+    if (!execution) return null;
+    if (execution.completed) return 'completed';
+    if (execution.retryable) return 'retryable';
+    if (execution.ownerToken && execution.leaseExpiresAt && execution.leaseExpiresAt.getTime() <= Date.now())
+      return 'expired';
+    return 'running';
   }
 
-  async claimExecution(executionId: string): Promise<boolean> {
+  async claimExecution(
+    executionId: string,
+    ownerToken: string,
+    retry = false,
+    leaseExpiresAt?: Date
+  ): Promise<boolean> {
+    if (!ownerToken) throw new Error('Invalid SecOps execution owner');
+    if (
+      (retry && !leaseExpiresAt) ||
+      (leaseExpiresAt && (!Number.isFinite(leaseExpiresAt.getTime()) || leaseExpiresAt.getTime() <= Date.now()))
+    ) {
+      throw new Error('Invalid SecOps execution lease');
+    }
+    const id = checkedExecutionId(executionId);
+    if (retry) {
+      const reclaimed = await SecopsTriageExecutionModel.updateOne(
+        {
+          _id: id,
+          completed: false,
+          ownerToken: { $type: 'string' },
+          $or: [{ retryable: true }, { leaseExpiresAt: { $lte: new Date() } }],
+        },
+        { $set: { ownerToken, retryable: false, ...(leaseExpiresAt ? { leaseExpiresAt } : {}) } },
+        { runValidators: true }
+      );
+      return reclaimed.matchedCount === 1;
+    }
     try {
-      await SecopsTriageExecutionModel.create({ _id: checkedExecutionId(executionId), completed: false });
+      await SecopsTriageExecutionModel.create({
+        _id: id,
+        completed: false,
+        ownerToken,
+        retryable: false,
+        ...(leaseExpiresAt ? { leaseExpiresAt } : {}),
+      });
       return true;
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 11000) return false;
@@ -153,9 +196,31 @@ export class SecopsTriageRunRepository {
     }
   }
 
-  async completeExecution(executionId: string): Promise<void> {
+  async releaseExecution(executionId: string, ownerToken: string): Promise<void> {
+    if (!ownerToken) throw new Error('Invalid SecOps execution owner');
     const result = await SecopsTriageExecutionModel.updateOne(
-      { _id: checkedExecutionId(executionId), completed: false },
+      {
+        _id: checkedExecutionId(executionId),
+        completed: false,
+        retryable: false,
+        ownerToken,
+        $or: [{ leaseExpiresAt: { $exists: false } }, { leaseExpiresAt: { $gt: new Date() } }],
+      },
+      { $set: { retryable: true } },
+      { runValidators: true }
+    );
+    if (result.matchedCount !== 1) throw new Error('SecOps execution release was not persisted');
+  }
+
+  async completeExecution(executionId: string, ownerToken: string): Promise<void> {
+    if (!ownerToken) throw new Error('Invalid SecOps execution owner');
+    const result = await SecopsTriageExecutionModel.updateOne(
+      {
+        _id: checkedExecutionId(executionId),
+        retryable: false,
+        ownerToken,
+        $or: [{ completed: true }, { leaseExpiresAt: { $exists: false } }, { leaseExpiresAt: { $gt: new Date() } }],
+      },
       { $set: { completed: true } },
       { runValidators: true }
     );

@@ -44,29 +44,27 @@ export async function recoverSecopsTriageAccounting(
 ): Promise<void> {
   const executionId = context.attribution.executionId;
   let afterProviderCallId: string | undefined;
-  let failed = false;
   try {
     for (let page = 0; page < 20; page++) {
       if (Date.now() >= context.deadlineAt - (context.persistenceReserveMs ?? 15_000)) {
         throw new PlatformCompletionAccountingError('recovery_deadline');
       }
-      const recovered = await context.accounting.recover({
-        now: new Date(),
-        limit: 100,
-        executionId,
-        afterProviderCallId,
-      });
-      failed ||= recovered.failed.length > 0 || (!allowUnresolved && recovered.unresolved > 0);
-      if (!recovered.nextCursor) {
-        const diagnostics = await context.accounting.diagnostics({ limit: 1, executionId });
-        const permitted = diagnostics.byState.registered + (allowUnresolved ? diagnostics.byState.unresolved : 0);
-        if (failed || diagnostics.total > permitted) {
-          throw new PlatformCompletionAccountingError('recovery_pending');
+      const diagnostics = await context.accounting.diagnostics({ limit: 100, executionId, afterProviderCallId });
+      for (const attempt of diagnostics.attempts) {
+        if (attempt.state === 'usage_known') {
+          if (!attempt.usage) throw new PlatformCompletionAccountingError('recovery_pending');
+          await context.accounting.settle(attempt.providerCallId, attempt.usage);
         }
+      }
+      if (!diagnostics.nextCursor) {
+        const remaining = await context.accounting.diagnostics({ limit: 1, executionId });
+        const permitted = remaining.byState.registered + (allowUnresolved ? remaining.byState.unresolved : 0);
+        if (remaining.total > permitted) throw new PlatformCompletionAccountingError('recovery_pending');
         return;
       }
-      if (recovered.nextCursor === afterProviderCallId) throw new PlatformCompletionAccountingError('recovery_cursor');
-      afterProviderCallId = recovered.nextCursor;
+      if (diagnostics.nextCursor === afterProviderCallId)
+        throw new PlatformCompletionAccountingError('recovery_cursor');
+      afterProviderCallId = diagnostics.nextCursor;
     }
     throw new PlatformCompletionAccountingError('recovery_page_limit');
   } catch (error) {

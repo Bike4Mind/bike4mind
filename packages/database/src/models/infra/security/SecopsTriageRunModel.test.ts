@@ -133,7 +133,9 @@ describe('SecOps durable execution gate', () => {
   const executionId = 'secops-execution-' + 'b'.repeat(64);
 
   it('allows exactly one concurrent claimant and reports a durable running gate', async () => {
-    const claims = await Promise.all(Array.from({ length: 8 }, () => repository.claimExecution(executionId)));
+    const claims = await Promise.all(
+      Array.from({ length: 8 }, () => repository.claimExecution(executionId, 'first-owner'))
+    );
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(await repository.executionStatus(executionId)).toBe('running');
     expect(await SecopsTriageExecutionModel.countDocuments()).toBe(1);
@@ -141,28 +143,88 @@ describe('SecOps durable execution gate', () => {
 
   it('keeps a completed gate after historical run records are deleted', async () => {
     expect(await repository.executionStatus(executionId)).toBeNull();
-    await repository.claimExecution(executionId);
-    await repository.completeExecution(executionId);
+    await repository.claimExecution(executionId, 'first-owner');
+    await repository.completeExecution(executionId, 'first-owner');
     await SecopsTriageRunModel.deleteMany({});
     expect(await repository.executionStatus(executionId)).toBe('completed');
-    expect(await repository.claimExecution(executionId)).toBe(false);
+    expect(await repository.claimExecution(executionId, 'first-owner')).toBe(false);
     expect(SecopsTriageExecutionModel.schema.indexes().every(([, options]) => !('expireAfterSeconds' in options))).toBe(
       true
     );
   });
 
   it('rejects completion without an existing running claim and fails closed after a lost completion acknowledgment', async () => {
-    await expect(repository.completeExecution(executionId)).rejects.toThrow('not persisted');
-    await repository.claimExecution(executionId);
-    await repository.completeExecution(executionId);
-    await expect(repository.completeExecution(executionId)).rejects.toThrow('not persisted');
+    await expect(repository.completeExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    await repository.claimExecution(executionId, 'first-owner');
+    await repository.completeExecution(executionId, 'first-owner');
+    await expect(repository.completeExecution(executionId, 'first-owner')).resolves.toBeUndefined();
     expect(await repository.executionStatus(executionId)).toBe('completed');
   });
 
+  it('reclaims a released execution once and rejects stale completion and release', async () => {
+    await repository.claimExecution(executionId, 'first-owner');
+    await expect(repository.releaseExecution(executionId, 'other-owner')).rejects.toThrow('not persisted');
+    await repository.releaseExecution(executionId, 'first-owner');
+    expect(await repository.executionStatus(executionId)).toBe('retryable');
+    expect(await repository.claimExecution(executionId, 'fresh-prepared-owner')).toBe(false);
+    await expect(repository.completeExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    const claims = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        repository.claimExecution(executionId, `next-owner-${index}`, true, new Date(Date.now() + 60_000))
+      )
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const owner = `next-owner-${claims.indexOf(true)}`;
+    await expect(repository.completeExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    await expect(repository.releaseExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    await repository.completeExecution(executionId, owner);
+    expect(await repository.executionStatus(executionId)).toBe('completed');
+  });
+
+  it('reclaims only an expired owned lease and fences the old owner', async () => {
+    const lease = new Date(Date.now() + 60_000);
+    await repository.claimExecution(executionId, 'first-owner', false, lease);
+    expect(await repository.executionStatus(executionId)).toBe('running');
+    expect(await repository.claimExecution(executionId, 'too-early', true, lease)).toBe(false);
+    await SecopsTriageExecutionModel.updateOne(
+      { _id: executionId },
+      { $set: { leaseExpiresAt: new Date(Date.now() - 1) } }
+    );
+    expect(await repository.executionStatus(executionId)).toBe('expired');
+    await expect(repository.claimExecution(executionId, 'without-lease', true)).rejects.toThrow(
+      'Invalid SecOps execution lease'
+    );
+    await expect(repository.claimExecution(executionId, 'past-lease', true, new Date(Date.now() - 1))).rejects.toThrow(
+      'Invalid SecOps execution lease'
+    );
+    await expect(repository.claimExecution(executionId, 'invalid-lease', true, new Date(NaN))).rejects.toThrow(
+      'Invalid SecOps execution lease'
+    );
+    await expect(repository.completeExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    await expect(repository.releaseExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    const claims = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        repository.claimExecution(executionId, `next-owner-${index}`, true, lease)
+      )
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await repository.claimExecution(executionId, 'stale-reader', true, lease)).toBe(false);
+    await expect(repository.completeExecution(executionId, 'first-owner')).rejects.toThrow('not persisted');
+    await repository.completeExecution(executionId, `next-owner-${claims.indexOf(true)}`);
+  });
+
+  it('keeps legacy ownerless running rows fenced', async () => {
+    await SecopsTriageExecutionModel.collection.insertOne({ _id: executionId, completed: false } as never);
+    expect(await repository.executionStatus(executionId)).toBe('running');
+    expect(await repository.claimExecution(executionId, 'new-owner')).toBe(false);
+    await expect(repository.completeExecution(executionId, 'new-owner')).rejects.toThrow('not persisted');
+    await expect(repository.releaseExecution(executionId, 'new-owner')).rejects.toThrow('not persisted');
+  });
+
   it('rejects raw or malformed execution identities before reading or writing', async () => {
-    await expect(repository.claimExecution('raw-message-id')).rejects.toThrow('Invalid');
+    await expect(repository.claimExecution('raw-message-id', 'owner')).rejects.toThrow('Invalid');
     await expect(repository.executionStatus('raw-message-id')).rejects.toThrow('Invalid');
-    await expect(repository.completeExecution('raw-message-id')).rejects.toThrow('Invalid');
+    await expect(repository.completeExecution('raw-message-id', 'owner')).rejects.toThrow('Invalid');
     expect(await SecopsTriageExecutionModel.countDocuments()).toBe(0);
   });
 });
