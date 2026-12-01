@@ -109,6 +109,13 @@ describe('alarm routing', () => {
     }
   });
 
+  it('lets CloudWatch alarms publish to the service-health topic, whose policy replaces the default', () => {
+    const source = SOURCES.find(({ file }) => file === 'serviceHealthAlarms.ts')!.source;
+    const policy = source.slice(source.indexOf("new aws.sns.TopicPolicy('ServiceHealthAlarmTopicPolicy'"));
+    expect(policy).toContain("Principal: { Service: 'events.amazonaws.com' }");
+    expect(policy).toContain("Principal: { Service: 'cloudwatch.amazonaws.com' }");
+  });
+
   it('fails a production deploy that has no OPS_ALERT_EMAIL instead of leaving the topic empty', () => {
     const source = SOURCES.find(({ file }) => file === 'dlqAlarms.ts')!.source;
     expect(source).toMatch(
