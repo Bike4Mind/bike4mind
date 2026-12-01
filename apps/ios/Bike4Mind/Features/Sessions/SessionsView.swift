@@ -19,6 +19,7 @@ private struct SessionsListScreen: View {
   @State private var renaming: SessionSummary?
   @State private var renameText = ""
   @State private var deleting: SessionSummary?
+  @State private var searchText = ""
 
   init(model: SessionsViewModel, captureJobs: any CaptureJobTracking) {
     self.model = model
@@ -43,6 +44,7 @@ private struct SessionsListScreen: View {
         if phase == .active { Task { await captureJobs.reload() } }
       }
       .refreshable { await model.refresh() }
+      .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search notebooks")
       .alert("Rename Notebook", isPresented: isPresenting($renaming), presenting: renaming) { session in
         TextField("Name", text: $renameText)
           .accessibilityIdentifier("sessions-rename-field")
@@ -107,6 +109,9 @@ private struct SessionsListScreen: View {
     }
   }
 
+  private var isSearching: Bool { SessionSearch.isActive(searchText) }
+  private var visibleSessions: [SessionSummary] { SessionSearch.filter(model.sessions, query: searchText) }
+
   private var newConversationButton: some View {
     Button(action: startConversation) {
       Label("New Conversation", systemImage: "square.and.pencil")
@@ -121,7 +126,8 @@ private struct SessionsListScreen: View {
   }
 
   private var sessionList: some View {
-    List {
+    let visible = visibleSessions
+    return List {
       Group {
         if case .failed(let error) = model.state {
           InlineErrorBanner(message: error.message) { Task { await model.refresh() } }
@@ -130,7 +136,10 @@ private struct SessionsListScreen: View {
           InlineErrorBanner(message: error.message, actionTitle: "Dismiss") { model.dismissMutationError() }
             .accessibilityIdentifier("sessions-mutation-error")
         }
-        ForEach(model.sessions) { session in
+        if isSearching, visible.isEmpty, !model.hasMore {
+          noMatches
+        }
+        ForEach(visible) { session in
           NavigationLink(value: SessionsDestination.session(session)) {
             SessionRow(session: session)
           }
@@ -151,7 +160,13 @@ private struct SessionsListScreen: View {
             Button("Delete", systemImage: "trash", role: .destructive) { deleting = session }
               .disabled(model.isMutating(session.id))
           }
-          .task { await model.loadMoreIfNeeded(currentItem: session) }
+          .task { if !isSearching { await model.loadMoreIfNeeded(currentItem: session) } }
+        }
+        if isSearching, model.hasMore, !model.isLoadingMore, model.loadMoreError == nil {
+          // A filtered list may not reach the "near the end" row that normally pages, so keep paging while
+          // searching: older notebooks that match surface as the pages arrive.
+          Color.clear.frame(height: 1).listRowSeparator(.hidden)
+            .task { await model.loadMore() }
         }
         if model.isLoadingMore {
           ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
@@ -165,6 +180,15 @@ private struct SessionsListScreen: View {
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .accessibilityIdentifier("sessions-list")
+  }
+}
+
+extension SessionsListScreen {
+  fileprivate var noMatches: some View {
+    ContentUnavailableView.search(text: SessionSearch.normalized(searchText))
+      .frame(maxWidth: .infinity)
+      .listRowSeparator(.hidden)
+      .accessibilityIdentifier("sessions-no-matches")
   }
 }
 
