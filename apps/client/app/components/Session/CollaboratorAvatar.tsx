@@ -1,5 +1,6 @@
 import { FC } from 'react';
 import { Avatar } from '@mui/joy';
+import type { SxProps } from '@mui/joy/styles/types';
 import type { Collaborator } from '@client/app/hooks/useCollaborator';
 
 const FONT_PX = { 20: 8.5, 26: 10, 34: 12 } as const;
@@ -8,17 +9,22 @@ const FONT_PX = { 20: 8.5, 26: 10, 34: 12 } as const;
 const CollaboratorAvatar: FC<{
   person: Pick<Collaborator, 'initials' | 'photoUrl' | 'color'>;
   size: keyof typeof FONT_PX;
-}> = ({ person, size }) => (
+  /** On top of the face's own look: a ring, a border against what it sits on. */
+  sx?: SxProps;
+}> = ({ person, size, sx }) => (
   <Avatar
     src={person.photoUrl}
-    sx={{
-      '--Avatar-size': `${size}px`,
-      fontSize: `${FONT_PX[size]}px`,
-      fontWeight: 600,
-      backgroundColor: person.color,
-      color: 'background.body',
-      flex: 'none',
-    }}
+    sx={[
+      {
+        '--Avatar-size': `${size}px`,
+        fontSize: `${FONT_PX[size]}px`,
+        fontWeight: 600,
+        backgroundColor: person.color,
+        color: 'background.body',
+        flex: 'none',
+      },
+      ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
+    ]}
   >
     {person.initials}
   </Avatar>
