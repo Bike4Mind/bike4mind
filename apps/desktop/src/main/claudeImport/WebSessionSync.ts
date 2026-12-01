@@ -47,6 +47,11 @@ export interface WebSyncDeps {
   /** The account the run started under; a switch mid-run makes the store refuse the write. */
   scopeKey: string;
   pickModel: () => Promise<string | undefined>;
+  /**
+   * True while Desktop runs a turn in that session. Its own stream is writing the reply, so a read
+   * now would swap in the server's partial copy under it; the notebook is read again next time.
+   */
+  isReplying?: (sessionId: string) => boolean;
   now?: () => Date;
 }
 
@@ -337,6 +342,7 @@ export async function importNotebook(
   // Imported once and since deleted by the user: do not bring it back.
   if ((previous?.status === 'imported' || previous?.wasImported) && !existing)
     return { ...previous, status: 'removed' };
+  if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
 
   const { quests, truncated } = await fetchQuests(deps.api, notebook.id);
   const { messages, settled } = mapQuests(quests, notebook.updatedAt);

@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  LIVE_REPLY_WRITE_MS,
+  MAX_WATCHED,
+  WATCH_LINGER_MS,
+  WebLiveUpdates,
+  type WebLiveUpdatesDeps,
+} from './WebLiveUpdates';
+
+const frame = (notebookId: string, questId: string, status: string, reply = '') =>
+  JSON.stringify({ action: 'streamed_chat_completion', quest: { id: questId, sessionId: notebookId, status, reply } });
+
+function setup(overrides: Partial<WebLiveUpdatesDeps> = {}) {
+  const replying = new Set<string>();
+  const deps = {
+    socket: { start: vi.fn(), stop: vi.fn(), wake: vi.fn() },
+    notebookOf: vi.fn(async (sessionId: string) => (sessionId.startsWith('bw-') ? sessionId.slice(3) : null)),
+    isReplying: (sessionId: string) => replying.has(sessionId),
+    refreshNotebook: vi.fn(async () => undefined),
+    writeLiveReply: vi.fn(async () => undefined),
+    logger: { warn: vi.fn() },
+    ...overrides,
+  } satisfies WebLiveUpdatesDeps;
+  return { live: new WebLiveUpdates(deps), deps, replying };
+}
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+describe('WebLiveUpdates', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('opens the socket only for a synced web chat', async () => {
+    const { live, deps } = setup();
+    await live.watch('local-chat');
+    expect(deps.socket.start).not.toHaveBeenCalled();
+    await live.watch('bw-nb1');
+    expect(deps.socket.start).toHaveBeenCalled();
+    expect(live.isWatching('nb1')).toBe(true);
+  });
+
+  it('catches every watched chat up once on each socket open', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketOpen();
+    await flush();
+    expect(deps.refreshNotebook).toHaveBeenCalledTimes(1);
+    expect(deps.refreshNotebook).toHaveBeenCalledWith('nb1', 'bw-nb1');
+    live.onSocketOpen();
+    await flush();
+    expect(deps.refreshNotebook).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops frames of notebooks that are not watched', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('other', 'q1', 'running', 'hi'));
+    live.onSocketMessage('pong');
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 2);
+    expect(deps.refreshNotebook).not.toHaveBeenCalled();
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
+  });
+
+  it('re-reads a turn once when first seen and once when it settles, writing the reply between from frames', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running'));
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'Hel'));
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'Hello'));
+    await flush();
+    expect(deps.refreshNotebook).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS);
+    // Throttled: the latest text only, once.
+    expect(deps.writeLiveReply).toHaveBeenCalledTimes(1);
+    expect(deps.writeLiveReply).toHaveBeenCalledWith('bw-nb1', 'q1', 'Hello');
+
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'Hello there'));
+    await flush();
+    expect(deps.refreshNotebook).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a late running frame after the quest settled, so the final reply is not overwritten', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'partial'));
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'final'));
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'partial'));
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 3);
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
+    // First sight and settle; the late frame asks for nothing.
+    expect(deps.refreshNotebook).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a turn Desktop is running to its own stream', async () => {
+    const { live, deps, replying } = setup();
+    await live.watch('bw-nb1');
+    replying.add('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'hi'));
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'hi'));
+    live.onSocketOpen();
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS * 2);
+    expect(deps.refreshNotebook).not.toHaveBeenCalled();
+    expect(deps.writeLiveReply).not.toHaveBeenCalled();
+  });
+
+  it('keeps one read in flight per notebook and runs one more for any asked during it', async () => {
+    let release: () => void = () => undefined;
+    const refreshNotebook = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+        })
+    );
+    const { live } = setup({ refreshNotebook });
+    await live.watch('bw-nb1');
+    live.onSocketOpen();
+    live.onSocketMessage(frame('nb1', 'q1', 'running'));
+    live.onSocketMessage(frame('nb1', 'q1', 'done'));
+    live.onSocketMessage(frame('nb1', 'q2', 'running'));
+    await flush();
+    expect(refreshNotebook).toHaveBeenCalledTimes(1);
+    release();
+    await flush();
+    expect(refreshNotebook).toHaveBeenCalledTimes(2);
+    release();
+    await flush();
+    expect(refreshNotebook).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a live write in progress before re-reading', async () => {
+    const order: string[] = [];
+    let finishWrite: () => void = () => undefined;
+    const { live } = setup({
+      writeLiveReply: vi.fn(
+        () =>
+          new Promise<void>(resolve => {
+            order.push('write-start');
+            finishWrite = () => {
+              order.push('write-end');
+              resolve();
+            };
+          })
+      ),
+      refreshNotebook: vi.fn(async () => {
+        order.push('refresh');
+      }),
+    });
+    await live.watch('bw-nb1');
+    live.onSocketMessage(frame('nb1', 'q1', 'running', 'partial'));
+    await flush();
+    order.length = 0;
+    await vi.advanceTimersByTimeAsync(LIVE_REPLY_WRITE_MS);
+    live.onSocketMessage(frame('nb1', 'q1', 'done', 'final'));
+    await flush();
+    expect(order).toEqual(['write-start']);
+    finishWrite();
+    await flush();
+    expect(order).toEqual(['write-start', 'write-end', 'refresh']);
+  });
+
+  it('keeps a chat watched for a while after it is left, then closes the socket', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    await live.watch(null);
+    expect(deps.socket.stop).not.toHaveBeenCalled();
+    expect(live.isWatching('nb1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(WATCH_LINGER_MS);
+    expect(live.isWatching('nb1')).toBe(false);
+    expect(deps.socket.stop).toHaveBeenCalled();
+  });
+
+  it('watches at most a few chats, never dropping the open one', async () => {
+    const { live } = setup();
+    for (let index = 1; index <= MAX_WATCHED + 2; index++) await live.watch(`bw-nb${index}`);
+    expect(live.isWatching('nb1')).toBe(false);
+    expect(live.isWatching(`nb${MAX_WATCHED + 2}`)).toBe(true);
+    const watched = Array.from({ length: MAX_WATCHED + 2 }, (_, index) => live.isWatching(`nb${index + 1}`));
+    expect(watched.filter(Boolean)).toHaveLength(MAX_WATCHED);
+  });
+
+  it('drops a slow lookup for a chat already left', async () => {
+    let resolve: (value: string | null) => void = () => undefined;
+    const notebookOf = vi.fn((sessionId: string) =>
+      sessionId === 'bw-slow' ? new Promise<string | null>(done => (resolve = done)) : Promise.resolve(null)
+    );
+    const { live, deps } = setup({ notebookOf });
+    const pending = live.watch('bw-slow');
+    await live.watch('local-chat');
+    resolve('slow');
+    await pending;
+    expect(live.isWatching('slow')).toBe(false);
+    expect(deps.socket.start).not.toHaveBeenCalled();
+  });
+
+  it('reset forgets every chat and closes the socket', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.reset();
+    expect(live.isWatching('nb1')).toBe(false);
+    expect(deps.socket.stop).toHaveBeenCalled();
+  });
+});

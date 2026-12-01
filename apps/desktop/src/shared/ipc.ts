@@ -386,10 +386,13 @@ export const IPC_CHANNELS = {
   claudeImportSetWebSettings: 'claude:set-web-import',
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
+  claudeImportWatchWebChat: 'claude:watch-web-chat',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
   claudeImportedSessionsChanged: 'claude:imported-sessions-changed',
+  /** One synced chat's transcript moved (a live reply); the sidebar does not need to re-list. */
+  claudeImportedSessionUpdated: 'claude:imported-session-updated',
   updateGetState: 'update:get-state',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
@@ -1436,6 +1439,9 @@ export interface DesktopApi {
     remove(kind: ClaudeImportKind): Promise<ClaudeRemoveResult>;
     onStateChanged(listener: (state: ClaudeImportState) => void): () => void;
     onSessionsChanged(listener: () => void): () => void;
+    /** Which chat this window shows (null for none), so a synced web chat is followed live. */
+    watchWebChat(sessionId: string | null): Promise<void>;
+    onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {
     /**

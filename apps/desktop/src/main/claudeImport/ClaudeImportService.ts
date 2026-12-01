@@ -10,7 +10,8 @@ import type {
   ClaudeRemoveResult,
   WebSyncSettings,
 } from '@shared/claudeImport';
-import { isImportKind, isSyncHintId } from '@shared/claudeImport';
+import { isImportKind, isSyncHintId, webQuestMessageId } from '@shared/claudeImport';
+import { isLinkedWebSession } from '@shared/webLinkedChat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { AttachmentStore } from '../chat/AttachmentStore';
 import { MAX_ATTACHMENTS_PER_TURN } from '../chat/attachments';
@@ -51,7 +52,9 @@ import {
   type WebNotebookChanges,
   type WebNotebookList,
 } from './WebSessionSync';
-import type { WebNotebook } from './webSessionMapper';
+import { webReplyMessage, type WebNotebook } from './webSessionMapper';
+import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
+import { WebLiveUpdates } from './WebLiveUpdates';
 
 /** Low on purpose: an import is background work and must never compete with a reply. */
 const IMPORT_CONCURRENCY = 2;
@@ -84,7 +87,7 @@ export interface ClaudeImportLogger {
 export interface ClaudeImportServiceDeps {
   home: string;
   userData: string;
-  store: Pick<SessionStore, 'getImported' | 'putImported'>;
+  store: Pick<SessionStore, 'getImported' | 'putImported' | 'putLinkedMessage'>;
   attachments?: Pick<AttachmentStore, 'add'>;
   /** The signed-in account's session scope, or null while signed out. */
   scopeKey: () => string | null;
@@ -97,6 +100,23 @@ export interface ClaudeImportServiceDeps {
   logger: ClaudeImportLogger;
   /** The signed-in account's API client, or null while signed out. */
   webApi?: () => WebApi | null;
+  /** True while Desktop runs a turn in that session (ChatService). */
+  isReplying?: (sessionId: string) => boolean;
+  /** Live updates for synced web chats; absent, they follow the web on the sync poll alone. */
+  live?: WebLiveDeps;
+}
+
+export interface WebLiveDeps {
+  /** The signed-in account's API client (it mints connect tickets), or null while signed out. */
+  api: () => LiveApi | null;
+  createSocket: (url: string) => LiveSocket;
+  /** When the access token a ticket would be minted from expires (epoch ms), or null. */
+  authExpiresAt: () => Promise<number | null>;
+}
+
+export interface LiveApi {
+  get<T>(url: string): Promise<T>;
+  post<T>(url: string, data?: unknown): Promise<T>;
 }
 
 export class ClaudeImportService {
@@ -139,9 +159,108 @@ export class ClaudeImportService {
   private readonly webCountTriedAt = new Map<string, number>();
   /** Settings writes are read-modify-write; two quick clicks must not lose one of them. */
   private settingsChain: Promise<unknown> = Promise.resolve();
+  private readonly live: WebLiveUpdates | null;
 
   constructor(private readonly deps: ClaudeImportServiceDeps) {
     this.states = new ImportStateStore(join(deps.userData, 'claude-import.json'), join(deps.userData, 'claude-import'));
+    this.live = deps.live ? this.createLiveUpdates(deps.live) : null;
+  }
+
+  private createLiveUpdates(live: WebLiveDeps): WebLiveUpdates {
+    let updates: WebLiveUpdates | null = null;
+    const socket = new WebLiveSocket({
+      connectUrl: () => this.liveConnectUrl(live),
+      createSocket: live.createSocket,
+      authExpiresAt: live.authExpiresAt,
+      onMessage: data => updates?.onSocketMessage(data),
+      onOpen: () => updates?.onSocketOpen(),
+      logger: this.deps.logger,
+    });
+    updates = new WebLiveUpdates({
+      socket,
+      notebookOf: sessionId => this.liveNotebookOf(sessionId),
+      isReplying: sessionId => this.deps.isReplying?.(sessionId) ?? false,
+      refreshNotebook: (notebookId, sessionId) => this.refreshWebNotebook(notebookId, sessionId),
+      writeLiveReply: (sessionId, questId, text) => this.writeLiveReply(sessionId, questId, text),
+      logger: this.deps.logger,
+    });
+    return updates;
+  }
+
+  /** A single-use connect URL: the realtime endpoint the server names, with a fresh ticket. */
+  private async liveConnectUrl(live: WebLiveDeps): Promise<string> {
+    const api = live.api();
+    if (!api) throw new Error('signed out');
+    const [config, minted] = await Promise.all([
+      api.get<{ websocketUrl?: unknown }>('/api/settings/serverConfig'),
+      api.post<{ ticket?: unknown }>('/api/websocket/ticket'),
+    ]);
+    if (typeof config?.websocketUrl !== 'string' || !config.websocketUrl) throw new Error('no websocket URL');
+    if (typeof minted?.ticket !== 'string' || !minted.ticket) throw new Error('no connect ticket');
+    const url = new URL(config.websocketUrl);
+    url.searchParams.set('ticket', minted.ticket);
+    url.searchParams.set('handoffPlatform', 'desktop');
+    return url.toString();
+  }
+
+  /** The renderer says which chat is on screen (null for none); a synced web chat is then followed live. */
+  watchWebChat(sessionId: string | null): Promise<void> {
+    return this.live?.watch(sessionId) ?? Promise.resolve();
+  }
+
+  private async liveNotebookOf(sessionId: string): Promise<string | null> {
+    const scopeKey = this.deps.scopeKey();
+    if (!scopeKey || !(await this.states.readSettings()).web.enabled) return null;
+    const session = await this.deps.store.getImported(sessionId, scopeKey);
+    if (!session || !isLinkedWebSession(session)) return null;
+    return session.importOrigin?.sourceId ?? null;
+  }
+
+  /** Re-read one synced notebook now, outside the sync run; what a live frame asks for. */
+  private async refreshWebNotebook(notebookId: string, sessionId: string): Promise<void> {
+    const scopeKey = this.deps.scopeKey();
+    const api = this.deps.webApi?.() ?? null;
+    if (!scopeKey || !api || this.disposed || this.removing) return;
+    if (!(await this.states.readSettings()).web.enabled) return;
+    const notebook = await fetchWebNotebook(api, notebookId);
+    // A deleted notebook is the sync's to drop: it also forgets the cursor.
+    if (notebook === 'deleted' || this.deps.scopeKey() !== scopeKey) return;
+    const scope = await this.states.scope(scopeKey);
+    try {
+      scope.webNotebooks[notebookId] = await importNotebook(notebook, sessionId, scope.webNotebooks[notebookId], {
+        api,
+        store: this.deps.store,
+        deleteImported: this.deps.deleteImported,
+        scopeKey,
+        pickModel: this.deps.pickModel,
+        isReplying: this.deps.isReplying,
+      });
+    } catch (error) {
+      if (error instanceof ImportScopeChangedError) return;
+      throw error;
+    }
+    await this.states.saveScope(scopeKey);
+    this.sessionsChanged();
+  }
+
+  /** The reply so far from a live frame, with no request; only once the quest's prompt is in the copy. */
+  private async writeLiveReply(sessionId: string, questId: string, text: string): Promise<void> {
+    const scopeKey = this.deps.scopeKey();
+    if (!scopeKey || this.disposed) return;
+    const session = await this.deps.store.getImported(sessionId, scopeKey);
+    if (!session || !isLinkedWebSession(session) || this.deps.isReplying?.(sessionId)) return;
+    if (!session.messages.some(message => message.id === webQuestMessageId(questId, 'p'))) return;
+    const message = webReplyMessage(questId, text, new Date().toISOString());
+    const current = session.messages.find(existing => existing.id === message.id);
+    if (current?.content === message.content) return;
+    await this.deps.store.putLinkedMessage(
+      sessionId,
+      current ? { ...message, createdAt: current.createdAt } : message,
+      {
+        running: true,
+      }
+    );
+    this.deps.send(IPC_CHANNELS.claudeImportedSessionUpdated, sessionId);
   }
 
   defaultSourceFolder(): string {
@@ -166,6 +285,7 @@ export class ClaudeImportService {
 
   /** The account changed: its imports live in its own scope, so sync that scope. */
   onScopeChanged(): void {
+    this.live?.reset();
     this.transcripts = [];
     this.webError = undefined;
     // Restoring the saved sign-in lands here moments after launch; the delayed first sync covers it.
@@ -180,6 +300,7 @@ export class ClaudeImportService {
   /** A window gained focus: catch up with the web, throttled, and never alongside a running sync. */
   onWindowFocus(): void {
     this.windowFocused = true;
+    this.live?.wake();
     this.scheduleWebPoll();
     this.runBackground(() => this.detectHints());
     if (this.startTimer || this.webRun || Date.now() - this.webRanAt < WEB_FOCUS_INTERVAL_MS) return;
@@ -223,6 +344,7 @@ export class ClaudeImportService {
 
   dispose(): void {
     this.disposed = true;
+    this.live?.dispose();
     for (const timer of [this.codeTimer, this.chatTimer, this.sessionsTimer, this.startTimer, this.webPollTimer]) {
       if (timer) clearTimeout(timer);
     }
@@ -333,6 +455,7 @@ export class ClaudeImportService {
       const input = (patch && typeof patch === 'object' ? patch : {}) as Partial<WebSyncSettings>;
       const enabled = typeof input.enabled === 'boolean' ? input.enabled : current.web.enabled;
       await this.states.writeSettings({ ...current, web: { enabled } });
+      if (!enabled) this.live?.reset();
       if (enabled && !current.web.enabled) void this.syncWeb();
       return this.state();
     });
@@ -517,6 +640,7 @@ export class ClaudeImportService {
           deleteImported: this.deps.deleteImported,
           scopeKey,
           pickModel,
+          isReplying: this.deps.isReplying,
         });
         scope.webNotebooks[notebook.id] = cursor;
         if (

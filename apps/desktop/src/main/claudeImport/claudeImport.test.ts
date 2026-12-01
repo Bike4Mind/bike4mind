@@ -521,6 +521,7 @@ describe('registerClaudeImport', () => {
         IPC_CHANNELS.claudeImportSyncWeb,
         IPC_CHANNELS.claudeImportDismissHint,
         IPC_CHANNELS.claudeImportRemove,
+        IPC_CHANNELS.claudeImportWatchWebChat,
       ].sort()
     );
 
