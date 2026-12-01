@@ -176,6 +176,13 @@ export type HostInstallApi = {
   install(hostId: string): Promise<HostInstallResult>;
   /** Installs this Desktop's version over another one; see HostUpdateOptions for running work. */
   update(hostId: string, options: HostUpdateOptions): Promise<HostInstallResult>;
-  /** Also sends, once, each host's latest step of an install or update that has not finished. */
-  onInstallProgress(listener: (event: HostInstallProgressEvent) => void): () => void;
+  /**
+   * Install and update steps as they happen. Also sends, once, main's snapshot of where each host's
+   * operation stands now (`onSnapshot`): the latest step of each one that has not finished, a
+   * failure included, and nothing for a host with none. A step sent after the snapshot comes after it.
+   */
+  onInstallProgress(
+    listener: (event: HostInstallProgressEvent) => void,
+    onSnapshot: (unfinished: HostInstallProgressEvent[]) => void
+  ): () => void;
 };

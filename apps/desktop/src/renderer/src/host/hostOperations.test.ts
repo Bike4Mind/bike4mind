@@ -4,6 +4,7 @@ import { createHostOperations } from './hostOperations';
 
 function setup(result: HostInstallResult | Error, startedByApp: (hostId: string) => boolean = () => false) {
   let emit: (event: HostInstallProgressEvent) => void = () => undefined;
+  let snapshot: (unfinished: HostInstallProgressEvent[]) => void = () => undefined;
   const stop = vi.fn();
   const settle = vi.fn(async () => {
     if (result instanceof Error) throw result;
@@ -13,14 +14,21 @@ function setup(result: HostInstallResult | Error, startedByApp: (hostId: string)
     () => ({
       install: settle,
       update: settle,
-      onInstallProgress: listener => {
+      onInstallProgress: (listener, onSnapshot) => {
         emit = listener;
+        snapshot = onSnapshot;
         return stop;
       },
     }),
     startedByApp
   );
-  return { operations, emit: (event: HostInstallProgressEvent) => emit(event), stop, settle };
+  return {
+    operations,
+    emit: (event: HostInstallProgressEvent) => emit(event),
+    snapshot: (unfinished: HostInstallProgressEvent[]) => snapshot(unfinished),
+    stop,
+    settle,
+  };
 }
 
 describe('host operations', () => {
@@ -166,6 +174,54 @@ describe('host operations', () => {
       expect(operations.get(LOCAL).status).toBe('idle');
       emit(event('app', { phase: 'failed', failure: broken }, { attempt: earlier }));
       expect(operations.get(LOCAL).status).toBe('idle');
+    });
+
+    describe('a window that stops listening and listens again', () => {
+      // Main's snapshot holds each unfinished step (registerSshHosts installProgressReplay).
+      const listenMidInstall = () => {
+        const subject = setup({ status: 'upToDate', version: '2' }, local);
+        const attempt = ++attempts;
+        const unsubscribe = subject.operations.subscribe(() => undefined);
+        subject.snapshot([event('app', { phase: 'uploading', sentBytes: 1, totalBytes: 2 }, { attempt })]);
+        subject.emit(event('app', { phase: 'verifying' }, { attempt }));
+        expect(subject.operations.get(LOCAL)).toMatchObject({ status: 'running', startedBy: 'app' });
+        unsubscribe();
+        return { ...subject, attempt };
+      };
+
+      it('shows nothing once an install that finished meanwhile (or was held for work) is no longer in the snapshot', () => {
+        const { operations, snapshot } = listenMidInstall();
+        operations.subscribe(() => undefined);
+        snapshot([]);
+        expect(operations.get(LOCAL).status).toBe('idle');
+      });
+
+      it('shows the failure of an install that failed meanwhile', () => {
+        const { operations, snapshot, attempt } = listenMidInstall();
+        operations.subscribe(() => undefined);
+        snapshot([event('app', { phase: 'failed', failure: broken }, { attempt })]);
+        expect(operations.get(LOCAL)).toEqual({ status: 'failed', kind: 'install', startedBy: 'app', failure: broken });
+      });
+
+      it('keeps what the user started, and leaves other hosts alone', async () => {
+        const { operations, snapshot } = setup({ status: 'failed', failure: broken }, local);
+        operations.subscribe(() => undefined);
+        await operations.install(LOCAL);
+        snapshot([event('app', { phase: 'preparing' }), event('app', { phase: 'preparing' }, { hostId: 'devbox' })]);
+        expect(operations.get(LOCAL)).toMatchObject({ status: 'failed', startedBy: 'user' });
+        expect(operations.get('devbox').status).toBe('idle');
+      });
+
+      it('takes live steps after the snapshot, and drops a late step of an attempt before it', () => {
+        const { operations, snapshot, emit, attempt } = listenMidInstall();
+        operations.subscribe(() => undefined);
+        const newer = ++attempts;
+        snapshot([event('app', { phase: 'preparing' }, { attempt: newer })]);
+        emit(event('app', { phase: 'verifying' }, { attempt }));
+        expect(operations.get(LOCAL)).toMatchObject({ status: 'running', progress: { phase: 'preparing' } });
+        emit(event('app', { phase: 'done', version: '2' }, { attempt: newer }));
+        expect(operations.get(LOCAL).status).toBe('idle');
+      });
     });
   });
 });

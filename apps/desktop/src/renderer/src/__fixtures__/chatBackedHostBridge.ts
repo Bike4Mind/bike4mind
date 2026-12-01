@@ -449,6 +449,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
   const local: HostEntry = options.local ? { ...LOCAL_ENTRY, state: options.local } : LOCAL_ENTRY;
   const entries = (): HostEntry[] => (remote ? [local, remote.entry()] : [local]);
   const progressListeners = new Set<(event: HostInstallProgressEvent) => void>();
+  const unfinished = new Map<string, HostInstallProgressEvent>();
   const management: FakeHostManagement = {
     connects: [],
     disconnects: [],
@@ -458,7 +459,13 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     updates: [],
     installResult: { status: 'installed', version: 'test', restarted: false },
     updateResults: [{ status: 'installed', version: 'test', restarted: true }],
-    emitProgress: event => progressListeners.forEach(listener => listener(event)),
+    emitProgress: event => {
+      // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
+      if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired')
+        unfinished.delete(event.hostId);
+      else unfinished.set(event.hostId, event);
+      progressListeners.forEach(listener => listener(event));
+    },
   };
   return {
     remote: remote?.controls ?? null,
@@ -496,8 +503,9 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       const index = Math.min(management.updates.length - 1, management.updateResults.length - 1);
       return management.updateResults[index] ?? management.installResult;
     },
-    onInstallProgress(listener) {
+    onInstallProgress(listener, onSnapshot) {
       progressListeners.add(listener);
+      onSnapshot([...unfinished.values()]);
       return () => progressListeners.delete(listener);
     },
     async request(hostId, method, params): Promise<HostBridgeResponse> {

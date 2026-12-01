@@ -99,6 +99,23 @@ export function createHostOperations(
     if (hostInstallsStartedByApp(hostId) && !userOwns(current)) set(hostId, appOperation(event));
   };
 
+  /**
+   * Main's word on where each host's app-started operation stands, sent when this window starts
+   * listening: it replaces what this window kept, so a step it missed while nothing listened
+   * (the `done` of an install that finished meanwhile) cannot leave a stale entry behind.
+   */
+  const onSnapshot = (unfinished: HostInstallProgressEvent[]) => {
+    const startedByApp = new Map(
+      unfinished.filter(event => event.startedBy === 'app').map(step => [step.hostId, step])
+    );
+    for (const hostId of new Set([...byHost.keys(), ...startedByApp.keys()])) {
+      if (!hostInstallsStartedByApp(hostId) || userOwns(byHost.get(hostId))) continue;
+      const event = startedByApp.get(hostId);
+      if (event) latestAttempt.set(hostId, Math.max(event.attempt, latestAttempt.get(hostId) ?? 0));
+      set(hostId, event ? appOperation(event) : IDLE);
+    }
+  };
+
   const run = async (
     hostId: string,
     kind: 'install' | 'update',
@@ -121,7 +138,7 @@ export function createHostOperations(
     get: hostId => byHost.get(hostId) ?? IDLE,
     subscribe(listener) {
       listeners.add(listener);
-      if (listeners.size === 1) stop = source().onInstallProgress(onProgress);
+      if (listeners.size === 1) stop = source().onInstallProgress(onProgress, onSnapshot);
       return () => {
         listeners.delete(listener);
         if (listeners.size > 0) return;

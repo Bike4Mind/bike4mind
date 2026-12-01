@@ -8,8 +8,7 @@ vi.mock('../../windows', () => ({
   appWindows: () => [{ webContents: { isDestroyed: () => false, send: (...args: unknown[]) => sent.push(args) } }],
 }));
 
-const { broadcastInstallProgress, forgetFailuresOfConnected, installProgressReplay } =
-  await import('./registerSshHosts');
+const { broadcastInstallProgress, forgetFailuresOnConnect, installProgressReplay } = await import('./registerSshHosts');
 
 const step = (
   hostId: string,
@@ -35,23 +34,48 @@ describe('install progress replay', () => {
     expect(installProgressReplay()).toEqual([]);
   });
 
-  it('forgets an update held for running work, and a failure once its host connects', () => {
+  it('forgets an update held for running work', () => {
     broadcastInstallProgress(step('local', 4, { phase: 'preparing' }));
     broadcastInstallProgress(step('local', 4, { phase: 'confirmationRequired' }));
     expect(installProgressReplay()).toEqual([]);
+  });
 
-    const failed = (hostId: string) =>
-      step(hostId, 5, { phase: 'failed', failure: { kind: 'hashMismatch', detail: 'x', stderrTail: '' } });
-    broadcastInstallProgress(failed('local'));
-    broadcastInstallProgress(failed('devbox'));
-    broadcastInstallProgress(step('other', 6, { phase: 'verifying' }));
-    const entry = (hostId: string, status: 'connected' | 'connecting') =>
+  describe('a failure', () => {
+    const failed = (hostId: string, attempt: number) =>
+      step(hostId, attempt, { phase: 'failed', failure: { kind: 'hashMismatch', detail: 'x', stderrTail: '' } });
+    const entry = (hostId: string, status: 'connected' | 'connecting' | 'reconnecting') =>
       ({ hostId, state: { status } }) as unknown as HostEntry;
-    forgetFailuresOfConnected([
-      entry('local', 'connected'),
-      entry('devbox', 'connecting'),
-      entry('other', 'connected'),
-    ]);
-    expect(installProgressReplay()).toEqual([failed('devbox'), step('other', 6, { phase: 'verifying' })]);
+
+    it('is forgotten when its host moves into connected, not for a host already connected', () => {
+      forgetFailuresOnConnect([
+        entry('local', 'connecting'),
+        entry('devbox', 'connecting'),
+        entry('other', 'connected'),
+      ]);
+      broadcastInstallProgress(failed('local', 5));
+      broadcastInstallProgress(failed('devbox', 5));
+      broadcastInstallProgress(failed('other', 5));
+      forgetFailuresOnConnect([
+        entry('local', 'connected'),
+        entry('devbox', 'connecting'),
+        entry('other', 'connected'),
+      ]);
+      expect(installProgressReplay()).toEqual([failed('devbox', 5), failed('other', 5)]);
+      broadcastInstallProgress(step('devbox', 5, { phase: 'done', version: '1.0.0' }));
+      broadcastInstallProgress(step('other', 5, { phase: 'done', version: '1.0.0' }));
+    });
+
+    it('of an update that left its host connected survives other hosts changing, and goes when it reconnects', () => {
+      forgetFailuresOnConnect([entry('local', 'connected'), entry('devbox', 'connecting')]);
+      broadcastInstallProgress(failed('local', 6));
+      forgetFailuresOnConnect([entry('local', 'connected'), entry('devbox', 'connected')]);
+      forgetFailuresOnConnect([entry('local', 'connected'), entry('devbox', 'reconnecting')]);
+      expect(installProgressReplay()).toEqual([failed('local', 6)]);
+
+      forgetFailuresOnConnect([entry('local', 'reconnecting'), entry('devbox', 'reconnecting')]);
+      expect(installProgressReplay()).toEqual([failed('local', 6)]);
+      forgetFailuresOnConnect([entry('local', 'connected'), entry('devbox', 'reconnecting')]);
+      expect(installProgressReplay()).toEqual([]);
+    });
   });
 });

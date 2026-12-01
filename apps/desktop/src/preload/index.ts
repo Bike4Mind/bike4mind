@@ -83,15 +83,15 @@ const api: DesktopApi = {
     addSshHost: alias => ipcRenderer.invoke(IPC_CHANNELS.hostSshAdd, alias),
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
-    onInstallProgress: listener => {
+    onInstallProgress: (listener, onSnapshot) => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
       let live = true;
       ipcRenderer.on(IPC_CHANNELS.hostInstallProgress, handler);
-      // Steps sent before this listener existed, such as a failed install main started at launch.
+      // Main replies after every step it sent before computing the snapshot, and sends later steps after it.
       ipcRenderer
         .invoke(IPC_CHANNELS.hostInstallProgressReplay)
-        .then((missed: HostInstallProgressEvent[]) => missed.forEach(event => live && listener(event)))
-        .catch((error: unknown) => console.warn('Could not replay install progress', error));
+        .then((unfinished: HostInstallProgressEvent[]) => live && onSnapshot(unfinished))
+        .catch((error: unknown) => console.warn('Could not read install progress', error));
       return () => {
         live = false;
         ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);

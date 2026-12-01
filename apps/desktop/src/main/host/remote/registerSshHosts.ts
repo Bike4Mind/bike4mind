@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import type {
+  HostConnectionState,
   HostEntry,
   HostInstallProgressEvent,
   HostInstallResult,
@@ -54,12 +55,26 @@ export function broadcastInstallProgress(event: HostInstallProgressEvent): void 
   }
 }
 
-/** Forgets the failed install of each connected host: it connected since, so the failure is stale. */
-export function forgetFailuresOfConnected(hosts: readonly HostEntry[]): void {
+/** Each host's status as forgetFailuresOnConnect last saw it. */
+const lastStatus = new Map<string, HostConnectionState['status']>();
+
+/**
+ * Forgets a host's failed install when the host moves into `connected`: it connected since, so the
+ * failure is stale. Only the move counts, as in useHostOperation: a failed update leaves the host
+ * connected on the build it had, and that failure stays.
+ */
+export function forgetFailuresOnConnect(hosts: readonly HostEntry[]): void {
+  const seen = new Set<string>();
   for (const host of hosts) {
-    const step = unfinishedProgress.get(host.hostId);
-    if (host.state.status === 'connected' && step?.progress.phase === 'failed') unfinishedProgress.delete(host.hostId);
+    seen.add(host.hostId);
+    const status = host.state.status;
+    const connectedNow = status === 'connected' && lastStatus.get(host.hostId) !== 'connected';
+    lastStatus.set(host.hostId, status);
+    if (connectedNow && unfinishedProgress.get(host.hostId)?.progress.phase === 'failed') {
+      unfinishedProgress.delete(host.hostId);
+    }
   }
+  for (const hostId of lastStatus.keys()) if (!seen.has(hostId)) lastStatus.delete(hostId);
 }
 
 /** What a window that starts listening to install progress has missed: each unfinished host's latest step. */
@@ -75,7 +90,7 @@ export function installProgressReplay(): HostInstallProgressEvent[] {
  */
 export function registerSshHosts(manager: ConnectionManager, options: SshHostsOptions): SshHostDirectory {
   const { log, version } = options;
-  manager.onStateChanged(forgetFailuresOfConnected);
+  manager.onStateChanged(forgetFailuresOnConnect);
   const openTransport = async (alias: string) =>
     createProcessTransport(await sshSpec(alias), { onProtocolError: detail => log(`HOST: ${detail}`) });
   const client = { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: version };
