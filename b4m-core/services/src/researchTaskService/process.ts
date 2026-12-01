@@ -18,6 +18,7 @@ import {
   IResearchTaskDeepResearch,
   IApiKeyRepository,
   IOrganizationRepository,
+  ILakeFollowRepository,
   assertAuthOriginMatchesApiKey,
   limitConcurrency,
 } from '@bike4mind/common';
@@ -41,6 +42,7 @@ import { findOrUpdateExistingResearchData, createSendStatusUpdate } from './util
 import { performDeepResearch } from '../llm/tools/implementation/deepResearch';
 import { CreateFabFileAdapters } from '../fabFileService';
 import type { ToolContext } from '../llm/tools/base/types';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 
 type ResearchTaskProcessParameters = { id: string };
 
@@ -92,6 +94,8 @@ interface ResearchTaskProcessAdapters {
     // contract (`listByLake`) and the per-turn manage re-check ToolContext.db requires
     // (`listActiveByLakes`).
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listByLake' | 'listActiveByLakes'>;
+    // Optional: absent, the research tools' unscoped search keeps unfollowed public lakes (flag-off behaviour).
+    lakeFollows?: Pick<ILakeFollowRepository, 'listLakeIdsForUser'>;
   };
   llm: Pick<ICompletionBackend, 'complete' | 'currentModel'>;
   storage: CreateFabFileAdapters['storage'];
@@ -561,6 +565,8 @@ const processDeepResearch = async (
       // Runs off the research-task queue, after whatever request created the task.
       authOrigin: 'internal',
       db: adapters.db,
+      // This context is hand-built, so it must carry the follow set itself (see ToolContext.followedLakeIds).
+      followedLakeIds: await resolveFollowedLakeIds(adapters.db, user.id),
       storage: {
         upload: adapters.storage.upload,
         getSignedUrl: (path: string) => adapters.storage.generateSignedUrl(path, 3600),

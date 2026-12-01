@@ -11,6 +11,7 @@ import {
   fabFileChunkRepository,
   fabFileRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   latticeModelRepository,
   mcpServerRepository,
   mementoRepository,
@@ -206,6 +207,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },

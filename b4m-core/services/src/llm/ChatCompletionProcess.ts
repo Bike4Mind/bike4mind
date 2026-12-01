@@ -323,10 +323,11 @@ import {
   type ResolvedLakeAccessSetWithAdmissions,
 } from '../dataLakeService/unionPreauthorizedLakeAccess';
 import {
-  narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   sessionNamesALake,
 } from '../dataLakeService/narrowLakeAccessToSession';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage, buildMemberCreditCapMessage } from './insufficientCreditsMessage';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
@@ -1320,6 +1321,8 @@ export class ChatCompletionProcess {
    * disagree with the first about what this caller can reach.
    */
   private dataLakeAccessContextMemo: MeasurableDataLakeAccessContext | undefined;
+  /** Single-flight memo for `resolveFollowedLakeIds()`, so every surface in the turn sees one follow set. */
+  private followedLakeIdsPromise?: Promise<string[] | undefined>;
   /**
    * This turn's VETTED `session.preauthorizedLakeIds` (see vetPreauthorizedLakeIds), captured on a
    * field because `getAccessibleDataLakeAccess` is a session-less private method and its consumers
@@ -1512,6 +1515,16 @@ export class ChatCompletionProcess {
       }
     })();
     return this.thinkingVisibilityPromise;
+  }
+
+  /**
+   * The caller's followed lake ids for this turn, or undefined while EnableLakeFollow is off (see
+   * resolveFollowedLakeIds). Read by every ambient lake surface: the knowledge tools, forced
+   * retrieval, the lake-memory card and the promptMeta lake-scope seed.
+   */
+  public resolveFollowedLakeIds(): Promise<string[] | undefined> {
+    this.followedLakeIdsPromise ??= resolveFollowedLakeIds(this.db, this.user?.id, this.logger);
+    return this.followedLakeIdsPromise;
   }
 
   private entitlementResolution(): EntitlementResolution {
@@ -3793,6 +3806,7 @@ export class ChatCompletionProcess {
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
+        followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,
         storage: this.storage,
         imageGenerateStorage: this.imageGenerateStorage,
@@ -4130,7 +4144,9 @@ export class ChatCompletionProcess {
             ? undefined
             : await this.getAccessibleDataLakeAccess();
         const narrowedAccess =
-          accessForSeed === undefined ? undefined : narrowLakeAccessToSession(accessForSeed, session.retrievalTags);
+          accessForSeed === undefined
+            ? undefined
+            : scopeLakeAccessToSession(accessForSeed, session.retrievalTags, await this.resolveFollowedLakeIds());
         const lakeScope = narrowedAccess?.dataLakeTags ?? [];
         // Access-excluded count travels with the same resolution as lakeScope (#3055), but a REAL
         // narrowing (the session named a specific lake) cannot reuse the account-wide count
