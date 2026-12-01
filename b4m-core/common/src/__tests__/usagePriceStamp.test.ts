@@ -3,6 +3,7 @@ import {
   getTextModelCost,
   getTurnsCost,
   resolveAppliedRates,
+  turnPricingInstants,
   ModelBackend,
   type ModelInfo,
   type TurnUsage,
@@ -129,6 +130,80 @@ describe('buildUsagePriceStamp rates', () => {
 
   it('writes no turnUsage when priced on the aggregate basis', () => {
     expect(buildUsagePriceStamp(gemini, { tierBasisTokens: 5000 })).not.toHaveProperty('turnUsage');
+  });
+
+  it('stamps the largest turn at its own instants with the off-peak multiplier, and each turn its timestamps', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const peak = Date.parse('2026-11-30T02:00:00Z');
+    const offPeak = Date.parse('2026-11-30T12:00:00Z');
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: peak, finishedAt: peak + 1000 },
+      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak, finishedAt: offPeak + 1000 },
+    ];
+
+    const stamp = buildUsagePriceStamp(scheduled, { turns });
+    expect(stamp.rates).toMatchObject({ input: 5 / 1_000_000, output: 15 / 1_000_000, offPeakMultiplier: 0.5 });
+    expect(stamp.turnUsage?.map(({ startedAt, finishedAt }) => [startedAt, finishedAt])).toEqual([
+      [peak, peak + 1000],
+      [offPeak, offPeak + 1000],
+    ]);
+    expect(buildUsagePriceStamp(scheduled, { turns: [turns[0]] }).rates).toMatchObject({
+      input: 10 / 1_000_000,
+      output: 30 / 1_000_000,
+      offPeakMultiplier: 1,
+    });
+  });
+
+  it('stamps on each turn exactly the timestamps it was priced at', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const offPeak = Date.parse('2026-11-30T12:00:00Z');
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: Number.NaN, finishedAt: offPeak },
+      { inputTokens: 5000, outputTokens: 10, startedAt: offPeak, finishedAt: Number.POSITIVE_INFINITY },
+    ];
+
+    const stamp = buildUsagePriceStamp(scheduled, { turns });
+    expect(stamp.rates).toMatchObject({ offPeakMultiplier: 0.5 });
+    expect(turns.map(turn => turnPricingInstants(turn).map(at => at.getTime()))).toEqual([[offPeak], [offPeak]]);
+    expect(stamp.turnUsage?.[0]).not.toHaveProperty('startedAt');
+    expect(stamp.turnUsage?.[1]).not.toHaveProperty('finishedAt');
+    expect(stamp.turnUsage?.map(({ startedAt, finishedAt }) => [startedAt, finishedAt])).toEqual([
+      [undefined, offPeak],
+      [offPeak, undefined],
+    ]);
+  });
+
+  it('stamps no multiplier for a model without an off-peak schedule', () => {
+    expect(buildUsagePriceStamp(openai, { tierBasisTokens: 1000 }).rates).not.toHaveProperty('offPeakMultiplier');
+  });
+
+  it('stamps an aggregate basis at its instants, and at the list rate without any', () => {
+    const scheduled: ModelInfo = {
+      ...openai,
+      offPeak: { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] },
+    };
+    const offPeak = new Date('2026-11-30T12:00:00Z');
+
+    expect(buildUsagePriceStamp(scheduled, { tierBasisTokens: 1000, at: offPeak }).rates).toMatchObject({
+      input: 5 / 1_000_000,
+      offPeakMultiplier: 0.5,
+    });
+    expect(buildUsagePriceStamp(scheduled, { tierBasisTokens: 1000 }).rates).toMatchObject({
+      input: 10 / 1_000_000,
+      offPeakMultiplier: 1,
+    });
+    // An untimed largest turn bills the list rate, as getTurnsCost does.
+    const turns: TurnUsage[] = [
+      { inputTokens: 100, outputTokens: 10, startedAt: offPeak.getTime() },
+      { inputTokens: 5000, outputTokens: 10 },
+    ];
+    expect(buildUsagePriceStamp(scheduled, { turns, at: offPeak }).rates).toMatchObject({ offPeakMultiplier: 1 });
   });
 });
 

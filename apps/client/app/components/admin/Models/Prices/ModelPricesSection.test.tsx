@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     { id: 'gpt-new' },
     { id: 'local/anime v2:0', price: { source: 'build', pricing: {} } },
     { id: 'gpt-priced', price: { source: 'row', unit: 'per_token', pricing: {}, effectiveFrom: '2026-07-01' } },
+    { id: 'scheduled-new', offPeakMultiplier: 0.5 },
   ],
   voiceModels: [
     { id: 'voice-1', price: { source: 'build', pricing: {} } },
@@ -171,7 +172,13 @@ describe('ModelPricesSection', () => {
     const dialog = await screen.findByTestId('add-price-dialog');
     await userEvent.click(within(dialog).getByTestId('add-price-model-input'));
     const options = await screen.findAllByRole('option');
-    expect(options.map(option => option.textContent)).toEqual(['gpt-x', 'gpt-new', 'local/anime v2:0', 'voice-1']);
+    expect(options.map(option => option.textContent)).toEqual([
+      'gpt-x',
+      'gpt-new',
+      'local/anime v2:0',
+      'scheduled-new',
+      'voice-1',
+    ]);
   });
 
   it('holds a realtime voice price until its lowest tier has audio rates above 0, then posts them', async () => {
@@ -236,6 +243,17 @@ describe('ModelPricesSection', () => {
     fireEvent.click(await screen.findByTestId('model-prices-add-btn'));
     const dialog = await screen.findByTestId('add-price-dialog');
     expect(within(dialog).getByTestId('add-price-model-input')).toHaveValue('gpt-new');
+    expect(within(dialog).queryByTestId('add-price-peak-help')).not.toBeInTheDocument();
+  });
+
+  it('asks for the peak rate of a model billed on an off-peak schedule', async () => {
+    act(() => fakeAdminRouter.reset({ tab: 'models', modelsSection: 'prices', model: 'scheduled-new' }));
+    renderSection();
+    fireEvent.click(await screen.findByTestId('model-prices-add-btn'));
+    const dialog = await screen.findByTestId('add-price-dialog');
+    expect(within(dialog).getByTestId('add-price-peak-help')).toHaveTextContent(
+      'Enter the peak rate. This model bills 50% less outside its peak hours'
+    );
   });
 
   it('shows the 422 message inline and keeps the dialog open', async () => {

@@ -1629,6 +1629,36 @@ describe('ChatCompletionProcess', () => {
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
 
+      const offPeakStart = { startedAt: Date.parse('2026-12-05T12:00:00Z') };
+      // listUsd: 50 output tokens and the larger of the reported input and the 80-token estimate, at the list rate.
+      it.each([
+        ['at the off-peak instants its reported turn ran', 100, offPeakStart, 0.0025, 0.5],
+        ['at the list rate when its reported turn is untimed', 100, {}, 0.0025, 1],
+        ['off-peak when it reports no more input than the estimate', 40, offPeakStart, 0.0023, 0.5],
+      ])('prices an aborted turn %s', async (_label, reportedInput, timing, listUsd, multiplier) => {
+        const { body, usageEventsRecord } = await arrange(false);
+        const [requested] = (await mockedGetAvailableModels()) as unknown as ModelInfo[];
+        const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+        mockedGetAvailableModels.mockResolvedValue([{ ...requested, offPeak }] as never);
+        mockedGetLlmByModel.mockReturnValue({
+          complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+            const turnUsage = [{ inputTokens: reportedInput, outputTokens: 50, ...timing }];
+            await cb(['Hi!'], { inputTokens: reportedInput, outputTokens: 50, turnUsage });
+            const abort = new Error('The operation was aborted');
+            abort.name = 'AbortError';
+            throw abort;
+          }),
+          getModelInfo: vi.fn(),
+          currentModel: '',
+        } as never);
+
+        await service.process({ body, logger: mockLogger });
+
+        expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+        expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(listUsd * multiplier, 9);
+        expect(usageEventsRecord.mock.calls[0][0].rates).toMatchObject({ offPeakMultiplier: multiplier });
+      });
+
       it('holds credits at the same amount an unrestricted caller of the requested model is held', async () => {
         const restricted = await arrange(true);
         await service.process({ body: restricted.body, logger: mockLogger });
