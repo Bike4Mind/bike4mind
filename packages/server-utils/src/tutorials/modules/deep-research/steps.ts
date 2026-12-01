@@ -10,9 +10,11 @@ export const DEEP_RESEARCH_STEPS: TutorialStep[] = [
     type: 'tool-toggle',
     anchor: 'session-tools-dropdown-toggle',
     placement: 'above',
+    // A phone has no tools button to anchor on (Tools sits under +), so the card docks above the composer instead.
+    avoid: '[data-testid="session-bottom-container"]',
     params: { tool: 'deep_research' },
     title: 'Turn on Deep Research',
-    body: 'Open the tools menu and switch on Deep Research. It plans searches, reads sources and writes a report. Then press Next.',
+    body: 'Open the tools menu (on a phone: + then Tools) and switch on Deep Research. It reads sources and writes a report. Then press Next.',
   },
   {
     id: 'deep-research-ask',
