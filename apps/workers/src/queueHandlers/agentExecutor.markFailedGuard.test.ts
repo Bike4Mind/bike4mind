@@ -18,7 +18,7 @@ describe('agentExecutor failure writes', () => {
     expect(helper.slice(0, 500)).toMatch(/markFailedWithRetry\(\(\) => agentExecutionRepository\.markFailedIfActive\(/);
   });
 
-  it('passes the Lambda context to every failExecution call except the DAG hook, which has none', () => {
+  it('passes the Lambda context to every failExecution call', () => {
     const withoutContext: string[] = [];
     let from = 0;
     for (;;) {
@@ -35,7 +35,6 @@ describe('agentExecutor failure writes', () => {
       if (!/,\s*context,?\s*\)$/.test(call)) withoutContext.push(call);
       from = end;
     }
-    expect(withoutContext).toHaveLength(1);
-    expect(withoutContext[0]).toContain('DAG completion hook failed');
+    expect(withoutContext).toEqual([]);
   });
 });
