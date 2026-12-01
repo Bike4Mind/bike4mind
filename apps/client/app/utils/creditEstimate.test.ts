@@ -68,6 +68,17 @@ describe('typicalAnswerCredits', () => {
     expect(typicalAnswerCredits(SONNET_55)).toBeCloseTo(expected);
   });
 
+  it('prices the typical answer at the off-peak rate when one is in effect', () => {
+    const scheduled = {
+      ...GPT_MINI,
+      offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+    };
+    const peak = typicalAnswerCredits(scheduled, new Date('2026-11-30T02:00:00Z'))!;
+
+    expect(peak).toBeCloseTo(typicalAnswerCredits(GPT_MINI)!);
+    expect(typicalAnswerCredits(scheduled, new Date('2026-11-30T12:00:00Z'))).toBeCloseTo(peak / 2);
+  });
+
   it('lands near what a one-line Sonnet 5.5 question is billed, and well above a mini model', () => {
     // A trivial turn bills about 50 credits on Sonnet 5.5 and about 9 on GPT-5.4 Mini.
     expect(typicalAnswerCredits(SONNET_55)).toBeGreaterThan(45);
@@ -171,6 +182,16 @@ describe('preflight affordability', () => {
   it('matches the server hold for the real input and output ceiling', () => {
     expect(preflightAnswerCredits(SONNET_55, INPUT_TOKENS, MAX_TOKENS)).toBe(
       usdToCredits(getTextModelCost(SONNET_55, INPUT_TOKENS, reservationOutputTokens(MAX_TOKENS)))
+    );
+  });
+
+  it('holds the list rate of a model priced by time of day, like the server', () => {
+    const scheduled = {
+      ...SONNET_55,
+      offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+    };
+    expect(preflightAnswerCredits(scheduled, INPUT_TOKENS, MAX_TOKENS)).toBe(
+      preflightAnswerCredits(SONNET_55, INPUT_TOKENS, MAX_TOKENS)
     );
   });
 

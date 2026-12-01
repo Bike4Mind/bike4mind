@@ -6615,7 +6615,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6769,7 +6769,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6929,7 +6929,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -8497,7 +8497,7 @@ export interface components {
             requires_input_image: boolean;
           };
         } | null;
-        /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+        /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
         credits_per_1m_tokens: {
           /** @description Credits per 1M input tokens. */
           input: number;
