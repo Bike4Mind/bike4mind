@@ -172,8 +172,7 @@
     ],
     "deep-research-ask": [
       "title",
-      "body",
-      "prompt"
+      "body"
     ],
     "deep-research-read": [
       "title",
