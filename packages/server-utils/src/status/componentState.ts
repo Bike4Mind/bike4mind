@@ -47,7 +47,8 @@ export function computeComponentAutomatic(input: ComponentStateInput): Component
     const feedProbe = own.find(probe => isVendorProbe(probe) && probe.tier === 'public');
     if (!feedProbe) return null;
     const stored = input.states.get(feedProbe.key);
-    if (!stored) return { automaticState: 'unknown', vendorFeed: null };
+    // stepProbeState stamps epoch 0 until the first fetch that carried an indicator.
+    if (!stored || stored.lastResultAt.getTime() === 0) return { automaticState: 'unknown', vendorFeed: null };
     const effective = probeEffectiveState(stored, feedProbe.intervalSec, input.now);
     return {
       automaticState: effective,

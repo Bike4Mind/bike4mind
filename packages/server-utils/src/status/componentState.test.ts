@@ -215,6 +215,26 @@ describe('vendor rows', () => {
     expect(computeComponentAutomatic(vendorInput([]))).toEqual({ automaticState: 'unknown', vendorFeed: null });
   });
 
+  it('a vendor whose feed has never returned an indicator has no feed reading', () => {
+    const neverFetched = stepProbeState(
+      null,
+      { outcome: 'fail', errorClass: 'network' },
+      {
+        kind: 'vendorFeed',
+        probeKey: 'vendor.openai',
+        componentKey: 'provider-openai',
+        failImpact: 'partial',
+        thresholds: { fail: 1, recover: 1 },
+        resultAt: ago(30),
+        scheduledAt: ago(30),
+      }
+    );
+    expect(computeComponentAutomatic(vendorInput([['vendor.openai', neverFetched]]))).toEqual({
+      automaticState: 'unknown',
+      vendorFeed: null,
+    });
+  });
+
   it('a vendor row without a feed probe is manual', () => {
     const input = { ...vendorInput([]), probes: [probe('llm.synthetic.openai', 'admin', 300, 'provider-openai')] };
     expect(computeComponentAutomatic(input)).toBeNull();

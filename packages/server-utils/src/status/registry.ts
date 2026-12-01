@@ -206,6 +206,12 @@ export function validateContributedDefinition(
     return 'invalid_probe_keys';
   }
   if (def.hysteresis !== undefined && !validHysteresis(def.hysteresis)) return 'invalid_hysteresis';
+  if (
+    def.parentKey !== undefined &&
+    (typeof def.parentKey !== 'string' || !COMPONENT_KEY_PATTERN.test(def.parentKey))
+  ) {
+    return 'invalid_parent_key';
+  }
   if (def.vendor !== undefined) {
     const vendor = def.vendor as Partial<StatusVendorDoc> | null;
     if (typeof vendor !== 'object' || vendor === null) return 'invalid_vendor';

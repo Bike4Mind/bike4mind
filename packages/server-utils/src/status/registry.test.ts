@@ -233,6 +233,8 @@ describe('contributor registration', () => {
     ['empty hysteresis', { hysteresis: {} }, 'invalid_hysteresis'],
     ['hysteresis out of range', { hysteresis: { fail: 11, recover: 5 } }, 'invalid_hysteresis'],
     ['a non-string slug', { publicSlug: 5 }, 'invalid_slug'],
+    ['a non-string parent key', { parentKey: 3 }, 'invalid_parent_key'],
+    ['an empty parent key', { parentKey: '' }, 'invalid_parent_key'],
     ['a non-object', null, 'invalid_definition'],
   ])('rejects %s without throwing', (_name, overrides, reason) => {
     const input = overrides === null ? null : { ...def(), ...overrides };
