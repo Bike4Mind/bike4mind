@@ -137,6 +137,26 @@ class WebhookDeliveryRepository
    * The replay `payload`/`targetUrl` are kept only while Failed.
    */
   async recordAttempt(data: Omit<IWebhookDeliveryDocument, 'id' | 'updatedAt' | 'createdAt'>): Promise<boolean> {
+    try {
+      return await this.writeAttempt(data, true);
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) {
+        // A concurrent insert can be updatable. Recheck the same status guard without inserting;
+        // protected Failed/Success rows still cannot be overwritten by a skipped attempt.
+        return this.writeAttempt(data, false);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The guarded write behind `recordAttempt`. The update document stays a literal argument so the
+   * UNVALIDATED_UPDATE_PATHS.md inventory scanner sees the `status` write.
+   */
+  private async writeAttempt(
+    data: Omit<IWebhookDeliveryDocument, 'id' | 'updatedAt' | 'createdAt'>,
+    upsert: boolean
+  ): Promise<boolean> {
     const { status, processingDurationMs, errorMessage, retryCount, payload, targetUrl, ...identity } = data;
     const failed = status === WebhookDeliveryStatus.Failed;
     const unset: Record<string, ''> = {};
@@ -154,30 +174,22 @@ class WebhookDeliveryRepository
           ? { $nin: [WebhookDeliveryStatus.Success, WebhookDeliveryStatus.Failed] }
           : { $ne: WebhookDeliveryStatus.Success },
     };
-    const update = {
-      $setOnInsert: identity,
-      $set: {
-        status,
-        processingDurationMs,
-        retryCount,
-        ...(errorMessage !== undefined && { errorMessage }),
-        ...(failed && { payload, targetUrl }),
+    const result = await WebhookDelivery.updateOne(
+      filter,
+      {
+        $setOnInsert: identity,
+        $set: {
+          status,
+          processingDurationMs,
+          retryCount,
+          ...(errorMessage !== undefined && { errorMessage }),
+          ...(failed && { payload, targetUrl }),
+        },
+        ...(Object.keys(unset).length > 0 && { $unset: unset }),
       },
-      ...(Object.keys(unset).length > 0 && { $unset: unset }),
-    };
-
-    try {
-      await WebhookDelivery.updateOne(filter, update, { upsert: true, runValidators: true });
-      return true;
-    } catch (error) {
-      if ((error as { code?: number }).code === 11000) {
-        // A concurrent insert can be updatable. Recheck the same status guard without inserting;
-        // protected Failed/Success rows still cannot be overwritten by a skipped attempt.
-        const result = await WebhookDelivery.updateOne(filter, update, { upsert: false, runValidators: true });
-        return result.matchedCount > 0;
-      }
-      throw error;
-    }
+      { upsert, runValidators: true }
+    );
+    return result.matchedCount > 0 || result.upsertedCount > 0;
   }
 
   // Pagination methods for delivery history
