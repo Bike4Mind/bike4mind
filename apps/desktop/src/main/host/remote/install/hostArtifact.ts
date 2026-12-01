@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { acquireInstallLock } from '../../local/installLock';
 
 /**
  * A host version as the installer accepts it: it becomes a directory name on the remote machine
@@ -20,6 +21,10 @@ export const isHostVersion = (version: string): boolean =>
 /** The directory, in the app's resources and in a source run's `out`, that holds the packed host. */
 export const HOST_ARTIFACT_DIRECTORY = 'host';
 const SOURCE_ARTIFACT_DIRECTORY = join('out', 'host-artifact');
+/** Held across a source run's build and read, so two Desktop processes never write the artifact at once. */
+const SOURCE_BUILD_LOCK = join('out', 'host-artifact.lock');
+/** How long a source run waits for another process's build, in ms; a first build with --node-runtime downloads. */
+const SOURCE_BUILD_LOCK_WAIT_MS = 300_000;
 const MANIFEST_FILE = 'manifest.json';
 
 /**
@@ -145,12 +150,36 @@ export function scriptArtifactBuilder(
     });
 }
 
+/** Source-run builds in flight in this process, by artifact directory: every provider shares them. */
+const sourceBuilds = new Map<string, Promise<HostArtifact>>();
+
+async function buildSourceArtifact(
+  appPath: string,
+  version: string,
+  build: HostArtifactBuilder
+): Promise<HostArtifact> {
+  await mkdir(join(appPath, 'out'), { recursive: true });
+  const lock = await acquireInstallLock(join(appPath, SOURCE_BUILD_LOCK), {
+    token: randomBytes(16).toString('hex'),
+    waitMs: SOURCE_BUILD_LOCK_WAIT_MS,
+  });
+  try {
+    await build(version);
+    return await readHostArtifact(join(appPath, SOURCE_ARTIFACT_DIRECTORY), version);
+  } finally {
+    await lock.release();
+  }
+}
+
 /**
  * Where this Desktop's host program comes from. A packaged app reads the copy packaging put in its
  * resources, once. A source run builds it on every call, at this run's version, so a run never
- * installs a stale build of another version; calls made during a build wait for that build rather
- * than start another in the same output directory. Edits that keep the version (a dirty tree)
- * do not reach a machine that already has it: the install keeps a working copy of a version.
+ * installs a stale build of another version. A call made during a build, from any provider in this
+ * process, waits for that build rather than start another in the same output directory, and the
+ * build holds a lock file so another Desktop process waits too. Providers sharing an app path must
+ * be given the same builder: a call joins whichever build is running. Edits that keep the version
+ * (a dirty tree) do not reach a machine that already has it: the install keeps a working copy of
+ * a version.
  */
 export function hostArtifactProvider(source: HostArtifactSource, version: string): () => Promise<HostArtifact> {
   if (source.packaged) {
@@ -166,17 +195,16 @@ export function hostArtifactProvider(source: HostArtifactSource, version: string
       return read;
     };
   }
-  const build = source.build ?? scriptArtifactBuilder(source.appPath);
-  let building: Promise<HostArtifact> | null = null;
+  const { appPath } = source;
+  const build = source.build ?? scriptArtifactBuilder(appPath);
+  const key = join(appPath, SOURCE_ARTIFACT_DIRECTORY);
   return () => {
-    if (building) return building;
-    const run = (async () => {
-      await build(version);
-      return readHostArtifact(join(source.appPath, SOURCE_ARTIFACT_DIRECTORY), version);
-    })();
-    building = run;
+    const running = sourceBuilds.get(key);
+    if (running) return running;
+    const run = buildSourceArtifact(appPath, version, build);
+    sourceBuilds.set(key, run);
     const clear = () => {
-      if (building === run) building = null;
+      if (sourceBuilds.get(key) === run) sourceBuilds.delete(key);
     };
     run.then(clear, clear);
     return run;

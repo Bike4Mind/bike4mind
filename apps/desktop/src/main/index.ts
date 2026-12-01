@@ -17,7 +17,11 @@ import { createLocalDaemonHost, localRuntimeDirectory } from './host/local/local
 import { localDaemonEnabled } from './host/local/localDaemonFlag';
 import { localHostRoot } from './host/local/localHostPaths';
 import { registerHostConnections } from './host/registerHostConnections';
-import { hostArtifactProvider, scriptArtifactBuilder } from './host/remote/install/hostArtifact';
+import {
+  hostArtifactProvider,
+  scriptArtifactBuilder,
+  type HostArtifactSource,
+} from './host/remote/install/hostArtifact';
 import { broadcastInstallProgress, registerSshHosts } from './host/remote/registerSshHosts';
 import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
@@ -248,24 +252,24 @@ void app.whenReady().then(async () => {
         models.catalogSampling(name, modelBlob, parameters, hasAdapter),
     }
   );
-  const artifactSource = app.isPackaged
-    ? { packaged: true as const, resourcesPath: process.resourcesPath }
-    : { packaged: false as const, appPath: app.getAppPath() };
   // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
-  const localDaemon = localDaemonEnabled()
+  const localDaemonOn = localDaemonEnabled();
+  const artifactSource: HostArtifactSource = app.isPackaged
+    ? { packaged: true, resourcesPath: process.resourcesPath }
+    : {
+        packaged: false,
+        appPath: app.getAppPath(),
+        // One builder for the SSH and local providers, which share a build in flight (hostArtifactProvider).
+        ...(localDaemonOn
+          ? { build: scriptArtifactBuilder(app.getAppPath(), process.execPath, { nodeRuntime: true }) }
+          : {}),
+      };
+  const localDaemon = localDaemonOn
     ? createLocalDaemonHost({
         root: localHostRoot(app.isPackaged),
         runtimeDirectory: localRuntimeDirectory(artifactSource),
         version: currentVersion(),
-        artifact: hostArtifactProvider(
-          artifactSource.packaged
-            ? artifactSource
-            : {
-                ...artifactSource,
-                build: scriptArtifactBuilder(artifactSource.appPath, process.execPath, { nodeRuntime: true }),
-              },
-          currentVersion()
-        ),
+        artifact: hostArtifactProvider(artifactSource, currentVersion()),
         client: { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: currentVersion() },
         reconnect: () => hostConnections.connect(LOCAL_HOST_ID),
         onProgress: broadcastInstallProgress,

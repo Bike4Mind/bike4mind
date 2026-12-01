@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, constants as fsConstants } from 'node:fs';
-import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { HostInstallFailure } from '@shared/hostConnection';
@@ -11,6 +11,7 @@ import { HostInstallError } from '../remote/install/HostInstaller';
 import type { HostInstallDriver, InstallStepProgress } from '../remote/install/hostInstallDriver';
 import type { HostProbe } from '../remote/install/hostProbe';
 import { readCurrentPointer, writeCurrentPointer } from './currentPointer';
+import { nodeDurableFs, type DurableFs } from './durableFs';
 import { HostTarballError, readHostTarball } from './hostTarball';
 import { acquireInstallLock, INSTALL_LOCK_STALE_MS, InstallLockHeldError } from './installLock';
 import {
@@ -31,6 +32,12 @@ import { runRuntime, type SpawnRuntime } from './runtimeProcess';
  * is renamed into place, and right before `current.json` names it.
  */
 export type LocalInstallStep = 'copied' | 'verified' | 'beforeRename' | 'beforePointerWrite';
+
+/**
+ * What `repair` found: the active version was damaged and is reinstalled, it matches its
+ * manifest, or it is not this Desktop's version (so there is no manifest to check it against).
+ */
+export type LocalRepairResult = 'repaired' | 'intact' | 'notThisVersion';
 
 export type LocalInstallerTimeouts = {
   /** Running an installed build's `version`, in ms. */
@@ -54,6 +61,8 @@ export type LocalInstallerOptions = {
   log?(message: string): void;
   /** Test seam: runs at each LocalInstallStep; a rejection there stands in for a crash. */
   atStep?(step: LocalInstallStep): Promise<void> | void;
+  /** Test seam: the flushes and renames that make an install durable. */
+  durableFs?: DurableFs;
 };
 
 const DEFAULT_TIMEOUTS: LocalInstallerTimeouts = { versionMs: 30_000, stopMs: 30_000 };
@@ -126,6 +135,7 @@ export class LocalInstaller implements HostInstallDriver {
   private readonly timeouts: LocalInstallerTimeouts;
   private readonly newToken: () => string;
   private readonly log: (message: string) => void;
+  private readonly durable: DurableFs;
 
   constructor(private readonly options: LocalInstallerOptions) {
     this.platform = options.platform ?? process.platform;
@@ -134,6 +144,7 @@ export class LocalInstaller implements HostInstallDriver {
     this.timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
     this.newToken = options.newToken ?? (() => randomBytes(16).toString('hex'));
     this.log = options.log ?? (() => undefined);
+    this.durable = options.durableFs ?? nodeDurableFs(this.platform, this.log);
   }
 
   private get shippedRuntime(): string {
@@ -206,6 +217,47 @@ export class LocalInstaller implements HostInstallDriver {
       }
       await this.activateLocked(version, onProgress, token);
     });
+  }
+
+  /**
+   * Checks the active version against `artifact`'s manifest (every file's size, and the runtime's
+   * hash) and, when it does not match, installs it again and re-activates it, under the install
+   * lock. For a connection that failed: the normal path never re-reads an installed version.
+   */
+  async repair(
+    target: string,
+    artifact: HostArtifact,
+    onProgress: (progress: InstallStepProgress) => void = () => undefined
+  ): Promise<LocalRepairResult> {
+    let result: LocalRepairResult = 'notThisVersion';
+    await this.locked(target, async token => {
+      const read = await readCurrentPointer(this.paths.current);
+      if (read.state !== 'present' || read.pointer.version !== artifact.version) return;
+      const manifest = await this.readManifest(artifact);
+      const damage = await this.damage(this.paths.version(artifact.version), manifest);
+      if (damage === null) {
+        result = 'intact';
+        return;
+      }
+      this.log(`HOST local: version ${artifact.version} on ${target} is damaged (${damage}); installing it again`);
+      await this.stage(artifact, onProgress);
+      await this.activateLocked(artifact.version, onProgress, token);
+      result = 'repaired';
+    });
+    return result;
+  }
+
+  /** How `directory` differs from `manifest`, or null when every file has its size and the runtime its hash. */
+  private async damage(directory: string, manifest: LocalManifest): Promise<string | null> {
+    for (const file of manifest.files) {
+      const found = await stat(join(directory, file.path)).catch(() => null);
+      if (!found?.isFile()) return `${file.path} is missing`;
+      if (found.size !== file.size) return `${file.path} has ${found.size} bytes, not ${file.size}`;
+    }
+    const runtime = this.paths.runtime(directory);
+    const hash = await sha256OfFile(runtime).catch(() => null);
+    if (hash === null) return 'its Node runtime is missing';
+    return hash === this.requireRuntimeEntry(manifest).binarySha256 ? null : 'its Node runtime does not match';
   }
 
   /** Stops the daemon through the active build (or, with none, the running daemon's own build). */
@@ -348,9 +400,21 @@ export class LocalInstaller implements HostInstallDriver {
     }
     await this.options.atStep?.('verified');
 
+    await this.flushTree(staging);
     await this.options.atStep?.('beforeRename');
     await rm(directory, { recursive: true, force: true });
-    await rename(staging, directory);
+    await this.durable.rename(staging, directory);
+    await this.durable.syncDirectory(this.paths.versions);
+  }
+
+  /** Flushes every file under `directory`, then each directory, deepest first, so a rename of it is whole. */
+  private async flushTree(directory: string): Promise<void> {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await this.flushTree(path);
+      else await this.durable.syncFile(path);
+    }
+    await this.durable.syncDirectory(directory);
   }
 
   /** Points `current.json` at `version`, then prunes. Runs under the lock. */
@@ -368,7 +432,7 @@ export class LocalInstaller implements HostInstallDriver {
           ? before.pointer.previous
           : before.pointer.version;
     await this.options.atStep?.('beforePointerWrite');
-    await writeCurrentPointer(this.paths.current, { schema: 1, version, previous }, token);
+    await writeCurrentPointer(this.paths.current, { schema: 1, version, previous }, token, this.durable);
     await this.prune([version, previous]);
   }
 

@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, mkdir, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HostInstallFailure } from '@shared/hostConnection';
 import { HostInstallError } from '../remote/install/HostInstaller';
 import type { InstallStepProgress } from '../remote/install/hostInstallDriver';
 import { fakeDaemon, fakeRuntimeSpawn, localHostFixture, type LocalHostFixture } from './__fixtures__/localHost';
 import { readCurrentPointer } from './currentPointer';
+import { nodeDurableFs, type DurableFs } from './durableFs';
 import { LocalInstaller, type LocalInstallerOptions, type LocalInstallStep } from './LocalInstaller';
 
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
@@ -84,6 +85,91 @@ describePosix('LocalInstaller', () => {
     await install(target, '1.0.0', progress => phases.push(progress.phase));
     expect(phases).toEqual(['verifying', 'activating']);
     expect(await current()).toEqual({ version: '1.0.0', previous: null });
+  });
+
+  it('flushes each staged file and directory before the rename into place, and the pointer around its own', async () => {
+    const events: string[] = [];
+    const real = nodeDurableFs();
+    const name = (path: string) => relative(fixture.root, path) || '.';
+    const durableFs: DurableFs = {
+      syncFile: async path => {
+        events.push(`file ${name(path)}`);
+        await real.syncFile(path);
+      },
+      syncDirectory: async path => {
+        events.push(`dir ${name(path)}`);
+        await real.syncDirectory(path);
+      },
+      rename: async (from, to) => {
+        events.push(`rename ${name(from)} ${name(to)}`);
+        await real.rename(from, to);
+      },
+    };
+    await install(installer({ durableFs, newToken: () => 'token' }), '1.0.0');
+
+    const at = (event: string) => {
+      const index = events.indexOf(event);
+      expect(index, event).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const installed = join('versions', '1.0.0');
+    const staged = `${installed}.tmp`;
+    const tree = (await readdir(join(fixture.root, installed), { recursive: true })).map(path => join(staged, path));
+    for (const path of tree) {
+      const isFile = (await stat(join(fixture.root, installed, relative(staged, path)))).isFile();
+      const flushed = at(`${isFile ? 'file' : 'dir'} ${path}`);
+      expect(flushed, path).toBeLessThan(at(`dir ${dirname(path)}`));
+    }
+    expect(events.slice(events.indexOf(`dir ${staged}`))).toEqual([
+      `dir ${staged}`,
+      `rename ${staged} ${installed}`,
+      'dir versions',
+      'file current.json.token.tmp',
+      'rename current.json.token.tmp current.json',
+      'dir .',
+    ]);
+  });
+
+  describe('repair', () => {
+    async function files(directory: string): Promise<Record<string, string>> {
+      const found: Record<string, string> = {};
+      for (const path of await readdir(directory, { recursive: true })) {
+        const full = join(directory, path);
+        if ((await stat(full)).isFile()) found[path] = await readFile(full, 'base64');
+      }
+      return found;
+    }
+
+    it.each<[string, (directory: string) => Promise<void>]>([
+      ['a truncated entry script', directory => truncate(join(directory, 'b4m-host.cjs'), 10)],
+      ['a truncated runtime', directory => truncate(join(directory, 'runtime', 'node'), 4)],
+      ['a missing file', directory => rm(join(directory, 'lib', 'chunk.js'))],
+    ])('installs the active version again over %s', async (_damage, damage) => {
+      const target = installer();
+      const artifact = await fixture.artifact('1.0.0');
+      await target.install(TARGET, artifact, await target.probe(TARGET));
+      const directory = join(fixture.root, 'versions', '1.0.0');
+      const intact = await files(directory);
+      await damage(directory);
+
+      await expect(target.repair(TARGET, artifact)).resolves.toBe('repaired');
+      expect(await files(directory)).toEqual(intact);
+      expect(await current()).toEqual({ version: '1.0.0', previous: null });
+      expect(await versions()).toEqual(['1.0.0']);
+      await expect(target.repair(TARGET, artifact)).resolves.toBe('intact');
+    });
+
+    it('leaves an intact version, and a version that is not this Desktop one, as they are', async () => {
+      const target = installer();
+      const artifact = await fixture.artifact('1.0.0');
+      await expect(target.repair(TARGET, artifact)).resolves.toBe('notThisVersion');
+      await target.install(TARGET, artifact, await target.probe(TARGET));
+      await expect(target.repair(TARGET, artifact)).resolves.toBe('intact');
+      await truncate(join(fixture.root, 'versions', '1.0.0', 'b4m-host.cjs'), 10);
+      await expect(target.repair(TARGET, await fixture.artifact('1.1.0'))).resolves.toBe('notThisVersion');
+      expect((await stat(join(fixture.root, 'versions', '1.0.0', 'b4m-host.cjs'))).size).toBe(10);
+      expect(await versions()).toEqual(['1.0.0']);
+    });
   });
 
   describe('an install interrupted at each step recovers on the next run', () => {

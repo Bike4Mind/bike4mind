@@ -1,7 +1,9 @@
+import { truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HOST_PROTOCOL_VERSION, hostMethods, type HostTransport } from '@shared/hostProtocol';
+import { HOST_PROTOCOL_VERSION, HostConnectError, hostMethods, type HostTransport } from '@shared/hostProtocol';
+import { LOCAL_HOST_ID } from '../ConnectionManager';
 import {
   buildHostBundle,
   E2E_USER_EMAIL,
@@ -31,14 +33,14 @@ describePosix('the local daemon against the built b4m-host', () => {
   let env: NodeJS.ProcessEnv;
   const transports: HostTransport[] = [];
 
-  const localHost = (): LocalDaemonHost =>
+  const localHost = (reconnect: () => void = () => undefined): LocalDaemonHost =>
     createLocalDaemonHost({
       root: fixture.root,
       runtimeDirectory: fixture.runtimeDirectory,
       version: VERSION,
       artifact: () => fixture.artifact(VERSION, { sourceDir: join(fixture.base, 'build') }),
       client: { clientId: 'e2e', clientName: 'local daemon e2e', clientVersion: VERSION },
-      reconnect: () => undefined,
+      reconnect,
       onProgress: () => undefined,
       log: () => undefined,
       env,
@@ -109,4 +111,35 @@ describePosix('the local daemon against the built b4m-host', () => {
         `installed, daemon stopped: ${installed.ms} ms; installed, daemon running: ${running.ms} ms`
     );
   }, 120_000);
+
+  it.each([
+    ['a truncated entry script', join('versions', VERSION, 'b4m-host.cjs')],
+    ['a truncated runtime', join('versions', VERSION, 'runtime', 'node')],
+  ])(
+    'repairs %s after the first failed connection and connects again',
+    async (_damage, file) => {
+      for (const transport of transports.splice(0)) transport.close();
+      await stop().catch(() => undefined);
+      await truncate(join(fixture.root, file), 64);
+      let reconnected: () => void = () => undefined;
+      const reconnect = new Promise<void>(resolve => {
+        reconnected = resolve;
+      });
+      const host = localHost(() => reconnected());
+
+      await expect(connect(host)).rejects.toBeInstanceOf(HostConnectError);
+      host.observe([
+        {
+          hostId: LOCAL_HOST_ID,
+          label: 'This computer',
+          kind: 'local',
+          state: { status: 'reconnecting', attempt: 1, nextRetryAt: 0 },
+        },
+      ]);
+      await reconnect;
+      const repaired = await connect(host);
+      expect(repaired.hello.hostVersion).toBe(VERSION);
+    },
+    120_000
+  );
 });

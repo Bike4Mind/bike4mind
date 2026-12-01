@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { HostConnectionState, HostEntry, HostInstallProgressEvent, HostRunningWork } from '@shared/hostConnection';
@@ -168,6 +168,75 @@ describe('the local daemon host', () => {
       } finally {
         await daemon.close();
       }
+    });
+  });
+
+  it('installs again when current.json names a version directory that is not there', async () => {
+    await host('1.0.0').connector.prepare?.();
+    await rm(join(fixture.root, 'versions', '1.0.0'), { recursive: true });
+    progress = [];
+    await host('1.0.0').connector.prepare?.();
+    expect(await active()).toBe('1.0.0');
+    expect(await readFile(join(fixture.root, 'versions', '1.0.0', 'b4m-host.cjs'), 'utf8')).toContain('1.0.0');
+    expect(progress.at(-1)?.progress).toEqual({ phase: 'done', version: '1.0.0' });
+  });
+
+  describe('a connection that fails', () => {
+    const entry = () => join(fixture.root, 'versions', '1.0.0', 'b4m-host.cjs');
+    const failing = (state: HostConnectionState): HostEntry => ({
+      hostId: LOCAL_HOST_ID,
+      label: 'This computer',
+      kind: 'local',
+      state,
+    });
+    const reconnecting = failing({ status: 'reconnecting', attempt: 1, nextRetryAt: 0 });
+    const reconnected = () =>
+      new Promise<void>(resolve => {
+        reconnect.mockImplementation(() => resolve());
+      });
+
+    it.each<[string, () => Promise<void>]>([
+      ['a truncated entry script', () => truncate(entry(), 10)],
+      ['a truncated runtime', () => truncate(join(fixture.root, 'versions', '1.0.0', 'runtime', 'node'), 4)],
+      ['a missing file', () => rm(join(fixture.root, 'versions', '1.0.0', 'lib', 'chunk.js'))],
+    ])('installs the active version again over %s, then reconnects', async (_damage, damage) => {
+      const local = host('1.0.0');
+      await local.connector.prepare?.();
+      const intact = await readFile(entry(), 'utf8');
+      await damage();
+      const done = reconnected();
+      local.observe([reconnecting]);
+      await done;
+      expect(await readFile(entry(), 'utf8')).toBe(intact);
+      expect(await active()).toBe('1.0.0');
+    });
+
+    it('checks only once per app run, and leaves an intact version and a working connection alone', async () => {
+      const logs: string[] = [];
+      const local = createLocalDaemonHost({
+        root: fixture.root,
+        runtimeDirectory: fixture.runtimeDirectory,
+        version: '1.0.0',
+        artifact: () => fixture.artifact('1.0.0'),
+        client: { clientId: 'test', clientName: 'test', clientVersion: '1.0.0' },
+        reconnect: () => reconnect(),
+        onProgress: () => undefined,
+        log: message => logs.push(message),
+        installer: { spawnProcess: fakeRuntimeSpawn() },
+        runningWork: async () => IDLE,
+      });
+      await local.connector.prepare?.();
+      local.observe([connected('1.0.0')]);
+      local.observe([failing({ status: 'failed', failure: { kind: 'notInstalled', detail: '', stderrTail: '' } })]);
+      expect(logs.some(line => line.includes('check'))).toBe(false);
+
+      local.observe([failing({ status: 'failed', failure: { kind: 'lost', detail: '', stderrTail: '' } })]);
+      await vi.waitFor(() => expect(logs).toContain('HOST local: installed host program check: intact'));
+      await truncate(entry(), 10);
+      local.observe([reconnecting]);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(reconnect).not.toHaveBeenCalled();
+      expect((await readFile(entry(), 'utf8')).length).toBe(10);
     });
   });
 

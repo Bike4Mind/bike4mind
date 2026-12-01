@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { HostEntry, HostInstallProgressEvent, HostRunningWork } from '@shared/hostConnection';
+import type { HostConnectionState, HostEntry, HostInstallProgressEvent, HostRunningWork } from '@shared/hostConnection';
 import { HostConnectError } from '@shared/hostProtocol';
 import { isNewerRelease } from '@shared/update';
 import type { ClientIdentity } from '../handshake';
@@ -81,6 +81,14 @@ export async function ensureLocalDaemon(
   }
 }
 
+/**
+ * A connection that ended before or after the handshake (`reconnecting`), or failed for a reason
+ * the installed build could cause. Not one that has nothing installed or a platform it cannot run on.
+ */
+const failedToConnect = (state: HostConnectionState): boolean =>
+  state.status === 'reconnecting' ||
+  (state.status === 'failed' && state.failure.kind !== 'notInstalled' && state.failure.kind !== 'unsupportedPlatform');
+
 export type LocalDaemonHostOptions = {
   /** localHostRoot(app.isPackaged). */
   root: string;
@@ -111,7 +119,8 @@ export type LocalDaemonHost = {
   /**
    * Called with every host list: once this computer is connected to an older daemon, tries the
    * update once for that version. It activates only when the daemon is idle; with work running it
-   * stays staged and waits for the user's `update(force)` (`confirmationRequired`).
+   * stays staged and waits for the user's `update(force)` (`confirmationRequired`). The first time
+   * this computer fails to connect in this app run, also runs the repair.
    */
   observe(hosts: readonly HostEntry[]): void;
 };
@@ -121,14 +130,17 @@ export type LocalDaemonHost = {
  * provisioner checks the install (LocalInstaller): a missing one is installed without asking, an
  * older one with no daemon running is replaced quietly, and an older daemon that is running is
  * connected to as it is until an update may stop it. Nothing here ever falls back to the
- * in-process host or retries on its own: a failure is a state the UI shows.
+ * in-process host: a failure is a state the UI shows. The one retry is a repair: the first
+ * failed connection in this app run checks the active version against its manifest and, if it is
+ * damaged, installs it again and connects once more. A connection that works never re-reads it.
  */
 export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDaemonHost {
   const { root, log, version } = options;
   const open = () =>
     ensureLocalDaemon(root, { env: options.env, onProtocolError: detail => log(`HOST local: ${detail}`) });
+  const installer = new LocalInstaller({ root, runtimeDirectory: options.runtimeDirectory, log, ...options.installer });
   const provisioner = new HostProvisioner({
-    installer: new LocalInstaller({ root, runtimeDirectory: options.runtimeDirectory, log, ...options.installer }),
+    installer,
     artifact: options.artifact,
     version,
     hosts: {
@@ -144,6 +156,24 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
     log,
   });
   const tried = new Set<string>();
+  let repairTried = false;
+  /** Checks the active version against its manifest once per app run, and reconnects if it was installed again. */
+  const repairOnce = (state: HostConnectionState) => {
+    if (repairTried) return;
+    repairTried = true;
+    log(`HOST local: connecting failed (${state.status}); checking the installed host program`);
+    void (async () => {
+      try {
+        const result = await installer.repair(LOCAL_HOST_LABEL, await options.artifact());
+        log(`HOST local: installed host program check: ${result}`);
+        if (result === 'repaired') options.reconnect();
+      } catch (error) {
+        log(
+          `HOST local: could not repair the installed host program: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    })();
+  };
   return {
     connector: {
       prepare: () => provisioner.beforeConnect(LOCAL_HOST_ID, LOCAL_HOST_LABEL),
@@ -152,6 +182,7 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
     provisioner,
     observe: hosts => {
       const local = hosts.find(host => host.hostId === LOCAL_HOST_ID);
+      if (local && failedToConnect(local.state)) repairOnce(local.state);
       if (local?.state.status !== 'connected') return;
       const running = local.state.info.hostVersion;
       if (running === version || isNewerRelease(running, version) || tried.has(running)) return;

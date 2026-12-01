@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { acquireInstallLock } from '../../local/installLock';
 import {
   HostArtifactError,
   HostArtifactRuntimeMissingError,
@@ -168,6 +169,39 @@ describe('hostArtifactProvider', () => {
 
     await provide();
     expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs one build for two providers on the same source, as the SSH and local hosts are', async () => {
+    let concurrent = 0;
+    let most = 0;
+    const build = vi.fn(async (version: string) => {
+      concurrent += 1;
+      most = Math.max(most, concurrent);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      writeArtifact(join(root, 'out', 'host-artifact'), version);
+      concurrent -= 1;
+    });
+    const source = { packaged: false as const, appPath: root, build };
+    const ssh = hostArtifactProvider(source, '1.2.3');
+    const local = hostArtifactProvider(source, '1.2.3');
+
+    const [fromSsh, fromLocal] = await Promise.all([ssh(), local()]);
+    expect(fromSsh).toBe(fromLocal);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(most).toBe(1);
+    expect(readdirSync(join(root, 'out')).sort()).toEqual(['host-artifact']);
+  });
+
+  it('waits for a build another process holds the lock for', async () => {
+    mkdirSync(join(root, 'out'));
+    const lock = await acquireInstallLock(join(root, 'out', 'host-artifact.lock'), { token: 'other', waitMs: 0 });
+    const build = vi.fn(async (version: string) => writeArtifact(join(root, 'out', 'host-artifact'), version));
+    const provided = hostArtifactProvider({ packaged: false, appPath: root, build }, '1.2.3')();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(build).not.toHaveBeenCalled();
+    await lock.release();
+    await expect(provided).resolves.toMatchObject({ version: '1.2.3' });
+    expect(build).toHaveBeenCalledTimes(1);
   });
 
   it('fails clearly when the source run build fails', async () => {
