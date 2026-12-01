@@ -226,6 +226,75 @@ const extractSlideRunTexts = (xml: string): string[] => {
   return texts;
 };
 
+/**
+ * Text of each slide in a .pptx, in slide order, as `Slide N: <text>`. Slides with no text are
+ * omitted. Shared by the chunker and the attach-time reader so both number slides the same way.
+ */
+export async function extractPptxSlideTexts(zip: JSZip, logger: Pick<Logger, 'warn'>): Promise<string[]> {
+  const allSlidePaths = Object.keys(zip.files)
+    .filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
+      const nb = parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
+      return na - nb;
+    });
+  const slidePaths = allSlidePaths.slice(0, MAX_PPTX_SLIDES);
+  if (allSlidePaths.length > slidePaths.length) {
+    logger.warn(`PPTX declares ${allSlidePaths.length} slides; only the first ${MAX_PPTX_SLIDES} are chunked`);
+  }
+
+  const decodeXmlEntities = (s: string): string =>
+    s
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+
+  const slideTexts: string[] = [];
+  let totalXmlBytes = 0;
+  let totalTextChars = 0;
+  for (let i = 0; i < slidePaths.length; i++) {
+    const entry = zip.files[slidePaths[i]];
+    // Bound the decompressed XML as it inflates rather than trusting the entry's self-declared
+    // uncompressed size, which comes from the zip's own headers. Cap this read at whatever is
+    // left of the aggregate budget too, so an exhausted budget stops the walk rather than
+    // inflating one more full-sized slide first.
+    const entryCap = Math.min(MAX_SLIDE_XML_BYTES, MAX_PPTX_TOTAL_XML_BYTES - totalXmlBytes);
+    // `internalStream` is documented ZipObject API but is missing from the `jszip` types.
+    const read = await readZipEntryBounded(entry as unknown as BoundedZipEntry, entryCap);
+    if (!read.ok) {
+      if (entryCap < MAX_SLIDE_XML_BYTES) {
+        logger.warn(
+          `PPTX slide XML exhausted the ${MAX_PPTX_TOTAL_XML_BYTES}-byte total budget at slide ${i + 1}; remaining slides are not chunked`
+        );
+        break;
+      }
+      logger.warn(`Skipping oversized PPTX slide ${i + 1} (over ${MAX_SLIDE_XML_BYTES} bytes decompressed)`);
+      continue;
+    }
+    totalXmlBytes += read.byteLength;
+    const text = extractSlideRunTexts(read.text)
+      .map(r => decodeXmlEntities(r))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) {
+      // Truncate rather than push whole, so one text-heavy slide cannot overshoot the cap.
+      const kept = text.slice(0, MAX_EXTRACTED_TEXT_CHARS - totalTextChars);
+      slideTexts.push(`Slide ${i + 1}: ${kept}`);
+      totalTextChars += kept.length;
+      if (totalTextChars >= MAX_EXTRACTED_TEXT_CHARS) {
+        logger.warn(
+          `PPTX extracted text reached the ${MAX_EXTRACTED_TEXT_CHARS}-character cap at slide ${i + 1}; remaining slides are not chunked`
+        );
+        break;
+      }
+    }
+  }
+  return slideTexts;
+}
+
 export const ChunkSchema = z.object({
   text: z.string(),
   tokenCount: z.number(),
@@ -1090,67 +1159,7 @@ export class SmartChunker {
   private async chunkPPTX(content: Buffer): Promise<Chunk[]> {
     const zip = await JSZip.loadAsync(content);
     this.lastDocumentDate = await this.readOoxmlDocumentDate(zip);
-    const allSlidePaths = Object.keys(zip.files)
-      .filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-      .sort((a, b) => {
-        const na = parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
-        const nb = parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
-        return na - nb;
-      });
-    const slidePaths = allSlidePaths.slice(0, MAX_PPTX_SLIDES);
-    if (allSlidePaths.length > slidePaths.length) {
-      this.logger.warn(`PPTX declares ${allSlidePaths.length} slides; only the first ${MAX_PPTX_SLIDES} are chunked`);
-    }
-
-    const decodeXmlEntities = (s: string): string =>
-      s
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, '&');
-
-    const slideTexts: string[] = [];
-    let totalXmlBytes = 0;
-    let totalTextChars = 0;
-    for (let i = 0; i < slidePaths.length; i++) {
-      const entry = zip.files[slidePaths[i]];
-      // Bound the decompressed XML as it inflates rather than trusting the entry's self-declared
-      // uncompressed size, which comes from the zip's own headers. Cap this read at whatever is
-      // left of the aggregate budget too, so an exhausted budget stops the walk rather than
-      // inflating one more full-sized slide first.
-      const entryCap = Math.min(MAX_SLIDE_XML_BYTES, MAX_PPTX_TOTAL_XML_BYTES - totalXmlBytes);
-      // `internalStream` is documented ZipObject API but is missing from the `jszip` types.
-      const read = await readZipEntryBounded(entry as unknown as BoundedZipEntry, entryCap);
-      if (!read.ok) {
-        if (entryCap < MAX_SLIDE_XML_BYTES) {
-          this.logger.warn(
-            `PPTX slide XML exhausted the ${MAX_PPTX_TOTAL_XML_BYTES}-byte total budget at slide ${i + 1}; remaining slides are not chunked`
-          );
-          break;
-        }
-        this.logger.warn(`Skipping oversized PPTX slide ${i + 1} (over ${MAX_SLIDE_XML_BYTES} bytes decompressed)`);
-        continue;
-      }
-      totalXmlBytes += read.byteLength;
-      const text = extractSlideRunTexts(read.text)
-        .map(r => decodeXmlEntities(r))
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (text) {
-        // Truncate rather than push whole, so one text-heavy slide cannot overshoot the cap.
-        const kept = text.slice(0, MAX_EXTRACTED_TEXT_CHARS - totalTextChars);
-        slideTexts.push(`Slide ${i + 1}: ${kept}`);
-        totalTextChars += kept.length;
-        if (totalTextChars >= MAX_EXTRACTED_TEXT_CHARS) {
-          this.logger.warn(
-            `PPTX extracted text reached the ${MAX_EXTRACTED_TEXT_CHARS}-character cap at slide ${i + 1}; remaining slides are not chunked`
-          );
-          break;
-        }
-      }
-    }
+    const slideTexts = await extractPptxSlideTexts(zip, this.logger);
 
     const fullText = slideTexts.join('\n\n');
     if (!fullText.trim()) {

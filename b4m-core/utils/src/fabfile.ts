@@ -8,9 +8,10 @@ import {
   SupportedFabFileMimeTypes,
 } from '@bike4mind/common';
 import axios from 'axios';
+import JSZip from 'jszip';
 import { BadRequestError, CorruptedFileError } from './errors';
 import { Logger } from '@bike4mind/observability';
-import { BaseStorage } from '@bike4mind/fab-pipeline';
+import { BaseStorage, extractPptxSlideTexts } from '@bike4mind/fab-pipeline';
 
 export const getFileContent = async (
   fabFile: Pick<IFabFile, 'mimeType' | 'fileName' | 'filePath'>,
@@ -44,6 +45,7 @@ export const getFileContent = async (
       SupportedFabFileMimeTypes.DOCX,
       SupportedFabFileMimeTypes.XLS,
       SupportedFabFileMimeTypes.XLSX,
+      SupportedFabFileMimeTypes.PPTX,
     ].includes(fabFile.mimeType as SupportedFabFileMimeTypes)
       ? 'arraybuffer'
       : 'text',
@@ -129,6 +131,17 @@ export const getFileContent = async (
         throw error;
       }
       break;
+    case SupportedFabFileMimeTypes.PPTX: {
+      let zip: JSZip;
+      try {
+        zip = await JSZip.loadAsync(Buffer.from(data, 'binary'));
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        throw new CorruptedFileError(fabFile.fileName, 'PPTX', errorMessage);
+      }
+      content = (await extractPptxSlideTexts(zip, logger)).join('\n\n');
+      break;
+    }
     case SupportedFabFileMimeTypes.TXT_PLAIN:
     case SupportedFabFileMimeTypes.TXT_MARKDOWN:
     case SupportedFabFileMimeTypes.TXT_MD_LEGACY:

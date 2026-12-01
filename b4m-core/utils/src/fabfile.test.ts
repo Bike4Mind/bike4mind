@@ -6,6 +6,7 @@ import {
 } from '@bike4mind/common';
 import type { BaseStorage } from '@bike4mind/fab-pipeline';
 import type { Logger } from '@bike4mind/observability';
+import JSZip from 'jszip';
 
 const mockAxiosGet = vi.hoisted(() => vi.fn());
 vi.mock('axios', () => ({ default: { get: mockAxiosGet } }));
@@ -201,6 +202,49 @@ describe('getFileContent PDF extraction', () => {
     mockAxiosGet.mockResolvedValue({ data: pdf });
 
     await expect(getFileContent(pdfFile, { storage, logger })).resolves.toContain('Invoice total 42');
+  });
+});
+
+describe('getFileContent PPTX extraction', () => {
+  const storage = {
+    getSignedUrl: vi.fn().mockResolvedValue('https://signed.example/deck.pptx'),
+  } as unknown as BaseStorage;
+  const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Logger;
+  const deckFile = { fileName: 'deck.pptx', filePath: 'k.pptx', mimeType: SupportedFabFileMimeTypes.PPTX };
+
+  async function deck(slides: string[]): Promise<Buffer> {
+    const zip = new JSZip();
+    slides.forEach((text, i) =>
+      zip.file(
+        `ppt/slides/slide${i + 1}.xml`,
+        `<p:sld xmlns:a="a" xmlns:p="p"><p:cSld><p:spTree><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:spTree></p:cSld></p:sld>`
+      )
+    );
+    return zip.generateAsync({ type: 'nodebuffer' });
+  }
+
+  it('reads every slide in numeric order, including the last one', async () => {
+    const titles = Array.from({ length: 12 }, (_, i) => `Title ${i + 1}`);
+    mockAxiosGet.mockResolvedValue({ data: await deck(titles) });
+
+    const text = await getFileContent(deckFile, { storage, logger });
+
+    expect(text.startsWith('Slide 1: Title 1')).toBe(true);
+    expect(text).toContain('Slide 10: Title 10');
+    expect(text.endsWith('Slide 12: Title 12')).toBe(true);
+    expect(text.indexOf('Slide 2:')).toBeLessThan(text.indexOf('Slide 10:'));
+  });
+
+  it('returns an empty string for a deck with no slide text', async () => {
+    mockAxiosGet.mockResolvedValue({ data: await deck(['', '']) });
+
+    await expect(getFileContent(deckFile, { storage, logger })).resolves.toBe('');
+  });
+
+  it('reports a non-zip upload as corrupted', async () => {
+    mockAxiosGet.mockResolvedValue({ data: Buffer.from('not a zip') });
+
+    await expect(getFileContent(deckFile, { storage, logger })).rejects.toThrow(/deck\.pptx.*corrupted/);
   });
 });
 
