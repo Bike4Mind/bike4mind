@@ -61,7 +61,7 @@ import {
   MIN_PASSAGE_TOKEN_TARGET,
   OVERSIZED_PASSAGE_TOKEN_THRESHOLD,
 } from '@bike4mind/common';
-import type { DataLakeGroundingMode, DataLakeOrigin } from '@bike4mind/common';
+import type { DataLakeGroundingMode, DataLakeOrigin, DataLakeStatus } from '@bike4mind/common';
 import { useStartChatWithLakes } from '@client/app/hooks/useStartChatWithLake';
 import { gateWriteWidensReadership } from '@bike4mind/services/lakeGateWideningRule';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
@@ -158,6 +158,8 @@ export interface EditableLake {
   canManage: boolean;
   /** Owner per isEffectiveOwner, server-computed (see ManageableDataLakeConfig.isOwn). Gates who may widen sharing. */
   isOwn: boolean;
+  /** Lifecycle status; absent reads as live. */
+  status?: DataLakeStatus;
   /**
    * Lifetime embedding-spend meter, ALWAYS present (defaulted to 0) when canManage - its
    * presence, not its value, is the signal that gates the Spend tab (see
@@ -1043,6 +1045,7 @@ export function DataLakeSettingsModal({
                       onStartRun={configId => startResearchRun.mutate(configId)}
                       onDirtyChange={setResearchDirty}
                       onReviewProposals={showProposalsTab ? () => setTab('proposals') : undefined}
+                      lakeIsDraft={lake?.status === 'draft'}
                     />
                   </TabPanel>
                 )}
