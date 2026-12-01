@@ -416,6 +416,36 @@ describe('TutorialRunner', () => {
     expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
   });
 
+  it('passes over the tour prompts a resume named as settled, judging only what comes after', () => {
+    const t = transport();
+    const missed = { id: 'missed', prompt: 'What next?', status: 'done', uiSideEffects: [] };
+    const { rerenderWith } = renderRunner(t, [marked('q0'), missed]);
+    act(() =>
+      useTutorialStore
+        .getState()
+        .begin({ moduleId: 'demo', sessionId: 's1', stepId: 'ask', settledQuestIds: ['missed'] })
+    );
+    expect(useTutorialStore.getState().active?.stepId).toBe('ask');
+    expect(screen.queryByTestId('tutorial-step-failed')).toBeNull();
+    expect(screen.getByTestId('tutorial-step-paste')).toBeTruthy();
+
+    rerenderWith([marked('q0'), missed, { id: 'mine', status: 'done', uiSideEffects: [] }]);
+    expect(useTutorialStore.getState().active).toBeNull();
+    expect(mockToast).toHaveBeenCalledWith(LEFT_NOTICE);
+  });
+
+  it('counts a settled copy that lands with its turn marker after the resume as answered', async () => {
+    const t = transport();
+    const inFlight = { id: 'u1', prompt: 'What next?', status: 'running' };
+    const { rerenderWith } = renderRunner(t, [marked('q0'), inFlight]);
+    act(() =>
+      useTutorialStore.getState().begin({ moduleId: 'demo', sessionId: 's1', stepId: 'ask', settledQuestIds: ['u1'] })
+    );
+
+    rerenderWith([marked('q0'), { ...marked('u1', 1), prompt: 'What next?' }]);
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+  });
+
   it('ends without recording a position when the saved step no longer exists', () => {
     const t = transport();
     renderRunner(t);
