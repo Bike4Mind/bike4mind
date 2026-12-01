@@ -8,7 +8,7 @@ import {
   adminSettingsRepository,
 } from '@bike4mind/database';
 import { getAvailableModels, getLlmByModel, SafetyRefusalError } from '@bike4mind/llm-adapters';
-import { ChatModels } from '@bike4mind/common';
+import { ChatModels, CHAT_MODELS, ModelBackend, type ModelInfo } from '@bike4mind/common';
 import { apiKeyService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
@@ -126,6 +126,30 @@ const complete = vi.fn();
 const lastStatusUpdate = () => {
   const calls = vi.mocked(AdminSettings.findOneAndUpdate).mock.calls;
   return (calls.at(-1)?.[1] as { $set: Record<string, unknown> } | undefined)?.$set;
+};
+
+const testModel = (id: ModelInfo['id'], backend: ModelBackend): ModelInfo => ({
+  id,
+  name: id,
+  type: 'text',
+  backend,
+  contextWindow: 8192,
+  max_tokens: 2048,
+  pricing: {},
+  supportsImageVariation: false,
+});
+
+const configureUnsupportedModel = () => {
+  vi.mocked(apiKeyService.getEffectiveLLMApiKeys).mockResolvedValue({
+    gemini: 'test-gemini-key',
+    openai: 'test-openai-key',
+  });
+  mockNotes([note]);
+  mockConfig({ llmModel: ChatModels.GEMINI_4_NEON });
+  vi.mocked(getAvailableModels).mockResolvedValue([
+    testModel(ChatModels.GEMINI_4_NEON, ModelBackend.Gemini),
+    testModel(ChatModels.GPT6_LUNA, ModelBackend.OpenAI),
+  ]);
 };
 
 const fetchMock = vi.fn();
@@ -483,30 +507,78 @@ describe('whatsNewHighlights queue handler', () => {
     );
   });
 
-  it.each([
-    ['gemini', undefined],
-    ['openai', 'gemini'],
-    ['anthropic', 'bedrock-anthropic'],
-  ])('rejects unsupported transport %s/%s before constructing the backend', async (backend, adapterFamily) => {
-    mockNotes([note]);
-    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT6_LUNA, backend, adapterFamily }] as never);
-    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
-      'does not support cancellable single-attempt'
-    );
+  it('records a known unsupported configured model as terminal and posts a notice without falling back', async () => {
+    expect(CHAT_MODELS).toContain(ChatModels.GEMINI_4_NEON);
+    configureUnsupportedModel();
+
+    await expect(dispatch(eventFor(basePayload), context)).resolves.toBeUndefined();
+
+    expect(lastStatusUpdate()).toMatchObject({
+      'settingValue.lastStatus': 'failed',
+      'settingValue.lastCorrelationId': 'corr-1',
+    });
+    expect(vi.mocked(emitModalGenerationMetrics).mock.calls.at(-1)?.[0][0]).toMatchObject({
+      name: 'HighlightsFailure',
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe('https://slack.com/api/chat.postMessage');
     expect(getLlmByModel).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it('preserves federation provenance and refuses the unsupported shared transport before sending', async () => {
+  it('keeps an unsupported configuration terminal without Slack targets', async () => {
+    configureUnsupportedModel();
+    await expect(
+      dispatch(eventFor({ ...basePayload, slackChannelId: undefined, slackTeamId: undefined }), context)
+    ).resolves.toBeUndefined();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getLlmByModel).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unsupported configuration terminal when its best-effort notice fails', async () => {
+    configureUnsupportedModel();
+    fetchMock.mockRejectedValue(new Error('notice unavailable'));
+    await expect(dispatch(eventFor(basePayload), context)).resolves.toBeUndefined();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(getLlmByModel).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a runtime error even when its message matches an unsupported model error', async () => {
+    mockNotes([note]);
+    const message = `Highlights model ${ChatModels.GPT6_LUNA} does not support cancellable single-attempt completion`;
+    complete.mockRejectedValue(new Error(message));
+    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(message);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
+  });
+
+  it.each([
+    ['gemini', undefined],
+    ['openai', 'gemini'],
+    ['anthropic', 'bedrock-anthropic'],
+  ])('reports unsupported transport %s/%s before constructing the backend', async (backend, adapterFamily) => {
+    mockNotes([note]);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT6_LUNA, backend, adapterFamily }] as never);
+    await expect(dispatch(eventFor(basePayload), context)).resolves.toBeUndefined();
+    expect(getLlmByModel).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
+  });
+
+  it('preserves federation provenance and reports the unsupported shared transport before sending', async () => {
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
     vi.mocked(getSettingsByNames).mockResolvedValue({ openaiCredentialMode: 'federated' });
     mockNotes([note]);
     vi.mocked(apiKeyService.sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
-    await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
-      'does not support cancellable single-attempt'
-    );
+    await expect(dispatch(eventFor(basePayload), context)).resolves.toBeUndefined();
     expect(getLlmByModel).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
     vi.unstubAllEnvs();
   });
 

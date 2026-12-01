@@ -44,6 +44,13 @@ const MAX_RESPONSE_SIZE = 100000; // 100KB limit for highlights (longer than mod
 const LLM_TIMEOUT_MS = 120000; // 2 minutes timeout for LLM generation
 const DEFAULT_LLM_MODEL = ChatModels.GPT6_LUNA;
 
+class UnsupportedHighlightsTransportError extends Error {
+  constructor(modelId: string) {
+    super(`Highlights model ${modelId} does not support cancellable single-attempt completion`);
+    this.name = 'UnsupportedHighlightsTransportError';
+  }
+}
+
 /** Posts a headline + detail notice in place of the highlights. No-ops without Slack ids or a bot token. */
 async function postHighlightsNotice(
   target: { slackChannelId?: string; slackTeamId?: string; correlationId: string },
@@ -101,7 +108,7 @@ async function postHighlightsNotice(
   }
 }
 
-/** Generates What's New weekly highlights and posts them to Slack. Rethrows so the queue retries into the DLQ. */
+/** Generates highlights; runtime failures retry, while unsupported configuration is reported once. */
 export async function runHighlightsJob(payload: WhatsNewHighlightsPayload, logger: Logger): Promise<void> {
   const startTime = Date.now();
   const { correlationId, environment, startDate, endDate, manualTrigger } = payload;
@@ -146,6 +153,16 @@ export async function runHighlightsJob(payload: WhatsNewHighlightsPayload, logge
         unit: StandardUnit.Count,
       },
     ]);
+
+    if (error instanceof UnsupportedHighlightsTransportError) {
+      await postHighlightsNotice(
+        payload,
+        'Highlights generation needs a supported model',
+        'Choose an OpenAI or Anthropic model with a direct provider connection in the highlights settings, then run again.',
+        logger
+      );
+      return;
+    }
 
     throw error; // Re-throw to trigger DLQ
   }
@@ -286,7 +303,7 @@ async function processHighlightsGeneration(
     !supportedFamily ||
     federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
   ) {
-    throw new Error(`Highlights model ${llmModel} does not support cancellable single-attempt completion`);
+    throw new UnsupportedHighlightsTransportError(llmModel);
   }
 
   const llm = getLlmByModel(apiKeyTable, {
