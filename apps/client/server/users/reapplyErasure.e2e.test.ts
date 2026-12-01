@@ -19,6 +19,7 @@ import {
   OrganizationRetentionEstimate,
   OrganizationAuditEventModel,
   erasureRecordRepository,
+  oauthClientRoleAssignmentRepository,
   realtimeConnectionRepository,
 } from '@bike4mind/database';
 import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
@@ -283,6 +284,20 @@ describe('reapplyErasure after a simulated restore', () => {
       subscribers: [{ connectionId: 'erased-connection' }, { connectionId: 'bystander-connection' }],
     });
 
+    const assignedBy = new mongoose.Types.ObjectId().toString();
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: bystander.id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+
     const result = await reapplyErasure(id, { record: record!, logger });
     if (initiatedBy === 'self') {
       expect(effects.deleteImportPrefix).toHaveBeenCalledExactlyOnceWith(
@@ -294,6 +309,10 @@ describe('reapplyErasure after a simulated restore', () => {
     }
 
     expect(result.ownedOrganizationIds).toEqual([]);
+    expect(await oauthClientRoleAssignmentRepository.listByUser(id)).toEqual([]);
+    expect((await oauthClientRoleAssignmentRepository.listByUser(bystander.id)).map(row => row.role)).toEqual([
+      'editor',
+    ]);
     expect(await FeedbackAiModel.countDocuments()).toBe(1);
     expect(await FeedbackNoteModel.countDocuments()).toBe(1);
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: id })).toBe(0);
