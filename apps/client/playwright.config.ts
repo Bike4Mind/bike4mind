@@ -95,6 +95,14 @@ const specProjects = [
     auth: './e2e/.auth/tutorial-basics-user.json',
     skipWarmup: true,
   },
+  // Plays a recorded Deep Research run only, so it makes no model call and starts no job.
+  {
+    name: 'tutorial-deep-research',
+    setupMatch: /(?:^|\/)tutorial-deep-research\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-deep-research\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-deep-research-user.json',
+    skipWarmup: true,
+  },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
   // form level. Makes no chat-model call, so it skips the AI warmup.
   {
