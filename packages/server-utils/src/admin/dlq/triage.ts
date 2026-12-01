@@ -78,7 +78,7 @@ export async function visibleDlqSuggestion(
 // Misses are routine: one logFallbackDeadline is shared across an alarm batch (dlqTriage.ts), so
 // later messages start with no budget. The lines below are local-only, since minLevel never leaves
 // 'info' on a deployed stage; the evidence record's runningCommit 'unknown' is the durable signal.
-async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, deadline?: number) {
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, failedAt: Date, deadline?: number) {
   if (!sourceQueueUrl) return undefined;
   const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
   if (budgetMs <= 0) {
@@ -91,7 +91,9 @@ async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, 
     });
     return [];
   });
-  return logs?.consumerCommit;
+  // A cached read from before the failure may predate a deploy, so it cannot say what is running now.
+  if (!logs || logs.resolvedAt < failedAt.getTime()) return undefined;
+  return logs.consumerCommit;
 }
 
 export async function triageDlqMessage(
@@ -152,7 +154,9 @@ export async function triageDlqMessage(
     ...facts,
     failure,
     owner: entry.owner,
-    runningCommit: failure ? await runningConsumerCommit(facts.sourceQueueUrl, facts.logFallbackDeadline) : undefined,
+    runningCommit: failure
+      ? await runningConsumerCommit(facts.sourceQueueUrl, failure.failedAt, facts.logFallbackDeadline)
+      : undefined,
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),
