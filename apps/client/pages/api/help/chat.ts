@@ -148,7 +148,7 @@ const handler = baseApi()
         const preferredModels = [
           ChatModels.GPT4_1_MINI,
           ChatModels.CLAUDE_4_5_HAIKU,
-          ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+          ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
           ChatModels.GEMINI_2_5_FLASH,
           ChatModels.GPT4o_MINI,
         ];

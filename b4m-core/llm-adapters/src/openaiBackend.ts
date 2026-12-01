@@ -96,15 +96,9 @@ const O1_MODELS: string[] = [
   ChatModels.O4_MINI,
 ];
 
-const GPT5_MODELS: string[] = [
-  ChatModels.GPT5,
-  ChatModels.GPT5_2025_08_07,
-  ChatModels.GPT5_MINI,
-  ChatModels.GPT5_NANO,
-  ChatModels.GPT5_CHAT_LATEST,
-];
+const GPT5_MODELS: string[] = [ChatModels.GPT5, ChatModels.GPT5_2025_08_07, ChatModels.GPT5_MINI, ChatModels.GPT5_NANO];
 
-const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1, ChatModels.GPT5_1_CHAT_LATEST];
+const GPT5_1_MODELS: string[] = [ChatModels.GPT5_1];
 
 const GPT5_2_MODELS: string[] = [ChatModels.GPT5_2, ChatModels.GPT5_2_CHAT_LATEST];
 
@@ -118,6 +112,13 @@ const GPT5_4_MODELS: string[] = [
 const GPT5_5_MODELS: string[] = [ChatModels.GPT5_5];
 
 const GPT5_6_MODELS: string[] = [ChatModels.GPT5_6_SOL, ChatModels.GPT5_6_LUNA, ChatModels.GPT5_6_TERRA];
+
+const GPT6_MODELS: string[] = [
+  ChatModels.GPT6_2_ASTRA,
+  ChatModels.GPT6_2_SOL,
+  ChatModels.GPT6_1_TERRA,
+  ChatModels.GPT6_LUNA,
+];
 
 // Map complexity to reasoning effort.
 // Supported values: 'none', 'low', 'medium', 'high', 'xhigh'
@@ -681,6 +682,97 @@ export class OpenAIBackend implements ICompletionBackend {
         isSlowModel: true,
       },
 
+      // GPT 6 (Astra / Sol / Luna). Tiered like 5.6: the higher rate applies past 272k prompt tokens.
+      {
+        id: ChatModels.GPT6_2_ASTRA,
+        type: 'text' as const,
+        name: 'GPT-6.2 Astra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 8.0 / 1_000_000, output: 40.0 / 1_000_000, cache_read: 0.4 / 1_000_000 },
+          1_050_000: { input: 16.0 / 1_000_000, output: 60.0 / 1_000_000, cache_read: 0.8 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 0,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Astra - flagship of the GPT-6 family for the hardest reasoning, coding, and vision work, with a 1M+ context window and native tool use.",
+      },
+      {
+        id: ChatModels.GPT6_2_SOL,
+        type: 'text' as const,
+        name: 'GPT-6.2 Sol',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 2.0 / 1_000_000, output: 10.0 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+          1_050_000: { input: 4.0 / 1_000_000, output: 15.0 / 1_000_000, cache_read: 0.2 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 1,
+        releaseDate: '2026-11-17',
+        description:
+          "OpenAI's GPT-6.2 Sol - the everyday GPT-6 model, balancing reasoning depth, speed, and cost across a 1M+ context window with vision and tool use.",
+      },
+      {
+        id: ChatModels.GPT6_1_TERRA,
+        type: 'text' as const,
+        name: 'GPT-6.1 Terra',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://developers.openai.com/api/docs/pricing (long-context rate above 272K input tokens)
+          272_000: { input: 1.0 / 1_000_000, output: 5.0 / 1_000_000, cache_read: 0.05 / 1_000_000 },
+          1_050_000: { input: 2.0 / 1_000_000, output: 7.5 / 1_000_000, cache_read: 0.1 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-10-26',
+        description:
+          "OpenAI's GPT-6.1 Terra - the mid-priced GPT-6 model, between Sol and Luna, with reasoning, vision, and tool use across a 1M+ context window.",
+      },
+      {
+        id: ChatModels.GPT6_LUNA,
+        type: 'text' as const,
+        name: 'GPT-6 Luna',
+        backend: ModelBackend.OpenAI,
+        contextWindow: 1_050_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          272_000: { input: 0.1 / 1_000_000, output: 0.5 / 1_000_000, cache_read: 0.01 / 1_000_000 },
+          1_050_000: { input: 0.2 / 1_000_000, output: 0.75 / 1_000_000, cache_read: 0.02 / 1_000_000 },
+        },
+        supportsVision: true,
+        supportsImageVariation: false,
+        supportsTools: true,
+        logoFile: 'OpenAI_Logo.svg',
+        rank: 2,
+        releaseDate: '2026-09-22',
+        description:
+          "OpenAI's GPT-6 Luna - the small, fast GPT-6 model for high-volume and latency-sensitive work, with reasoning, vision, and tool use.",
+      },
+
       // GPT 5.6 (Sol / Luna / Terra) - reasoning flagships. Tiered pricing: the higher
       // rate applies once the prompt exceeds 272k input tokens (long context).
       {
@@ -929,29 +1021,6 @@ export class OpenAIBackend implements ICompletionBackend {
           'Early GPT-5 series model with solid reasoning and vision support. Reliable for general-purpose tasks at competitive pricing.',
         isSlowModel: true,
       },
-      {
-        id: ChatModels.GPT5_1_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5.1 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        max_tokens: 128_000,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 1,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-11-13',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5.1 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
-      },
 
       // GPT-5 Family
       {
@@ -974,6 +1043,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-10-01',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's advanced language model with exceptional reasoning, creativity, and multimodal capabilities. Ideal for complex tasks requiring deep understanding.",
         isSlowModel: true,
@@ -998,6 +1068,7 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 2,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Efficient multimodal model with vision and tool support, suitable for cost-sensitive tasks requiring image analysis and extended context.',
       },
@@ -1021,32 +1092,9 @@ export class OpenAIBackend implements ICompletionBackend {
         rank: 3,
         trainingCutoff: '2024-05-31',
         releaseDate: '2025-08-07',
+        deprecationDate: '2026-12-11', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'Ultra-efficient GPT-5 variant designed for lightweight tasks and edge deployment. Exceptional value for routine operations.',
-      },
-      {
-        id: ChatModels.GPT5_CHAT_LATEST,
-        type: 'text' as const,
-        name: 'GPT-5 Chat Latest',
-        backend: ModelBackend.OpenAI,
-        contextWindow: 400_000,
-        // chat-latest snapshot caps completion at 16384 tokens (matches gpt-5.2-chat-latest)
-        max_tokens: 16_384,
-        can_stream: true,
-        can_think: false,
-        pricing: {
-          400000: { input: 1.25 / 1_000_000, output: 10.0 / 1_000_000 }, // $1.25 / 1M Input tokens, $10.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        supportsImageVariation: false,
-        supportsTools: true,
-        logoFile: 'OpenAI_Logo.svg',
-        rank: 3,
-        trainingCutoff: '2024-09-30',
-        releaseDate: '2025-08-07',
-        deprecationDate: '2026-07-23', // Deprecated as per https://platform.openai.com/docs/deprecations
-        description:
-          'Continuously updated GPT-5 chat model with advanced conversational abilities and vision support, ideal for dynamic, real-time applications.',
       },
       {
         id: ChatModels.GPT4o,
@@ -1066,6 +1114,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's multimodal model with strong vision capabilities and reasoning. Good for tasks requiring image understanding and complex tool use.",
       },
@@ -1087,6 +1136,7 @@ export class OpenAIBackend implements ICompletionBackend {
         logoFile: 'OpenAI_Logo.svg',
         rank: 10,
         supportsTools: true,
+        deprecationDate: '2027-01-14', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           "OpenAI's cost-effective multimodal model with vision capabilities. Good for routine tasks requiring image understanding at lower cost.",
       },
@@ -1185,6 +1235,7 @@ export class OpenAIBackend implements ICompletionBackend {
         pricing: {
           1: { input: 8 / 1000000, output: 30 / 1000000 },
         },
+        deprecationDate: '2027-02-10', // Deprecated as per https://platform.openai.com/docs/deprecations
         description:
           'OpenAI GPT-Image-2 - State-of-the-art image generation with flexible resolutions up to 4K, improved quality, and fast generation. Supports editing and multi-image reference inputs.',
         rank: 8,
@@ -1390,7 +1441,8 @@ export class OpenAIBackend implements ICompletionBackend {
           GPT5_2_MODELS.includes(model) ||
           GPT5_4_MODELS.includes(model) ||
           GPT5_5_MODELS.includes(model) ||
-          GPT5_6_MODELS.includes(model);
+          GPT5_6_MODELS.includes(model) ||
+          GPT6_MODELS.includes(model);
     // GPT-5.1/5.2/5.4 share the same complexity->reasoning-effort mapping (effortMap_GPT5_1_2).
     const usesGPT5EffortMap = this.usesGPT5EffortMap(model);
 

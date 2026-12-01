@@ -26,14 +26,20 @@ const findModel = async (id: ChatModels): Promise<ModelInfo> => {
 // (https://web.archive.org/web/20261001232750/https://ai.google.dev/gemini-api/docs/pricing) and on
 // https://cloud.google.com/vertex-ai/generative-ai/pricing.
 const PUBLISHED_CACHE_READ: Partial<Record<ChatModels, Record<number, number>>> = {
+  [ChatModels.GEMINI_4_HYDROGEN]: { 1048576: 0.075 },
+  [ChatModels.GEMINI_4_CARBON]: { 1048576: 0.1 },
+  [ChatModels.GEMINI_4_ARGON]: { 1048576: 0.1 },
   [ChatModels.GEMINI_4_NEON]: { 1048576: 0.15 },
+  [ChatModels.GEMINI_3_8_FLASH]: { 1048576: 0.075 },
   [ChatModels.GEMINI_3_5_FLASH]: { 1048576: 0.15 },
+  [ChatModels.GEMINI_3_5_FLASH_LITE]: { 1048576: 0.03 },
   [ChatModels.GEMINI_3_1_PRO_PREVIEW]: { 200000: 0.2, 2097152: 0.4 },
   [ChatModels.GEMINI_3_1_FLASH_LITE]: { 1048576: 0.025 },
   [ChatModels.GEMINI_3_FLASH_PREVIEW]: { 2097152: 0.05 },
   [ChatModels.GEMINI_2_5_PRO]: { 200000: 0.125, 2097152: 0.25 },
   [ChatModels.GEMINI_2_5_FLASH]: { 1048576: 0.03 },
   [ChatModels.GEMINI_2_5_FLASH_LITE]: { 1048576: 0.01 },
+  [ChatModels.GROK_4_7]: { 200000: 0.5, 500000: 1 },
   [ChatModels.GROK_4_5]: { 200000: 0.3, 500000: 0.6 },
 };
 

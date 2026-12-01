@@ -34,6 +34,7 @@ const MAX_EDITORIAL_ATTEMPTS = 2;
 // USD per 1M tokens. Unknown models price high on purpose so the EstimatedCost alarm notices them.
 const MODEL_PRICING: Record<string, { input: number; output: number }> = {
   [ChatModels.GPT4o_MINI]: { input: 0.15, output: 0.6 },
+  [ChatModels.GPT6_LUNA]: { input: 0.1, output: 0.5 },
   [ChatModels.CLAUDE_4_5_HAIKU_BEDROCK]: { input: 0.8, output: 4.0 },
 };
 const FALLBACK_PRICING = { input: 3.0, output: 15.0 };
