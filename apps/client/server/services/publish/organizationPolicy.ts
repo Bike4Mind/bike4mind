@@ -6,7 +6,17 @@ import {
   organizationRepository,
   assertOrganizationPublicLink,
 } from '@bike4mind/database';
-import type { PublishScopeTier } from '@bike4mind/common';
+import {
+  BadRequestError,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  ForbiddenError,
+  PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  type PublishScopeTier,
+} from '@bike4mind/common';
+import { MISSING_ORG_MESSAGE } from '@server/billing/apiKeyBillingOrg';
 
 export type PublicationPolicyContext = {
   tier?: PublishScopeTier;
@@ -62,6 +72,30 @@ export async function publicationOrganizationIds(context: PublicationPolicyConte
   return [...ids];
 }
 
+const POLICY_ERROR_CODES: Record<string, string> = {
+  [PUBLIC_SHARING_BLOCKED]: PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  [EXTERNAL_SHARING_BLOCKED]: EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+};
+
+/**
+ * Throws a 403 with `errorCode` public_sharing_blocked / external_sharing_blocked when an organization
+ * refuses the public link, so every publish route (v1, legacy, CLI) reports the same refusal. A credential
+ * whose billing organization is gone is a 400 with billing_organization_unavailable (re-mint the key).
+ */
 export async function assertPublicationPublicLink(context: PublicationPolicyContext): Promise<void> {
-  for (const id of await publicationOrganizationIds(context)) await assertOrganizationPublicLink(id);
+  const billingOrganizationId = context.credential?.billingOrganizationId;
+  if (billingOrganizationId && !(await organizationRepository.findById(billingOrganizationId))) {
+    throw new BadRequestError(MISSING_ORG_MESSAGE, { errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE });
+  }
+  for (const id of await publicationOrganizationIds(context)) {
+    try {
+      await assertOrganizationPublicLink(id);
+    } catch (error) {
+      if (!(error instanceof ForbiddenError) || !POLICY_ERROR_CODES[error.message]) throw error;
+      throw new ForbiddenError(error.message, {
+        ...error.additionalInfo,
+        errorCode: POLICY_ERROR_CODES[error.message],
+      });
+    }
+  }
 }

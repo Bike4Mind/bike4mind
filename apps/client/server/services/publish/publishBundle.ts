@@ -24,6 +24,9 @@ import {
   ALLOWED_MIME_EXACT,
   ArtifactTypeSchema,
   SLUG_OWNED_BY_OTHER,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
   normalizePublishTags,
   type ArtifactFile,
   type PublishResult,
@@ -108,6 +111,14 @@ const LEGACY_UNCODED = new Set<string>([
   PUBLISH_BUNDLE_ERROR_CODES.validationFailed,
 ]);
 
+// Organization policy refusals (organizationPolicy.ts) go to the shared error handler, whose body keeps
+// `errorCode` like every other route's, so the CLI shows the policy message rather than a key-scope hint.
+const SHARED_HANDLER_CODES = new Set<string>([
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+]);
+
 /**
  * Maps an error thrown by this file's services to the legacy `{ error, code?, details?, violations? }`
  * response, or null for anything else (rate limits, organization policy, unexpected failures), which
@@ -120,7 +131,7 @@ export function toLegacyPublishErrorResponse(err: unknown): { status: number; bo
     details?: unknown;
     violations?: unknown;
   };
-  if (typeof errorCode !== 'string') return null;
+  if (typeof errorCode !== 'string' || SHARED_HANDLER_CODES.has(errorCode)) return null;
   return {
     status: err.statusCode,
     body: {
@@ -235,7 +246,6 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
 
   await assertScope(user, body.tier, body.scopeId);
   const viz = assertVisibility(body.tier, body.visibility);
-  if (viz.visibility === 'public') await assertPublicationPublicLink({ ...body, ownerId: user.id, credential });
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -252,6 +262,8 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   if (existing && !mayRepublishSlug(existing.ownerId, user)) {
     throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
   }
+  if (viz.visibility === 'public')
+    await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
   // Cumulative per-owner storage quota (bytes only; no page-count cap), checked before issuing
   // presigned URLs so no S3 PUTs are wasted. A bundle publish targets a fixed {tier,scopeId,slug}:
@@ -415,8 +427,6 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       errorCode: PUBLISH_BUNDLE_ERROR_CODES.draftVisibilityInvalid,
     });
   }
-  if (manifest.visibility === 'public')
-    await assertPublicationPublicLink({ ...manifest, ownerId: user.id, credential });
 
   // 3. Verify every file exists + collect metadata
   const filesWithMeta: ArtifactFile[] = [];
@@ -545,8 +555,10 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   if (previous && !mayRepublishSlug(previous.ownerId, user)) {
     throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
   }
-  if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)
-    await assertPublicationPublicLink({ ...manifest, ownerId: previous.ownerId, credential });
+  // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
+  // with live share links is publicly reachable whatever its visibility, so it is checked too.
+  if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
+    await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
 
   // 5a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives

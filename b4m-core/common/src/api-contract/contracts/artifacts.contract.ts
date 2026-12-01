@@ -17,6 +17,8 @@ import {
   UpdateArtifactRequestSchema,
 } from '../../schemas/artifactPublic';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
+import { ACCOUNT_SUSPENDED_ERROR_CODE, BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE } from '../../apiErrorCodes';
+import { PUBLISH_POLICY_403_NOTE, PUBLISH_POLICY_ERROR_CODES } from './publishPolicyResponses';
 import { z } from 'zod';
 
 /**
@@ -407,8 +409,12 @@ const PublishViolationsErrorSchema = ApiErrorSchema.extend({
     .describe('Present when the rendered page failed validation: what was rejected and where.'),
 });
 
-const StorageQuotaErrorSchema = ApiErrorSchema.extend({
-  errorCode: z.literal('storage_limit_exceeded'),
+const PublishBadRequestErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.enum(['storage_limit_exceeded', BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE]),
+});
+
+const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
+  errorCode: z.enum([ACCOUNT_SUSPENDED_ERROR_CODE, ...PUBLISH_POLICY_ERROR_CODES]).optional(),
 });
 
 const PUBLISHED_EXAMPLE = {
@@ -434,10 +440,13 @@ const NOT_YOURS_TO_PUBLISH =
 
 const PUBLISH_FAILURES = {
   400: {
-    description: 'Your storage quota would be exceeded by this page.',
-    schema: StorageQuotaErrorSchema,
+    description:
+      'Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the ' +
+      "organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; " +
+      're-mint the key).',
+    schema: PublishBadRequestErrorSchema,
   },
-  403: { description: PUBLISH_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+  403: { description: PUBLISH_FORBIDDEN + PUBLISH_POLICY_403_NOTE, schema: PublishForbiddenErrorSchema },
   404: { description: NOT_YOURS_TO_PUBLISH, schema: ApiErrorSchema },
   422: {
     description:

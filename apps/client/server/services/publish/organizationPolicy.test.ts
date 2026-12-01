@@ -7,15 +7,24 @@ const mocks = vi.hoisted(() => ({
   file: vi.fn(),
   publicLink: vi.fn(),
   memberships: vi.fn(),
+  organization: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   artifactRepository: { findOne: mocks.artifact },
   sessionRepository: { findById: mocks.session },
   projectRepository: { findById: mocks.project, findAllBySessionId: mocks.sessionProjects },
   fabFileRepository: { findById: mocks.file },
-  organizationRepository: { findMembershipOrgIds: mocks.memberships },
+  organizationRepository: { findMembershipOrgIds: mocks.memberships, findById: mocks.organization },
   assertOrganizationPublicLink: mocks.publicLink,
 }));
+import {
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  ForbiddenError,
+  PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 import { assertPublicationPublicLink, publicationOrganizationIds } from './organizationPolicy';
 beforeEach(() => {
   vi.resetAllMocks();
@@ -23,6 +32,7 @@ beforeEach(() => {
   mocks.sessionProjects.mockResolvedValue([]);
   mocks.memberships.mockResolvedValue([]);
   mocks.publicLink.mockResolvedValue(undefined);
+  mocks.organization.mockResolvedValue({ id: 'key-org' });
 });
 describe('publication organization policy', () => {
   it('uses the source binding even when publishing into personal scope', async () => {
@@ -134,5 +144,55 @@ describe('publication organization policy with a credential', () => {
     mocks.memberships.mockResolvedValue(['blocked-org']);
     expect(await publicationOrganizationIds({ tier: 'user', scopeId: 'owner', ownerId: 'owner' })).toEqual([]);
     expect(mocks.memberships).not.toHaveBeenCalled();
+  });
+
+  it('refuses with a 403 and the public_sharing_blocked errorCode', async () => {
+    mocks.memberships.mockResolvedValue(['blocked-org']);
+    mocks.publicLink.mockRejectedValue(new ForbiddenError(PUBLIC_SHARING_BLOCKED));
+    await expect(
+      assertPublicationPublicLink({ tier: 'user', scopeId: 'owner', ownerId: 'owner', credential })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      message: PUBLIC_SHARING_BLOCKED,
+      additionalInfo: { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE },
+    });
+  });
+
+  it('refuses with the external_sharing_blocked errorCode, session callers included', async () => {
+    mocks.publicLink.mockRejectedValue(new ForbiddenError(EXTERNAL_SHARING_BLOCKED));
+    await expect(assertPublicationPublicLink({ tier: 'organization', scopeId: 'org' })).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: EXTERNAL_SHARING_BLOCKED_ERROR_CODE },
+    });
+  });
+
+  it('passes other organization errors through unchanged', async () => {
+    const unavailable = new ForbiddenError('The content organization is unavailable.');
+    mocks.publicLink.mockRejectedValue(unavailable);
+    await expect(assertPublicationPublicLink({ tier: 'organization', scopeId: 'gone' })).rejects.toBe(unavailable);
+  });
+
+  it('refuses an org-billed key whose organization is gone with a 400 to re-mint it', async () => {
+    mocks.organization.mockResolvedValue(null);
+    await expect(
+      assertPublicationPublicLink({
+        tier: 'user',
+        scopeId: 'owner',
+        ownerId: 'owner',
+        credential: { billingOrganizationId: 'gone-org' },
+      })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('Re-mint the key'),
+      additionalInfo: { errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE },
+    });
+    expect(mocks.organization).toHaveBeenCalledWith('gone-org');
+    expect(mocks.publicLink).not.toHaveBeenCalled();
+  });
+
+  it('reads no billing organization for a user-billed key or a session', async () => {
+    await assertPublicationPublicLink({ tier: 'user', scopeId: 'owner', ownerId: 'owner', credential });
+    await assertPublicationPublicLink({ tier: 'user', scopeId: 'owner' });
+    expect(mocks.organization).not.toHaveBeenCalled();
   });
 });

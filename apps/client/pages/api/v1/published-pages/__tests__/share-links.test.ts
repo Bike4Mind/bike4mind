@@ -6,6 +6,7 @@ import {
   PublishedPageShareLinkParamSchema,
   CreditHolderType,
   PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
 } from '@bike4mind/common';
 import { ZodError } from 'zod';
 import { callRoute } from './routeMocks';
@@ -53,7 +54,8 @@ vi.mock('@server/services/publish/shareLinks', async orig => {
     createShareLink: async (input: { expiresAt?: unknown; additional?: boolean; publicId: string }) => {
       store.createInputs.push(input);
       if (input.expiresAt === '2030-01-01T00:00:00Z') throw new PublishServiceError(400, 'bad expiry');
-      if (input.publicId === 'policy-blocked') throw new PublishServiceError(403, PUBLIC_SHARING_BLOCKED);
+      if (input.publicId === 'policy-blocked')
+        throw new PublishServiceError(403, PUBLIC_SHARING_BLOCKED, { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE });
       const link = {
         id: String(store.links.length).padStart(24, '0'),
         token: `tok-${'x'.repeat(40)}-${store.links.length}abcd`,
@@ -154,10 +156,10 @@ describe('/api/v1/published-pages/{public_id}/share-links', () => {
     expect(store.createInputs.map(input => input.credential)).toEqual([{ billingOrganizationId: 'org-1' }, undefined]);
   });
 
-  it('answers an organization policy refusal as 422 with its message, not 404', async () => {
+  it('answers an organization policy refusal as 403 with its message and errorCode, not 404', async () => {
     const res = await callRoute(shareLinks, { method: 'POST', query: { public_id: 'policy-blocked' }, body: {} });
-    expect(res.status).toBe(422);
-    expect(res.json?.error).toBe(PUBLIC_SHARING_BLOCKED);
+    expect(res.status).toBe(403);
+    expect(res.json).toMatchObject({ error: PUBLIC_SHARING_BLOCKED, errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE });
   });
 
   it('answers only declared statuses for service refusals', async () => {
