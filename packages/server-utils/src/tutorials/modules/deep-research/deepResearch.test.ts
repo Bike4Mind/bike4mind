@@ -43,7 +43,23 @@ describe('the deep-research tutorial', () => {
     const state = transcript[0].deepResearchState;
     expect(state.completed).toBe(true);
     expect(state.sources.length).toBeGreaterThan(0);
-    expect(state.activities.every(a => a.status === 'complete')).toBe(true);
+    expect(state.activities.at(-1)).toMatchObject({ status: 'complete', message: 'Research completed' });
+    expect(state.activities.some(a => a.status === 'pending')).toBe(true);
     expect(transcript[0].reply).toMatch(/\S/);
+  });
+
+  // The progress panel folds activities by their message text (GenAI/deepResearchSteps.ts), so a free-text message
+  // shows as a stopped note with no result count instead of a search or a page read.
+  it('writes activity messages in the shapes the progress panel parses', () => {
+    const messages = transcript[0].deepResearchState.activities.map(a => a.message);
+    expect(messages).toContainEqual(expect.stringMatching(/^Searching with .+? for: ".+"$/));
+    expect(messages).toContainEqual(expect.stringMatching(/^.+? found \d+ results for: ".+"$/));
+    const reads = transcript[0].deepResearchState.sources.map(s => s.url);
+    for (const url of reads) {
+      expect(messages).toContain(`Extracting content from ${url}`);
+      expect(messages).toContain(`Successfully extracted content from ${url}`);
+    }
+    expect(messages).toContain('Analyzing findings');
+    expect(messages).toContain('Synthesizing research findings into comprehensive report');
   });
 });
