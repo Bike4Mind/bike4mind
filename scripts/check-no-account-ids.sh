@@ -17,8 +17,9 @@
 #   1. Add an extended-regex pattern to scripts/account-ids-allowlist.txt
 #   2. Add a comment explaining why the match is acceptable
 #
-# Usage: check-no-account-ids.sh [--staged]
+# Usage: check-no-account-ids.sh [--staged | --tracked]
 #   (no flag)  every tracked and untracked, non-ignored file under SCAN_DIRS (CI runs this)
+#   --tracked  tracked files only (scripts/repo-guards.sh runs this locally)
 #   --staged   only the files staged for commit, read from the working tree (the pre-commit hook runs this)
 
 set -euo pipefail
@@ -27,7 +28,9 @@ set -euo pipefail
 export LC_ALL=C
 
 STAGED=false
+TRACKED=false
 if [ "${1:-}" = "--staged" ]; then STAGED=true; fi
+if [ "${1:-}" = "--tracked" ]; then TRACKED=true; fi
 
 ALLOWLIST="scripts/account-ids-allowlist.txt"
 
@@ -109,6 +112,8 @@ allow_patterns=$(grep -vE '^[[:space:]]*(#|$)' "$ALLOWLIST" || true)
 # real ids by design and can never be committed. --staged checks the staged files' working copy.
 if [ "$STAGED" = true ]; then
   list_files() { git diff --cached --name-only --diff-filter=ACMR -z -- "${PATHSPECS[@]}"; }
+elif [ "$TRACKED" = true ]; then
+  list_files() { git ls-files --cached -z -- "${PATHSPECS[@]}"; }
 else
   list_files() { git ls-files --cached --others --exclude-standard -z -- "${PATHSPECS[@]}"; }
 fi

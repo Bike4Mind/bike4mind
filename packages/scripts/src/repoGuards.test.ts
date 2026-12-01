@@ -49,7 +49,18 @@ function makeSandbox(failing: string[] = []): string {
     const assertion = failing.includes(name) ? 'False' : 'True';
     fs.writeFileSync(
       path.join(scripts, name),
-      `import unittest\n\n\nclass Stub(unittest.TestCase):\n    def test_stub(self):\n        self.assertTrue(${assertion})\n`
+      [
+        'import os',
+        'import sys',
+        'import unittest',
+        '',
+        '',
+        'class Stub(unittest.TestCase):',
+        '    def test_stub(self):',
+        "        sys.stderr.write('compose=%s\\n' % os.environ.get('B4M_PREFLIGHT_COMPOSE_TESTS', 'unset'))",
+        `        self.assertTrue(${assertion})`,
+        '',
+      ].join('\n')
     );
   }
   return dir;
@@ -124,28 +135,49 @@ describe('scripts/repo-guards.sh', () => {
     expect(r.stdout).toMatch(/^FAIL .* selfhost-backup-tests$/m);
   });
 
-  it('passes --base to the changed-lines checks and --head to the migration-id check', () => {
-    const r = runGuards(makeSandbox(['check-no-control-bytes.sh', 'check-migration-ids.mjs']), [
-      '--base',
-      'base-sha',
-      '--head',
-      'head-sha',
-    ]);
+  it('passes --base to the changed-lines checks and the provider inventory, and --head to migration ids', () => {
+    const failing = ['check-no-control-bytes.sh', 'check-provider-call-inventory.mjs', 'check-migration-ids.mjs'];
+    const r = runGuards(makeSandbox(failing), ['--base', 'base-sha', '--head', 'head-sha']);
     expect(r.stdout).toContain('check-no-control-bytes.sh --changed base-sha');
+    expect(r.stdout).toContain('check-provider-call-inventory.mjs --base base-sha');
     expect(r.stdout).toContain('check-migration-ids.mjs --base base-sha --head head-sha');
   });
 
-  it('passes an empty base through and skips the migration-id check on an empty head', () => {
-    const r = runGuards(makeSandbox(['check-no-control-bytes.sh']), ['--base', '', '--head', '']);
+  it('under GitHub Actions, scans everything on an empty base and leaves the inventory base to the event', () => {
+    const failing = ['check-no-control-bytes.sh', 'check-provider-call-inventory.mjs'];
+    const r = runGuards(makeSandbox(failing), ['--base', '', '--head', ''], { gha: true });
     expect(r.stdout).toMatch(/^check-no-control-bytes\.sh --changed $/m);
+    expect(r.stdout).toMatch(/^check-provider-call-inventory\.mjs $/m);
     expect(r.stdout).toMatch(/^skip +migration-ids/m);
   });
 
-  it('scans everything and skips the migration-id check with no merge-base to default to', () => {
-    const r = runGuards(makeSandbox(['check-no-smart-punctuation.sh']), []);
-    expect(r.stderr).toContain('no merge-base with origin/main');
-    expect(r.stdout).toMatch(/^check-no-smart-punctuation\.sh --changed $/m);
-    expect(r.stdout).toMatch(/^skip +migration-ids/m);
+  // These would fail if they ran; locally a whole-tree scan fails on what main already holds.
+  const needBase = [
+    'check-provider-call-inventory.mjs',
+    'check-no-control-bytes.sh',
+    'check-no-smart-punctuation.sh',
+    'check-migration-ids.mjs',
+  ];
+
+  it.each([
+    ['an empty --base', ['--base', '']],
+    ['no merge-base to default to', []],
+  ])('locally skips the checks that need a base given %s', (_, args) => {
+    const r = runGuards(makeSandbox(needBase), args);
+    expect(r.status).toBe(0);
+    for (const label of ['provider-call-inventory', 'no-control-bytes', 'no-smart-punctuation', 'migration-ids']) {
+      expect(r.stdout).toMatch(new RegExp(`^skip +${label} \\(no base`, 'm'));
+    }
+  });
+
+  it('runs the compose tests and scans untracked files under GitHub Actions only', () => {
+    const failing = ['test_selfhost_production_preflight.py', 'check-no-account-ids.sh'];
+    const local = runGuards(makeSandbox(failing), ['--base', 'b']).stdout;
+    expect(local).toContain('compose=unset');
+    expect(local).toMatch(/^check-no-account-ids\.sh --tracked$/m);
+    const gha = runGuards(makeSandbox(failing), ['--base', 'b'], { gha: true }).stdout;
+    expect(gha).toContain('compose=1');
+    expect(gha).toMatch(/^check-no-account-ids\.sh $/m);
   });
 
   it('groups each check and annotates each failure under GitHub Actions', () => {

@@ -1,6 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  forwardedConcurrency,
   needsFullRun,
   packageOfFile,
   packagesReachedByForeignInputs,
@@ -190,7 +193,62 @@ describe('planRepoChecks', () => {
     });
   });
 
-  it("leaves the base to the guards script's own default without a merge-base", () => {
-    expect(planRepoChecks(parseArgs([]), undefined).guards).toEqual(['bash', ['scripts/repo-guards.sh']]);
+  it('hands the guards an empty base, never their own origin/main default, without a merge-base', () => {
+    expect(planRepoChecks(parseArgs([]), undefined).guards).toEqual(['bash', ['scripts/repo-guards.sh', '--base', '']]);
+  });
+});
+
+describe('forwardedConcurrency', () => {
+  it("forwards the user's --concurrency in either form", () => {
+    expect(forwardedConcurrency(['--force', '--concurrency=4'])).toEqual(['--concurrency=4']);
+    expect(forwardedConcurrency(['--concurrency', '3', '--force'])).toEqual(['--concurrency', '3']);
+  });
+});
+
+describe('verify-affected.mjs --dry (subprocess)', () => {
+  const script = fileURLToPath(new URL('../verify-affected.mjs', import.meta.url));
+  // An unresolvable base makes the plan a full run, independent of this checkout's diff.
+  const plan = args => {
+    const { stdout, status } = spawnSync(process.execPath, [script, '--dry', ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, TURBO_SCM_BASE: 'refs/heads/no-such-verify-base', TURBO_CONCURRENCY: '3' },
+    });
+    expect(status).toBe(0);
+    return stdout
+      .split('\n')
+      .filter(line => line.startsWith('$ '))
+      .map(line => line.slice(2));
+  };
+  const guards = 'bash scripts/repo-guards.sh --base ';
+  const coreBuild = 'pnpm run turbo:core:build --concurrency=3';
+  const repoScan = 'pnpm --recursive --if-present --workspace-concurrency=1 run test:repo';
+
+  it('runs the guards first and the repo-scan tests after the core build', () => {
+    expect(plan([])).toEqual([
+      guards,
+      'pnpm exec turbo run typecheck test --concurrency=3',
+      'pnpm run typecheck:infra:local',
+      coreBuild,
+      repoScan,
+      'pnpm run lint:check',
+    ]);
+  });
+
+  it('runs the guards and the typecheck only for the pre-push hook', () => {
+    const [, , ...args] = rootPackage.scripts['pre-push'].split(' ');
+    expect(plan(args)).toEqual([
+      guards,
+      'pnpm exec turbo run typecheck --concurrency=3',
+      'pnpm run typecheck:infra:local',
+    ]);
+  });
+
+  it("drops the guards with --no-guards and gives the core build the user's concurrency", () => {
+    expect(plan(['--no-guards', '--no-lint', '--concurrency=5'])).toEqual([
+      'pnpm exec turbo run typecheck test --concurrency=5',
+      'pnpm run typecheck:infra:local',
+      'pnpm run turbo:core:build --concurrency=5',
+      repoScan,
+    ]);
   });
 });

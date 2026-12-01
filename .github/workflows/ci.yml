@@ -212,6 +212,7 @@ jobs:
       # shellcheck and pyflakes stay off: the existing run bodies predate them. Bump the
       # version and checksum together (from the release's checksums.txt).
       - name: Lint workflows with actionlint
+        if: ${{ !cancelled() }}
         env:
           ACTIONLINT_VERSION: 1.7.7
           ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757

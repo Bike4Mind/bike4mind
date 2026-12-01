@@ -100,7 +100,7 @@ describe('mandatory full-history CI gate', () => {
     expect(job).toContain('fetch-depth: 0');
     expect(job).toMatch(/^ {8}run: bash scripts\/repo-guards\.sh /m);
     expect(guards).toMatch(/^check \S+ bash scripts\/check-contract-gate\.sh$/m);
-    expect(guards).toMatch(/^check \S+ node scripts\/check-provider-call-inventory\.mjs$/m);
+    expect(guards).toMatch(/^\s*check \S+ node scripts\/check-provider-call-inventory\.mjs$/m);
     expect(gate).not.toContain('check-provider-call-inventory.mjs');
     expect(gate).toContain('set -euo pipefail');
   });
