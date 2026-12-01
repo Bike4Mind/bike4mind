@@ -335,7 +335,7 @@ export const authHolders = {
       { path: 'interventionHolds.releasedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     // Declared `ref: 'User'`, but `recordReferrals` stores the ids of the invites this user created.
-    unrelatedPaths: ['regInvites'],
+    unrelatedPaths: ['regInvites', 'roleAssignmentVersion'],
     secretPaths: [
       'password',
       'personaLoginCodeHash',
