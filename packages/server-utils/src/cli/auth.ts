@@ -10,8 +10,9 @@ import {
   type IEmbedBranding,
   type OAuthClientUnpaidAccountLimits,
   type PayerStanding,
+  isAuthSessionActive,
 } from '@bike4mind/common';
-import { User, userApiKeyRepository, cacheRepository } from '@bike4mind/database';
+import { User, userApiKeyRepository, cacheRepository, authSessionRepository } from '@bike4mind/database';
 import { userApiKeyService, cacheService, isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/services';
 import { extractApiKeyFromHeaders, checkApiKeyRateLimit, rateLimitRefusalInfo } from '../utils/apiKeyRateLimitCheck';
 import { hasAcceptedPolicy } from '../auth/consentGate';
@@ -128,8 +129,16 @@ export async function verifyJwtToken(
       throw new Error('Invalid token type');
     }
 
-    // Fetch the user from database to ensure they still exist
-    const user = await User.findById(decoded.id);
+    // The session read runs alongside the user read, so the liveness check adds no latency. A lookup
+    // failure stays a 5xx (toApiKeyAuthError) so callers treat it as retryable, not as a bad token.
+    const [user, session] = await Promise.all([
+      User.findById(decoded.id),
+      decoded.sid
+        ? authSessionRepository.findBySid(decoded.sid).catch((error: unknown) => {
+            throw toApiKeyAuthError(error);
+          })
+        : null,
+    ]);
     if (!user) {
       throw new Error('User not found');
     }
@@ -140,6 +149,14 @@ export async function verifyJwtToken(
     // Legacy tokens carry no version and normalize to 0 (no mass logout on deploy).
     if (!isTokenVersionCurrent(decoded.tokenVersion, user.tokenVersion)) {
       throw new Error('Session expired');
+    }
+
+    // A token carrying a sid is only as live as its AuthSession: logout, per-device sign-out and
+    // reuse detection revoke the session without bumping tokenVersion. Same check as the REST
+    // strategy (apps/client/server/auth/verifyJwtPayload.ts). It runs before assertCliSessionAllowed,
+    // whose admin/developer early return must not skip it. Sid-less tokens have no session to check.
+    if (decoded.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
+      throw new UnauthorizedError('Session expired');
     }
 
     // P0-B abuse gate: the REST consent middleware (auth.ts) only guards baseApi routes,
@@ -168,10 +185,10 @@ export async function verifyJwtToken(
       throw new ForbiddenError(`${MFA_ENROLLMENT_REQUIRED_MESSAGE} Set it up in the web app to continue.`);
     }
 
-    // Shared web surfaces identify device sessions from trusted server metadata;
+    // Shared web surfaces identify device sessions from the session row loaded above;
     // dedicated CLI/API surfaces apply the policy to every JWT.
     try {
-      await assertCliSessionAllowed(user, decoded.sid, options);
+      await assertCliSessionAllowed(user, session, options);
     } catch (error) {
       throw toApiKeyAuthError(error);
     }
