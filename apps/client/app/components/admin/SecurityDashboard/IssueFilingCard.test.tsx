@@ -26,6 +26,7 @@ vi.mock('./IssueFilingSettingsDialog', () => ({
 }));
 
 import { filingScope, IssueFilingCard } from './IssueFilingCard';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderCard = () =>
@@ -49,8 +50,13 @@ const ready = (overrides: Partial<SecopsTriageStatusResponse> = {}): SecopsTriag
 
 const chip = (suffix: string) => screen.getByTestId(`security-issue-filing-${suffix}-chip`);
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
+
 describe('IssueFilingCard', () => {
   beforeEach(() => {
+    signIn({ isAdmin: true });
     Object.assign(mocks.status, { data: ready(), isLoading: false, isError: false, isFetching: false });
     mocks.status.refetch.mockReset();
   });
@@ -160,5 +166,22 @@ describe('filingScope', () => {
     expect(filingScope({ severityThreshold: 'critical', maxIssuesPerScan: 1 })).toBe(
       'Critical only, up to 1 issue per scan'
     );
+  });
+});
+
+describe('IssueFilingCard settings for a delegate', () => {
+  it('keeps the settings dialog, and its settings:manage reads, closed for a support reader', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    renderCard();
+    expect(screen.getByTestId('security-issue-filing-settings-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('security-issue-filing-settings-btn'));
+    expect(screen.queryByTestId('settings-dialog-stub')).not.toBeInTheDocument();
+  });
+
+  it('opens the settings dialog for a delegate holding settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    renderCard();
+    fireEvent.click(screen.getByTestId('security-issue-filing-settings-btn'));
+    expect(screen.getByTestId('settings-dialog-stub')).toBeInTheDocument();
   });
 });

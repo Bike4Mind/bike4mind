@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Stack, Typography } from '@mui/joy';
 import { useSecopsTriageStatus } from '@client/app/hooks/data/admin';
 import type { SecopsTriageStatusResponse } from '@client/pages/api/admin/secops-triage/status';
-import { ErrorState, Fact, LoadingState, SectionCard, StatusChip } from '../shared';
+import { AdminPermissionAction, ErrorState, Fact, LoadingState, SectionCard, StatusChip } from '../shared';
 import { REPO_ISSUE_LABELS } from './issueFiling';
 import { IssueFilingSettingsDialog } from './IssueFilingSettingsDialog';
 
@@ -38,15 +38,20 @@ export function IssueFilingCard() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const action = (
-    <Button
-      variant="plain"
-      color="neutral"
-      size="sm"
-      onClick={() => setSettingsOpen(true)}
-      data-testid={`${TEST_ID}-settings-btn`}
-    >
-      Edit settings
-    </Button>
+    <AdminPermissionAction requirement="settings:manage">
+      {blocked => (
+        <Button
+          disabled={blocked}
+          variant="plain"
+          color="neutral"
+          size="sm"
+          onClick={() => setSettingsOpen(true)}
+          data-testid={`${TEST_ID}-settings-btn`}
+        >
+          Edit settings
+        </Button>
+      )}
+    </AdminPermissionAction>
   );
 
   return (

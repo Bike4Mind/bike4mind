@@ -64,6 +64,11 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.SlackMetrics]: 'support:read',
   [AdminTab.Revenue]: 'support:read',
 
+  // Every read declares support:read; the scan, schedule, issue-filing and mapping writes need settings:manage
+  // and gate themselves inside the tab (AdminPermissionAction).
+  [AdminTab.SecurityDashboard]: 'support:read',
+  [AdminTab.RapidReply]: 'support:read',
+
   // Read-only for support:read: the roles routes' GET declares it. Creating, editing and deleting
   // are full-admin only, so the tab hides those controls from a delegate.
   [AdminTab.Roles]: 'support:read',

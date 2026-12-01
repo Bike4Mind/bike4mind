@@ -88,6 +88,13 @@ describe('canOpenAdminTab', () => {
     }
   });
 
+  it('opens Security and Rapid reply to a support reader and not to a settings manager alone', () => {
+    for (const tab of [AdminTab.SecurityDashboard, AdminTab.RapidReply]) {
+      expect(canOpenAdminTab(delegate('support:read'), tab)).toBe(true);
+      expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
+    }
+  });
+
   it('opens Moderation review and Spaces to a moderator and not to a support reader', () => {
     for (const tab of [AdminTab.ModerationIncidents, AdminTab.Spaces]) {
       expect(canOpenAdminTab(delegate('users:moderate'), tab)).toBe(true);
@@ -167,6 +174,34 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/analytics/top-accounts.ts',
       'GET admin/signup-timeseries.ts',
       'POST admin/users/signup-verdicts.ts',
+    ],
+  ],
+  [
+    AdminTab.SecurityDashboard,
+    [
+      'GET admin/security-dashboard/overview.ts',
+      'GET admin/security-dashboard/web.ts',
+      'GET admin/security-dashboard/cloud.ts',
+      'GET admin/security-dashboard/cloud-prowler.ts',
+      'GET admin/security-dashboard/waf-traffic.ts',
+      'GET admin/security-dashboard/waf-blocked-requests.ts',
+      'GET admin/security-dashboard/waf-logs-insights.ts',
+      'GET admin/security-dashboard/incident-signals.ts',
+      'GET admin/security-dashboard/incident-state.ts',
+      'GET admin/security-dashboard/attack-simulation.ts',
+      'GET admin/secops-triage/status.ts',
+      'GET admin/security-scan-schedule/[scanType].ts',
+      'GET admin/security-scan-schedules/index.ts',
+      'GET admin/signup-anomaly.ts',
+      'GET admin/signup-timeseries.ts',
+    ],
+  ],
+  [
+    AdminTab.RapidReply,
+    [
+      'GET admin/rapid-reply/mappings/index.ts',
+      'GET admin/rapid-reply/mappings/[id].ts',
+      'GET admin/rapid-reply/metrics.ts',
     ],
   ],
   [AdminTab.ModelMetrics, ['GET admin/analytics.ts', 'GET admin/model-metrics.ts', 'GET admin/spend.ts']],
