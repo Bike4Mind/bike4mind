@@ -875,6 +875,15 @@ export const CACHE_WRITE_MULTIPLIER = 1.25; // 25% surcharge per cached chunk
 /** A write with the 1-hour TTL costs 2x base input on Anthropic and Bedrock. */
 export const CACHE_WRITE_1H_MULTIPLIER = 2;
 
+/**
+ * A tier map keying 0 beside higher keys. Keys are inclusive upper bounds, so the 0 tier covers no prompt and the
+ * next tier bills every non-empty one: the shape an admin gets by reading the keys as lower bounds.
+ */
+export const hasZeroTierBesideHigher = (keys: readonly string[]): boolean => {
+  const numeric = keys.map(Number);
+  return numeric.some(key => key === 0) && numeric.some(key => key > 0);
+};
+
 /** The pricing-map key whose tier covers `tokens` (the largest tier when `tokens` exceeds them all), or null when unpriced. */
 export const pricingTierForTokens = (model: Pick<ModelInfo, 'pricing'>, tokens: number): number | null => {
   const thresholds = Object.keys(model.pricing)

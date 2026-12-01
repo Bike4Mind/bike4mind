@@ -226,7 +226,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Open Models, then Prices. Use the filter box to find a model id; each row shows input, output and audio rates, the date effective and the source.',
-      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds the first price for a model that has none.',
+      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds a price for a model that has none, or corrects a row whose tiers were keyed as lower bounds; enter a base rate and tiers as Above N tokens.',
       'Click History to see every past price for the model; Revert returns a row set by an admin or by discovery to the built-in rates.',
     ],
     keywords: ['model prices', 'reprice', 'token rates', 'provider cost', 'price history', 'seed pricing'],
