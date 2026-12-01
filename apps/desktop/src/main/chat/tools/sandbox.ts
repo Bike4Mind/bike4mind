@@ -242,7 +242,9 @@ export function buildProfile(
     '(allow file-write* (subpath "/dev/fd"))',
     '',
     '(deny network*)',
-    '(allow network* (local ip "localhost:*"))',
+    // Bind and accept only: a socket's local address counts as localhost before it is bound, so a
+    // `network*` local rule would also let outbound traffic to any address through.
+    '(allow network-bind network-inbound (local ip "localhost:*"))',
     '(allow network* (remote ip "localhost:*"))',
     ...LOOPBACK_DENIED_PORTS.map(port => `(deny network-outbound (remote ip "localhost:${port}"))`),
     ...socketRoots.flatMap(root => [
@@ -257,6 +259,8 @@ export function buildProfile(
     // The binary rule fails fast with a clear error; the operation rule holds for any route to launchd.
     '(deny process-exec (literal "/bin/launchctl"))',
     '(deny job-creation)',
+    // cfprefsd writes preference files on the caller's behalf, outside the file-write rules above.
+    '(deny user-preference-write)',
     '',
   ];
   for (const path of git.protected.flatMap(withRealPath)) {

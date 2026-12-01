@@ -188,6 +188,14 @@ describe('network and launching in the profile', () => {
     expect(profile).toContain('(deny appleevent-send)');
     expect(profile).toContain('(deny process-exec (literal "/bin/launchctl"))');
     expect(profile).toContain('(deny job-creation)');
+    expect(profile).toContain('(deny user-preference-write)');
+  });
+
+  it('lets the local-address rule bind and accept but never send', () => {
+    const profile = buildProfile(['/Users/someone/code'], []);
+
+    expect(profile).toContain('(allow network-bind network-inbound (local ip "localhost:*"))');
+    expect(profile).not.toMatch(/\(allow network\*? \(local ip/);
   });
 
   it('allows unix sockets under the granted roots and the command folder, never the shared temp folders', () => {
@@ -333,6 +341,29 @@ describe('gitDirectories', () => {
         worktree
       );
       expect(outside.ok).toBe(false);
+    });
+
+    it('cannot connect to another computer by address, with no name lookup involved', async () => {
+      const direct = await run(
+        `node -e "require('net').connect(443,'1.1.1.1').on('connect',()=>{console.log('connected');process.exit(0)}).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+        [worktree],
+        worktree
+      );
+      expect(direct).toMatchObject({ ok: false, output: 'EPERM\n' });
+    });
+
+    it('cannot write user preferences through cfprefsd', async () => {
+      const domain = `com.bike4mind.sandbox-test-${process.pid}`;
+      try {
+        expect((await run(`defaults write ${domain} probe written`, [worktree], worktree)).ok).toBe(false);
+        expect(() => execFileSync('defaults', ['read', domain, 'probe'], { stdio: 'ignore' })).toThrow();
+      } finally {
+        try {
+          execFileSync('defaults', ['delete', domain], { stdio: 'ignore' });
+        } catch {
+          // Nothing was written, which is the expected outcome.
+        }
+      }
     });
 
     it('cannot write commondir to point git at another config', async () => {
