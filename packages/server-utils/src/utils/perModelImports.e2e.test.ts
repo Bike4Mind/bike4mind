@@ -15,7 +15,7 @@ import { logEvent } from './analyticsLog';
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 /**
- * The API routes import models one file at a time (apps/client/server/middlewares/baseApi.coldPath.repo.test.ts
+ * The API routes import models one file at a time (apps/client/server/middlewares/baseApi.importGraph.repo.test.ts
  * pins that), so only the models those files import are registered. These are the reads that depend on
  * another model or on a plugin the database root would otherwise have supplied. Organizations and quests
  * are seeded through the driver so this file registers neither model itself.
