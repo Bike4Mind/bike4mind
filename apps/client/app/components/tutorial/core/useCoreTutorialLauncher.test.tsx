@@ -74,7 +74,10 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  navigate.mockReset();
+  navigate.mockResolvedValue(undefined);
   resetTutorialStores();
+  useTutorialPicker.setState({ open: false, launching: false });
 });
 
 describe('useCoreTutorialLauncher', () => {
@@ -165,6 +168,148 @@ describe('useCoreTutorialLauncher', () => {
     await act(() => launcher.current.resume('first-steps'));
     expect(transport.start).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'old' } });
+  });
+
+  describe('the picker during a launch', () => {
+    const openPicker = () => useTutorialPicker.getState().setOpen(true);
+    const pickerOpen = () => useTutorialPicker.getState().open;
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>(r => (resolve = r));
+      return { promise, resolve };
+    };
+
+    it('stays open until the resume resolves, then closes before the notebook opens', async () => {
+      const pending = deferred<typeof started>();
+      transport.resume.mockReturnValue(pending.promise);
+      let openAtNavigate: boolean | undefined;
+      navigate.mockImplementationOnce(async () => {
+        openAtNavigate = pickerOpen();
+        return undefined;
+      });
+      const launcher = renderLauncher();
+      openPicker();
+      let done!: Promise<void>;
+      await act(async () => {
+        done = launcher.current.resume('first-steps');
+        await vi.waitFor(() => expect(transport.resume).toHaveBeenCalledTimes(1));
+      });
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(true);
+      await act(async () => {
+        pending.resolve({ sessionId: 'old', version: 1, revision: 0 });
+        await done;
+      });
+      expect(openAtNavigate).toBe(false);
+      expect(pickerOpen()).toBe(false);
+    });
+
+    it('stays open while a start is pending, then closes before the notebook opens', async () => {
+      const pending = deferred<typeof started>();
+      transport.start.mockReturnValue(pending.promise);
+      let openAtNavigate: boolean | undefined;
+      navigate.mockImplementationOnce(async () => {
+        openAtNavigate = pickerOpen();
+        return undefined;
+      });
+      const launcher = renderLauncher();
+      openPicker();
+      let done!: Promise<void>;
+      await act(async () => {
+        done = launcher.current.start('first-steps');
+        await vi.waitFor(() => expect(transport.start).toHaveBeenCalledTimes(1));
+      });
+      expect(pickerOpen()).toBe(true);
+      await act(async () => {
+        pending.resolve(started);
+        await done;
+      });
+      expect(openAtNavigate).toBe(false);
+      expect(pickerOpen()).toBe(false);
+    });
+
+    it('closes before opening the notebook of a walk that is already running', async () => {
+      tutorialStoreFor(CORE_TUTORIALS_API_BASE)
+        .getState()
+        .begin({ moduleId: 'first-steps', sessionId: 'live', stepId: 'send', version: 1, revision: 0 });
+      let openAtNavigate: boolean | undefined;
+      navigate.mockImplementationOnce(async () => {
+        openAtNavigate = pickerOpen();
+        return undefined;
+      });
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.resume('first-steps'));
+      expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'live' } });
+      expect(transport.resume).not.toHaveBeenCalled();
+      expect(openAtNavigate).toBe(false);
+      expect(pickerOpen()).toBe(false);
+    });
+
+    it('stays open for a retry when the resume fails and the saved walk is kept', async () => {
+      transport.resume.mockRejectedValue(new Error('Network Error'));
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.resume('first-steps'));
+      expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
+    });
+
+    it('stays open for a retry when progress cannot be read', async () => {
+      transport.progress.mockRejectedValue(new Error('Network Error'));
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.resume('first-steps'));
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
+    });
+
+    it('closes when the resume falls back to a fresh start', async () => {
+      transport.resume.mockRejectedValue(httpError(409));
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.resume('first-steps'));
+      expect(toast).toHaveBeenCalledWith(RESUME_FELL_BACK_NOTICE);
+      expect(pickerOpen()).toBe(false);
+    });
+
+    it('stays open for a retry when the start fails', async () => {
+      transport.start.mockRejectedValue(new Error('Network Error'));
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.start('first-steps'));
+      expect(pickerOpen()).toBe(true);
+      expect(useTutorialPicker.getState().launching).toBe(false);
+    });
+
+    it('stays open when the tutorial is unknown', async () => {
+      const launcher = renderLauncher();
+      openPicker();
+      await act(() => launcher.current.start('no-such-tutorial'));
+      expect(transport.start).not.toHaveBeenCalled();
+      expect(pickerOpen()).toBe(true);
+    });
+
+    it('calls the transport once when resume is pressed again while it is pending', async () => {
+      const pending = deferred<typeof started>();
+      transport.resume.mockReturnValue(pending.promise);
+      const launcher = renderLauncher();
+      openPicker();
+      let first!: Promise<void>;
+      await act(async () => {
+        first = launcher.current.resume('first-steps');
+        await vi.waitFor(() => expect(transport.resume).toHaveBeenCalledTimes(1));
+        await launcher.current.resume('first-steps');
+      });
+      expect(transport.resume).toHaveBeenCalledTimes(1);
+      expect(pickerOpen()).toBe(true);
+      await act(async () => {
+        pending.resolve({ sessionId: 'old', version: 1, revision: 0 });
+        await first;
+      });
+      expect(transport.resume).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
