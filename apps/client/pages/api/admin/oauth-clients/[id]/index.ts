@@ -3,6 +3,7 @@ import { BadRequestError, parseOrBadRequest } from '@bike4mind/server-utils/util
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { updateOAuthClient } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
 import { ApiKeyScope, updateOAuthClientSchema } from '@bike4mind/common';
 
 const handler = adminApi({
@@ -22,10 +23,12 @@ const handler = adminApi({
   let sweepError: unknown;
   if (input.isActive === false && !after.isActive) {
     try {
-      revokedExchangeKeys = await userApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId(after.clientId, {
-        revokedBy: req.user.impersonatedBy ?? req.user.id,
-        revokedReason: 'OAuth client deactivated',
-      });
+      const { revokedCount, keyIds } = await userApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId(
+        after.clientId,
+        { revokedBy: req.user.impersonatedBy ?? req.user.id, revokedReason: 'OAuth client deactivated' }
+      );
+      revokedExchangeKeys = revokedCount;
+      await Promise.all(keyIds.map(keyId => endKeyRealtimeConnections(keyId, req.logger)));
     } catch (err) {
       // The deactivation already landed, so it is audited before the failure surfaces.
       sweepError = err;

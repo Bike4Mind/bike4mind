@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ApiKeyScope, BadRequestError, NotFoundError } from '@bike4mind/common';
 
-const { handlers, configs, db, keys, recordAdminActionFromRequest } = vi.hoisted(() => ({
+const { handlers, configs, db, keys, recordAdminActionFromRequest, endKeyRealtimeConnections } = vi.hoisted(() => ({
+  endKeyRealtimeConnections: vi.fn().mockResolvedValue(undefined),
   keys: { revokeLiveExchangeKeysByOAuthClientId: vi.fn() },
   configs: {} as Record<string, unknown>,
   handlers: {} as Record<string, Record<string, (req: unknown, res: unknown) => unknown>>,
@@ -37,6 +38,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@bike4mind/database', () => db);
+vi.mock('@server/utils/adminApiKeyActions', () => ({ endKeyRealtimeConnections }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: keys }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest }));
 
@@ -83,7 +85,7 @@ describe('route registration', () => {
 describe('PATCH /api/admin/oauth-clients/[id]', () => {
   it("deactivating revokes the client's live exchange keys and audits the count", async () => {
     db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
-    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue(3);
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 3, keyIds: ['k1', 'k2', 'k3'] });
     const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
     await handlers.update.patch(req, res);
 
@@ -102,12 +104,27 @@ describe('PATCH /api/admin/oauth-clients/[id]', () => {
         details: { clientId: 'b4m_my_app_0011aabb', revokedExchangeKeys: 3 },
       })
     );
+    expect(endKeyRealtimeConnections.mock.calls.map(call => call[0]).sort()).toEqual(['k1', 'k2', 'k3']);
+  });
+
+  it('attributes the sweep to the impersonator when the admin is impersonated', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 0, keyIds: [] });
+    const { req, res } = makeReqRes('PATCH', {
+      body: { isActive: false },
+      user: { isAdmin: true, id: 'admin-1', impersonatedBy: 'root-9' },
+    });
+    await handlers.update.patch(req, res);
+    expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledWith('b4m_my_app_0011aabb', {
+      revokedBy: 'root-9',
+      revokedReason: 'OAuth client deactivated',
+    });
   });
 
   it('re-sweeps when an already inactive client is deactivated again', async () => {
     const inactive = view({ isActive: false });
     db.updateOAuthClient.mockResolvedValue({ before: inactive, after: inactive });
-    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue(0);
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 0, keyIds: [] });
     const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
     await handlers.update.patch(req, res);
     expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledTimes(1);
