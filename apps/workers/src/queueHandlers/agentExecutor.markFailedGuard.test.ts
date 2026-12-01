@@ -19,22 +19,34 @@ describe('agentExecutor failure writes', () => {
   });
 
   it('passes the Lambda context to every failExecution call', () => {
+    const callStart = /failExecution\(\s*logger\s*,/g;
     const withoutContext: string[] = [];
-    let from = 0;
-    for (;;) {
-      const start = source.indexOf('failExecution(logger, ', from);
-      if (start === -1) break;
+    let found = 0;
+    let match: RegExpExecArray | null;
+    while ((match = callStart.exec(source)) !== null) {
+      found++;
       let depth = 0;
-      let end = start + 'failExecution'.length;
+      let end = match.index + 'failExecution'.length;
       do {
         if (source[end] === '(') depth++;
         if (source[end] === ')') depth--;
         end++;
       } while (depth > 0);
-      const call = source.slice(start, end);
+      const call = source.slice(match.index, end);
       if (!/,\s*context,?\s*\)$/.test(call)) withoutContext.push(call);
-      from = end;
+      callStart.lastIndex = end;
     }
+    // Floor so a scanner that stops matching fails loudly instead of passing on nothing.
+    expect(found).toBeGreaterThan(30);
     expect(withoutContext).toEqual([]);
+  });
+
+  it('skips the parent failure notifications in the DAG hook when the write was declined', () => {
+    const start = source.indexOf('DAG completion hook failed');
+    const gate = source.indexOf('if (!parentMarkedFailed)', start);
+    const notify = source.indexOf("reason: 'dag_hook_error'", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(gate).toBeGreaterThan(start);
+    expect(gate).toBeLessThan(notify);
   });
 });
