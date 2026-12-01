@@ -75,6 +75,9 @@ export async function visibleDlqSuggestion(
   return suggestion;
 }
 
+// Misses are routine: one logFallbackDeadline is shared across an alarm batch (dlqTriage.ts), so
+// later messages start with no budget. The lines below are local-only, since minLevel never leaves
+// 'info' on a deployed stage; the evidence record's runningCommit 'unknown' is the durable signal.
 async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, deadline?: number) {
   if (!sourceQueueUrl) return undefined;
   const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
