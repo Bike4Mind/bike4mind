@@ -32,6 +32,7 @@ import {
   ForbiddenError,
   NotFoundError,
   secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { pendingOrgInviteRecipients } from './orgSeatReservations';
 import { z } from 'zod';
@@ -124,6 +125,7 @@ export const createInvite = async (
       break;
     case InviteType.Session:
       doc = await db.sessions.shareable.findShareAccessById(user, id);
+      assertSessionNotTemporary(doc as ISessionDocument | null, 'share');
       name = doc?.name;
       break;
     case InviteType.Organization: {

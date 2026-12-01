@@ -72,7 +72,7 @@ export async function findOwnedKeys(keys: string[], ownerIds: Set<string>): Prom
   const originIds = [...new Set(originByKey.values())].filter(id => OBJECT_ID_RE.test(id));
   if (originIds.length === 0) return owned;
   const sessions = await Session.find({ _id: { $in: originIds } }, { userId: 1 })
-    .setOptions({ includeDeleted: true })
+    .setOptions({ includeDeleted: true, includeTemporary: true })
     .lean();
   const ownerBySession = new Map(sessions.map(s => [String(s._id), String(s.userId)]));
   for (const [key, id] of originByKey) if (ownerIds.has(ownerBySession.get(id) ?? '')) owned.add(key);
@@ -102,7 +102,7 @@ async function resolvePageDoomedKeys(
   { deadline, deletedSessionIds, owners }: { deadline: number; deletedSessionIds: Set<string>; owners: Set<string> }
 ): Promise<string[] | null> {
   const pageSessions = await Session.find({ _id: { $in: page.filter(id => OBJECT_ID_RE.test(id)) } }, { userId: 1 })
-    .setOptions({ includeDeleted: true })
+    .setOptions({ includeDeleted: true, includeTemporary: true })
     .lean();
   const pageOwners = new Set(pageSessions.map(s => String(s.userId)).filter(Boolean));
   const quests = await Quest.find({ sessionId: { $in: page } }, { images: 1, videos: 1 })

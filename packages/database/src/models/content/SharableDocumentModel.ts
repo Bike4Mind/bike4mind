@@ -210,12 +210,13 @@ export class ShareableDocumentRepository<T> implements IShareableStaticMethods<T
   async findAllAccessibleByIds(
     user: Pick<IUserDocument, 'id' | 'groups'>,
     ids: string[],
-    options?: { includeDeleted?: boolean }
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
   ): Promise<T[]> {
     const query = this.model.where({
       _id: { $in: usableObjectIds(ids, `${this.model.modelName}.findAllAccessibleByIds`) },
       $or: readAccessArms(user),
     });
+    if (options?.includeTemporary) query.setOptions({ includeTemporary: true });
     return options?.includeDeleted ? query.setOptions({ includeDeleted: true }) : query;
   }
 
