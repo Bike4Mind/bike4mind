@@ -10,8 +10,8 @@ function gitHead(cwd: string): string | undefined {
 }
 
 /**
- * The commit being deployed, stamped on every Function so dead-letter triage can tell which code
- * failed and whether a fix has shipped since. The deployer's B4M_DEPLOYED_REVISION wins: it names
+ * The commit being deployed, stamped on every sst.aws.Function so dead-letter triage can tell which
+ * code failed and whether a fix has shipped since. The deployer's B4M_DEPLOYED_REVISION wins: it names
  * the core commit even when the deploy checkout carries more on top. 'unknown' when neither is a commit.
  */
 export function resolveDeployCommit(
