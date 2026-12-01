@@ -57,17 +57,19 @@ const renderChart = (data: SpendTimelineResponse) =>
   );
 
 // recharts maps the pointer to a bucket through the wrapper's measured box, which jsdom reports as zero.
-const hoverBucketAt = async (x: number) => {
+const hoverBucketAt = (x: number) => {
   const wrapper = document.querySelector('.recharts-wrapper') as HTMLElement;
   fireEvent.mouseMove(wrapper, { clientX: x, clientY: 100 });
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 100));
+  act(() => {
+    vi.advanceTimersToNextFrame();
   });
 };
 
 const originalRect = Element.prototype.getBoundingClientRect;
 
 beforeEach(() => {
+  // recharts applies a hover on the next animation frame; step that frame instead of waiting on jsdom's.
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   Element.prototype.getBoundingClientRect = () =>
     ({ left: 0, top: 0, right: PLOT.width, bottom: PLOT.height, ...PLOT, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: PLOT.width });
@@ -75,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   Element.prototype.getBoundingClientRect = originalRect;
   Reflect.deleteProperty(HTMLElement.prototype, 'offsetWidth');
   Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
@@ -90,12 +93,12 @@ describe('SpendChart', () => {
     expect(screen.getByTestId('spend-chart-legend')).toHaveTextContent('Bedrock (AWS)');
   });
 
-  it('shows only the total for a bucket without a series object', async () => {
+  it('shows only the total for a bucket without a series object', () => {
     renderChart(
       timeline([withoutSeries(bucket(EMPTY_DAY, 0)), bucket(CHAT_DAY, 0.42), withoutSeries(bucket(LAST_DAY, 0))])
     );
 
-    await hoverBucketAt(550);
+    hoverBucketAt(550);
 
     const tooltip = screen.getByTestId('spend-chart-tooltip-tooltip');
     expect(tooltip).toHaveTextContent('Mar 12');
@@ -103,12 +106,12 @@ describe('SpendChart', () => {
     expect(tooltip).not.toHaveTextContent('Bedrock (AWS)');
   });
 
-  it('still lists the series cost for a bucket that has one', async () => {
+  it('still lists the series cost for a bucket that has one', () => {
     renderChart(
       timeline([withoutSeries(bucket(EMPTY_DAY, 0)), bucket(CHAT_DAY, 0.42), withoutSeries(bucket(LAST_DAY, 0))])
     );
 
-    await hoverBucketAt(350);
+    hoverBucketAt(350);
 
     const tooltip = screen.getByTestId('spend-chart-tooltip-tooltip');
     expect(tooltip).toHaveTextContent('Mar 11');

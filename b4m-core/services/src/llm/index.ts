@@ -67,6 +67,7 @@ export {
   resolveWebSearchProvider,
   resolveWebSearchProviders,
   searchWithHedge,
+  searchResearchPages,
   safeHostname,
 } from './tools/implementation/websearch';
 export type { WebSearchOptions, WebSearchProvider, WebSearchProviderResult } from './tools/implementation/websearch';

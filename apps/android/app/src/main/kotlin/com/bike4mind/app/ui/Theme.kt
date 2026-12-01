@@ -43,5 +43,9 @@ internal fun brandColorScheme(dark: Boolean): ColorScheme {
  */
 @Composable
 fun B4MTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = brandColorScheme(isSystemInDarkTheme()), content = content)
+    MaterialTheme(
+        colorScheme = brandColorScheme(isSystemInDarkTheme()),
+        typography = brandTypography(),
+        content = content,
+    )
 }

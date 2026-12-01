@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import type { ActiveContextNotice } from '@shared/chat';
 import { join } from 'node:path';
 import { ChatModels } from '@bike4mind/common';
@@ -13,6 +14,10 @@ import type {
   SendMessageRequest,
 } from '@shared/chat';
 import type { PendingTaskDecision, TaskDecisionAnswer } from '@shared/orchestration';
+import type { SessionSettingsPatch } from '@shared/hostProtocol';
+import type { AttachmentStore } from '../main/chat/AttachmentStore';
+import { attachFilePath } from '../main/chat/filePathLinks';
+import { attachStoredImage } from '../main/chat/imageMenuIpc';
 import { ApprovalModePreference } from '../main/chat/ApprovalModePreference';
 import { ChatService, type ChatServiceDeps, type ChatServiceLogger } from '../main/chat/ChatService';
 import { createCompletionRunMinter } from '../main/chat/completionRuns';
@@ -41,6 +46,14 @@ import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessR
 import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandRegistry';
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
+import { startupSweep } from './recovery/startupSweep';
+import { AttachmentUploads } from './attachments/AttachmentUploads';
+import {
+  PDF_SIGNATURE,
+  startsWithPdfSignature,
+  storedAttachmentContent,
+  type StoredAttachmentContent,
+} from './attachments/storedAttachmentContent';
 import type { SessionPageRequest } from '@shared/sessionPage';
 import type {
   HostAuth,
@@ -112,12 +125,20 @@ export class HostRuntime {
   readonly service: ChatService;
   /** One sequence per session across the service and the emitters that bypass it. */
   readonly eventLog = new SessionEventLog();
+  /** Tasks the startup sweep blocked before ChatService existed to tell their parents; see agentsRecovered. */
+  private recoveredAgents: string[] = [];
   /** The folders Code sessions were recently grounded in; also the allow-list for repository operations. */
   readonly recentFolders: RecentFolderStore;
   private readonly pullRequests: HostCollaborators['pullRequests'];
   private readonly spareWorktrees: HostCollaborators['spareWorktrees'];
   private readonly homeDirectory: string;
   private readonly logger: ChatServiceLogger;
+  private readonly protection: HostProtection;
+  private readonly media: HostCollaborators['media'];
+  /** Null when the app gave no attachment store; the attachment methods are then unavailable. */
+  readonly attachments: AttachmentStore | null;
+  /** Uploads into `attachments`; null with it. */
+  readonly uploads: AttachmentUploads | null;
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
@@ -127,6 +148,10 @@ export class HostRuntime {
     this.spareWorktrees = passedThrough.spareWorktrees;
     this.homeDirectory = environment.homeDirectory;
     this.logger = logger;
+    this.protection = protection;
+    this.media = passedThrough.media;
+    this.attachments = passedThrough.attachments ?? null;
+    this.uploads = this.attachments && new AttachmentUploads(this.attachments, { logger });
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
 
     // App-wide like approval-mode.json: a record of decisions, kept after their conversations.
@@ -167,7 +192,9 @@ export class HostRuntime {
       () => sessionScopeForChat(auth.getState()),
       approvalModes,
       REASONING_EFFORT,
-      new PromptCacheTtlPreference(join(dataDirectory, 'prompt-cache-ttl.json'))
+      new PromptCacheTtlPreference(join(dataDirectory, 'prompt-cache-ttl.json')),
+      // Runs before anything in this run reads a session folder: the last run may have stopped mid-turn.
+      async scope => this.agentsRecovered((await startupSweep(scope, { logger })).blockedTasks)
     );
     keepSessionWritesIn(this.store);
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
@@ -191,6 +218,9 @@ export class HostRuntime {
         requested: sessionId => this.activity.approvalRequested(sessionId),
         settled: sessionId => this.activity.approvalSettled(sessionId),
       },
+      this.store,
+      undefined,
+      // Read back by the startup sweep above when this run stops with a card still open.
       this.store
     );
 
@@ -274,6 +304,21 @@ export class HostRuntime {
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     });
+    if (this.recoveredAgents.length > 0) this.agentsRecovered(this.recoveredAgents.splice(0));
+  }
+
+  /**
+   * Runs inside the store's first use of a scope folder, so it must not wait on the store: the
+   * report is sent once that folder is ready, by a call left running.
+   */
+  private agentsRecovered(childIds: readonly string[]): void {
+    if (childIds.length === 0) return;
+    // A scope swept while ChatService was still being built is reported once it exists.
+    if (!this.service) {
+      this.recoveredAgents.push(...childIds);
+      return;
+    }
+    void this.service.reportRecoveredAgents(childIds);
   }
 
   listSessions() {
@@ -377,6 +422,80 @@ export class HostRuntime {
     return this.service.send(request.sessionId, request.text, request.attachments, {
       notes: rendererNotes(request.notes),
     });
+  }
+
+  continueReply(sessionId: string) {
+    return this.service.continueReply(sessionId);
+  }
+
+  editMessage(sessionId: string, messageId: string, text: string) {
+    return this.service.editMessage(sessionId, messageId, text);
+  }
+
+  /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
+  regenerateReply(sessionId: string, messageId?: string) {
+    return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** Null for an unknown session. */
+  configureSession(sessionId: string, patch: SessionSettingsPatch) {
+    return this.service.configureSession(sessionId, patch);
+  }
+
+  /** `content: null` when the file is gone. */
+  async readAttachment(
+    sessionId: string,
+    attachmentId: string
+  ): Promise<StoredAttachmentContent | { ok: true; content: null }> {
+    const store = this.attachmentStore();
+    // A PDF is refused anyway, so its signature is checked before the whole file is read.
+    const head = await store.readHead(sessionId, attachmentId, PDF_SIGNATURE.length);
+    if (head && startsWithPdfSignature(head)) return { ok: false, reason: 'notReadable' };
+    const bytes = head && (await store.read(sessionId, attachmentId));
+    return bytes ? storedAttachmentContent(bytes) : { ok: true, content: null };
+  }
+
+  /**
+   * disposeDraft marks the draft discarded before its first await, so it starts first: an upload
+   * that begins after that is refused, and the abort then drops the ones already open.
+   */
+  async discardDraftAttachments(draftId: string): Promise<void> {
+    const disposing = this.attachmentStore().disposeDraft(draftId);
+    await Promise.all([disposing, this.uploads?.abortSession(draftId)]);
+  }
+
+  discardAttachment(sessionId: string, attachmentId: string): Promise<void> {
+    return this.attachmentStore().discard(sessionId, attachmentId);
+  }
+
+  copyDraftAttachments(draftId: string, sessionId: string, attachmentIds: string[]): Promise<void> {
+    return this.attachmentStore().copyDraft(draftId, sessionId, attachmentIds);
+  }
+
+  /** An image this machine saved, attached as the image menu's Attach does. */
+  attachStoredImage(sessionId: string, ref: unknown) {
+    return attachStoredImage(sessionId, ref, {
+      media: this.media ?? null,
+      attachments: this.attachmentStore(),
+      readFile,
+    });
+  }
+
+  /** A file a reply named, attached when it is inside a folder shared with the session. */
+  attachFilePath(sessionId: string, path: string) {
+    const store = this.attachmentStore();
+    return attachFilePath(sessionId, path, {
+      scopeFor: id => this.service.fileLinkScope(id),
+      protectedPaths: () => this.protection.tool.paths(),
+      home: this.homeDirectory,
+      stat: candidate => stat(candidate),
+      attach: (id, found) => store.add(id, [{ source: 'path', path: found }]),
+    });
+  }
+
+  private attachmentStore(): AttachmentStore {
+    if (!this.attachments) throw new Error('This host keeps no attachments.');
+    return this.attachments;
   }
 
   stopReply(sessionId: string): void {

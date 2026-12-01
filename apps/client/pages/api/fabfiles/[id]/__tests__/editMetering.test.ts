@@ -70,7 +70,7 @@ vi.mock('@bike4mind/services', () => ({
 vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: async () => [
     { id: 'model-a', backend: 'anthropic' },
-    { id: ChatModels.CLAUDE_4_6_SONNET_BEDROCK, backend: 'anthropic' },
+    { id: ChatModels.CLAUDE_5_5_SONNET_BEDROCK, backend: 'anthropic' },
     { id: 'premium', backend: 'anthropic' },
   ],
   getLlmByModel: (...args: unknown[]) => (m.getLlm(...args), { complete: m.complete }),

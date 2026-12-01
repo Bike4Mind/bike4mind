@@ -81,6 +81,28 @@ export class XAIBackend implements ICompletionBackend {
   async getModelInfo(): Promise<ModelInfo[]> {
     return [
       {
+        id: ChatModels.GROK_4_7,
+        type: 'text' as const,
+        name: 'Grok 4.7',
+        backend: ModelBackend.XAI,
+        contextWindow: 500000,
+        max_tokens: 128000,
+        can_stream: true,
+        pricing: {
+          // Tiered on prompt size like Grok 4.5, but cache reads are 0.25x input, not 4.5's 0.15x.
+          // @see https://docs.x.ai/developers/models
+          200000: { input: 2 / 1000000, output: 6 / 1000000, cache_read: 0.5 / 1000000 },
+          500000: { input: 4 / 1000000, output: 12 / 1000000, cache_read: 1 / 1000000 },
+        },
+        can_think: true,
+        supportsVision: true,
+        supportsTools: true,
+        supportsImageVariation: false,
+        releaseDate: '2026-09-21',
+        description:
+          "xAI's Grok 4.7 reasoning model. 500K context window with vision, tool use, and extended reasoning.",
+      },
+      {
         id: ChatModels.GROK_4_5,
         type: 'text' as const,
         name: 'Grok 4.5',
@@ -109,6 +131,7 @@ export class XAIBackend implements ICompletionBackend {
       },
       {
         id: ChatModels.GROK_4,
+        deprecationDate: '2026-05-15',
         type: 'text' as const,
         name: 'Grok 4',
         backend: ModelBackend.XAI,
@@ -127,50 +150,8 @@ export class XAIBackend implements ICompletionBackend {
           "xAI's Grok 4 reasoning model. Strong at complex problem-solving, coding, math, and multimodal understanding with a 256K context window. Grok 4.5 is newer, cheaper, and has a larger context window.",
       },
       {
-        id: ChatModels.GROK_3,
-        type: 'text' as const,
-        name: 'Grok 3',
-        backend: ModelBackend.XAI,
-        contextWindow: 131072,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $3 / 1M Input tokens, $15 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          131072: { input: 3 / 1000000, output: 15 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: false,
-        supportsTools: true,
-        supportsImageVariation: false,
-        description:
-          "xAI's legacy Grok 3 model. Superseded by Grok 4.5, which is cheaper and adds reasoning, vision, and a 500K context window. No longer recommended.",
-        // Superseded by Grok 4.5 on every axis including price. Grok 3 still resolves upstream,
-        // so this date is what removes it from the picker; resolveDeprecatedModelId upgrades
-        // sessions already pinned to it.
-        deprecationDate: '2026-07-25',
-      },
-      {
-        id: ChatModels.GROK_3_FAST,
-        type: 'text' as const,
-        name: 'Grok 3 Fast',
-        backend: ModelBackend.XAI,
-        contextWindow: 131072,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $5 / 1M Input tokens, $25 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          131072: { input: 5 / 1000000, output: 25 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: false,
-        supportsTools: true,
-        supportsImageVariation: false,
-        description:
-          "xAI's Grok 3 model optimized for speed. Same underlying capabilities as Grok 3 but served on faster infrastructure for significantly reduced response times.",
-        deprecationDate: '2025-09-15',
-      },
-      {
         id: ChatModels.GROK_3_MINI,
+        deprecationDate: '2026-02-28',
         type: 'text' as const,
         name: 'Grok 3 Mini',
         backend: ModelBackend.XAI,
@@ -187,104 +168,6 @@ export class XAIBackend implements ICompletionBackend {
         supportsImageVariation: false,
         description:
           "xAI's lightweight reasoning model with thinking capabilities. Fast, smart, and cost-effective for logic-based tasks. Raw thinking traces are accessible.",
-      },
-      {
-        id: ChatModels.GROK_3_MINI_FAST,
-        type: 'text' as const,
-        name: 'Grok 3 Mini Fast',
-        backend: ModelBackend.XAI,
-        contextWindow: 131072,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $0.60 / 1M Input tokens, $4 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          131072: { input: 0.6 / 1000000, output: 4 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: true,
-        supportsVision: false,
-        supportsTools: true,
-        supportsImageVariation: false,
-        description:
-          "xAI's speed-optimized Grok 3 Mini with thinking capabilities. Same model as Grok 3 Mini but with significantly faster response times.",
-        deprecationDate: '2025-09-15',
-      },
-      {
-        id: ChatModels.GROK_2_VISION,
-        type: 'text' as const,
-        name: 'Grok 2 Vision',
-        backend: ModelBackend.XAI,
-        contextWindow: 32768,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $2.00 / 1M Input tokens, $10.00 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          8192: { input: 2.0 / 1000000, output: 10.0 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        description:
-          "xAI's multimodal Grok 2 model with vision capabilities. Processes both images and text for tasks requiring visual understanding.",
-        deprecationDate: '2025-09-15',
-      },
-      {
-        id: ChatModels.GROK_2,
-        type: 'text' as const,
-        name: 'Grok 2',
-        backend: ModelBackend.XAI,
-        contextWindow: 131072,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $2.00 / 1M Input tokens, $10.00 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          131072: { input: 2.0 / 1000000, output: 10.0 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: false,
-        supportsTools: true,
-        supportsImageVariation: false,
-        description: "xAI's legacy Grok 2 model with a 131K context window. Superseded by Grok 4.5.",
-        deprecationDate: '2025-09-15',
-      },
-      {
-        id: ChatModels.GROK_BETA,
-        type: 'text' as const,
-        name: 'Grok Beta',
-        backend: ModelBackend.XAI,
-        contextWindow: 32768,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $5.00 / 1M Input tokens, $15.00 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          131072: { input: 5 / 1000000, output: 15 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: false,
-        supportsTools: true,
-        supportsImageVariation: false,
-        deprecationDate: '2025-09-15', // Deprecated - same as Grok 3 Fast and Grok 2 Vision
-        description: "xAI's legacy beta text model. No longer recommended - use Grok 4.5 instead.",
-      },
-      {
-        id: ChatModels.GROK_VISION_BETA,
-        type: 'text' as const,
-        name: 'Grok Vision Beta',
-        backend: ModelBackend.XAI,
-        contextWindow: 32768,
-        max_tokens: 16384,
-        can_stream: true,
-        pricing: {
-          // $5.00 / 1M Input tokens, $15.00 / 1M Output tokens. @see https://docs.x.ai/docs/models#models-and-pricing
-          8192: { input: 5 / 1000000, output: 15 / 1000000 },
-        } as Record<number, { input: number; output: number }>,
-        can_think: false,
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        deprecationDate: '2025-09-15', // Deprecated - same as Grok 3 Fast and Grok 2 Vision
-        description:
-          "xAI's legacy beta multimodal model with vision capabilities. Use Grok 4.5 instead, which also supports vision.",
       },
       // XAI Image Models
       {

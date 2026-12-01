@@ -319,11 +319,11 @@ export function LakeInfoPanel({
                   Access
                 </Button>
               </Tooltip>
-              {/* Draft is excluded from grounding until an owner or admin explicitly publishes it
+              {/* Draft is excluded from grounding until an owner or admin explicitly takes it live
                   - adding files no longer does this as a side effect. Matches promoteDataLake and
                   activateIfDraft's `$in: ['draft', null]`. */}
               {isDraftLake(lake) && (
-                <Tooltip title="Publish this lake so it starts grounding answers" size="sm">
+                <Tooltip title="Go live so this lake starts grounding answers" size="sm">
                   <Button
                     size="sm"
                     variant="soft"
@@ -334,7 +334,7 @@ export function LakeInfoPanel({
                     onClick={() => promoteLake.mutate(lake.id)}
                     sx={{ flexShrink: 0, fontSize: '13px' }}
                   >
-                    Publish
+                    Go live
                   </Button>
                 </Tooltip>
               )}
@@ -349,7 +349,7 @@ export function LakeInfoPanel({
                     onClick={() => setDemoteConfirmOpen(true)}
                     sx={{ flexShrink: 0, fontSize: '13px' }}
                   >
-                    Move to draft
+                    Move back to draft
                   </Button>
                 </Tooltip>
               )}
@@ -890,7 +890,7 @@ export function LakeInfoPanel({
             <DialogTitle>Move this lake back to draft?</DialogTitle>
             <DialogContent>
               {lake.name} stops grounding answers for everyone who can read it, including chats already scoped to it.
-              Its files stay stored and indexed, and publishing it again restores grounding.
+              Its files stay stored and indexed, and going live again restores grounding.
             </DialogContent>
             <DialogActions>
               <Button
@@ -900,7 +900,7 @@ export function LakeInfoPanel({
                 data-testid="datalake-demote-confirm-btn"
                 onClick={() => demoteLake.mutate(lake.id, { onSuccess: () => setDemoteConfirmOpen(false) })}
               >
-                Move to draft
+                Move back to draft
               </Button>
               <Button variant="plain" color="neutral" onClick={() => setDemoteConfirmOpen(false)}>
                 Cancel

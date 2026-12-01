@@ -6,6 +6,7 @@ import {
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_REVIEW_BACKLOG_LIMIT_MAX,
   RESEARCH_CONFIG_NAME_MAX_CHARS,
+  RESEARCH_DOMAIN_LIST_MAX,
   RESEARCH_FEED_URL_MAX_CHARS,
   RESEARCH_MAX_RESULTS_DEFAULT,
   RESEARCH_MIN_RELEVANCE_DEFAULT,
@@ -15,6 +16,7 @@ import {
   createResearchConfig,
   deleteResearchConfig,
   listResearchConfigs,
+  moveResearchSite,
   setResearchSchedulePaused,
   updateResearchConfig,
   RESEARCH_CONFIGS_PER_LAKE_MAX,
@@ -1339,5 +1341,148 @@ describe('structured History and config snapshots', () => {
     const { adapters, record } = makeAdapters();
     await createResearchConfig(lake(), actor(), NO_GRANTS, { name: 'Weekly', query: 'erosion' }, adapters);
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'researchConfig', id: 'new' } }));
+  });
+});
+
+describe('moveResearchSite', () => {
+  const lists = (overrides: Partial<IDataLakeResearchConfigDocument> = {}) =>
+    storedConfig({
+      trustedDomains: ['trusted.org'],
+      reviewDomains: ['example.com'],
+      blockedDomains: ['blocked.net'],
+      unlistedSources: 'review',
+      ...overrides,
+    });
+
+  const move = (
+    stored: IDataLakeResearchConfigDocument,
+    domain: string,
+    list: Parameters<typeof moveResearchSite>[2]['list']
+  ) => {
+    const made = makeAdapters({ findByIdInLake: vi.fn(async () => stored) });
+    return {
+      ...made,
+      run: () => moveResearchSite('config-1', lake(), { domain, list }, actor(), NO_GRANTS, made.adapters),
+    };
+  };
+
+  it('moves a site to another list and removes it from the rest, writing only the three lists', async () => {
+    const { run, repo } = move(lists(), 'https://www.Example.com/post', 'blocked');
+
+    await run();
+
+    const patch = repo.updateConfig.mock.calls[0][2] as Record<string, unknown>;
+    expect(patch).toMatchObject({
+      trustedDomains: ['trusted.org'],
+      reviewDomains: [],
+      blockedDomains: ['blocked.net', 'example.com'],
+      lastUpdatedByUserId: ACTOR_ID,
+    });
+    expect(Object.keys(patch).sort()).toEqual(
+      ['allowedDomains', 'blockedDomains', 'lastUpdatedByUserId', 'reviewDomains', 'trustedDomains'].sort()
+    );
+  });
+
+  it('removes a site from every list when the target is none', async () => {
+    const { run, repo } = move(lists({ trustedDomains: ['example.com', 'trusted.org'] }), 'example.com', 'none');
+
+    await run();
+
+    expect(repo.updateConfig.mock.calls[0][2]).toMatchObject({
+      trustedDomains: ['trusted.org'],
+      reviewDomains: [],
+      blockedDomains: ['blocked.net'],
+    });
+  });
+
+  it('records a History row naming the site and the list, with undoable lever changes', async () => {
+    const { run, record } = move(lists(), 'example.com', 'blocked');
+
+    await run();
+
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'update-research-config',
+        target: { kind: 'researchConfig', id: 'config-1' },
+        changes: [{ field: 'researchConfig', kind: 'literal', after: 'moved example.com to Never use: Weekly sweep' }],
+        leverChanges: expect.arrayContaining([
+          { lever: 'reviewDomains', before: ['example.com'], after: [] },
+          { lever: 'blockedDomains', before: ['blocked.net'], after: ['blocked.net', 'example.com'] },
+        ]),
+      })
+    );
+  });
+
+  it('writes nothing and records nothing when the site is already only on the target list', async () => {
+    const { run, repo, record } = move(lists(), 'example.com', 'review');
+
+    await run();
+
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('404s on a config that is not in this lake', async () => {
+    const { adapters } = makeAdapters({ findByIdInLake: vi.fn(async () => null as never) });
+    await expect(
+      moveResearchSite('nope', lake(), { domain: 'a.com', list: 'trusted' }, actor(), NO_GRANTS, adapters)
+    ).rejects.toThrow(/not found/i);
+  });
+
+  it('refuses an entry that is not a site', async () => {
+    const { run, repo } = move(lists(), 'not a host!!', 'trusted');
+    await expect(run()).rejects.toThrow(/not a site address/);
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses a public suffix as trusted while trusted results are added automatically', async () => {
+    const { run, repo } = move(lists({ autoAdmitTrusted: true }), 'github.io', 'trusted');
+    await expect(run()).rejects.toThrow(/covers every site under it/);
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses to move the last listed site off the lists when unlisted sources are dropped', async () => {
+    const { run, repo } = move(
+      lists({ trustedDomains: [], reviewDomains: ['example.com'], unlistedSources: 'drop' }),
+      'example.com',
+      'blocked'
+    );
+    await expect(run()).rejects.toThrow(/at least one site/);
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the target list already holds the maximum', async () => {
+    const full = Array.from({ length: RESEARCH_DOMAIN_LIST_MAX }, (_, i) => `site${i}.com`);
+    const { run, repo } = move(lists({ blockedDomains: full }), 'example.com', 'blocked');
+    await expect(run()).rejects.toThrow(/already holds 50 sites/);
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('accepts a move into a full list when the site is already on it', async () => {
+    const full = Array.from({ length: RESEARCH_DOMAIN_LIST_MAX - 1 }, (_, i) => `site${i}.com`);
+    const { run, repo } = move(
+      lists({ blockedDomains: [...full, 'example.com'], reviewDomains: ['other.org'] }),
+      'example.com',
+      'blocked'
+    );
+    await run();
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses Always use or Ask me first for a site under a blocked parent', async () => {
+    const stored = lists({ blockedDomains: ['example.com'], reviewDomains: [], trustedDomains: ['trusted.org'] });
+    await expect(move(stored, 'news.example.com', 'trusted').run()).rejects.toThrow(
+      'example.com is on Never use, which covers this site'
+    );
+    await expect(move(stored, 'news.example.com', 'review').run()).rejects.toThrow(
+      'example.com is on Never use, which covers this site'
+    );
+  });
+
+  it('still lets a site under a blocked parent move to Never use or off the lists', async () => {
+    const stored = lists({ blockedDomains: ['example.com'], trustedDomains: ['news.example.com'] });
+    const { run, repo } = move(stored, 'news.example.com', 'none');
+    await run();
+    expect(repo.updateConfig).toHaveBeenCalledTimes(1);
   });
 });

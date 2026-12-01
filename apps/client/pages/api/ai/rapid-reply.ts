@@ -108,7 +108,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         : isOpti
           ? {
               id: 'opti-fallback',
-              rapidModelId: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+              rapidModelId: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
               systemPrompt: OPTI_RAPID_SYSTEM_PROMPT,
               // generateRapidReply caps at 50 anyway; keep the mapping honest at 50.
               maxTokens: 50,

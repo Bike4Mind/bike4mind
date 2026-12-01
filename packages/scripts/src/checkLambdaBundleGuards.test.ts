@@ -94,6 +94,22 @@ describe('the hosted build prunes test routes via postbuild', () => {
     expect(pkg.scripts.postbuild).toContain('pruneServerTrace.mjs --if-standalone .next');
   });
 
+  it('points the trace prune at the same standalone tree the route prune edits', () => {
+    const pkg = JSON.parse(read('apps/client/package.json')) as { scripts: Record<string, string> };
+    const standaloneNext = '.next/standalone/apps/client/.next';
+    expect(pkg.scripts.postbuild).toContain(`pruneTestRoutes.mjs --if-standalone ${standaloneNext} `);
+    expect(pkg.scripts.postbuild).toContain(`--standalone-next=${standaloneNext}`);
+  });
+
+  it('deletes the test routes before the trace prune picks which trace keeps a shared file', () => {
+    // The trace prune lets any route still in the standalone tree keep a file. Run first, it could
+    // leave a file only in a test route's trace, which OpenNext never reads once that route is gone.
+    const { postbuild } = (JSON.parse(read('apps/client/package.json')) as { scripts: Record<string, string> }).scripts;
+    const routePrune = postbuild.indexOf('pruneTestRoutes.mjs');
+    expect(routePrune).toBeGreaterThan(-1);
+    expect(routePrune).toBeLessThan(postbuild.indexOf('pruneServerTrace.mjs'));
+  });
+
   it('enables pre/post lifecycle scripts, or postbuild above never fires', () => {
     const npmrc = read('.npmrc');
     expect(npmrc).toMatch(/^enable-pre-post-scripts=true$/m);

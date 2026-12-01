@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import type { ChatSessionStatusEvent } from '@shared/chat';
 import { hostErrorData, hostMethods, type HostResult } from '@shared/hostProtocol';
+import { AttachmentStore } from '../main/chat/AttachmentStore';
 import { HostRuntime, hostProtectedLocations, type HostEnvironment, type HostEventSink } from '.';
 import { HostEventRelay, HostServer, createInProcessTransport } from './server';
 
@@ -47,9 +48,14 @@ function recordingSink() {
   return { events, statuses };
 }
 
-async function headlessRuntime(pullRequests?: { forget: (sessionId: string) => Promise<void> }) {
-  const dataDirectory = await mkdtemp(join(tmpdir(), 'b4m-host-runtime-'));
-  roots.push(dataDirectory);
+async function headlessRuntime(
+  pullRequests?: { forget: (sessionId: string) => Promise<void> },
+  withAttachments = false,
+  /** Another run's directory, to start a host where a previous one stopped. */
+  existingDirectory?: string
+) {
+  const dataDirectory = existingDirectory ?? (await mkdtemp(join(tmpdir(), 'b4m-host-runtime-')));
+  if (!existingDirectory) roots.push(dataDirectory);
   const environment: HostEnvironment = {
     dataDirectory,
     homeDirectory: join(dataDirectory, 'home'),
@@ -58,27 +64,83 @@ async function headlessRuntime(pullRequests?: { forget: (sessionId: string) => P
   };
   const logger = { debug: vi.fn(), warn: vi.fn() };
   const { events, statuses } = recordingSink();
+  const attachments = withAttachments ? new AttachmentStore(join(dataDirectory, 'attachments'), logger) : undefined;
   const runtime = new HostRuntime({
     environment,
     events,
     auth: { getApiClient: () => null, getState: () => signedOut },
     logger,
     protection: hostProtectedLocations(environment, logger),
-    collaborators: pullRequests
-      ? {
-          pullRequests: () => ({
-            bindForAgent: vi.fn(),
-            dismiss: vi.fn(),
-            forget: pullRequests.forget,
-          }),
-        }
-      : {},
+    collaborators: {
+      ...(pullRequests && {
+        pullRequests: () => ({
+          bindForAgent: vi.fn(),
+          dismiss: vi.fn(),
+          forget: pullRequests.forget,
+        }),
+      }),
+      ...(attachments && { attachments }),
+    },
   });
   runtimes.push(runtime);
-  return { runtime, dataDirectory, statuses };
+  return { runtime, dataDirectory, statuses, attachments };
 }
 
 describe('HostRuntime without Electron', () => {
+  it('tells a parent, on the next start, about a child task the stopped host left running', async () => {
+    const stopped = await headlessRuntime();
+    const parent = await stopped.runtime.store.create();
+    const child = await stopped.runtime.store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task' },
+      workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+      workerTask: {
+        version: 1,
+        contract: {
+          version: 1,
+          outcome: 'Bounded task',
+          rationale: 'Focused scope',
+          role: 'implementation',
+          paths: [],
+          contextReferences: [],
+          ownedChanges: [],
+          coordinationConstraints: [],
+          nonGoals: [],
+          acceptanceCriteria: ['Observed result'],
+          verification: [],
+          assumptions: [],
+          escalationConditions: [],
+        },
+        automaticUpgrades: 0,
+        resolvedDecisions: [],
+        attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+        state: { status: 'running' },
+      },
+    });
+    await stopped.runtime.store.appendMessage(child.id, {
+      id: 'task-prompt',
+      role: 'user',
+      content: 'Do the task',
+      createdAt: '2026-11-30T11:00:00.000Z',
+    });
+    stopped.runtime.service.dispose();
+
+    const next = await headlessRuntime(undefined, false, stopped.dataDirectory);
+    await next.runtime.listSessions();
+
+    const report = await vi.waitUntil(
+      async () =>
+        (await next.runtime.store.get(parent.id))?.messages.find(message => message.reportedChildId === child.id),
+      { timeout: 5000, interval: 10 }
+    );
+    expect(report).toMatchObject({
+      system: true,
+      display: 'The session "Do the task" was stopped before it finished.',
+    });
+    const swept = await next.runtime.store.get(child.id);
+    expect(swept?.workerTask?.state.status).toBe('blocked');
+    expect(swept?.messages.at(-1)?.stopReason).toBe('host_stopped');
+  });
+
   it('lists no sessions on a fresh data directory', async () => {
     const { runtime } = await headlessRuntime();
 
@@ -239,6 +301,48 @@ describe('HostRuntime projects without Electron', () => {
     expect(result).toMatchObject({ ok: true, listing: { path: await realpath(home) } });
     expect(result.ok && result.listing.entries.map(entry => entry.name)).toEqual(['code']);
     await expect(runtime.browseDirectory('~/missing')).resolves.toMatchObject({ ok: false, reason: 'notFound' });
+  });
+});
+
+describe('HostRuntime readAttachment', () => {
+  async function runtimeWithAttachment(name: string, data: Uint8Array) {
+    const { runtime, attachments } = await headlessRuntime(undefined, true);
+    if (!attachments) throw new Error('expected an attachment store');
+    const session = await runtime.createSession();
+    const { attachments: added } = await attachments.add(session.id, [{ source: 'bytes', name, data }]);
+    return { runtime, attachments, sessionId: session.id, attachmentId: added[0].id };
+  }
+
+  it('refuses a stored PDF from its head, without reading the whole file', async () => {
+    const { runtime, attachments, sessionId, attachmentId } = await runtimeWithAttachment(
+      'doc.txt',
+      new TextEncoder().encode('%PDF-1.7 body')
+    );
+    const read = vi.spyOn(attachments, 'read');
+
+    await expect(runtime.readAttachment(sessionId, attachmentId)).resolves.toEqual({
+      ok: false,
+      reason: 'notReadable',
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('answers null content for an attachment whose file is gone', async () => {
+    const { runtime, sessionId } = await runtimeWithAttachment('notes.txt', new TextEncoder().encode('hi'));
+
+    await expect(runtime.readAttachment(sessionId, 'no-such-attachment')).resolves.toEqual({
+      ok: true,
+      content: null,
+    });
+  });
+
+  it('reads the text of a stored text file', async () => {
+    const { runtime, sessionId, attachmentId } = await runtimeWithAttachment(
+      'notes.txt',
+      new TextEncoder().encode('hi')
+    );
+
+    await expect(runtime.readAttachment(sessionId, attachmentId)).resolves.toEqual({ ok: true, content: 'hi' });
   });
 });
 

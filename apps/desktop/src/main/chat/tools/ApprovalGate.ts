@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sep } from 'node:path';
 import type { ChatApprovalAnswer } from '@shared/chat';
+import { type ApprovalJournalStore, openedLine, settledLine } from './approvalJournal';
 import { type ChatAllowanceStore, type StoredChatAllowances, storedChatAllowancesSchema } from './chatAllowances';
 import type { ApprovalAlways, ApprovalPart, PartAskKind } from './types';
 
@@ -130,6 +131,8 @@ export interface ApprovalRequestOptions {
    * "always", so five parallel fetches need one click rather than five.
    */
   recheck?: () => Promise<ChatApprovalAnswer | null>;
+  /** The tool the card asks about, as the model named it: what the approval journal records. */
+  tool?: string;
 }
 
 /**
@@ -186,10 +189,21 @@ export class ApprovalGate {
   /** Deleted conversations: nothing is read into or written for them again. Ids are never reused. */
   private readonly forgotten = new Set<string>();
 
+  /** sessionId -> the cards this gate journaled as open and has not settled; see journalOpened. */
+  private readonly journaled = new Map<string, Set<string>>();
+
+  /** sessionId -> its journal writes, in order. Apart from `writes`, so allowances never wait on them. */
+  private readonly journalWrites = new Map<string, Promise<void>>();
+
+  /**
+   * `journal` records each card while it is open (see approvalJournal), so a host that stops
+   * under one can tell the user when it starts again. It never delays a card or its answer.
+   */
   constructor(
     private readonly listener?: ApprovalGateListener,
     private readonly store?: ChatAllowanceStore,
-    private readonly warn: (message: string) => void = message => console.warn(message)
+    private readonly warn: (message: string) => void = message => console.warn(message),
+    private readonly journal?: ApprovalJournalStore
   ) {}
 
   /**
@@ -351,7 +365,11 @@ export class ApprovalGate {
           if (options.always) this.rememberShell(sessionId, key, options.always);
           this.persist(sessionId);
         }
-        if (announced) this.listener?.settled(sessionId);
+        if (announced) {
+          // 'app-quit' leaves the card in the journal: nobody answered it, and the next start says so.
+          if (settledBy !== 'app-quit') this.journalSettled(sessionId, approvalId);
+          this.listener?.settled(sessionId);
+        }
         resolve({
           ...answer,
           ...(answer.decision === 'always' && !keep ? { decision: 'once' } : {}),
@@ -375,6 +393,7 @@ export class ApprovalGate {
       }
 
       announced = true;
+      this.journalOpened(sessionId, approvalId, options);
       this.listener?.requested(sessionId);
       announce(approvalId);
     });
@@ -430,9 +449,16 @@ export class ApprovalGate {
         this.pending.delete(approvalId);
       }
     }
+    this.journaled.delete(sessionId);
+    const journal = this.journal;
+    const journalDeleted = journal
+      ? this.enqueueJournal(sessionId, () => journal.deleteApprovalJournal(sessionId))
+      : Promise.resolve();
     const store = this.store;
-    if (!store) return Promise.resolve();
-    return this.enqueue(sessionId, () => store.deleteChatAllowances(sessionId));
+    if (!store) return journalDeleted;
+    return Promise.all([journalDeleted, this.enqueue(sessionId, () => store.deleteChatAllowances(sessionId))]).then(
+      () => undefined
+    );
   }
 
   /** Drops everything in memory; what is stored stays for the next launch. */
@@ -446,6 +472,7 @@ export class ApprovalGate {
     this.loaded.clear();
     this.revokedBeforeLoad.clear();
     this.unsaved.clear();
+    this.journaled.clear();
   }
 
   private load(sessionId: string): Promise<void> {
@@ -555,9 +582,47 @@ export class ApprovalGate {
     return next;
   }
 
-  /** Resolves once every disk write queued so far for this session has finished. */
-  flush(sessionId: string): Promise<void> {
-    return this.writes.get(sessionId) ?? Promise.resolve();
+  /** Resolves once every disk write queued so far for this session has finished, journal writes included. */
+  async flush(sessionId: string): Promise<void> {
+    await Promise.all([this.writes.get(sessionId), this.journalWrites.get(sessionId)]);
+  }
+
+  /** Queued, not awaited: the card is shown at once, and a failed write costs only the notice. */
+  private journalOpened(sessionId: string, approvalId: string, options: ApprovalRequestOptions): void {
+    const journal = this.journal;
+    if (!journal || this.forgotten.has(sessionId)) return;
+    const open = this.journaled.get(sessionId) ?? new Set<string>();
+    open.add(approvalId);
+    this.journaled.set(sessionId, open);
+    const line = openedLine({
+      approvalId,
+      tool: options.tool ?? '',
+      question: options.question === true,
+      openedAt: new Date().toISOString(),
+    });
+    void this.enqueueJournal(sessionId, () => journal.appendApprovalJournal(sessionId, line));
+  }
+
+  /** The last open card going deletes the file, so a conversation at rest has no journal at all. */
+  private journalSettled(sessionId: string, approvalId: string): void {
+    const journal = this.journal;
+    const open = this.journaled.get(sessionId);
+    if (!journal || this.forgotten.has(sessionId) || !open?.delete(approvalId)) return;
+    if (open.size > 0) {
+      const line = settledLine(approvalId);
+      void this.enqueueJournal(sessionId, () => journal.appendApprovalJournal(sessionId, line));
+      return;
+    }
+    this.journaled.delete(sessionId);
+    void this.enqueueJournal(sessionId, () => journal.deleteApprovalJournal(sessionId));
+  }
+
+  private enqueueJournal(sessionId: string, operation: () => Promise<void>): Promise<void> {
+    const next = (this.journalWrites.get(sessionId) ?? Promise.resolve())
+      .then(operation)
+      .catch(error => this.warn(`APPROVALS: could not update the approval journal for ${sessionId}: ${String(error)}`));
+    this.journalWrites.set(sessionId, next);
+    return next;
   }
 
   private rememberShell(sessionId: string, key: string, always: ApprovalAlways): void {

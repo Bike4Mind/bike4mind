@@ -7,6 +7,7 @@ import {
   adminAudienceIdsFor,
   canDelistListing,
   canRestoreListing,
+  closeOpenProposals,
   findListing,
   notifyUser,
 } from '@bike4mind/server-utils/skillMarket/market';
@@ -66,6 +67,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
       { $set: { reviewStatus: 'superseded' } }
     );
     await SkillListingReport.updateMany({ listingId, status: 'open' }, { $set: { status: 'actioned', ...resolved } });
+    await closeOpenProposals(listingId);
     await notifyUser(
       listing.authorUserId,
       `/${listing.name} was removed from the Skill Market`,

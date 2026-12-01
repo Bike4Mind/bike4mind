@@ -41,12 +41,17 @@ import ClaudeCodeExportDialog from '@client/app/components/SkillsManagement/Clau
 import type { MarketplaceOwner } from '@client/app/components/SkillsManagement/ClaudeCodeMarketplaceTab';
 import {
   conflictInfo,
+  isOverwriteConflict,
   useImportListing,
   useListingDetail,
+  useDecideProposal,
   useMarketMe,
   useModerateListing,
+  useProposeUpdate,
+  usePullLiveVersion,
   useRateListing,
   useReportListing,
+  useSubmitNewVersion,
   type ListingDetail as ListingDetailData,
 } from '@client/app/hooks/data/skillMarket';
 import MarketCard from './MarketCard';
@@ -76,9 +81,82 @@ const REPORT_REASONS: Array<{ value: SkillListingReportReason; label: string }> 
 const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, token }) => {
   const navigate = useNavigate();
   const importListing = useImportListing();
+  const submitVersion = useSubmitNewVersion();
+  const pullLive = usePullLiveVersion();
+  const propose = useProposeUpdate();
+  const decideProposal = useDecideProposal();
+  const [proposeOpen, setProposeOpen] = useState(false);
+  const [proposeNote, setProposeNote] = useState('');
   const [rename, setRename] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
+  const [pullPrompt, setPullPrompt] = useState(false);
   const { listing, myImport, viewer } = data;
+
+  const submitFromCopy = async (overwrite = false) => {
+    if (!myImport?.skill) return;
+    setError(null);
+    try {
+      const { version } = await submitVersion.mutateAsync({
+        listingId: listing.id,
+        fromSkillId: myImport.skill.id,
+        ...(overwrite ? { overwrite: true } : {}),
+      });
+      setOverwritePrompt(null);
+      toast.success(`Submitted v${version.version} of /${listing.name}`);
+    } catch (e) {
+      if (!overwrite && isOverwriteConflict(e)) {
+        setOverwritePrompt(getErrorMessage(e));
+        return;
+      }
+      setOverwritePrompt(null);
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const submitProposal = async () => {
+    if (!myImport?.skill) return;
+    setError(null);
+    try {
+      await propose.mutateAsync({
+        listingId: listing.id,
+        skillId: myImport.skill.id,
+        ...(proposeNote.trim() ? { note: proposeNote.trim() } : {}),
+      });
+      setProposeOpen(false);
+      setProposeNote('');
+      toast.success('Proposal sent to the maintainers');
+    } catch (e) {
+      setProposeOpen(false);
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const withdrawProposal = async () => {
+    if (!viewer.myOpenProposal) return;
+    setError(null);
+    try {
+      await decideProposal.mutateAsync({ proposalId: viewer.myOpenProposal.id, action: 'withdraw' });
+      toast.success('Proposal withdrawn');
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
+  };
+
+  const pullLiveIntoSkill = async (confirmed = false) => {
+    setPullPrompt(false);
+    setError(null);
+    try {
+      const { version } = await pullLive.mutateAsync({ listingId: listing.id, ...(confirmed ? { confirmed } : {}) });
+      toast.success(`Your skill now matches v${version}`);
+    } catch (e) {
+      if (!confirmed && conflictInfo(e)?.code === 'source_changed') {
+        setPullPrompt(true);
+        return;
+      }
+      setError(getErrorMessage(e));
+    }
+  };
 
   const run = async (name?: string) => {
     setError(null);
@@ -100,9 +178,54 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
 
   if (viewer.isAuthor) {
     return (
-      <Alert color="neutral" variant="soft">
-        This is your listing. Edit the source skill, then submit a new version from My listings.
-      </Alert>
+      <Stack spacing={1}>
+        <Alert color="neutral" variant="soft">
+          This is your listing. Edit the source skill, then submit a new version from My listings.
+        </Alert>
+        {viewer.liveBehindAuthor ? (
+          <>
+            <Typography level="body-xs" textColor="text.tertiary">
+              {data.version?.submittedByName ?? 'A maintainer'} published the live version. Your source skill does not
+              include it yet, and submitting from it would replace their changes.
+            </Typography>
+            <Button
+              variant="outlined"
+              loading={pullLive.isPending}
+              onClick={() => (viewer.sourceModified === false ? void pullLiveIntoSkill() : setPullPrompt(true))}
+              data-testid="market-pull-live-btn"
+            >
+              Pull the live version into my skill
+            </Button>
+            {pullPrompt ? (
+              <Modal open onClose={() => setPullPrompt(false)}>
+                <ModalDialog sx={{ width: 460, maxWidth: '95vw' }} data-testid="market-pull-live-dialog">
+                  <ModalClose />
+                  <DialogTitle>Replace your skill with the live version?</DialogTitle>
+                  <DialogContent>
+                    <Typography level="body-sm">
+                      Your source skill&apos;s body, description, tools and files will be replaced by the live version.
+                      Edits you have not submitted are lost.
+                    </Typography>
+                    <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 2 }}>
+                      <Button variant="plain" color="neutral" onClick={() => setPullPrompt(false)}>
+                        Cancel
+                      </Button>
+                      <Button
+                        color="warning"
+                        onClick={() => void pullLiveIntoSkill(true)}
+                        data-testid="market-pull-live-confirm"
+                      >
+                        Replace my skill
+                      </Button>
+                    </Stack>
+                  </DialogContent>
+                </ModalDialog>
+              </Modal>
+            ) : null}
+          </>
+        ) : null}
+        {error ? <Alert color="danger">{error}</Alert> : null}
+      </Stack>
     );
   }
 
@@ -136,6 +259,76 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         </Alert>
       ) : null}
 
+      {viewer.canSubmitVersion && myImport?.skill && myImport.locallyModified && !myImport.matchesListing ? (
+        <Button
+          variant="outlined"
+          loading={submitVersion.isPending && overwritePrompt === null}
+          onClick={() => void submitFromCopy()}
+          data-testid="market-submit-from-copy-btn"
+        >
+          Submit as new version
+        </Button>
+      ) : null}
+
+      {viewer.myOpenProposal ? (
+        <Alert color="primary" variant="soft" data-testid="market-propose-status">
+          <Box sx={{ flex: 1 }}>
+            <Typography level="title-sm">Your proposal is waiting for a maintainer</Typography>
+            <Typography level="body-xs">Proposing again replaces it.</Typography>
+          </Box>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            loading={decideProposal.isPending}
+            onClick={() => void withdrawProposal()}
+            data-testid="market-propose-withdraw-btn"
+          >
+            Withdraw
+          </Button>
+        </Alert>
+      ) : null}
+
+      {viewer.canPropose && myImport?.skill ? (
+        <Button variant="outlined" onClick={() => setProposeOpen(true)} data-testid="market-propose-btn">
+          {viewer.myOpenProposal ? 'Replace my proposal' : 'Propose this update'}
+        </Button>
+      ) : null}
+
+      {proposeOpen ? (
+        <Modal open onClose={() => setProposeOpen(false)}>
+          <ModalDialog sx={{ width: 460, maxWidth: '95vw' }} data-testid="market-propose-dialog">
+            <ModalClose />
+            <DialogTitle>Propose your changes</DialogTitle>
+            <DialogContent>
+              <Typography level="body-sm" sx={{ mb: 1.5 }}>
+                A maintainer sees your edited /{myImport?.skill?.name} next to the live version and can accept it as a
+                new version. Later edits to your copy are not included.
+              </Typography>
+              <Textarea
+                minRows={3}
+                placeholder="What did you change and why? (optional)"
+                value={proposeNote}
+                onChange={e => setProposeNote(e.target.value.slice(0, 2000))}
+                slotProps={{ textarea: { 'data-testid': 'market-propose-note' } }}
+              />
+              <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 2 }}>
+                <Button variant="plain" color="neutral" onClick={() => setProposeOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  loading={propose.isPending}
+                  onClick={() => void submitProposal()}
+                  data-testid="market-propose-submit-btn"
+                >
+                  Send proposal
+                </Button>
+              </Stack>
+            </DialogContent>
+          </ModalDialog>
+        </Modal>
+      ) : null}
+
       {viewer.canImport ? (
         <Button
           size="lg"
@@ -151,6 +344,33 @@ const ImportCard: FC<{ data: ListingDetailData; token?: string }> = ({ data, tok
         You get your own copy of the reviewed version. Updates are never applied without your OK.
       </Typography>
       {error ? <Alert color="danger">{error}</Alert> : null}
+
+      {overwritePrompt !== null ? (
+        <Modal open onClose={() => setOverwritePrompt(null)}>
+          <ModalDialog sx={{ width: 460, maxWidth: '95vw' }} data-testid="market-overwrite-dialog">
+            <ModalClose />
+            <DialogTitle>Replace someone else&apos;s work?</DialogTitle>
+            <DialogContent>
+              <Typography level="body-sm" data-testid="market-overwrite-message">
+                {overwritePrompt}
+              </Typography>
+              <Stack direction="row" justifyContent="flex-end" spacing={1} sx={{ mt: 2 }}>
+                <Button variant="plain" color="neutral" onClick={() => setOverwritePrompt(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  color="warning"
+                  loading={submitVersion.isPending}
+                  onClick={() => void submitFromCopy(true)}
+                  data-testid="market-overwrite-confirm"
+                >
+                  Submit anyway
+                </Button>
+              </Stack>
+            </DialogContent>
+          </ModalDialog>
+        </Modal>
+      ) : null}
 
       {rename !== null ? (
         <Modal open onClose={() => setRename(null)}>
@@ -481,6 +701,11 @@ const ListingDetail: FC<{ listingId?: string; token?: string }> = ({ listingId, 
               <Typography level="body-sm" textColor="text.secondary">
                 by {listing.authorName || 'a Bike4Mind user'}
               </Typography>
+              {version?.submittedByName ? (
+                <Typography level="body-sm" textColor="text.tertiary" data-testid="market-listing-submitter">
+                  v{version.version} published by {version.submittedByName}
+                </Typography>
+              ) : null}
               <VisibilityChip visibility={listing.visibility} spaceId={listing.spaceId} />
               {version ? (
                 <Chip size="sm" variant="outlined">

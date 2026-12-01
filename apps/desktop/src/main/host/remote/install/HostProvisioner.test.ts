@@ -32,7 +32,7 @@ const BUSY: HostRunningWork = {
   sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }],
 };
 
-function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunningWork } = {}) {
+function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunningWork; version?: string } = {}) {
   const installer = {
     probe: vi.fn(async () => probe),
     install: vi.fn(async () => undefined),
@@ -46,7 +46,7 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
   const settings: HostProvisionerOptions = {
     installer,
     artifact: async () => ARTIFACT,
-    version: VERSION,
+    version: options.version ?? VERSION,
     hosts: {
       installTarget: hostId => (hostId === 'h1' ? { alias: 'box', installConsent: consent.value } : null),
       setInstallConsent: async (_hostId, value) => {
@@ -226,6 +226,62 @@ describe('HostProvisioner.install and update', () => {
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({ status: 'upToDate', version: VERSION });
     expect(installer.install).not.toHaveBeenCalled();
     expect(reconnect).toHaveBeenCalledWith('h1');
+  });
+
+  it('never installs this older build over a newer host program', async () => {
+    const { provisioner, installer, runningWork } = setup(
+      machine({ launcher: { state: 'works', version: '3.0.0' }, daemon: { state: 'running', version: '3.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: true })).resolves.toEqual({ status: 'upToDate', version: '3.0.0' });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+    expect(runningWork).not.toHaveBeenCalled();
+  });
+
+  it('restarts an older daemon under a newer launcher instead of reporting up to date', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '3.0.0' }, daemon: { state: 'running', version: '1.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: '3.0.0',
+      restarted: true,
+    });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.activate).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).toHaveBeenCalledWith('box');
+  });
+
+  it('installs this build under a newer daemon without stopping it', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '1.0.0' }, daemon: { state: 'running', version: '3.0.0' } })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: VERSION,
+      restarted: false,
+    });
+    expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
+      activate: true,
+    });
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it('compares release cores, so a local build does not see its own release as newer', async () => {
+    const { provisioner, installer } = setup(
+      machine({ launcher: { state: 'works', version: '1.0.0' }, daemon: { state: 'running', version: '1.0.0' } }),
+      { version: '1.0.0-local.abc1234' }
+    );
+    await expect(provisioner.update('h1', { force: true })).resolves.toMatchObject({ status: 'installed' });
+    expect(installer.install).toHaveBeenCalled();
+  });
+
+  it('connects to a newer host program without a quiet downgrade', async () => {
+    const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: '3.0.0' } }), {
+      consent: true,
+    });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).not.toHaveBeenCalled();
   });
 
   it('returns the running work and changes nothing without confirmation', async () => {
@@ -454,6 +510,7 @@ describe('queryRunningWork', () => {
         return answer();
       },
       onNotification: () => () => undefined,
+      onRequest: () => () => undefined,
       onClose: () => () => undefined,
       close,
     };

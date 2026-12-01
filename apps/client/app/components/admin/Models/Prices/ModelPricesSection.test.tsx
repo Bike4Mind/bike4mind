@@ -158,7 +158,7 @@ describe('ModelPricesSection', () => {
       note: 'Provider price list',
     });
     await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith('Price added. Open pickers update within about 15 seconds.')
+      expect(mocks.toastSuccess).toHaveBeenCalledWith('Price saved. Open pickers update within about 15 seconds.')
     );
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin', 'models'] });
     await waitFor(() => expect(screen.queryByTestId('add-price-dialog')).not.toBeInTheDocument());

@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   getEffectiveLLMApiKeys: vi.fn(),
   getAvailableModels: vi.fn(),
   getLlmByModel: vi.fn(),
+  resolveDeprecatedModelId: vi.fn((id: string) => id),
 }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, apiKeyRepository: {} }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
@@ -11,6 +12,7 @@ vi.mock('@bike4mind/services', () => ({ apiKeyService: { getEffectiveLLMApiKeys:
 vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: h.getAvailableModels,
   getLlmByModel: h.getLlmByModel,
+  resolveDeprecatedModelId: h.resolveDeprecatedModelId,
 }));
 
 import { ChatModels, type ReleaseNotesJobPr } from '@bike4mind/common';
@@ -626,6 +628,17 @@ describe('createReleaseNotesCompleter', () => {
     expect(modelId).toBe(DEFAULT_RELEASE_NOTES_MODEL);
     expect(logger.warn).toHaveBeenCalled();
     await expect(complete('hi')).resolves.toBe('{"ok":true}');
+  });
+
+  it('follows a stored model to its successor once it redirects', async () => {
+    h.resolveDeprecatedModelId.mockImplementationOnce(() => ChatModels.GPT6_LUNA);
+    h.getAvailableModels.mockResolvedValue([{ id: ChatModels.GPT6_LUNA }]);
+
+    const { modelId } = await createReleaseNotesCompleter({ modelId: ChatModels.GPT4o_MINI }, logger as never);
+
+    expect(h.resolveDeprecatedModelId).toHaveBeenCalledWith(ChatModels.GPT4o_MINI);
+    expect(modelId).toBe(ChatModels.GPT6_LUNA);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('refuses a call once the deadline has passed', async () => {

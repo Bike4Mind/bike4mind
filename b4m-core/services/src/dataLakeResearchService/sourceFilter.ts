@@ -1,4 +1,4 @@
-import type { ResearchUnlistedSources } from '@bike4mind/common';
+import { hostMatchesDomain, type ResearchUnlistedSources } from '@bike4mind/common';
 
 /**
  * The source lists, applied to a search hit BEFORE anything is spent on it -
@@ -22,15 +22,7 @@ export function sourceHostname(url: string): string | null {
   }
 }
 
-/**
- * Suffix match on LABEL boundaries, not on raw string suffix. `evil-example.com`.endsWith(
- * 'example.com') is true and must not match: a deny list that a lookalike domain slips past is
- * worse than no deny list, because it is trusted.
- */
-export function hostMatchesDomain(hostname: string, domain: string): boolean {
-  if (!domain) return false;
-  return hostname === domain || hostname.endsWith(`.${domain}`);
-}
+export { hostMatchesDomain };
 
 export type SourceVerdict = 'trusted' | 'review' | 'blocked' | 'unlisted_dropped';
 

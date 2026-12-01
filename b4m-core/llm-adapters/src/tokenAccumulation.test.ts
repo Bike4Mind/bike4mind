@@ -572,7 +572,7 @@ const xaiUsage = (u: CachedTurnUsage) => ({
 const xaiTurnUsageSpec: TurnUsageSpec = {
   name: 'XAIBackend',
   cachedModel: 'grok-4.5',
-  uncachedModel: 'grok-3',
+  uncachedModel: 'grok-4-0709',
   build: stream => {
     const backend = new XAIBackend('test-key');
     let calls = 0;
