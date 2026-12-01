@@ -106,10 +106,10 @@ export function withExplicitBareRepositories(env: NodeJS.ProcessEnv): { env: Nod
   return { env: out, names };
 }
 
-/** `env` without the variable `name` in any letter case, which a Windows environment treats as one. */
 /** The ssh agent and tmux server a sandboxed command must not reach (see buildProfile in sandbox.ts). */
 const SANDBOX_DROPPED_ENV = /^(SSH_AUTH_SOCK|TMUX(_.*)?)$/i;
 
+/** `env` without the variable `name` in any letter case, which a Windows environment treats as one. */
 function withoutName(env: NodeJS.ProcessEnv, name: string): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== name));
 }
