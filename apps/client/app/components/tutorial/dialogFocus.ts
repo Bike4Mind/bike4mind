@@ -4,8 +4,9 @@ import type { TutorialStep } from '@bike4mind/common';
 const COACH = '[data-testid="tutorial-coach-card"], [data-testid="tutorial-coach-pill"]';
 
 /**
- * The focus sentinels @mui/base's FocusTrap puts either side of a Joy Modal's content (their testids are its own).
- * Tab lands on one when it leaves the dialog's first or last control, and the trap sends focus on to the other end.
+ * The focus sentinels @mui/base's FocusTrap puts either side of a Joy Modal's content (their testids are its own;
+ * checked against @mui/base 5.0.0-beta.40, so recheck on upgrade). Tab lands on one when it leaves the dialog's
+ * first or last control, and the trap sends focus on to the other end.
  */
 const SENTINEL_START = 'sentinelStart';
 const SENTINEL_END = 'sentinelEnd';
