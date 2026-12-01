@@ -21,6 +21,8 @@ export interface ConsumerLogs {
   consumerVersion?: string;
   /** The git commit the single consumer is deployed from, when it carries one. */
   consumerCommit?: string;
+  /** When this lookup read the consumer, in epoch ms; cached results keep the original time. */
+  resolvedAt: number;
 }
 
 const MIN_RETRY_WINDOW_MS = 15 * 60_000;
@@ -275,6 +277,7 @@ async function lookupConsumerLogs(sourceQueueUrl: string, deadline: number): Pro
         retryWindowMs: retryWindow(attrs.VisibilityTimeout, attrs.RedrivePolicy),
         ...(consumerDeployedAt ? { consumerDeployedAt, consumerVersion } : {}),
         ...(consumerCommit ? { consumerCommit } : {}),
+        resolvedAt: Date.now(),
       },
       retryable: false,
     };
