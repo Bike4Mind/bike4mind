@@ -44,7 +44,11 @@ import type {
   AttachmentUploadResult,
   BackgroundProcessInfo,
   ChatArtifactContent,
+  ChatArtifactCounts,
   ChatArtifactLibrary,
+  ChatArtifactListQuery,
+  ChatArtifactVersionContent,
+  ChatArtifactVersions,
   ChatArtifactPublish,
   ChatArtifactPublishProgress,
   ChatArtifactPublishRequest,
@@ -305,6 +309,9 @@ export const IPC_CHANNELS = {
   chatFilePathAction: 'chat:file-path-action',
   chatListArtifacts: 'chat:list-artifacts',
   chatReadArtifact: 'chat:read-artifact',
+  chatArtifactCounts: 'chat:artifact-counts',
+  chatListArtifactVersions: 'chat:list-artifact-versions',
+  chatReadArtifactVersion: 'chat:read-artifact-version',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   /** main -> renderer push, one per publish step. */
@@ -1140,15 +1147,21 @@ export interface DesktopApi {
     /** Copy or reveal a path a reply names, under the same checks as opening it. Never rejects. */
     filePathAction(sessionId: string, path: string, action: ChatFilePathAction): Promise<ChatFilePathActionResult>;
     /**
-     * Every artifact this account has made from a desktop client, newest first.
+     * One page of this account's artifacts, from every client, narrowed by the query.
      *
      * Read from the SERVER, not from the local session files, so it spans machines and shows
      * whatever the current body is. Never rejects: an offline or signed-out read comes back as
-     * `error` on the result, which the panel renders (see ChatArtifactLibrary).
+     * `error` on the result, which the place renders (see ChatArtifactLibrary).
      */
-    listArtifacts(): Promise<ChatArtifactLibrary>;
+    listArtifacts(query?: ChatArtifactListQuery): Promise<ChatArtifactLibrary>;
+    /** How many artifacts the account has per origin. Never rejects. */
+    artifactCounts(): Promise<ChatArtifactCounts>;
     /** One artifact's body, fetched when the user opens its row. Never rejects. */
     readArtifact(artifactId: string): Promise<ChatArtifactContent>;
+    /** Every stored version of one artifact, newest first. Never rejects. */
+    listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
+    /** One stored version's body. Never rejects. */
+    readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
