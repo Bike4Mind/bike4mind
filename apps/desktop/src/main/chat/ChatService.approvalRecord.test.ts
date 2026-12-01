@@ -453,7 +453,7 @@ describe('ChatService approval record', () => {
       const { card, entry } = await askedAndLogged('c1');
       expect(card.approvalDetail).toContain('Reaches a location Desktop protects');
       expect(entry.mode).toBe('full');
-      expect(entry.approval.askedBecause).toContain('Full access');
+      expect(entry.approval.askedBecause).toContain('Asked in every approval mode because:');
       expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
     });
 
@@ -507,10 +507,11 @@ describe('ChatService approval record', () => {
       return scan;
     };
 
-    it("records the tool's own check that stopped Approve for me", async () => {
+    it('records a protected-settings write in Approve for me as the hard floor', async () => {
       await run('auto', 'cp notes.txt .claude/settings.json');
       const { entry } = await askedAndLogged('c1');
-      expect(entry.approval.askedBecause).toContain('Asked in Approve for me because:');
+      expect(entry.approval.askedBecause).toContain('Asked in every approval mode because:');
+      expect(entry.approval.askedBecause).not.toContain('Asked in Approve for me because:');
       expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
       expect(entry.approval.askedBecause).not.toContain('Full access');
       expect(entry.askedFor).toContain('protected-location');

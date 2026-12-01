@@ -179,6 +179,8 @@ export const IPC_CHANNELS = {
   hostUpdate: 'host:update',
   /** main -> renderer: one step of an install or update of a remote host program. */
   hostInstallProgress: 'host:install-progress',
+  /** Each host's latest unfinished install step, for a renderer that starts listening late. */
+  hostInstallProgressReplay: 'host:install-progress-replay',
   /** main -> renderer: the whole host list, on every change of any host's connection state. */
   hostStateChanged: 'host:state-changed',
   studioGet: 'studio:get',

@@ -1,5 +1,6 @@
 // First, before any module that could read userData or touch safeStorage; see appIdentity.ts.
 import './bootstrapIdentity';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
@@ -11,8 +12,17 @@ import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { onAuthStateChanged, registerAuth } from './auth';
 import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
+import { LOCAL_HOST_ID } from './host/ConnectionManager';
+import { createLocalDaemonHost, localRuntimeDirectory } from './host/local/localDaemon';
+import { localDaemonEnabled } from './host/local/localDaemonFlag';
+import { localHostRoot } from './host/local/localHostPaths';
 import { registerHostConnections } from './host/registerHostConnections';
-import { registerSshHosts } from './host/remote/registerSshHosts';
+import {
+  hostArtifactProvider,
+  scriptArtifactBuilder,
+  type HostArtifactSource,
+} from './host/remote/install/hostArtifact';
+import { broadcastInstallProgress, registerSshHosts } from './host/remote/registerSshHosts';
 import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
@@ -242,19 +252,44 @@ void app.whenReady().then(async () => {
         models.catalogSampling(name, modelBlob, parameters, hasAdapter),
     }
   );
+  // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
+  const localDaemonOn = localDaemonEnabled();
+  const artifactSource: HostArtifactSource = app.isPackaged
+    ? { packaged: true, resourcesPath: process.resourcesPath }
+    : {
+        packaged: false,
+        appPath: app.getAppPath(),
+        // One builder for the SSH and local providers, which share a build in flight (hostArtifactProvider).
+        ...(localDaemonOn
+          ? { build: scriptArtifactBuilder(app.getAppPath(), process.execPath, { nodeRuntime: true }) }
+          : {}),
+      };
+  const localDaemon = localDaemonOn
+    ? createLocalDaemonHost({
+        root: localHostRoot(app.isPackaged),
+        runtimeDirectory: localRuntimeDirectory(artifactSource),
+        version: currentVersion(),
+        artifact: hostArtifactProvider(artifactSource, currentVersion()),
+        client: { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: currentVersion() },
+        reconnect: () => hostConnections.connect(LOCAL_HOST_ID),
+        onProgress: broadcastInstallProgress,
+        log: message => host.logger.warn(message),
+      })
+    : null;
   const hostConnections = registerHostConnections(host, {
     auth,
     onAuthStateChanged,
     version: currentVersion(),
     signals: electronSystemSignals(),
     attachments: { shrink: shrinkImage, pickFiles: pickAttachmentFiles },
+    ...(localDaemon ? { localConnector: localDaemon.connector } : {}),
   });
+  if (localDaemon) hostConnections.onStateChanged(hosts => localDaemon.observe(hosts));
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),
     version: currentVersion(),
-    artifactSource: app.isPackaged
-      ? { packaged: true, resourcesPath: process.resourcesPath }
-      : { packaged: false, appPath: app.getAppPath() },
+    artifactSource,
+    ...(localDaemon ? { localProvisioner: localDaemon.provisioner } : {}),
     log: message => host.logger.warn(message),
   });
   const models = registerModels(

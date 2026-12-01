@@ -5,6 +5,7 @@ import {
   REAUTH_LEAD_MAX_MS,
   REAUTH_LEAD_MIN_MS,
   REAUTH_MIN_GAIN_MS,
+  REAUTH_MIN_GAIN_SHARE,
   REAUTH_OVERDUE_JITTER_MS,
   REAUTH_RETRY_BASE_MS,
   REAUTH_RETRY_MAX_MS,
@@ -228,6 +229,57 @@ describe('createReauthScheduler', () => {
 
       expect(send.mock.calls).toEqual([[next]]);
       expect(request).not.toHaveBeenCalled();
+    });
+
+    describe('when it says when it was issued', () => {
+      const issuedNow = (ttlMs = TTL_MS) => token(Date.now() + ttlMs, 'session-1', Date.now());
+      const untilHeldLapses = () => NOW + TTL_MS - Date.now();
+
+      it('gives way to a new one when it outlives the held token by less than the share of its life', async () => {
+        let fresh = '';
+        const request = vi.fn(async () => scheduler.tokenChanged((fresh = issuedNow())));
+        scheduler = createReauthScheduler(send, request);
+        scheduler.opened(held);
+        send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+        vi.advanceTimersByTime(TTL_MS * REAUTH_MIN_GAIN_SHARE - 1000);
+        scheduler.tokenChanged(issuedNow());
+
+        await vi.advanceTimersByTimeAsync(untilHeldLapses());
+
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(send.mock.calls).toEqual([[fresh]]);
+      });
+
+      it('is sent without asking the tab when it outlives the held token by that share', () => {
+        const request = vi.fn(PENDING);
+        scheduler = createReauthScheduler(send, request);
+        scheduler.opened(held);
+        send.mockImplementation(() => void setTimeout(() => scheduler.confirmed(), 50));
+        vi.advanceTimersByTime(TTL_MS * REAUTH_MIN_GAIN_SHARE);
+        const next = issuedNow();
+        scheduler.tokenChanged(next);
+
+        vi.advanceTimersByTime(untilHeldLapses() - REAUTH_LEAD_MIN_MS);
+
+        expect(send.mock.calls).toEqual([[next]]);
+        expect(request).not.toHaveBeenCalled();
+      });
+
+      it('still has to clear the fixed margin when its whole life is short', () => {
+        const SHORT_TTL_MS = 8 * 60_000;
+        // Over the share of a short life, under the fixed margin.
+        const GAIN_MS = REAUTH_MIN_GAIN_MS - 30_000;
+        const request = vi.fn(PENDING);
+        scheduler = createReauthScheduler(send, request);
+        scheduler.opened(held);
+        vi.advanceTimersByTime(TTL_MS + GAIN_MS - SHORT_TTL_MS);
+        scheduler.tokenChanged(issuedNow(SHORT_TTL_MS));
+
+        vi.advanceTimersByTime(untilHeldLapses() - 1);
+
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(send).not.toHaveBeenCalled();
+      });
     });
 
     // Run at both ends of the lead window. The send is answered as it is made: left unanswered

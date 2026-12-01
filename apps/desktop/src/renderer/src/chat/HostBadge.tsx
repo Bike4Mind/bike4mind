@@ -46,7 +46,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
   const alias = useHostAlias(entry);
   // The panel only exists while open, so this asks the host once per opening.
   const running = useHostRunningWork(entry.hostId, entry.state.status === 'connected');
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   return (
     <Stack spacing={1} sx={{ width: 280 }} data-testid="host-panel">
@@ -71,7 +71,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
         </Typography>
       )}
       {state.status === 'failed' && (
-        <HostErrorDetail failure={state.failure} alias={alias} testId="host-panel-failure" />
+        <HostErrorDetail failure={state.failure} hostKind={entry.kind} alias={alias} testId="host-panel-failure" />
       )}
       <HostOperationNotice operation={operation} alias={alias} testId="host-panel-operation" />
       <Divider />
@@ -96,7 +96,7 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
   const [open, setOpen] = useState(false);
   const controller = useHostActions(entry, PANEL_ACTIONS);
   const now = useNow();
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const text = hostBadgeText(entry.state, desktopVersion, now);
   return (
     <>
@@ -177,7 +177,7 @@ export function HostComposerChip({ hostId }: { hostId: string }) {
   const desktopVersion = useDesktopVersion();
   const now = useNow();
   if (hostId === LOCAL_HOST_ID || !entry) return null;
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   return (
     <Stack
       direction="row"

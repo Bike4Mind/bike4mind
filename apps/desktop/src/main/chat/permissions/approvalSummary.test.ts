@@ -163,6 +163,24 @@ describe('summarizeApprovals', () => {
     expect(summary.alwaysAllowed.map(row => row.pattern)).toEqual(['pnpm typecheck *']);
   });
 
+  it('keeps a floor-held ask out of the candidate counts without dropping the row it shares', () => {
+    const push = (
+      askedFor: ApprovalLogEntry['askedFor'],
+      outcome: 'allowed' | 'denied' = 'allowed'
+    ): ApprovalLogEntry =>
+      entry({
+        ...askedOverWeb('git push', ['git push *']),
+        askedFor,
+        approval: { ...askedOverWeb('x').approval, outcome },
+      });
+    const summary = summarizeApprovals([push([]), push([]), push(['force-push'], 'denied')]);
+    expect(summary.prompted[0]).toMatchObject({ pattern: 'git push *', asked: 3, allowed: 2, denied: 1 });
+    expect(summary.alwaysAllowed).toEqual([
+      { tool: 'bash_execute', pattern: 'git push *', project: 'app', asked: 2, allowed: 2, denied: 0 },
+    ]);
+    expect(summarizeApprovals([push([]), push(['force-push'])]).alwaysAllowed).toEqual([]);
+  });
+
   it('formats a report with no full command, path or URL in it', () => {
     const report = formatApprovalSummary(summarizeApprovals(entries));
     expect(report).toContain('| bash_execute | `pnpm typecheck *` | app | 2 | 2 | 0 |');
