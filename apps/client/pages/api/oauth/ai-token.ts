@@ -345,6 +345,16 @@ const handler = baseApi({ auth: false })
         throw err;
       }
 
+      // 7.5. An admin deactivation that lands mid-mint sweeps before this key exists, so the key would outlive
+      //      it. The sweep flips isActive first, so a client still active here means the sweep follows this key.
+      if (!(await oauthClientRepository.findByClientId(client_id))) {
+        await userApiKeyRepository.revokeIfNotDisabled(minted.id, b4mUserId, 'OAuth client deactivated');
+        logError('invalid_client', 401);
+        return res
+          .status(401)
+          .json({ error: 'invalid_client', error_description: 'Unknown client or invalid client_secret' });
+      }
+
       // 8. Audit - a single `mint` entry (createExchangeUserApiKey does not emit one).
       await UserApiKeyAuditLog.create({
         action: 'mint',
