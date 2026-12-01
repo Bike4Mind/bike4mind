@@ -15,6 +15,11 @@ import {
   createArtifactModuleResolver,
 } from '../../app/utils/reactArtifactModules';
 import { PUBLISH_HOST } from './validateBundle';
+import {
+  PUBLISH_SUPPORTED_DEPENDENCIES,
+  ReactArtifactTranspileError,
+  UnsupportedReactDependencyError,
+} from './reactArtifactErrors';
 
 /**
  * Publish-time React transpiler (issue #21): converts a single-file React/JSX artifact into a
@@ -35,36 +40,11 @@ import { PUBLISH_HOST } from './validateBundle';
  * script; a source with no relative import takes the original single-file path unchanged.
  */
 
-/**
- * Dependencies whose PUBLISH story exists. `react` is the base runtime (react-dom + prop-types
- * load alongside it); the optional deps (recharts, lucide-react, d3, lodash, mathjs, papaparse,
- * xlsx) are the self-hosted + blessed UMDs in PUBLISH_REACT_DEP_SCRIPTS. Importing anything else
- * fails with UnsupportedReactDependencyError so the publish is rejected cleanly rather than
- * producing a broken page.
- */
-export const PUBLISH_SUPPORTED_DEPENDENCIES: readonly string[] = ['react', ...Object.keys(PUBLISH_REACT_DEP_SCRIPTS)];
-
-/** Thrown when the artifact imports a dependency that is not yet publishable. */
-export class UnsupportedReactDependencyError extends Error {
-  readonly dependency: string;
-  constructor(dependency: string) {
-    super(
-      `Dependency "${dependency}" is not publishable yet. Supported for publish: ${PUBLISH_SUPPORTED_DEPENDENCIES.join(
-        ', '
-      )}.`
-    );
-    this.name = 'UnsupportedReactDependencyError';
-    this.dependency = dependency;
-  }
-}
-
-/** Thrown when a relative import cannot be resolved, there is no default export, or a transpile fails. */
-export class ReactArtifactTranspileError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ReactArtifactTranspileError';
-  }
-}
+export {
+  PUBLISH_SUPPORTED_DEPENDENCIES,
+  ReactArtifactTranspileError,
+  UnsupportedReactDependencyError,
+} from './reactArtifactErrors';
 
 // @babel/standalone is imported DYNAMICALLY (cached) so it loads only when a React artifact is
 // actually published - not for every importer of the publish barrel. Unlike esbuild-wasm it has NO

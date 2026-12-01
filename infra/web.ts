@@ -64,6 +64,7 @@ import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { providerFederation } from './providerFederation';
 import { mailStatusEnvironment } from './mailTransport';
 import {
@@ -334,6 +335,8 @@ const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
     // Admin "Send test email" asks the worker that delivers mail to run the test
     // (packages/server-utils/src/utils/mailer/testEmail.ts).
     emailSend: emailSendSubscription.nodes.function.apply(fn => fn.name),
+    // Publish-time React transpilation (server-utils services/publish/reactBundleRunner.ts).
+    reactArtifactTranspiler: reactArtifactTranspiler.name,
   },
 });
 
@@ -507,8 +510,8 @@ export const web = new sst.aws.Nextjs(
       },
       {
         // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, and the admin test email. The other functions this
-        // Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
+        // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
         // linked above and carry their own invoke grant.
         actions: ['lambda:InvokeFunction'],
         resources: [
@@ -517,6 +520,7 @@ export const web = new sst.aws.Nextjs(
           cloudSecurityScanFunction.arn,
           agentExecutor.arn,
           emailSendSubscription.nodes.function.apply(fn => fn.arn),
+          reactArtifactTranspiler.arn,
         ],
       },
       {

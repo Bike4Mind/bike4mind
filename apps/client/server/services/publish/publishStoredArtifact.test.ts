@@ -58,10 +58,8 @@ vi.mock('./checkPublishQuota', () => ({
 vi.mock('./publishRateLimit', () => ({
   consumePublishAction: (...a: unknown[]) => m.consumePublishAction(...a),
 }));
-vi.mock('@bike4mind/server-utils/services/publish/transpileReactArtifact', () => ({
+vi.mock('@bike4mind/server-utils/services/publish/reactBundleRunner', () => ({
   buildReactArtifactBundle: (...a: unknown[]) => m.buildReactArtifactBundle(...a),
-  ReactArtifactTranspileError: class ReactArtifactTranspileError extends Error {},
-  UnsupportedReactDependencyError: class UnsupportedReactDependencyError extends Error {},
 }));
 
 import {
