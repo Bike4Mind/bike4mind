@@ -57,14 +57,6 @@ const savedWalk = {
 const started = { sessionId: 'new', version: 1, revision: 0 };
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 
-const renderLauncher = () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return renderHook(() => useCoreTutorialLauncher([firstSteps]), { wrapper }).result;
-};
-
 const renderLauncherWithClient = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -72,6 +64,8 @@ const renderLauncherWithClient = () => {
   );
   return { client, launcher: renderHook(() => useCoreTutorialLauncher([firstSteps]), { wrapper }).result };
 };
+
+const renderLauncher = () => renderLauncherWithClient().launcher;
 
 beforeEach(() => {
   transport.start.mockResolvedValue(started);
