@@ -408,4 +408,12 @@ describe('feature operation telemetry', () => {
       $match: { client: 'desktop' },
     });
   });
+
+  it('groups outcomes per user, feature and period so mixed outcomes do not outnumber the ledger groups', async () => {
+    await operation('ok', '2026-06-10', { outcome: 'succeeded' });
+    await operation('stopped', '2026-06-10', { outcome: 'stopped' });
+    await operation('failed', '2026-06-10', { outcome: 'failed', outcomeReason: 'timeout' });
+    await operation('pending', '2026-06-11');
+    expect(await FeatureOperation.aggregate(outcomesPipeline(query, window))).toHaveLength(1);
+  });
 });
