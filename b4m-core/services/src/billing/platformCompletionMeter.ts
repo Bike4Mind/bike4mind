@@ -28,6 +28,15 @@ export function isPlatformCompletionAccountingError(error: unknown): error is Pl
   return error instanceof Error && accountingFailure in error && error[accountingFailure] === true;
 }
 
+export function createPlatformProviderCallId(
+  attribution: Pick<IPlatformAttribution, 'executionId' | 'operation'>,
+  callKey: string
+): string {
+  return createHash('sha256')
+    .update(attribution.executionId + ':' + attribution.operation + ':' + callKey)
+    .digest('hex');
+}
+
 export class PlatformCompletionMeter {
   constructor(private readonly context?: PlatformCompletionAccountingContext) {}
 
@@ -42,9 +51,7 @@ export class PlatformCompletionMeter {
   protected createProviderCallId(attribution: IPlatformAttribution, callKey?: string): string {
     if (typeof callKey !== 'string' || !callKey.length || callKey.length > 128)
       throw this.createError('invalid_call_key');
-    return createHash('sha256')
-      .update(attribution.executionId + ':' + attribution.operation + ':' + callKey)
-      .digest('hex');
+    return createPlatformProviderCallId(attribution, callKey);
   }
 
   async complete(

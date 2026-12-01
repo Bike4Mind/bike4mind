@@ -81,6 +81,21 @@ afterAll(async () => {
 });
 
 describe('platform accounting prerequisites', () => {
+  it('roundtrips image resolver attribution and idempotent zero-credit settlement', async () => {
+    const image = { ...attribution, operation: 'image_prompt_resolution' as const };
+    await platformAttemptRepository.register({ ...registration(), attribution: image });
+    expect(await platformAttemptRepository.claimDispatch('call-1', at)).toBe(true);
+    const event = { ...fact(), attribution: image };
+    await accounting().settle('call-1', event);
+    await accounting().settle('call-1', event);
+    expect((await platformAttemptRepository.get('call-1'))?.state).toBe('recorded');
+    const stored = await usageEventRepository.findPlatformCall('call-1');
+    expect(stored).toMatchObject({ attribution: image, source: 'system', creditsCharged: 0 });
+    expect(stored).not.toHaveProperty('userId');
+    expect(stored).not.toHaveProperty('ownerId');
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
   it('persists SecOps attribution through the journal and idempotent usage recorder without a credit holder', async () => {
     const secops = { ...attribution, operation: 'secops_triage' as const };
     await platformAttemptRepository.register({ ...registration(), attribution: secops });
