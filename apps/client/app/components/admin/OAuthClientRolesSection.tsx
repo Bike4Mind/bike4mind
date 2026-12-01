@@ -50,6 +50,8 @@ export function OAuthClientRolesSection({ client, onClose }: { client: OAuthClie
   const holders = query.data?.holders ?? [];
   const holderCounts = query.data?.holderCounts ?? {};
   const holderCount = (role: OAuthClientRole) => holderCounts[role.key] ?? 0;
+  // The duplicate-key and max-roles checks need the loaded list; [] would pass them vacuously.
+  const canAdd = query.isSuccess;
   const refresh = () => queryClient.invalidateQueries({ queryKey: [OAUTH_CLIENT_ROLES_QUERY_KEY, client.id] });
 
   const addMutation = useMutation({
@@ -126,7 +128,14 @@ export function OAuthClientRolesSection({ client, onClose }: { client: OAuthClie
         body="custom"
         action={
           <Stack direction="row" gap={0.5}>
-            <Button size="sm" variant="plain" color="neutral" onClick={openAdd} data-testid="oauth-client-role-add-btn">
+            <Button
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={openAdd}
+              disabled={!canAdd}
+              data-testid="oauth-client-role-add-btn"
+            >
               Add role
             </Button>
             <Button
@@ -160,7 +169,13 @@ export function OAuthClientRolesSection({ client, onClose }: { client: OAuthClie
               title="No roles yet"
               description="Add a role for this app to read from its users."
               action={
-                <Button size="sm" variant="outlined" onClick={openAdd} data-testid="oauth-client-role-empty-add-btn">
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  onClick={openAdd}
+                  disabled={!canAdd}
+                  data-testid="oauth-client-role-empty-add-btn"
+                >
                   Add role
                 </Button>
               }

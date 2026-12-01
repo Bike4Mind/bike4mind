@@ -444,9 +444,9 @@ export async function listOAuthClientRoles(id: string): Promise<OAuthClientRoles
   return {
     roles: toOAuthClientView(client).roles,
     holders: rows.map(row => {
-      const user = byId.get(row.userId.toLowerCase());
+      const user = byId.get(row.userId);
       return {
-        userId: user?._id.toString() ?? row.userId,
+        userId: row.userId,
         role: row.role,
         email: user?.email || null,
         name: user?.name || null,
@@ -505,10 +505,11 @@ export async function assignOAuthClientRole(params: {
     const client = toOAuthClientView(doc);
     const role = client.roles.find(existing => existing.key === params.role);
     if (!role) throw new BadRequestError(`This client does not offer a role "${params.role}"`);
-    // A real User write orders this grant with account deletion and its post-commit role purge.
+    // A real User write orders this grant with account deletion and its post-commit role purge. Not `__v`,
+    // which version-guarded User writers would read as a concurrent edit.
     const admission = await User.updateOne(
       { _id: user.id, deletedAt: { $exists: false } },
-      { $inc: { __v: 1 } },
+      { $inc: { roleAssignmentVersion: 1 } },
       { session, timestamps: false, runValidators: true }
     ).exec();
     if (!admission.matchedCount) throw new NotFoundError('User not found');

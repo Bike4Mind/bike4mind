@@ -106,6 +106,22 @@ describe('OAuthClientRolesSection', () => {
     expect(screen.getByTestId('oauth-client-role-add-modal')).toBeInTheDocument();
   });
 
+  it('disables Add role while the roles are loading', async () => {
+    api.fetchOAuthClientRoles.mockReturnValue(new Promise(() => {}));
+    renderSection();
+    expect(screen.getByTestId('oauth-client-role-add-btn')).toBeDisabled();
+  });
+
+  it('disables Add role when the roles failed to load, and enables it once they load', async () => {
+    api.fetchOAuthClientRoles.mockRejectedValueOnce(new Error('boom'));
+    renderSection();
+    expect(await screen.findByText(/Could not load roles: boom/)).toBeInTheDocument();
+    expect(screen.getByTestId('oauth-client-role-add-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
+    await screen.findByTestId('oauth-client-role-row-admin');
+    expect(screen.getByTestId('oauth-client-role-add-btn')).toBeEnabled();
+  });
+
   it('shows the load error with a retry', async () => {
     api.fetchOAuthClientRoles.mockRejectedValueOnce(new Error('boom'));
     renderSection();

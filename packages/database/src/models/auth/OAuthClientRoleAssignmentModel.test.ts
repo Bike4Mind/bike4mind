@@ -160,70 +160,51 @@ describe('listRolesForUserAndClient', () => {
   });
 });
 
-describe('stored ObjectId spelling aliases', () => {
+describe('ObjectId spelling of the input id', () => {
   const canonicalId = 'abcdef1234567890abcdef12';
   const alias = canonicalId.toUpperCase();
-  const rawAssignment = (userId: string, clientId = 'c1', role = 'viewer') => ({
-    userId,
-    clientId,
-    role,
-    assignedBy: 'original',
-    assignedAt: new Date('2026-01-01'),
+
+  it('stores the canonical id and finds and removes that row through an uppercase id', async () => {
+    const created = await repo.assign({ userId: alias, clientId: 'c1', role: 'viewer', assignedBy: 'original' });
+    expect(created.assignment.userId).toBe(canonicalId);
+    const again = await repo.assign({ userId: canonicalId, clientId: 'c1', role: 'viewer', assignedBy: 'later' });
+    expect(again.created).toBe(false);
+    expect(again.assignment.assignedBy).toBe('original');
+    expect(await repo.listByUser(alias)).toHaveLength(1);
+    expect(await repo.unassign(alias, 'c1', 'viewer')).toBe(true);
+    expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(0);
   });
 
-  it('reuses a stored alias without creating a second logical grant', async () => {
-    await OAuthClientRoleAssignmentModel.collection.insertOne(rawAssignment(alias));
-    const result = await repo.assign({ userId: canonicalId, clientId: 'c1', role: 'viewer', assignedBy: 'later' });
-    expect(result.created).toBe(false);
-    expect(result.assignment.assignedBy).toBe('original');
-    expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(1);
-    expect(await repo.listByUser(canonicalId)).toHaveLength(1);
-  });
-
-  it('returns each defined claim once for existing aliases of a usable account', async () => {
+  it('reads claims and purges a user through an uppercase id', async () => {
     await User.create({ _id: new mongoose.Types.ObjectId(canonicalId), username: 'claim-user', name: 'Claim' });
     await makeClient('c1', ['viewer']);
-    await OAuthClientRoleAssignmentModel.collection.insertMany([
-      rawAssignment(alias),
-      rawAssignment(canonicalId),
-      rawAssignment(alias, 'c1', 'removed'),
-      rawAssignment(alias, 'c2', 'admin'),
-    ]);
-    expect(await repo.listRolesForUserAndClient(canonicalId, 'c1')).toEqual(['viewer']);
+    await repo.assign({ userId: canonicalId, clientId: 'c1', role: 'viewer', assignedBy: 'a' });
+    await repo.assign({ userId: canonicalId, clientId: 'c2', role: 'admin', assignedBy: 'a' });
+    await repo.assign({ userId: 'abcdef1234567890abcdef13', clientId: 'c1', role: 'viewer', assignedBy: 'a' });
     expect(await repo.listRolesForUserAndClient(alias, 'c1')).toEqual(['viewer']);
-  });
-
-  it('unassigns every alias of one grant while retaining other clients, roles and users', async () => {
-    await OAuthClientRoleAssignmentModel.collection.insertMany([
-      rawAssignment(canonicalId),
-      rawAssignment(alias),
-      rawAssignment(alias, 'c2'),
-      rawAssignment(alias, 'c1', 'admin'),
-      rawAssignment('abcdef1234567890abcdef13'),
-    ]);
-    expect(await repo.unassign(canonicalId, 'c1', 'viewer')).toBe(true);
-    expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(3);
-    expect(
-      await OAuthClientRoleAssignmentModel.countDocuments({
-        clientId: 'c1',
-        role: 'viewer',
-        userId: { $in: [canonicalId, alias] },
-      })
-    ).toBe(0);
-  });
-
-  it('purges all stored spellings after the actual user row is deleted', async () => {
-    await User.create({ _id: new mongoose.Types.ObjectId(canonicalId), username: 'purged-user', name: 'Purged' });
-    await OAuthClientRoleAssignmentModel.collection.insertMany([
-      rawAssignment(canonicalId),
-      rawAssignment(alias),
-      rawAssignment(alias, 'c2'),
-      rawAssignment('abcdef1234567890abcdef13'),
-    ]);
-    await User.deleteOne({ _id: canonicalId });
-    expect(await repo.deleteAllForUser(canonicalId)).toBe(3);
-    expect(await repo.deleteAllForUser(alias)).toBe(0);
-    expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(1);
+    expect(await repo.deleteAllForUser(alias)).toBe(2);
     expect((await OAuthClientRoleAssignmentModel.findOne())?.userId).toBe('abcdef1234567890abcdef13');
+  });
+});
+
+describe('listHoldersByClient', () => {
+  it('summarizes several roles in request order, earliest holders first, including an empty role', async () => {
+    const at = (iso: string) => new Date(iso);
+    await OAuthClientRoleAssignmentModel.create([
+      { userId: 'u3', clientId: 'c1', role: 'admin', assignedBy: 'a', assignedAt: at('2026-01-03') },
+      { userId: 'u1', clientId: 'c1', role: 'admin', assignedBy: 'a', assignedAt: at('2026-01-01') },
+      { userId: 'u2', clientId: 'c1', role: 'admin', assignedBy: 'a', assignedAt: at('2026-01-02') },
+      { userId: 'u4', clientId: 'c1', role: 'viewer', assignedBy: 'a', assignedAt: at('2026-01-05') },
+      { userId: 'u5', clientId: 'c1', role: 'unrequested', assignedBy: 'a', assignedAt: at('2026-01-01') },
+      { userId: 'u6', clientId: 'c2', role: 'admin', assignedBy: 'a', assignedAt: at('2025-01-01') },
+    ]);
+    const byRole = await repo.listHoldersByClient('c1', ['viewer', 'empty', 'admin'], 2);
+    expect(byRole.map(r => ({ role: r.role, count: r.count, users: r.rows.map(row => row.userId) }))).toEqual([
+      { role: 'viewer', count: 1, users: ['u4'] },
+      { role: 'empty', count: 0, users: [] },
+      { role: 'admin', count: 3, users: ['u1', 'u2'] },
+    ]);
+    expect(byRole[2].rows[0]).toBeInstanceOf(OAuthClientRoleAssignmentModel);
+    expect(byRole[2].rows[0].assignedAt).toEqual(at('2026-01-01'));
   });
 });

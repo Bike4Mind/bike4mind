@@ -604,19 +604,36 @@ describe('role reset transaction ordering', () => {
     stub.mockRestore();
     expect(await OAuthClientRoleAssignmentModel.countDocuments({ clientId: client.clientId })).toBe(0);
     const rolledBackUser = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(userId) });
-    expect(rolledBackUser?.__v).toBe(originalUser?.__v);
+    expect(rolledBackUser?.roleAssignmentVersion).toBe(originalUser?.roleAssignmentVersion);
     const granted = await assignOAuthClientRole({ userId, clientId: client.clientId, role: 'admin', assignedBy: 'a' });
     const revoked = await unassignOAuthClientRole({ userId, clientId: client.clientId, role: 'admin' });
     expect(granted.client.updatedAt).toBe(added.client.updatedAt);
     expect(revoked.client.updatedAt).toBe(added.client.updatedAt);
     const admittedUser = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(userId) });
     expect(admittedUser?.updatedAt).toEqual(originalUser?.updatedAt);
+    expect(admittedUser?.roleAssignmentVersion).toBe(1);
+    expect(await User.findById(userId).lean()).not.toHaveProperty('roleAssignmentVersion');
     const stored = await OAuthClientModel.findById(client.id).lean();
     expect(stored).not.toHaveProperty('roleMutationVersion');
     expect(granted.client).not.toHaveProperty('roleMutationVersion');
     expect(
       (await OAuthClientModel.collection.findOne({ clientId: client.clientId }))?.roleMutationVersion
     ).toBeGreaterThan(0);
+  });
+
+  it('leaves the user __v alone, so version-guarded user writes do not see a conflict', async () => {
+    const client = await makeClient();
+    await addOAuthClientRole(client.id, { key: 'admin', label: 'Admin' });
+    await addOAuthClientRole(client.id, { key: 'viewer', label: 'Viewer' });
+    const userId = await makeUser();
+    const version = async () => (await User.collection.findOne({ _id: new mongoose.Types.ObjectId(userId) }))?.__v;
+    const before = await version();
+    for (const role of ['admin', 'viewer', 'admin'])
+      await assignOAuthClientRole({ userId, clientId: client.clientId, role, assignedBy: 'a' });
+    expect(await version()).toBe(before);
+    expect((await User.collection.findOne({ _id: new mongoose.Types.ObjectId(userId) }))?.roleAssignmentVersion).toBe(
+      3
+    );
   });
 
   it('serializes concurrent idempotent grants without replacing the first actor or time', async () => {
@@ -662,22 +679,6 @@ describe('role assignments use the resolved user identity', () => {
     expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(1);
     expect((await unassignOAuthClientRole(params)).user.id).toBe(canonicalId);
     expect(await OAuthClientRoleAssignmentModel.countDocuments()).toBe(0);
-  });
-
-  it('resolves holder details for an assignment stored with an uppercase identity', async () => {
-    await makeCanonicalUser();
-    const client = await makeClient();
-    await addOAuthClientRole(client.id, { key: 'viewer', label: 'Viewer' });
-    await OAuthClientRoleAssignmentModel.collection.insertOne({
-      userId: canonicalId.toUpperCase(),
-      clientId: client.clientId,
-      role: 'viewer',
-      assignedBy: 'original',
-      assignedAt: new Date('2026-01-01'),
-    });
-    expect((await listOAuthClientRoles(client.id)).holders).toEqual([
-      expect.objectContaining({ userId: canonicalId, name: 'Canonical' }),
-    ]);
   });
 
   it('lists and unassigns an existing canonical grant through an uppercase user ID', async () => {

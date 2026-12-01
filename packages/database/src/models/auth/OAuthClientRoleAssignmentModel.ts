@@ -67,12 +67,9 @@ OAuthClientRoleAssignmentSchema.index({ clientId: 1, role: 1, assignedAt: 1 });
 const isDuplicateKey = (error: unknown) =>
   typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 
-// Match existing hex spellings, while new assignments store the canonical account ID.
-const roleUserIdentity = (userId: string) => {
-  if (!mongoose.isObjectIdOrHexString(userId)) return { canonical: userId, match: userId };
-  const canonical = new mongoose.Types.ObjectId(userId).toHexString();
-  return { canonical, match: new RegExp(`^${canonical}$`, 'i') };
-};
+// Every writer stores this lowercase hex, so reads match by equality and keep the { userId, clientId, role } index.
+const canonicalUserId = (userId: string) =>
+  mongoose.isObjectIdOrHexString(userId) ? new mongoose.Types.ObjectId(userId).toHexString() : userId;
 
 class OAuthClientRoleAssignmentRepository
   extends BaseRepository<IOAuthClientRoleAssignmentDocument>
@@ -86,13 +83,12 @@ class OAuthClientRoleAssignmentRepository
     params: { userId: string; clientId: string; role: string; assignedBy: string },
     session?: mongoose.mongo.ClientSession
   ) {
-    const user = roleUserIdentity(params.userId);
-    const filter = { userId: user.match, clientId: params.clientId, role: params.role };
+    const filter = { userId: canonicalUserId(params.userId), clientId: params.clientId, role: params.role };
     const upsert = () =>
       this.model
         .findOneAndUpdate(
           filter,
-          { $setOnInsert: { userId: user.canonical, assignedBy: params.assignedBy, assignedAt: new Date() } },
+          { $setOnInsert: { assignedBy: params.assignedBy, assignedAt: new Date() } },
           { upsert: true, new: true, runValidators: true, includeResultMetadata: true, session }
         )
         .exec();
@@ -111,20 +107,24 @@ class OAuthClientRoleAssignmentRepository
   }
 
   async unassign(userId: string, clientId: string, role: string, session?: mongoose.mongo.ClientSession) {
-    const result = await this.model
-      .deleteMany({ userId: roleUserIdentity(userId).match, clientId, role }, { session })
-      .exec();
+    const result = await this.model.deleteOne({ userId: canonicalUserId(userId), clientId, role }, { session }).exec();
     return result.deletedCount > 0;
   }
 
-  listHoldersByClient(clientId: string, roles: readonly string[], limit: number) {
-    return Promise.all(
-      roles.map(async role => ({
-        role,
-        count: await this.model.countDocuments({ clientId, role }).exec(),
-        rows: await this.model.find({ clientId, role }).sort({ assignedAt: 1 }).limit(limit).exec(),
-      }))
-    );
+  async listHoldersByClient(clientId: string, roles: readonly string[], limit: number) {
+    const grouped = await this.model
+      .aggregate<{ _id: string; count: number; rows: IOAuthClientRoleAssignmentDocument[] }>([
+        { $match: { clientId, role: { $in: [...roles] } } },
+        { $sort: { assignedAt: 1, _id: 1 } },
+        { $group: { _id: '$role', count: { $sum: 1 }, rows: { $push: '$$ROOT' } } },
+        { $project: { count: 1, rows: { $slice: ['$rows', limit] } } },
+      ])
+      .exec();
+    const byRole = new Map(grouped.map(group => [group._id, group]));
+    return roles.map(role => {
+      const group = byRole.get(role);
+      return { role, count: group?.count ?? 0, rows: (group?.rows ?? []).map(row => this.model.hydrate(row)) };
+    });
   }
 
   async listUserIdsForRole(clientId: string, role: string, session?: mongoose.mongo.ClientSession) {
@@ -139,7 +139,7 @@ class OAuthClientRoleAssignmentRepository
 
   listByUser(userId: string) {
     return this.model
-      .find({ userId: roleUserIdentity(userId).match })
+      .find({ userId: canonicalUserId(userId) })
       .sort({ clientId: 1, role: 1 })
       .exec();
   }
@@ -152,7 +152,7 @@ class OAuthClientRoleAssignmentRepository
   }
 
   async deleteAllForUser(userId: string) {
-    const result = await this.model.deleteMany({ userId: roleUserIdentity(userId).match }).exec();
+    const result = await this.model.deleteMany({ userId: canonicalUserId(userId) }).exec();
     return result.deletedCount;
   }
 
@@ -169,12 +169,12 @@ class OAuthClientRoleAssignmentRepository
     const client = await OAuthClientModel.findOne({ clientId }).select('roles').lean().exec();
     const defined = new Set((client?.roles ?? []).map(r => r.key));
     const rows = await this.model
-      .find({ userId: roleUserIdentity(userId).match, clientId })
+      .find({ userId: canonicalUserId(userId), clientId })
       .select('role')
       .sort({ role: 1 })
       .lean()
       .exec();
-    return [...new Set(rows.map(r => r.role).filter(role => defined.has(role)))];
+    return rows.map(r => r.role).filter(role => defined.has(role));
   }
 }
 
