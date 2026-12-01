@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   scope: vi.fn(),
   quota: vi.fn(),
   refund: vi.fn(),
+  policy: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
@@ -25,7 +26,9 @@ vi.mock('@bike4mind/database', () => ({
   },
   liveShareTokens: () => [],
 }));
-vi.mock('@server/services/publish/organizationPolicy', () => ({ assertPublicationPublicLink: async () => undefined }));
+vi.mock('@server/services/publish/organizationPolicy', () => ({
+  assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
+}));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return { ...actual, checkPublishQuota: (...a: unknown[]) => m.quota(...a) };
@@ -75,7 +78,10 @@ beforeEach(() => {
   m.upload.mockReset().mockResolvedValue(undefined);
   m.scope.mockReset().mockResolvedValue({ ok: true });
   m.quota.mockReset().mockResolvedValue({ ok: true });
+  m.policy.mockReset().mockResolvedValue(undefined);
 });
+
+const credential = { billingOrganizationId: 'key-org' };
 
 describe('createBundleUpload', () => {
   it('writes the draft manifest and returns the draft id with one target per file', async () => {
@@ -144,6 +150,14 @@ describe('createBundleUpload', () => {
     });
   });
 
+  it('checks a key publish against the owner and the credential, and writes no draft when refused', async () => {
+    m.policy.mockRejectedValueOnce(new Error('blocked'));
+    await expect(createBundleUpload({ ...baseUpload, visibility: 'public', credential })).rejects.toThrow('blocked');
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ tier: 'user', ownerId: 'owner1', credential }));
+    expect(m.policy.mock.calls[0][0]).not.toHaveProperty('user');
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
   it('refunds the publish action when the draft cannot be written', async () => {
     m.upload.mockRejectedValue(new Error('s3 down'));
     await expect(createBundleUpload(baseUpload)).rejects.toThrow('s3 down');
@@ -189,6 +203,32 @@ describe('finalizeBundle', () => {
     });
     expect(m.upload.mock.calls.some(c => String(c[1]) === 'user/owner1/art/index.html')).toBe(true);
     expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['user-bound', { tier: 'user', scopeId: 'owner1' }],
+    ['tier-bound', { tier: 'organization', scopeId: 'org1' }],
+    ['source-bound', { tier: 'user', scopeId: 'owner1', source: { kind: 'bundle', artifactId: 'art1' } }],
+  ])('checks a %s key publish against the owner and the credential', async (_, binding) => {
+    setDraft(manifest({ visibility: 'public', ...binding }));
+    await run({ credential });
+    expect(m.policy).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: binding.tier, scopeId: binding.scopeId, ownerId: 'owner1', credential })
+    );
+  });
+
+  it('passes no credential for a session finalize', async () => {
+    setDraft(manifest({ visibility: 'public' }));
+    await run();
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  it('promotes nothing when the policy refuses a key publish', async () => {
+    setDraft(manifest({ visibility: 'public' }));
+    m.policy.mockRejectedValueOnce(new Error('blocked'));
+    await expect(run({ credential })).rejects.toThrow('blocked');
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects a malformed draft id (400)', async () => {

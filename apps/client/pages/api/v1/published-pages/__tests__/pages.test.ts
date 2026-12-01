@@ -92,7 +92,7 @@ import {
   PublishedPageUploadResourceSchema,
 } from '@bike4mind/common';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EXTERNAL_SHARING_BLOCKED, PUBLIC_SHARING_BLOCKED } from '@bike4mind/common';
 import listRoute from '../index';
 import uploadRoute from '../uploads/index';
 import finalizeRoute from '../uploads/[draft_id]/finalize';
@@ -247,6 +247,30 @@ describe('published-pages routes', () => {
     mockFinalize.mockRejectedValueOnce(new HTTPError(403, 'Not yours', { errorCode: 'draft_not_owned' }));
     expect((await finalize())._getStatusCode()).toBe(404);
   });
+
+  it('passes an API key caller to upload, finalize and PATCH as a credential', async () => {
+    await createUpload();
+    await finalize();
+    await patchPage({ visibility: 'public' });
+    const credential = { billingOrganizationId: null };
+    expect(mockCreateUpload).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockUpdatePage).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+  });
+
+  it.each([PUBLIC_SHARING_BLOCKED, EXTERNAL_SHARING_BLOCKED])(
+    'answers the organization policy refusal "%s" on upload and finalize as 422 with its message',
+    async message => {
+      mockCreateUpload.mockRejectedValueOnce(new HTTPError(403, message));
+      const upload = await createUpload();
+      expect(upload._getStatusCode()).toBe(422);
+      expect(upload._getJSONData()).toMatchObject({ error: message });
+      mockFinalize.mockRejectedValueOnce(new HTTPError(403, message));
+      const finalized = await finalize();
+      expect(finalized._getStatusCode()).toBe(422);
+      expect(finalized._getJSONData()).toMatchObject({ error: message });
+    }
+  );
 
   it('finalizes (200) and returns the managed page', async () => {
     const res = await finalize();
