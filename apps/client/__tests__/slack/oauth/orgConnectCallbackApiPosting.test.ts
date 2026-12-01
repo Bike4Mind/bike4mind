@@ -17,6 +17,7 @@ const mockFindByOrganizationId = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
 const mockWorkspaceCreate = vi.fn();
 const mockClearApiPosting = vi.fn();
+const mockClearAppRead = vi.fn();
 const mockClearFeedback = vi.fn();
 vi.mock('@bike4mind/database/infra', () => ({
   SlackFeedbackChannel: { updateMany: (...args: unknown[]) => mockClearFeedback(...args) },
@@ -29,6 +30,7 @@ vi.mock('@bike4mind/database/infra', () => ({
   },
   slackChannelConfigRepository: {
     clearApiPostingBySlackTeamId: (...args: unknown[]) => mockClearApiPosting(...args),
+    clearAppReadBySlackTeamId: (...args: unknown[]) => mockClearAppRead(...args),
   },
 }));
 vi.mock('@bike4mind/database/auth', () => ({ User: {}, userRepository: {} }));
@@ -77,6 +79,7 @@ describe('org-connect callback: API posting opt-ins', () => {
     mockFindBySlackTeamIdAny.mockResolvedValue(null);
     mockFindByOrganizationId.mockResolvedValue(null);
     mockClearApiPosting.mockResolvedValue([]);
+    mockClearAppRead.mockResolvedValue([]);
   });
 
   it('drops opt-ins on the connected workspace that another organization granted, and audits only the connect when there are none', async () => {
@@ -84,6 +87,8 @@ describe('org-connect callback: API posting opt-ins', () => {
 
     expect(mockClearApiPosting).toHaveBeenCalledTimes(1);
     expect(mockClearApiPosting).toHaveBeenCalledWith('T-new', 'org-a');
+    expect(mockClearAppRead).toHaveBeenCalledTimes(1);
+    expect(mockClearAppRead).toHaveBeenCalledWith('T-new', 'org-a');
     expect(mockClearFeedback).toHaveBeenCalledWith(
       { $or: [{ organizationId: 'org-a' }, { slackTeamId: 'T-new' }] },
       { $set: { enabled: false } }
@@ -119,5 +124,29 @@ describe('org-connect callback: API posting opt-ins', () => {
     expect(mockClearApiPosting.mock.invocationCallOrder[0]).toBeLessThan(
       mockWorkspaceUpdate.mock.invocationCallOrder[0]
     );
+  });
+
+  it('drops app reading opt-ins the same way, with their own audit entry', async () => {
+    mockFindByOrganizationId.mockResolvedValue({ id: 'ws-1', slackTeamId: 'T-old' });
+    mockClearAppRead.mockImplementation(async (teamId: string) => (teamId === 'T-old' ? ['C-old'] : []));
+
+    await runCallback();
+
+    expect(mockClearAppRead).toHaveBeenCalledWith('T-new', 'org-a');
+    expect(mockClearAppRead).toHaveBeenCalledWith('T-old');
+    expect(mockRecordAudit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: 'user-1', scope: 'organization' }),
+      expect.objectContaining({
+        action: 'org.slack_channel_app_read.updated',
+        details: { slackTeamId: 'T-new', channelIds: ['C-old'] },
+      })
+    );
+    expect(mockRecordAudit).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ action: 'org.slack_channel_api_posting.updated' })
+    );
+    expect(mockClearAppRead.mock.invocationCallOrder[0]).toBeLessThan(mockWorkspaceUpdate.mock.invocationCallOrder[0]);
   });
 });

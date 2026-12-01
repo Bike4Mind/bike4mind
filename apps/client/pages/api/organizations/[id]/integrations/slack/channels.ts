@@ -17,7 +17,7 @@ import { ConflictError, NotFoundError, SLACK_CHANNEL_ID_PATTERN, type ISlackChan
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { WebClient } from '@slack/web-api';
+import { lookUpSlackChannel } from '@server/integrations/slack/lookUpSlackChannel';
 
 const MAX_ALLOWED_KEY_IDS = 50;
 
@@ -40,23 +40,6 @@ const toView = (config: ApiPostingView) => ({
 });
 
 const orgIdOf = (req: { query: { id?: string } }): string => (typeof req.query.id === 'string' ? req.query.id : '');
-
-/**
- * Whether the bot can see the channel and is a member, asked of Slack with the workspace's own token,
- * so a channel id from another workspace is refused rather than claimed here.
- */
-async function lookUpChannel(botToken: string, channelId: string): Promise<{ found: boolean; botIsMember: boolean }> {
-  const client = new WebClient(botToken, { retryConfig: { retries: 0 }, timeout: 10_000 });
-  try {
-    const result = await client.conversations.info({ channel: channelId });
-    return { found: true, botIsMember: result.channel?.is_member === true };
-  } catch (error) {
-    if ((error as { data?: { error?: string } }).data?.error === 'channel_not_found') {
-      return { found: false, botIsMember: false };
-    }
-    throw error;
-  }
-}
 
 const handler = baseApi({ auth: 'jwtOnly' })
   .get(
@@ -107,7 +90,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
       // Turning it on must name a channel of this workspace.
       const botToken = decryptToken(workspace.slackBotToken);
       if (!botToken) throw new ConflictError('The Slack workspace connection has no bot token. Reconnect Slack.');
-      const channel = await lookUpChannel(botToken, update.channelId);
+      const channel = await lookUpSlackChannel(botToken, update.channelId);
       if (!channel.found) {
         throw new NotFoundError(
           'Channel not found in the connected Slack workspace. For a private channel, invite the bot first.'

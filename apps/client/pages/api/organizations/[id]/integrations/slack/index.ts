@@ -69,10 +69,14 @@ const handler = baseApi()
 
       await SlackFeedbackChannel.updateMany({ workspaceId: workspace.id }, { $set: { enabled: false } });
 
-      // API posting opt-ins belong to this connection; they end with it, before the workspace goes.
+      // API posting and app reading opt-ins belong to this connection; they end with it, before the workspace goes.
       const clearedChannelIds = await slackChannelConfigRepository.clearApiPostingBySlackTeamId(workspace.slackTeamId);
+      const clearedReadChannelIds = await slackChannelConfigRepository.clearAppReadBySlackTeamId(workspace.slackTeamId);
+      const org =
+        clearedChannelIds.length > 0 || clearedReadChannelIds.length > 0
+          ? await organizationRepository.findById(orgId)
+          : null;
       if (clearedChannelIds.length > 0) {
-        const org = await organizationRepository.findById(orgId);
         await recordAdminActionFromRequest(req, {
           action: 'org.slack_channel_api_posting.updated',
           actorScope: 'organization',
@@ -80,6 +84,16 @@ const handler = baseApi()
           summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace disconnect`,
           changes: [{ field: 'apiPostEnabled', before: true, after: false }],
           details: { slackTeamId: workspace.slackTeamId, channelIds: clearedChannelIds },
+        });
+      }
+      if (clearedReadChannelIds.length > 0) {
+        await recordAdminActionFromRequest(req, {
+          action: 'org.slack_channel_app_read.updated',
+          actorScope: 'organization',
+          target: { kind: 'organization', id: orgId, displayName: org?.name ?? orgId },
+          summary: `disabled Slack app reading for ${clearedReadChannelIds.length} channel(s) on workspace disconnect`,
+          changes: [{ field: 'appReadEnabled', before: true, after: false }],
+          details: { slackTeamId: workspace.slackTeamId, channelIds: clearedReadChannelIds },
         });
       }
 

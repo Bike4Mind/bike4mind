@@ -186,15 +186,22 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
 
     await SlackFeedbackChannel.updateMany({ $or: [{ organizationId }, { slackTeamId }] }, { $set: { enabled: false } });
 
-    // API posting opt-ins are only ever this organization's own: drop any granted under another
-    // connection of this workspace, and all of a workspace this organization is moving away from.
+    // API posting and app reading opt-ins are only ever this organization's own: drop any granted under
+    // another connection of this workspace, and all of a workspace this organization is moving away from.
     const clearedChannelIds = await slackChannelConfigRepository.clearApiPostingBySlackTeamId(
+      slackTeamId,
+      organizationId
+    );
+    const clearedReadChannelIds = await slackChannelConfigRepository.clearAppReadBySlackTeamId(
       slackTeamId,
       organizationId
     );
     if (existingForOrg && existingForOrg.slackTeamId !== slackTeamId) {
       clearedChannelIds.push(
         ...(await slackChannelConfigRepository.clearApiPostingBySlackTeamId(existingForOrg.slackTeamId))
+      );
+      clearedReadChannelIds.push(
+        ...(await slackChannelConfigRepository.clearAppReadBySlackTeamId(existingForOrg.slackTeamId))
       );
     }
     if (clearedChannelIds.length > 0) {
@@ -207,6 +214,19 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
           summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace connect`,
           changes: [{ field: 'apiPostEnabled', before: true, after: false }],
           details: { slackTeamId, channelIds: clearedChannelIds },
+        }
+      );
+    }
+    if (clearedReadChannelIds.length > 0) {
+      await recordAdminActionForActor(
+        req,
+        { kind: 'user', scope: 'organization', userId, name: userId, wasAdmin: false },
+        {
+          action: 'org.slack_channel_app_read.updated',
+          target: { kind: 'organization', id: organizationId, displayName: org.name },
+          summary: `disabled Slack app reading for ${clearedReadChannelIds.length} channel(s) on workspace connect`,
+          changes: [{ field: 'appReadEnabled', before: true, after: false }],
+          details: { slackTeamId, channelIds: clearedReadChannelIds },
         }
       );
     }
