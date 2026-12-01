@@ -307,6 +307,18 @@ describe('ArtifactsMain', () => {
     expect(byTestId('artifacts-place-empty')).not.toBeNull();
   });
 
+  it('offers Load more rather than an empty state when a page filtered to nothing has more behind it', async () => {
+    const api = fakeApi([page([], { total: 60, hasMore: true }), page(['w'], { total: 60, hasMore: false })]);
+    await mount(main(api, { filter: { origin: 'web', type: null } }));
+
+    expect(byTestId('artifacts-place-no-matches')).toBeNull();
+    await act(async () => byTestId('artifacts-place-load-more-btn')?.click());
+    await flush();
+
+    expect(api.listArtifacts).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50, origin: 'web' }));
+    expect(all('artifacts-place-card').map(card => card.dataset.artifactId)).toEqual(['w']);
+  });
+
   it('reloads from the first page when the account changes', async () => {
     const api = fakeApi([page(['a']), page(['z'])]);
     await mount(main(api));

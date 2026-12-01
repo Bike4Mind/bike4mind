@@ -519,7 +519,7 @@ export function ArtifactsMain({
         <CircularProgress size="sm" />
       </Stack>
     );
-  } else if (feed.items.length === 0) {
+  } else if (feed.items.length === 0 && !feed.hasMore) {
     content = filtering ? (
       <CenteredState
         title="Nothing matches"
@@ -534,6 +534,8 @@ export function ArtifactsMain({
       />
     );
   } else {
+    // Can start empty with more to fetch: against a server without `excludeTags`, the Web filter
+    // may drop a whole page of desktop rows (see ArtifactLibrary.list).
     const remaining = Math.max(0, feed.total - feed.items.length);
     content = (
       <Stack spacing={2}>
