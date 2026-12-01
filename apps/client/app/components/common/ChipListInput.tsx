@@ -100,6 +100,9 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
                     aria-label={`Remove ${entry}`}
                     onClick={() => onChange(values.filter(value => value !== entry))}
                     data-testid={`${testId}-remove-${entry}`}
+                    // Joy's Chip end decorator sets `pointer-events: none`; re-enable it here as
+                    // Joy's own ChipDelete does, or a mouse click lands on the Chip instead.
+                    sx={{ pointerEvents: 'visible' }}
                   >
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
