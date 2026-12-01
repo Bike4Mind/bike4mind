@@ -39,8 +39,8 @@ export function decideIntervalAction(open: OpenInterval | null, state: DisplaySt
   return { type: 'change', state, at: now };
 }
 
-export function intervalExpiresAt(from: Date): Date {
-  return new Date(from.getTime() + STATUS_INTERVAL_RETENTION_DAYS * DAY_MS);
+export function intervalExpiresAt(lastInEffect: Date): Date {
+  return new Date(lastInEffect.getTime() + STATUS_INTERVAL_RETENTION_DAYS * DAY_MS);
 }
 
 export interface IntervalTickEntry {
@@ -86,7 +86,9 @@ export async function recordComponentIntervals(
 
   const operations: Parameters<typeof StatusComponentInterval.bulkWrite>[0] = [];
   const closeOpen = (row: (typeof openRows)[number], to: Date) =>
-    operations.push({ updateOne: { filter: { _id: row._id, to: null }, update: { $set: { to } } } });
+    operations.push({
+      updateOne: { filter: { _id: row._id, to: null }, update: { $set: { to, expiresAt: intervalExpiresAt(to) } } },
+    });
 
   // A second open interval for one component can only be a leftover; close it where it was last seen.
   for (const row of strayOpen) {
@@ -101,7 +103,10 @@ export async function recordComponentIntervals(
     } else if (action.type === 'extend') {
       result.extended += 1;
       operations.push({
-        updateOne: { filter: { _id: row!._id, to: null }, update: { $set: { lastConfirmedAt: action.at } } },
+        updateOne: {
+          filter: { _id: row!._id, to: null },
+          update: { $set: { lastConfirmedAt: action.at, expiresAt: intervalExpiresAt(action.at) } },
+        },
       });
       continue;
     } else if (action.type === 'change') {

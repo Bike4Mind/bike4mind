@@ -6,9 +6,22 @@ import { dayBounds, isDayKey, shiftDay, utcDayKey } from './uptime';
 export const TODAY_ROLLUP_INTERVAL_MS = 10 * 60 * 1000;
 export const MAX_DIRTY_DAYS_PER_TICK = 10;
 
+const CLAIM_SUFFIX = ':claimed';
+
+/** A stored entry is a plain day (marked) or a claim token (an earlier tick picked the day and has not settled it). */
+export function claimToken(day: string): string {
+  return `${day}${CLAIM_SUFFIX}`;
+}
+
+/** The day of a plain entry or a claim token, or null for anything else. */
+export function parseDirtyEntry(entry: string): string | null {
+  const day = entry.endsWith(CLAIM_SUFFIX) ? entry.slice(0, -CLAIM_SUFFIX.length) : entry;
+  return isDayKey(day) ? day : null;
+}
+
 export interface RollupPlanInput {
   now: Date;
-  /** The stored dirty set. Entries that are not UTC days, or lie in the future, are dropped. */
+  /** The stored set: plain days and claim tokens count alike. Other entries, and days in the future, are dropped. */
   dirtyDays: readonly string[];
   /** When the previous tick ran, or null for the first ever tick. */
   previousTickAt: Date | null;
@@ -28,7 +41,11 @@ export interface RollupPlan {
 
 export function planRollupDays(input: RollupPlanInput): RollupPlan {
   const today = utcDayKey(input.now);
-  const dirty = new Set(input.dirtyDays.filter(day => isDayKey(day) && day <= today));
+  const dirty = new Set<string>();
+  for (const entry of input.dirtyDays) {
+    const day = parseDirtyEntry(entry);
+    if (day !== null && day <= today) dirty.add(day);
+  }
 
   const firstTickOfDay = !input.previousTickAt || utcDayKey(input.previousTickAt) < today;
   const marked: string[] = [];
@@ -60,17 +77,26 @@ export function planRollupDays(input: RollupPlanInput): RollupPlan {
 }
 
 export interface DirtyDayUpdate {
-  /** Picked days that recomputed successfully: `$pull` these only, never `$set` the whole array. */
-  pull: string[];
-  /** Newly marked days still owing a recompute (beyond the cap, or failed): `$addToSet` these. */
   add: string[];
+  pull: string[];
 }
 
-export function settleDirtyDays(plan: RollupPlan, failedDays: readonly string[]): DirtyDayUpdate {
+/**
+ * Apply before any input is loaded, `$addToSet` first and then `$pull`: a mark that lands after the claim
+ * re-adds the plain day, which settling leaves alone.
+ */
+export function claimDirtyDays(plan: RollupPlan): DirtyDayUpdate {
+  const picked = new Set(plan.days);
+  return {
+    add: [...plan.days.map(claimToken), ...plan.marked.filter(day => !picked.has(day))],
+    pull: [...plan.days],
+  };
+}
+
+/** `$pull` the claim tokens of the days that recomputed; a failed day keeps its token and is picked again. */
+export function settleDirtyDays(plan: RollupPlan, failedDays: readonly string[]): { pull: string[] } {
   const failed = new Set(failedDays);
-  const pull = plan.days.filter(day => !failed.has(day));
-  const pulled = new Set(pull);
-  return { pull, add: plan.marked.filter(day => !pulled.has(day)) };
+  return { pull: plan.days.filter(day => !failed.has(day)).map(claimToken) };
 }
 
 /** Every UTC day from `from` to `to`, inclusive, never before the rollup retention horizon or after `now`. */

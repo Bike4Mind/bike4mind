@@ -76,6 +76,25 @@ describe('interval recording', () => {
     expect(rows[1].expiresAt).toEqual(new Date(at('10:02:00').getTime() + 400 * 86_400_000));
   });
 
+  it('retains each interval for 400 days from the last time it was in effect', async () => {
+    const year = 400 * 86_400_000;
+    await tick('operational', at('10:00:00'));
+    await tick('operational', at('10:01:00'));
+    let rows = await storedIntervals();
+    expect(rows[0].expiresAt).toEqual(new Date(at('10:01:00').getTime() + year));
+
+    await tick('major_outage', at('10:02:00'));
+    rows = await storedIntervals();
+    expect(rows[0].expiresAt).toEqual(new Date(at('10:02:00').getTime() + year));
+
+    await tick('major_outage', at('10:03:00'));
+    await tick('major_outage', at('11:03:00'));
+    rows = await storedIntervals();
+    expect(rows[1]).toMatchObject({ to: at('10:05:30') });
+    expect(rows[1].expiresAt).toEqual(new Date(at('10:05:30').getTime() + year));
+    expect(rows[2].expiresAt).toEqual(new Date(at('11:03:00').getTime() + year));
+  });
+
   it('closes at lastConfirmedAt + 150 s and opens a new interval at the tick when the state is unchanged', async () => {
     await tick('operational', at('10:00:00'));
     await tick('operational', at('10:01:00'));

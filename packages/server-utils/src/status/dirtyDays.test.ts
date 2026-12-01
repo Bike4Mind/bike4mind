@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { computeDayUptime } from './uptime';
 import {
+  claimDirtyDays,
+  claimToken,
+  parseDirtyEntry,
   daysBetween,
   daysTouchedByCorrection,
   daysTouchedByExternalImport,
@@ -80,27 +83,76 @@ describe('planRollupDays', () => {
   });
 });
 
-describe('settleDirtyDays', () => {
-  it('pulls the picked days that succeeded and leaves failed ones in the stored set', () => {
-    const picked = plan({ dirtyDays: ['2026-03-01', '2026-03-02'], lastTodayRollupAt: null });
-    expect(settleDirtyDays(picked, []).pull.sort()).toEqual(['2026-03-01', '2026-03-02', '2026-03-10']);
-    expect(settleDirtyDays(picked, ['2026-03-02']).pull.sort()).toEqual(['2026-03-01', '2026-03-10']);
+describe('claiming and settling dirty days', () => {
+  const D = '2026-03-05';
+  const apply = (stored: Set<string>, update: { add?: string[]; pull?: string[] }) => {
+    for (const entry of update.add ?? []) stored.add(entry);
+    for (const entry of update.pull ?? []) stored.delete(entry);
+  };
+  const nextPlan = (stored: Set<string>, overrides = {}) => plan({ dirtyDays: [...stored], ...overrides });
+
+  it('parses plain days and claim tokens, and nothing else', () => {
+    expect(parseDirtyEntry(D)).toBe(D);
+    expect(parseDirtyEntry(claimToken(D))).toBe(D);
+    expect(parseDirtyEntry('2026-02-30:claimed')).toBeNull();
+    expect(parseDirtyEntry('nope')).toBeNull();
   });
 
-  it('adds newly marked days that were not recomputed successfully', () => {
-    const missed = planRollupDays({
-      now: NOW,
-      dirtyDays: [],
-      previousTickAt: new Date('2026-02-20T10:00:00Z'),
-      lastTodayRollupAt: minutesAgo(1),
-    });
+  it('a mark that lands after the claim survives the settle and is picked next tick', () => {
+    const stored = new Set([D]);
+    const first = nextPlan(stored);
+    apply(stored, claimDirtyDays(first));
+    expect([...stored]).toEqual([claimToken(D)]);
+
+    stored.add(D);
+    apply(stored, settleDirtyDays(first, []));
+    expect([...stored]).toEqual([D]);
+    expect(nextPlan(stored).days).toEqual([D]);
+  });
+
+  it('a crash after the claim leaves tokens that the next plan still picks', () => {
+    const stored = new Set([D, '2026-03-06']);
+    apply(stored, claimDirtyDays(nextPlan(stored)));
+    expect(nextPlan(stored).days).toEqual(['2026-03-06', D]);
+  });
+
+  it('a failed day keeps its token and is picked again, a succeeded day ends absent', () => {
+    const stored = new Set([D, '2026-03-06']);
+    const first = nextPlan(stored);
+    apply(stored, claimDirtyDays(first));
+    apply(stored, settleDirtyDays(first, [D]));
+    expect([...stored]).toEqual([claimToken(D)]);
+    expect(nextPlan(stored).days).toEqual([D]);
+  });
+
+  it('stores marked days beyond the cap as plain days', () => {
+    const stored = new Set<string>();
+    const missed = nextPlan(stored, { previousTickAt: new Date('2026-02-20T10:00:00Z') });
     expect(missed.marked).toHaveLength(18);
-    expect(missed.days).toHaveLength(MAX_DIRTY_DAYS_PER_TICK);
-    const update = settleDirtyDays(missed, ['2026-03-09']);
-    expect(update.pull).toHaveLength(MAX_DIRTY_DAYS_PER_TICK - 1);
-    expect(update.add).toContain('2026-03-09');
-    expect(update.add).toContain('2026-02-20');
-    expect(update.add).toHaveLength(18 - (MAX_DIRTY_DAYS_PER_TICK - 1));
+    apply(stored, claimDirtyDays(missed));
+    const claimed = [...stored].filter(entry => entry.endsWith(':claimed'));
+    const plain = [...stored].filter(entry => !entry.endsWith(':claimed'));
+    expect(claimed).toHaveLength(MAX_DIRTY_DAYS_PER_TICK);
+    expect(plain).toHaveLength(18 - MAX_DIRTY_DAYS_PER_TICK);
+    expect(plain).toEqual(expect.arrayContaining(['2026-02-20']));
+    apply(stored, settleDirtyDays(missed, []));
+    expect([...stored].sort()).toEqual(plain.sort());
+  });
+
+  it('claims today when due by the timer alone and leaves nothing after a successful settle', () => {
+    const stored = new Set<string>();
+    const due = nextPlan(stored, { lastTodayRollupAt: minutesAgo(10) });
+    expect(due.days).toEqual(['2026-03-10']);
+    apply(stored, claimDirtyDays(due));
+    expect([...stored]).toEqual([claimToken('2026-03-10')]);
+    apply(stored, settleDirtyDays(due, []));
+    expect(stored.size).toBe(0);
+  });
+
+  it('a leftover token and a plain mark for the same day collapse to one picked day', () => {
+    const result = plan({ dirtyDays: [claimToken(D), D] });
+    expect(result.days).toEqual([D]);
+    expect(result.remainingDirty).toEqual([]);
   });
 });
 
