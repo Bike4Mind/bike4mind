@@ -18,6 +18,8 @@ describe('src/host without Electron', () => {
         './server/HostServer.ts',
         './attachments/AttachmentUploads.ts',
         './recovery/startupSweep.ts',
+        './composeHost.ts',
+        './nativePieces.ts',
       ])
     );
   });

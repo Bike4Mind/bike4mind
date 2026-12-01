@@ -49,13 +49,7 @@ const AdminStringListSettingField = ({
 
   return (
     <SettingFieldRow data-testid={`admin-setting-${setting.key}-row`}>
-      <Grid
-        data-admin-settings-editor
-        tabIndex={0}
-        aria-label={`${setting.name} settings editor`}
-        container
-        spacing={2}
-      >
+      <Grid tabIndex={0} aria-label={`${setting.name} settings editor`} container spacing={2}>
         <Grid xs={12} md={6}>
           <FormControl error={Boolean(saveError)} sx={{ width: '100%' }}>
             <FormLabel>{setting.name}</FormLabel>

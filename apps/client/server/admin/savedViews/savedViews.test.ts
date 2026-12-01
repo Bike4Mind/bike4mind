@@ -62,6 +62,15 @@ describe('listSavedViews', () => {
     );
     expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ reason: 'invalid' }));
   });
+
+  it('lists a view stored with a retired plan level, without the plan', async () => {
+    repository.listVisible.mockResolvedValue([
+      record({ view: { ...VIEW, params: { ...VIEW.params, plan: 'VIPUser' } } }),
+    ]);
+    const [view] = await listSavedViews(ADMIN, 'users', deps);
+    expect(view.view).toEqual(VIEW);
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 describe('createSavedView', () => {
@@ -102,6 +111,13 @@ describe('updateSavedView', () => {
     await expect(updateSavedView(OTHER, 'c'.repeat(24), { name: 'Mine' }, deps)).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+
+  it('rejects a replacement view carrying a retired plan level, as create does', async () => {
+    const view = { ...VIEW, params: { ...VIEW.params, plan: 'VIPUser' } };
+    await expect(updateSavedView(ADMIN, 'c'.repeat(24), { view }, deps)).rejects.toMatchObject({ statusCode: 400 });
+    expect(repository.updateOwned).not.toHaveBeenCalled();
+    expect(CreateAdminSavedViewRequestSchema.safeParse({ surface: 'users', name: 'VIP', view }).success).toBe(false);
   });
 
   it('rejects an invalid replacement view and a taken name', async () => {

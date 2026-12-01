@@ -36,6 +36,7 @@ vi.mock('@server/auth/tokenGenerator', () => ({
 
 const mockFindById = vi.fn();
 const mockUpdateOne = vi.fn();
+const mockFindBySid = vi.fn();
 // The enforceMFA gate in verifyWsAccessToken is covered in its own test; inert here.
 vi.mock('@bike4mind/server-utils/auth/mfaEnforcement', () => ({
   isMfaEnrollmentOwed: async () => false,
@@ -44,6 +45,7 @@ vi.mock('@bike4mind/server-utils/auth/mfaEnforcement', () => ({
 vi.mock('@bike4mind/database', () => ({
   User: { findById: (...args: unknown[]) => mockFindById(...args) },
   QuerySubscription: { updateOne: (...args: unknown[]) => mockUpdateOne(...args) },
+  authSessionRepository: { findBySid: (...args: unknown[]) => mockFindBySid(...args) },
 }));
 
 // The real classes: the account-state gate throws @bike4mind/common's errors, so a stand-in class would never match.
@@ -148,6 +150,30 @@ describe('dataUnsubscribeRequest WS handler - account state', () => {
     mockFindById.mockResolvedValue({ id: 'user-1', ...state });
 
     await expect(func(baseEvent() as any, {} as any, noopLogger as any)).rejects.toBeInstanceOf(errorClass);
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+  });
+});
+
+describe('dataUnsubscribeRequest WS handler - session liveness', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindByKeyName.mockResolvedValue(null);
+    mockIsWithinGraceWindow.mockReturnValue(false);
+    mockVerifyToken.mockReturnValue({ id: 'user-1', sid: 'sid-1' });
+    mockFindById.mockResolvedValue({ id: 'user-1' });
+    mockUpdateOne.mockResolvedValue({ acknowledged: true });
+  });
+
+  it('refuses a token whose session was revoked (logged out) without touching the subscription', async () => {
+    mockFindBySid.mockResolvedValue({
+      sid: 'sid-1',
+      userId: 'user-1',
+      revokedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(func(baseEvent() as never, {} as never, noopLogger as never)).rejects.toThrow('Session expired');
+    expect(mockFindBySid).toHaveBeenCalledWith('sid-1');
     expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 });
