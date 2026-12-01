@@ -5,7 +5,7 @@ import nc from 'next-connect';
 import passport from 'passport';
 import type { Request, Response } from 'express';
 
-// auth.ts registers the OAuth strategies at import time, so the configured branch needs its own file.
+// passportProviders.ts registers the OAuth strategies at import time, so the configured branch needs its own file.
 vi.mock('@bike4mind/server-utils/utils/organizationAudit', () => ({
   recordOrganizationAuditEvent: vi.fn(),
   recordOrganizationAuditEventSafe: vi.fn(),
@@ -42,6 +42,7 @@ vi.mock('@bike4mind/server-utils/auth/mfaEnforcement', async importOriginal => (
 vi.mock('@bike4mind/server-utils/auth/consentGate', () => ({ isPolicyConsentRequired: () => false }));
 
 import { auth } from './auth';
+import './passportProviders';
 
 type JwtCallback = (err: Error | null, user: Express.User | false) => void;
 

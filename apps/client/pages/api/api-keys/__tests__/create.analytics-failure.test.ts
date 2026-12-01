@@ -28,8 +28,8 @@ const createApiKey = vi.hoisted(() =>
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { createApiKeySchema: { parse: (body: unknown) => body }, createApiKey },
-  counterService: { incrementUserCounter },
 }));
+vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   mongoose: {},

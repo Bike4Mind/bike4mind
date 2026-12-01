@@ -54,20 +54,14 @@ vi.mock('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia', () => ({
   purgeDeletedNotebookMedia: (...a: unknown[]) => mockPurgeMedia(...a),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-    sessionService: {
-      ...(actual.sessionService as object),
-      searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();

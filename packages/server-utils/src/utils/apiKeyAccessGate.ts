@@ -5,7 +5,7 @@ import {
   type AdminApiKeyAccess,
 } from '@bike4mind/common';
 import { adminSettingsRepository, oauthClientRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { ForbiddenError } from './errors';
 import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 import { subscriptionRepository } from '../models/Subscription';

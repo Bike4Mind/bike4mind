@@ -55,17 +55,12 @@ vi.mock('@bike4mind/utils', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getSettingsMap: vi.fn(async () => ({})),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
