@@ -79,11 +79,11 @@ async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, 
   if (!sourceQueueUrl) return undefined;
   const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
   if (budgetMs <= 0) {
-    Logger.warn('[DLQ Triage] No time left to resolve the running consumer commit');
+    Logger.debug('[DLQ Triage] No time left to resolve the running consumer commit');
     return undefined;
   }
   const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], budgetMs).catch(error => {
-    Logger.warn('[DLQ Triage] Could not resolve the running consumer commit', {
+    Logger.debug('[DLQ Triage] Could not resolve the running consumer commit', {
       error: error instanceof Error ? error.name : 'unknown',
     });
     return [];
