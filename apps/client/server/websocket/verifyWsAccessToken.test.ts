@@ -243,6 +243,12 @@ describe('verifyWsAccessToken session liveness', () => {
     await expect(verifyWsAccessToken('token-123')).resolves.toMatchObject({ id: 'user-1' });
     expect(mockFindBySid).not.toHaveBeenCalled();
   });
+
+  it('fails closed when the session lookup throws', async () => {
+    mockFindBySid.mockRejectedValue(new Error('db down'));
+    await expect(verifyWsAccessToken('token-123')).rejects.toThrow('db down');
+    await expect(verifyWsAccessTokenClaims('token-123')).rejects.toThrow('db down');
+  });
 });
 
 describe('verifyWsAccessTokenClaims', () => {

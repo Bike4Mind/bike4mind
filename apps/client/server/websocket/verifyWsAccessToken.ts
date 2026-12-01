@@ -45,7 +45,8 @@ export async function verifyWsSubscriberToken(accessToken: string | undefined) {
 
 /**
  * verifyWsAccessToken plus the claims a Connection row records: the session id, the verified
- * tokenVersion and the token's expiry. Used by reauth_connection to re-stamp a live socket.
+ * tokenVersion and the token's expiry. Used by reauth_connection to re-stamp a live socket; it
+ * carries the AuthSession liveness check reauth_connection relies on rather than running its own.
  */
 export async function verifyWsAccessTokenClaims(accessToken: string | undefined) {
   const secretRotation = await secretRotationRepository.findByKeyNameWithSecret('JWT_SECRET');
