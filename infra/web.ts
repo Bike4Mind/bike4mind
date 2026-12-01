@@ -758,9 +758,9 @@ export const web = new sst.aws.Nextjs(
       ...providerFederation.environment,
     },
     // warm pings invoke the handler, keeping the lazy OpenNext bundle resident — the lever for
-    // the #8985 cold-open tail (provisioned concurrency only pre-runs the ~165ms init, not the
-    // in-handler bundle load). 10 ≈ one page-load fan-out (~12 concurrent calls), ~$0.30/mo. (#9148)
-    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 10 : 0,
+    // the cold-open tail (provisioned concurrency only pre-runs the ~165ms init, not the
+    // in-handler bundle load). 20 covers a page-load fan-out (~12 concurrent calls) with headroom, ~$0.60/mo.
+    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 20 : 0,
     transform: {
       // Reserved concurrency on `dev` only. Reserved is also a hard ceiling; prod peaks ~319
       // concurrent with 0 throttles today, so capping at 150 would throttle into 429s. A sized
