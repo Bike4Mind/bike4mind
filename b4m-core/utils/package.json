@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.1.5",
+  "version": "13.2.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -108,6 +108,16 @@
       "require": {
         "types": "./dist/llm/backend.d.cts",
         "default": "./dist/llm/backend.cjs"
+      }
+    },
+    "./lambdaErrorHandler": {
+      "import": {
+        "types": "./dist/lambdaErrorHandler.d.mts",
+        "default": "./dist/lambdaErrorHandler.mjs"
+      },
+      "require": {
+        "types": "./dist/lambdaErrorHandler.d.cts",
+        "default": "./dist/lambdaErrorHandler.cjs"
       }
     },
     "./escapeRegex": {
@@ -299,7 +309,7 @@
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "generate:webp-wasm": "node scripts/generateWebpDecoderWasm.mjs"

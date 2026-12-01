@@ -1171,6 +1171,14 @@ describe('the attach step', () => {
     dialog.remove();
   });
 
+  it("refreshes the File Browser once it has the module's sheet, which the server may have just made", async () => {
+    const t = transport();
+    const { client } = renderRunner(t, [], { using: withAttach });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    begin('attach');
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['fabFiles'] }));
+  });
+
   it('rings the sheet in the File Browser, then names the Add button as it reads once it is selected', async () => {
     const t = transport();
     renderRunner(t, [], { using: withAttach });

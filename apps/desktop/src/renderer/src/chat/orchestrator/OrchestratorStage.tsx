@@ -1,9 +1,14 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
+import Dropdown from '@mui/joy/Dropdown';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
+import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
@@ -774,7 +779,10 @@ function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: E
   );
 }
 
-/** Presenter mode hides titles, so it shows the count alone. */
+/**
+ * One line whatever the count, so the stage above keeps its height; the titles live in a menu.
+ * Presenter mode hides titles, so it shows the count alone.
+ */
 function ArchivedAgentList({
   archived,
   presenting,
@@ -789,29 +797,38 @@ function ArchivedAgentList({
     );
   }
   return (
-    <Box
-      data-testid="orchestrator-archived-agents"
-      sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 0.75 }}
-    >
-      <Typography level="body-xs" textColor="text.tertiary">
-        {label}:
-      </Typography>
-      {archived.map(agent => (
-        <Button
-          key={agent.id}
-          size="sm"
-          variant="soft"
-          color="neutral"
-          data-testid="orchestrator-archived-agent-open-btn"
-          title={`Open ${agent.title}`}
-          onClick={() => onOpen(agent.id)}
-          sx={{ maxWidth: 240, minWidth: 0 }}
-        >
-          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {agent.title}
-          </Box>
-        </Button>
-      ))}
-    </Box>
+    <Dropdown>
+      <MenuButton
+        size="sm"
+        variant="plain"
+        color="neutral"
+        endDecorator={<CaretDownIcon />}
+        aria-label={`${label}. Show them`}
+        data-testid="orchestrator-archived-agents"
+        sx={{ minHeight: 28, px: 1, fontSize: 'xs', fontWeight: 'md', color: 'text.tertiary' }}
+      >
+        {label}
+      </MenuButton>
+      <Menu
+        size="sm"
+        placement="top"
+        data-testid="orchestrator-archived-agents-menu"
+        sx={{ width: 320, maxWidth: 'calc(100vw - 32px)', maxHeight: 280, overflowY: 'auto', zIndex: 'popup' }}
+      >
+        {archived.map(agent => (
+          <MenuItem
+            key={agent.id}
+            data-testid="orchestrator-archived-agent-open-btn"
+            title={`Open ${agent.title}`}
+            onClick={() => onOpen(agent.id)}
+            sx={{ minWidth: 0 }}
+          >
+            <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {agent.title}
+            </Box>
+          </MenuItem>
+        ))}
+      </Menu>
+    </Dropdown>
   );
 }

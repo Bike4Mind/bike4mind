@@ -88,6 +88,23 @@ describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', ()
     expect(legs['cli-workers'].unitFilter).toContain('--filter @bike4mind/workers');
   });
 
+  it('runs the workers integration lane on its own leg, and only the scripts unit suite on scripts', () => {
+    const legs = legsFor(['apps/workers/src/cron/telemetryCleanup.ts']);
+    expect(legs['workers-integration']).toMatchObject({
+      integrationFilter: '--filter @bike4mind/workers',
+      setup: true,
+    });
+    expect(legs.scripts).toMatchObject({ unitFilter: '--filter @bike4mind/scripts', integrationFilter: '' });
+  });
+
+  it('starts the workers-integration leg for its unit package only together with the workers lane', () => {
+    const legs = legsFor(['b4m-core/observability/src/index.ts']);
+    expect(legs['workers-integration']).toMatchObject({
+      unitFilter: '--filter @bike4mind/observability',
+      integrationFilter: '--filter @bike4mind/workers',
+    });
+  });
+
   it('runs both data shards on the packages a database change reaches', () => {
     const legs = legsFor(['packages/database/src/index.ts']);
     for (const name of dataLegs)

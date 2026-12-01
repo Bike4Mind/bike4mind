@@ -21,8 +21,9 @@ const m = vi.hoisted(() => ({
   buildReactArtifactBundle: vi.fn(),
 }));
 
-/** A query that resolves when awaited and also supports the `.select().lean()` chain. */
+/** A query that resolves when awaited and also supports the `.sort().select().lean()` chain. */
 const query = (value: unknown) => ({
+  sort: () => query(value),
   select: () => ({ lean: () => Promise.resolve(value) }),
   then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
     Promise.resolve(value).then(resolve, reject),
