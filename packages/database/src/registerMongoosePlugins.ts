@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 
-// Mongoose applies global plugins when a model compiles, so every model file imports this module
-// (registerMongoosePlugins.test.ts enforces it); the package root alone runs too late for its models.
-mongoose.plugin(mongooseLeanVirtuals);
+// Global plugins apply when a model compiles, so every model file imports this module (enforced by
+// registerMongoosePlugins.test.ts). deduplicate skips schemas that already apply the plugin themselves.
+mongoose.plugin(mongooseLeanVirtuals, { deduplicate: true });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import mongoose from 'mongoose';
+import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
+import './registerMongoosePlugins';
 
 const SRC_DIR = __dirname;
 const REGISTRATION_MODULE = path.join(SRC_DIR, 'registerMongoosePlugins');
@@ -33,5 +36,15 @@ describe('registerMongoosePlugins', () => {
 
     expect(compilers.length).toBeGreaterThan(300);
     expect(missing).toEqual([]);
+  });
+
+  it('does not apply mongoose-lean-virtuals a second time to a schema that applies it itself', () => {
+    const schema = new mongoose.Schema({ name: String });
+    schema.plugin(mongooseLeanVirtuals);
+    const model = mongoose.model('LeanVirtualsDedupeProbe', schema);
+
+    // Schema#plugins is untyped in mongoose's declarations; it lists every plugin applied at compile.
+    const { plugins } = model.schema as unknown as { plugins: Array<{ fn: unknown }> };
+    expect(plugins.filter(plugin => plugin.fn === mongooseLeanVirtuals)).toHaveLength(1);
   });
 });
