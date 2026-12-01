@@ -640,7 +640,6 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             if (start > 0 || moreFollows) {
               rangeLines += `Range: characters ${start}-${end}`;
               if (moreFollows) {
-                // Only a slide that began inside this window: restarting the one it began in would re-read it.
                 // Reads must start at or below the cap, so past it the resume is the cap itself.
                 const nextOffset = Math.min(end, MAX_RANGE_OFFSET);
                 if (start >= MAX_RANGE_OFFSET) {
