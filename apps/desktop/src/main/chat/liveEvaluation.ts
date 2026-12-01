@@ -12,6 +12,7 @@ import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import { AccessStore } from './tools/AccessStore';
 import { bindEvaluationModel } from './completions';
+import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { supportsDeferredTools } from './deferredTools';
 import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from './evaluationBudget';
 
@@ -19,7 +20,7 @@ export const evaluationConfigSchema = z
   .object({
     version: z.literal(1),
     arms: z
-      .array(z.enum(['reference', 'deferred-zero', 'ttl-only', 'compaction-only']))
+      .array(z.enum(['reference', 'deferred-zero', 'deferred-default', 'ttl-only', 'compaction-only']))
       .min(1)
       .default(['reference', 'deferred-zero', 'ttl-only', 'compaction-only']),
     warm: z.boolean().default(true),
@@ -56,7 +57,23 @@ export function effectiveEvaluationArms(model: ChatModelOption) {
   const supported = supportsDeferredTools(model);
   return [
     { name: 'reference', deferred: false, ttl: '5m' as const, compact: false, skip: false },
-    { name: 'deferred-zero', deferred: supported, ttl: '5m' as const, compact: false, skip: !supported },
+    {
+      name: 'deferred-zero',
+      deferred: supported,
+      startSetMaxTokens: 0,
+      ttl: '5m' as const,
+      compact: false,
+      skip: !supported,
+    },
+    // The start set the EnableDeferredToolLoading rollout would use, so built-in tools stay in the head.
+    {
+      name: 'deferred-default',
+      deferred: supported,
+      startSetMaxTokens: DEFAULT_START_SET_MAX_TOKENS,
+      ttl: '5m' as const,
+      compact: false,
+      skip: !supported,
+    },
     {
       name: 'ttl-only',
       deferred: false,
@@ -269,7 +286,7 @@ export async function runLiveEvaluation(
           logger,
           queue: new MessageQueue(() => {}),
           userInstructionsRoot: join(fixture, 'instructions'),
-          deferredTools: arm.deferred ? { startSetMaxTokens: 0 } : undefined,
+          deferredTools: arm.deferred ? { startSetMaxTokens: arm.startSetMaxTokens ?? 0 } : undefined,
           turnLimits: { rounds: EVALUATION_LIMITS.rounds },
           getApiClient: () => api,
           getEnvironmentUrl: () => auth.getState().environment.url,
