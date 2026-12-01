@@ -253,16 +253,23 @@ export async function startModule(
   return { ok: true, sessionId: session.id, turn: -1, version: mod.version, revision: mod.revision };
 }
 
+/** A copy of one of the module's own prompts, sent from its card, that no recorded reply answered. */
+const isUnansweredTourPrompt = (mod: TutorialModule, quest: TutorialQuest) =>
+  markedTurn(quest, mod.id) === undefined && mod.transcript.some(t => samePrompt(quest.prompt, t.prompt));
+
 /**
- * Picks the module up in the session it already has, running again. Refused when that session is gone,
- * the module changed or finished, or a left session holds a message of the user's own, which made the
- * conversation theirs: the caller then starts the module fresh.
+ * Picks the module up in the session it already has, running again on the step it stood on. Refused when
+ * that session is gone, the module changed or finished, or a left session holds a message of the user's
+ * own, which made the conversation theirs: the caller then starts the module fresh. A copy of the tour's
+ * own prompt that missed its recorded reply (a refused send, a turn the server was not expecting) is not
+ * the user's own: its id comes back in `settledQuestIds`, for the page to pass over. The turns before the
+ * step are seeded, so the step's prompt meets its own recorded reply rather than an earlier one's.
  */
 export async function resumeModule(
   deps: TutorialDeps,
   userId: string,
   moduleId: string
-): Promise<TutorialResult<{ sessionId: string; version: number; revision: number }>> {
+): Promise<TutorialResult<{ sessionId: string; version: number; revision: number; settledQuestIds: string[] }>> {
   const mod = deps.modules.find(m => m.id === moduleId && m.enabled);
   if (!mod || mod.steps.length === 0) return fail(404, 'Unknown tutorial module');
   const entry = await deps.progress.read(userId, moduleId);
@@ -270,12 +277,15 @@ export async function resumeModule(
   if (!walkIsCurrent(entry, mod)) return fail(409, 'Tutorial was updated, start over', 'VERSION_CHANGED');
   if (entry.status === 'finished') return fail(409, 'Tutorial already finished', 'FINISHED');
   if (!(await deps.ownsSession(entry.sessionId, userId))) return fail(404, 'Tutorial session is gone', 'SESSION_GONE');
-  if (entry.status === 'left') {
-    if (!entry.stepId || entry.stepId === BRIDGE_STEP_ID) return fail(409, 'Tutorial already finished', 'FINISHED');
-    const quests = await deps.quests.findAllBySessionId(entry.sessionId);
-    if (quests.some(q => markedTurn(q, moduleId) === undefined)) {
-      return fail(409, 'Tutorial session holds your own messages', 'SESSION_TOUCHED');
-    }
+  if (entry.status === 'left' && (!entry.stepId || entry.stepId === BRIDGE_STEP_ID)) {
+    return fail(409, 'Tutorial already finished', 'FINISHED');
+  }
+  const unmarked = (await deps.quests.findAllBySessionId(entry.sessionId)).filter(
+    q => markedTurn(q, moduleId) === undefined
+  );
+  const settled = unmarked.filter(q => isUnansweredTourPrompt(mod, q));
+  if (entry.status === 'left' && settled.length < unmarked.length) {
+    return fail(409, 'Tutorial session holds your own messages', 'SESSION_TOUCHED');
   }
   const stepId = entry.stepId && mod.steps.some(s => s.id === entry.stepId) ? entry.stepId : mod.steps[0].id;
   // Leaving cleared the marker. Not best effort, as in startModule; marked first so a failure changes nothing.
@@ -283,7 +293,22 @@ export async function resumeModule(
   if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now()))) {
     return fail(404, 'No tutorial to resume', 'NOT_STARTED');
   }
-  return { ok: true, sessionId: entry.sessionId, version: mod.version, revision: mod.revision };
+  const before = mod.steps.slice(
+    0,
+    mod.steps.findIndex(s => s.id === stepId)
+  );
+  const turns = [...new Set(before.flatMap(s => (s.turn === undefined ? [] : [s.turn])))].sort((a, b) => a - b);
+  for (const turn of turns.filter(t => t > entry.turn)) {
+    const seeded = await advanceModule(deps, userId, { moduleId, sessionId: entry.sessionId, turn });
+    if (!seeded.ok) return seeded;
+  }
+  return {
+    ok: true,
+    sessionId: entry.sessionId,
+    version: mod.version,
+    revision: mod.revision,
+    settledQuestIds: settled.flatMap(q => (q.id ? [q.id] : [])),
+  };
 }
 
 export async function moduleSheet(

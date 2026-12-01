@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -121,7 +121,7 @@ export function TutorialRunner({
   script,
   steps: stepsProp,
   transport: transportProp,
-  quests,
+  quests: sessionQuests,
   onStartModule,
   onExit,
   landOn,
@@ -135,6 +135,12 @@ export function TutorialRunner({
   const transport = transportProp ?? host.transport;
   const store = useTutorialStoreApi();
   const active = useTutorialStore(state => (state.active?.moduleId === script.id ? state.active : null));
+  // A resume names the tour prompts that missed their recorded reply; they count neither as foreign nor as sent.
+  const settledQuestIds = active?.settledQuestIds;
+  const quests = useMemo(
+    () => (settledQuestIds?.length ? sessionQuests?.filter(q => !settledQuestIds.includes(q.id)) : sessionQuests),
+    [sessionQuests, settledQuestIds]
+  );
   const step = active ? script.steps.find(s => s.id === active.stepId) : undefined;
   const [anchorOverride, setAnchorOverride] = useState<
     ({ stepId: string; testid: string | undefined } & TutorialAnchorOptions) | null

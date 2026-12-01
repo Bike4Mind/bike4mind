@@ -138,6 +138,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       stepId,
       version: resumed.version,
       revision: resumed.revision,
+      settledQuestIds: resumed.settledQuestIds,
     });
     closePicker(false);
     await goToSession(resumed.sessionId);
