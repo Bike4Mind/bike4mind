@@ -947,7 +947,10 @@ function SectionPage({
   // Keyed on the page's design, not on what rendered: Advanced can be down to one row (Worktrees)
   // while auth loads, and that row still needs its label.
   const single = rows.length === 1 && PAGE_ENTRIES[section].length === 1 ? rows[0] : undefined;
-  const intro = section === 'permissions' ? (rows[0]?.summary ?? '') : SECTION_INTRO[section];
+  const intro =
+    section === 'permissions'
+      ? (rows.find(entry => entry.id === 'permissions')?.summary ?? '')
+      : SECTION_INTRO[section];
   return (
     <Stack spacing={single ? 2 : 3}>
       <PageHeading title={SECTION_LABEL[section]} intro={intro} />
