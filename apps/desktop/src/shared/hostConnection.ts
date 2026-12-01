@@ -87,9 +87,22 @@ export type HostConnectionsApi = {
  * `installBusy`: another install to the same machine held its lock for too long.
  * `installFailed`: a step on the machine failed; `stderrTail` says which. `artifactUnavailable`:
  * this Desktop has no usable copy of the host program to install.
+ *
+ * This computer's install (main/host/local) adds three of its own: `runtimeMissing`, this
+ * Desktop has no Node runtime for its local host (reinstalling Bike4Mind fixes it);
+ * `hashMismatch`, a copied file does not match the manifest shipped with this Desktop, so nothing
+ * was activated; `diskFull`, the disk ran out of space during the install. On this computer
+ * `installBusy` means another Bike4Mind is installing at the same time.
  */
 export type HostInstallFailureKind =
-  HostConnectFailure['kind'] | 'probeFailed' | 'installBusy' | 'installFailed' | 'artifactUnavailable';
+  | HostConnectFailure['kind']
+  | 'probeFailed'
+  | 'installBusy'
+  | 'installFailed'
+  | 'artifactUnavailable'
+  | 'runtimeMissing'
+  | 'hashMismatch'
+  | 'diskFull';
 export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string; stderrTail: string };
 
 /**

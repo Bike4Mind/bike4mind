@@ -1,0 +1,152 @@
+import { join } from 'node:path';
+import type { HostEntry, HostInstallProgressEvent, HostRunningWork } from '@shared/hostConnection';
+import { HostConnectError } from '@shared/hostProtocol';
+import { isNewerRelease } from '@shared/update';
+import type { ClientIdentity } from '../handshake';
+import { LOCAL_HOST_ID, type HostConnector } from '../ConnectionManager';
+import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
+import { createProcessTransport, type ProcessSpec, type ProcessTransport } from '../remote/processTransport';
+import type { HostArtifact } from '../remote/install/hostArtifact';
+import { HostProvisioner, queryRunningWork } from '../remote/install/HostProvisioner';
+import { readCurrentPointer } from './currentPointer';
+import { LocalInstaller, type LocalInstallerOptions } from './LocalInstaller';
+import { localHostPaths } from './localHostPaths';
+import { runtimeEnv, type SpawnRuntime } from './runtimeProcess';
+
+/** How this computer is named in install and connection messages. */
+export const LOCAL_HOST_LABEL = 'This computer';
+
+/** The app resource that holds the pinned runtime (electron-builder.yml `extraResources`, node-runtime.cjs RESOURCE_DIR). */
+const RUNTIME_RESOURCE_DIRECTORY = 'node-runtime';
+/** electron-builder's `${os}` names, which name a source run's prepared runtime under out/node-runtime. */
+const BUILDER_OS: Readonly<Partial<Record<NodeJS.Platform, string>>> = { darwin: 'mac', linux: 'linux', win32: 'win' };
+
+/** Where this Desktop's pinned runtime is: the packaged resource, or what packaging prepared in a source checkout. */
+export function localRuntimeDirectory(
+  source: { packaged: true; resourcesPath: string } | { packaged: false; appPath: string },
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): string {
+  if (source.packaged) return join(source.resourcesPath, RUNTIME_RESOURCE_DIRECTORY);
+  return join(source.appPath, 'out', 'node-runtime', `${BUILDER_OS[platform] ?? platform}-${arch}`);
+}
+
+/**
+ * `b4m-host connect` for the active version, run by that version's own runtime: the command the
+ * remote path runs through ssh, started here directly with an argument array. Rejects with
+ * HostConnectError (`notInstalled`) when no version is active. `env` is the environment it starts
+ * from (Desktop's own), less what runtimeEnv strips.
+ */
+export async function localConnectSpec(root: string, env: NodeJS.ProcessEnv = process.env): Promise<ProcessSpec> {
+  const paths = localHostPaths(root);
+  const read = await readCurrentPointer(paths.current);
+  if (read.state !== 'present') {
+    throw new HostConnectError({
+      kind: 'notInstalled',
+      detail: `The Bike4Mind host program is not installed on ${LOCAL_HOST_LABEL.toLowerCase()}`,
+      stderrTail: '',
+    });
+  }
+  const directory = paths.version(read.pointer.version);
+  return {
+    command: paths.runtime(directory),
+    args: [paths.entry(directory), 'connect', '--data-dir', root],
+    env: runtimeEnv(env),
+    cwd: root,
+    label: LOCAL_HOST_LABEL,
+  };
+}
+
+/**
+ * Opens a connection to this computer's daemon through `b4m-host connect`, which starts the
+ * daemon when none runs; the same process transport a remote host's connection uses. The daemon
+ * is detached, so it outlives the connection and Desktop.
+ */
+export async function ensureLocalDaemon(
+  root: string,
+  options: { spawnProcess?: SpawnRuntime; onProtocolError?(detail: string): void; env?: NodeJS.ProcessEnv } = {}
+): Promise<ProcessTransport> {
+  return createProcessTransport(await localConnectSpec(root, options.env), options);
+}
+
+export type LocalDaemonHostOptions = {
+  /** localHostRoot(app.isPackaged). */
+  root: string;
+  /** localRuntimeDirectory(...). */
+  runtimeDirectory: string;
+  /** This Desktop's version: the one it installs. */
+  version: string;
+  /** This Desktop's copy of the host program (hostArtifactProvider). */
+  artifact(): Promise<HostArtifact>;
+  client: ClientIdentity;
+  /** Starts connecting this computer's host now (ConnectionManager.connect). */
+  reconnect(): void;
+  onProgress(event: HostInstallProgressEvent): void;
+  log(message: string): void;
+  /** Tests only. */
+  installer?: Partial<LocalInstallerOptions>;
+  /** Tests only; Desktop's own environment by default. */
+  env?: NodeJS.ProcessEnv;
+  /** Tests only; by default the running daemon is asked (queryRunningWork). */
+  runningWork?(): Promise<HostRunningWork>;
+};
+
+export type LocalDaemonHost = {
+  /** Registers as the local host's connector in place of the in-process one. */
+  connector: HostConnector;
+  /** Serves the bridge's install and update calls for the local host, with the consent rule remote hosts have. */
+  provisioner: HostProvisioner;
+  /**
+   * Called with every host list: once this computer is connected to an older daemon, tries the
+   * update once for that version. It activates only when the daemon is idle; with work running it
+   * stays staged and waits for the user's `update(force)` (`confirmationRequired`).
+   */
+  observe(hosts: readonly HostEntry[]): void;
+};
+
+/**
+ * This computer as a host served by its own `b4m-host` daemon. Before each connection the
+ * provisioner checks the install (LocalInstaller): a missing one is installed without asking, an
+ * older one with no daemon running is replaced quietly, and an older daemon that is running is
+ * connected to as it is until an update may stop it. Nothing here ever falls back to the
+ * in-process host or retries on its own: a failure is a state the UI shows.
+ */
+export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDaemonHost {
+  const { root, log, version } = options;
+  const open = () =>
+    ensureLocalDaemon(root, { env: options.env, onProtocolError: detail => log(`HOST local: ${detail}`) });
+  const provisioner = new HostProvisioner({
+    installer: new LocalInstaller({ root, runtimeDirectory: options.runtimeDirectory, log, ...options.installer }),
+    artifact: options.artifact,
+    version,
+    hosts: {
+      installTarget: hostId =>
+        hostId === LOCAL_HOST_ID ? { alias: LOCAL_HOST_LABEL, installConsent: true, installWhenAbsent: true } : null,
+      // Desktop always may install its own host.
+      setInstallConsent: async () => undefined,
+    },
+    reconnect: () => options.reconnect(),
+    runningWork: () =>
+      options.runningWork?.() ?? queryRunningWork(open, options.client, DEFAULT_HOST_LINK_TUNING.requestTimeoutMs, log),
+    onProgress: options.onProgress,
+    log,
+  });
+  const tried = new Set<string>();
+  return {
+    connector: {
+      prepare: () => provisioner.beforeConnect(LOCAL_HOST_ID, LOCAL_HOST_LABEL),
+      connect: open,
+    },
+    provisioner,
+    observe: hosts => {
+      const local = hosts.find(host => host.hostId === LOCAL_HOST_ID);
+      if (local?.state.status !== 'connected') return;
+      const running = local.state.info.hostVersion;
+      if (running === version || isNewerRelease(running, version) || tried.has(running)) return;
+      tried.add(running);
+      void provisioner.update(LOCAL_HOST_ID, { force: false }).then(result => {
+        log(`HOST local: update from ${running} to ${version}: ${result.status}`);
+      });
+    },
+  };
+}

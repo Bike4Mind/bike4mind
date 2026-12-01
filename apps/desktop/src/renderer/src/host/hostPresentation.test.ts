@@ -7,6 +7,7 @@ import {
   failureTitle,
   formatLastSeen,
   hostActions,
+  type HostAction,
   hostBadgeText,
   hostNewerNote,
   hostVersionRelation,
@@ -55,6 +56,17 @@ describe('hostActions', () => {
 
   it('offers nothing for the local host', () => {
     expect(hostActions({ ...remote(connected()), kind: 'local' }, '2.0.0')).toEqual([]);
+  });
+
+  it.each<[string, HostConnectionState, HostAction[]]>([
+    ['connected to an older daemon', connected('1.0.0'), ['update']],
+    ['connected to a newer daemon', connected('3.0.0'), []],
+    ['not installed', { status: 'needsInstall' }, ['install']],
+    ['update required', { status: 'needsUpdate', required: true }, ['update']],
+    ['reconnecting', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW }, []],
+    ['failed', { status: 'failed', failure }, []],
+  ])('offers the local daemon only its install or update when %s', (_name, state, expected) => {
+    expect(hostActions({ ...remote(state), kind: 'local' }, '2.0.0')).toEqual(expected);
   });
 });
 
@@ -150,6 +162,9 @@ describe('failure text', () => {
   it('titles installer failures too', () => {
     expect(failureTitle({ kind: 'installFailed', detail: '', stderrTail: '' })).toMatch(/Installing/);
     expect(failureTitle({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toMatch(/too old/);
+    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' })).toMatch(/no Node runtime/);
+    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' })).toMatch(/did not match/);
+    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
   });
 
   it('builds the command to reproduce it', () => {

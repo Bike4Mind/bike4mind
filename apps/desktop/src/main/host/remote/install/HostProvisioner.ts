@@ -16,14 +16,19 @@ import {
 import { isNewerRelease } from '@shared/update';
 import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } from '../../handshake';
 import type { HostArtifact } from './hostArtifact';
-import { HostInstallError, type HostInstaller } from './HostInstaller';
+import type { HostInstallDriver } from './hostInstallDriver';
+import { HostInstallError } from './HostInstaller';
 import { installBlocker, type HostProbe } from './hostProbe';
 
-/** Where a host is installed to: the alias its next connection goes through, and whether the user agreed to installs. */
-export type HostInstallTarget = { alias: string; installConsent: boolean };
+/**
+ * Where a host is installed to: the target its driver reaches it through (an SSH alias, or the
+ * local machine's label), and whether the user agreed to installs. `installWhenAbsent`: a machine
+ * with no install gets one without asking, as this computer does; otherwise it waits for the user.
+ */
+export type HostInstallTarget = { alias: string; installConsent: boolean; installWhenAbsent?: boolean };
 
 export type HostProvisionerOptions = {
-  installer: Pick<HostInstaller, 'probe' | 'install' | 'activate' | 'stopDaemon'>;
+  installer: HostInstallDriver;
   /** This Desktop's copy of the host program; rejects when it has none it can use. */
   artifact(): Promise<HostArtifact>;
   /** This Desktop's version: the one it installs and connects to. */
@@ -52,6 +57,19 @@ function isConnectFailureKind(kind: string): kind is HostConnectFailure['kind'] 
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * What a connection attempt reports when an install it started itself failed: a failure that is a
+ * connection failure as it is, a missing runtime as `nodeMissing` (failed, never retried), and
+ * anything else as `needsInstall`, whose install is the retry; the install's progress and result
+ * carry the failure itself.
+ */
+function connectErrorFor(failure: HostInstallFailure): HostConnectError | HostNeedsUserError {
+  const connect = asConnectFailure(failure);
+  if (connect) return new HostConnectError(connect);
+  if (failure.kind === 'runtimeMissing') return new HostConnectError({ ...failure, kind: 'nodeMissing' });
+  return new HostNeedsUserError({ status: 'needsInstall' });
+}
 
 const failureOf = (error: unknown): HostInstallFailure =>
   error instanceof HostInstallError
@@ -152,9 +170,14 @@ export class HostProvisioner {
     }
     // The blocker judges the Node.js the login shell finds now, which only an install uses; the
     // launcher and a daemon it started run the Node.js written into the launcher at install time.
-    const blocker = installBlocker(probe, alias);
+    const blocker = this.blockerFor(probe, alias);
     const blocking = blocker && asConnectFailure(blocker);
     if (probe.launcher.state === 'absent') {
+      if (this.options.hosts.installTarget(hostId)?.installWhenAbsent === true) {
+        const failure = blocker ?? (await this.installQuietly(hostId, alias, probe));
+        if (!failure) return;
+        throw connectErrorFor(failure);
+      }
       if (blocking) throw new HostConnectError(blocking);
       throw new HostNeedsUserError({ status: 'needsInstall' });
     }
@@ -213,7 +236,7 @@ export class HostProvisioner {
       const restart = otherDaemonRuns(probe, kept);
       // Only an install needs the login shell's Node.js; nothing has changed yet, so the host
       // stays usable on the build it has.
-      const blocker = launcherOk ? null : installBlocker(probe, alias);
+      const blocker = launcherOk ? null : this.blockerFor(probe, alias);
       if (blocker) throw new HostInstallError(blocker);
       if (launcherOk && !restart) {
         // Nothing to replace: a newer host is left as it is, as a downgrade would be no update.
@@ -257,6 +280,11 @@ export class HostProvisioner {
       this.options.log(`HOST ${hostId}: installing on ${alias} failed: ${failure.detail}`);
       return { status: 'failed', failure };
     }
+  }
+
+  private blockerFor(probe: HostProbe, alias: string): HostInstallFailure | null {
+    const { installer } = this.options;
+    return installer.installBlocker ? installer.installBlocker(probe, alias) : installBlocker(probe, alias);
   }
 
   private async artifact(): Promise<HostArtifact> {

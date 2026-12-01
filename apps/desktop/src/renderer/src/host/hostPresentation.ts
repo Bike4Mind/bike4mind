@@ -89,6 +89,9 @@ export function failureTitle(failure: HostConnectFailure | HostInstallFailure): 
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';
+  if (failure.kind === 'runtimeMissing') return 'This app has no Node runtime for its local host';
+  if (failure.kind === 'hashMismatch') return "The host program did not match this app's copy";
+  if (failure.kind === 'diskFull') return 'The disk is full';
   return 'Installing the host program failed';
 }
 
@@ -151,9 +154,13 @@ export function sendBlockAction(state: HostConnectionState): 'reconnect' | 'sign
   return state.status === 'failed' ? 'reconnect' : null;
 }
 
-/** The action buttons a host in this state offers, primary first. The local host offers none. */
+/**
+ * The action buttons a host in this state offers, primary first. The local host offers only an
+ * install or an update of its daemon (main/host/local), never disconnect or remove; the in-process
+ * local host is always this Desktop's version, so it offers none.
+ */
 export function hostActions(entry: HostEntry, desktopVersion: string): HostAction[] {
-  if (entry.kind === 'local') return [];
+  if (entry.kind === 'local') return localHostActions(entry.state, desktopVersion);
   const { state } = entry;
   switch (state.status) {
     case 'connecting':
@@ -175,6 +182,11 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'failed':
       return ['reconnect', 'remove'];
   }
+}
+
+function localHostActions(state: HostConnectionState, desktopVersion: string): HostAction[] {
+  if (state.status === 'needsInstall') return ['install'];
+  return updateAvailable(state, desktopVersion) ? ['update'] : [];
 }
 
 /** Where work can be sent right now: only a connected host takes it. */

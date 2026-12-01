@@ -10,7 +10,7 @@ import type {
 } from '@shared/hostConnection';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { appWindows } from '../../windows';
-import type { ConnectionManager } from '../ConnectionManager';
+import { LOCAL_HOST_ID, type ConnectionManager } from '../ConnectionManager';
 import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
 import { hostArtifactProvider, type HostArtifactSource } from './install/hostArtifact';
 import { HostInstaller } from './install/HostInstaller';
@@ -29,13 +29,16 @@ export type SshHostsOptions = {
   version: string;
   /** Where this Desktop's copy of the host program comes from. */
   artifactSource: HostArtifactSource;
+  /** Installs and updates for the local host, when the local daemon serves it (main/host/local). */
+  localProvisioner?: Pick<HostProvisioner, 'install' | 'update'>;
   log(message: string): void;
 };
 
 const hostIdInput = z.string().min(1);
 const updateOptionsInput = z.object({ force: z.boolean() }).strict();
 
-function broadcastInstallProgress(event: HostInstallProgressEvent): void {
+/** Sends install progress for any host, the local one included, to every window. */
+export function broadcastInstallProgress(event: HostInstallProgressEvent): void {
   for (const window of appWindows()) {
     if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.hostInstallProgress, event);
   }
@@ -98,6 +101,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
   });
   ipcMain.handle(IPC_CHANNELS.hostInstall, async (_event, hostId: unknown): Promise<HostInstallResult> => {
     const valid = hostIdInput.parse(hostId);
+    if (valid === LOCAL_HOST_ID && options.localProvisioner) return options.localProvisioner.install(valid);
     await loaded;
     return provisioner.install(valid);
   });
@@ -106,6 +110,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     async (_event, hostId: unknown, updateOptions: unknown): Promise<HostInstallResult> => {
       const valid = hostIdInput.parse(hostId);
       const parsed = updateOptionsInput.parse(updateOptions);
+      if (valid === LOCAL_HOST_ID && options.localProvisioner) return options.localProvisioner.update(valid, parsed);
       await loaded;
       return provisioner.update(valid, parsed);
     }
