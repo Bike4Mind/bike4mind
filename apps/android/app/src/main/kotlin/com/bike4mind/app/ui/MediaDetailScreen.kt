@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -279,8 +279,8 @@ private fun LineageRow(
     Column(modifier = modifier) {
         Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            // Keyed by position: every unknown role reads as OTHER, so role and id together can repeat.
-            itemsIndexed(links, key = { index, _ -> index }) { _, link ->
+            // No key: every unknown role reads as OTHER, so role and id together can repeat.
+            items(links) { link ->
                 val item = link.node.mediaItem
                 AssistChip(
                     onClick = { item?.let(onOpen) },
