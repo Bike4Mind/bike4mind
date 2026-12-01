@@ -668,6 +668,24 @@ describe('AdminSettingsTab deep link', () => {
     expect(scrollIntoView.mock.instances[0]).toBe(anchor);
   });
 
+  it('scrolls to the linked setting once, not again on return to its section', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    // A fresh element each time, so React re-renders and re-reads the mocked search.
+    const tree = () => (
+      <CssVarsProvider theme={appTheme}>
+        <AdminSettingsTab />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(tree());
+    router.search = { ...router.search, section: aiTab!.id };
+    rerender(tree());
+    router.search = { ...router.search, section: usersTab!.id };
+    rerender(tree());
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).toHaveAttribute('data-highlighted', 'true');
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
   it('highlights nothing without a setting param', () => {
     router.search = { tab: 'admin-settings', section: usersTab!.id };
     renderSettings();

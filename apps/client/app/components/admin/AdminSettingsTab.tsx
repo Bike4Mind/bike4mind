@@ -31,7 +31,7 @@ import {
   type SvgIconProps,
   Tooltip,
 } from '@mui/joy';
-import React, { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import AdminSchemaSettingField from './AdminSchemaSettingField';
 import { getStructuredSetting } from './schemaSettingForm';
 import AdminSettingInputField from './AdminSettingInputField';
@@ -406,15 +406,18 @@ const AdminSettingsTab: React.FC = () => {
     return new Set(chain);
   }, [targetSettingKey]);
 
+  // `setting` stays in the URL, so scroll once per target; returning to its section must not jump back.
+  const scrolledTargetRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (settingsFromServer.isLoading) return;
+    if (settingsFromServer.isLoading || scrolledTargetRef.current === targetSettingKey) return;
     for (const key of deepLinkChain) {
       const element = document.getElementById(settingAnchorId(key));
       if (!element) continue;
       element.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      scrolledTargetRef.current = targetSettingKey;
       return;
     }
-  }, [deepLinkChain, section, allTabs, settingsFromServer.isLoading]);
+  }, [deepLinkChain, targetSettingKey, section, allTabs, settingsFromServer.isLoading]);
 
   const renderSettingGroup = (settings: SettingConfig[], groupName?: string, groupId?: string) => {
     const groupInfo = groupId ? Object.values(API_SERVICE_GROUPS).find(g => g.id === groupId) : null;
