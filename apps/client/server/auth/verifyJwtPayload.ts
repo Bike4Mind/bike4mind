@@ -67,7 +67,8 @@ export async function verifyJwtPayload(
       assertAccountStateUsable(user);
       // A token carrying a sid is only as live as its AuthSession: revoking the session (logout,
       // per-device sign-out, reuse detection) rejects its access tokens on the next request. Tokens
-      // without a sid (legacy, mfaPending, OAuth relying-party) have no session to check.
+      // without a sid (legacy, mfaPending, OAuth relying-party) have no session to check. Mirrored in
+      // the CLI verifier (cli/auth.ts verifyJwtToken); keep the two in sync.
       if (jwt_payload.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
         return done(null, false);
       }
