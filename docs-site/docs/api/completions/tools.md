@@ -209,6 +209,8 @@ The model decides to use the weather tool. Retain the parsed event as `toolUseEv
 
 **Note:** The `arguments` field is a JSON string that must be parsed. The `id` is required for pairing with `tool_result`.
 
+On a Gemini model a tool may also carry a `thought_signature` string. Send it back unchanged as `thought_signature` on the matching `tool_use` block in Step 4. Gemini 3 and later models discard a replayed tool call that has no signature, along with its result, so without it the model does not see the result and repeats the call. Other providers never return the field, and the API removes it before a request reaches a non-Gemini model.
+
 ### Step 3: Execute Tool Locally
 
 ```javascript
@@ -269,7 +271,9 @@ const followUpResponse = await fetch('https://app.bike4mind.com/api/ai/v1/comple
             type: 'tool_use',
             id: toolCall.id,  // Use the ID from the tool_use response
             name: 'get_weather',
-            input: { location: 'San Francisco' }
+            input: { location: 'San Francisco' },
+            // Gemini only: echo the signature when the tool carried one
+            ...(toolCall.thought_signature ? { thought_signature: toolCall.thought_signature } : {})
           }
         ]
       },

@@ -12,6 +12,8 @@ export interface SSEContentEvent {
     name: string;
     arguments?: string;
     id?: string;
+    /** Gemini only. A client running its own tool loop echoes it on the matching `tool_use` block. */
+    thought_signature?: string;
   }>;
   usage?: {
     inputTokens?: number;
@@ -108,6 +110,7 @@ export interface CompletionInfo {
     name: string;
     arguments?: string;
     id?: string;
+    thought_signature?: string;
   }>;
   inputTokens?: number;
   outputTokens?: number;
@@ -201,7 +204,14 @@ export function buildSSEEvent(text: (string | null | undefined)[], info?: Comple
     // returnValue (up to several KB, see recordToolResult) that reference would put the full
     // tool output on every SSE frame. SSEContentEvent.tools is the declared wire contract and
     // stays narrow regardless of what CompletionInfo.toolsUsed later grows.
-    event.tools = info.toolsUsed.map(t => ({ name: t.name, arguments: t.arguments, id: t.id }));
+    event.tools = info.toolsUsed.map(t => ({
+      name: t.name,
+      arguments: t.arguments,
+      id: t.id,
+      ...(typeof t.thought_signature === 'string' && t.thought_signature
+        ? { thought_signature: t.thought_signature }
+        : {}),
+    }));
   }
 
   if (
