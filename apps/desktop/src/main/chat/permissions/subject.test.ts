@@ -305,6 +305,8 @@ describe('projectRules, as offered and as matched once saved', () => {
     'echo $(cat .env)',
     'cat <(ls)',
     'ls `pwd`',
+    'echo `date`',
+    'tee >(cat) < a.txt',
     'echo $((1 + 2))',
     'bash -c "ls"',
     'sh -c "git status"',
