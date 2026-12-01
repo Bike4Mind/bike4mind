@@ -2,9 +2,10 @@
 /**
  * An MCP key (`explicitScopeOnly`, holding MCP_API_KEY_SCOPES) through the REAL baseApi chain on the routes the
  * Live Artifact tools use: it manages the comments of its owner's private page and downloads its files, gets the
- * same 404 as anyone on a page its owner does not manage, and meets the per-user limit on comment edits and deletes.
- * The page lookup and annotation services are mocked; loadManagedPage and the real rateLimit middleware run, the
- * latter over an in-memory counter. Same harness shape as ./scopes.integration.test.ts.
+ * same 404 as on a missing page for someone else's page (private or public), and meets the per-user limit on comment
+ * edits and deletes. Only the PublishedArtifact lookup, the owner lookup and the annotation/download services are
+ * mocked: getPublishedPage's visibility and ownership checks, loadManagedPage and the real rateLimit middleware run,
+ * the latter over an in-memory counter. Same harness shape as ./scopes.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
@@ -14,7 +15,9 @@ const {
   TIER_LIMIT,
   USER_ID,
   OWN_PAGE,
-  OTHER_PAGE,
+  OTHER_PRIVATE_PAGE,
+  OTHER_PUBLIC_PAGE,
+  pages,
   counters,
   mockValidate,
   mockFindUser,
@@ -23,20 +26,44 @@ const {
   mockUpdate,
   mockDelete,
   mockDownload,
-} = vi.hoisted(() => ({
-  TIER_LIMIT: 3,
-  USER_ID: '65a000000000000000000001',
-  OWN_PAGE: 'k3x9d2',
-  OTHER_PAGE: 'k3x9d3',
-  counters: new Map<string, number>(),
-  mockValidate: vi.fn(),
-  mockFindUser: vi.fn(),
-  mockList: vi.fn(),
-  mockCreate: vi.fn(),
-  mockUpdate: vi.fn(),
-  mockDelete: vi.fn(),
-  mockDownload: vi.fn(),
-}));
+} = vi.hoisted(() => {
+  const USER_ID = '65a000000000000000000001';
+  const OTHER_USER_ID = '65a000000000000000000002';
+  const page = (publicId: string, ownerId: string, visibility: string) => ({
+    publicId,
+    ownerId,
+    tier: 'user',
+    scopeId: ownerId,
+    slug: 'q3-report',
+    title: 'Q3 report',
+    visibility,
+    commentPolicy: 'open',
+    storageKeyPrefix: `pages/${publicId}/`,
+    manifest: [{ path: 'index.html' }],
+    size: { totalBytes: 100, fileCount: 1 },
+    publishedAt: new Date('2026-10-01T00:00:00Z'),
+  });
+  return {
+    TIER_LIMIT: 3,
+    USER_ID,
+    OWN_PAGE: 'k3x9d2',
+    OTHER_PRIVATE_PAGE: 'k3x9d3',
+    OTHER_PUBLIC_PAGE: 'k3x9d4',
+    pages: new Map([
+      ['k3x9d2', page('k3x9d2', USER_ID, 'private')],
+      ['k3x9d3', page('k3x9d3', OTHER_USER_ID, 'private')],
+      ['k3x9d4', page('k3x9d4', OTHER_USER_ID, 'public')],
+    ]),
+    counters: new Map<string, number>(),
+    mockValidate: vi.fn(),
+    mockFindUser: vi.fn(),
+    mockList: vi.fn(),
+    mockCreate: vi.fn(),
+    mockUpdate: vi.fn(),
+    mockDelete: vi.fn(),
+    mockDownload: vi.fn(),
+  };
+});
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: async (_owner: unknown, key: { rateLimit: unknown }) => ({
@@ -74,6 +101,11 @@ vi.mock('@bike4mind/database', async orig => {
     connectDB: vi.fn().mockResolvedValue(undefined),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
     userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+    PublishedArtifact: {
+      findOne: ({ publicId }: { publicId: string }) => ({
+        select: () => ({ lean: async () => pages.get(publicId) ?? null }),
+      }),
+    },
     cacheRepository: {
       ...(actual.cacheRepository as object),
       tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
@@ -84,34 +116,10 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
-vi.mock('@server/services/publish/managePublishedPages', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  const { NotFoundError } = await import('@bike4mind/server-utils/utils/errors');
-  const page = {
-    publicId: OWN_PAGE,
-    ownerId: USER_ID,
-    tier: 'user',
-    scopeId: USER_ID,
-    slug: 'q3-report',
-    title: 'Q3 report',
-    visibility: 'private',
-    commentPolicy: 'open',
-    storageKeyPrefix: `pages/${OWN_PAGE}/`,
-    manifest: [{ path: 'index.html' }],
-    size: { totalBytes: 100, fileCount: 1 },
-    publishedAt: new Date('2026-10-01T00:00:00Z'),
-  };
-  return {
-    ...actual,
-    getPublishedPage: async ({ publicId }: { publicId: string }) => {
-      if (publicId === OWN_PAGE) return { artifact: page, isManager: true };
-      if (publicId === OTHER_PAGE) {
-        return { artifact: { ...page, publicId, ownerId: 'someone-else', visibility: 'public' }, isManager: false };
-      }
-      throw new NotFoundError('Artifact not found', { errorCode: 'not_found' });
-    },
-  };
-});
+vi.mock('@server/services/publish/loadLiveOwner', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  loadLiveOwner: async () => ({ name: 'Owner', username: 'owner', referralCode: null, canRefer: false }),
+}));
 vi.mock('@server/services/publish/annotations', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   listAnnotations: (...a: unknown[]) => mockList(...a),
@@ -150,9 +158,7 @@ const COMMENT_DTO = {
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-// any: the handlers' Express-typed params vs node-mocks-http mocks.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function fire(handler: any, method: Method, query: Record<string, string>, body?: object) {
+async function fire(handler: unknown, method: Method, query: Record<string, string>, body?: object) {
   const { req, res } = createMocks(
     {
       method,
@@ -163,7 +169,7 @@ async function fire(handler: any, method: Method, query: Record<string, string>,
     } as never,
     { eventEmitter: EventEmitter }
   );
-  await handler(req, res);
+  await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
   return res;
 }
 
@@ -199,7 +205,7 @@ beforeEach(() => {
   mockDownload.mockResolvedValue({ key: 'k', disposition: 'attachment', url: 'https://storage.example.com/signed' });
 });
 
-describe('an MCP key on its owner private page', () => {
+describe("an MCP key on its owner's private page", () => {
   it('lists, creates, resolves and deletes comments', async () => {
     expect((await comments(OWN_PAGE, 'GET'))._getStatusCode()).toBe(200);
     expect((await comments(OWN_PAGE, 'POST'))._getStatusCode()).toBe(201);
@@ -207,15 +213,18 @@ describe('an MCP key on its owner private page', () => {
     expect((await comment(OWN_PAGE, 'DELETE'))._getStatusCode()).toBe(204);
   });
 
-  it('downloads a file of the non-public bundle through a 303', async () => {
+  it('downloads a file of that page through a 303', async () => {
     const res = await download(OWN_PAGE);
     expect(res._getStatusCode()).toBe(303);
     expect(res._getHeaders().location).toBe('https://storage.example.com/signed');
     expect(res._getHeaders()['cache-control']).toBe('private, no-store');
+    expect(mockDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ artifact: expect.objectContaining({ publicId: OWN_PAGE }), assetPath: 'index.html' })
+    );
   });
 
-  it('gets a 404 on a page its owner does not manage, and no service runs', async () => {
-    for (const publicId of [OTHER_PAGE, 'missing']) {
+  it("gets the missing-page 404 on another user's private or public page, and no service runs", async () => {
+    for (const publicId of [OTHER_PRIVATE_PAGE, OTHER_PUBLIC_PAGE, 'missing']) {
       expect((await download(publicId))._getStatusCode(), publicId).toBe(404);
       expect((await comments(publicId, 'GET'))._getStatusCode(), publicId).toBe(404);
       expect((await comment(publicId, 'DELETE'))._getStatusCode(), publicId).toBe(404);
