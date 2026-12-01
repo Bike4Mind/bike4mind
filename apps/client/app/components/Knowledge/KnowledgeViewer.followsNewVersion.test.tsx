@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, act, cleanup, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import type { HtmlArtifact, IMessageDataToClient } from '@bike4mind/common';
+import { getThemeConfig } from '@client/app/utils/themes';
+
+const SESSION_ID = 'session-A';
+const FLYER_ID = 'artifact_html_plant-swap-flyer_1700000000000_0';
+const OTHER_ID = 'artifact_html_potluck-flyer_1700000000100_0';
+const appTheme = extendTheme({ ...getThemeConfig() });
+
+type Handler = (message: IMessageDataToClient) => Promise<void>;
+
+const h = vi.hoisted(() => {
+  const handlers = new Set<(message: unknown) => Promise<void>>();
+  return {
+    api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+    // What ArtifactIdResolver has resolved, keyed `${sessionId}|${type}|${identifier}`.
+    cachedIds: new Map<string, string>(),
+    handlers,
+    subscribeToAction: (action: string, callback: (message: unknown) => Promise<void>) => {
+      if (action !== 'streamed_chat_completion') return () => undefined;
+      handlers.add(callback);
+      return () => {
+        handlers.delete(callback);
+      };
+    },
+  };
+});
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: h.api }));
+vi.mock('@client/app/contexts/SessionsContext', () => ({
+  useSessions: () => ({ currentSession: { id: SESSION_ID }, currentSessionId: SESSION_ID }),
+  useWorkBenchFiles: () => [],
+  useSystemPromptFiles: () => ({ systemFiles: [] }),
+  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
+}));
+vi.mock('@client/app/hooks/useMessageFiles', () => ({ useMessageFiles: () => [] }));
+vi.mock('@client/app/contexts/WebsocketContext', () => ({
+  useWebsocket: () => ({ subscribeToAction: h.subscribeToAction }),
+}));
+vi.mock('@client/app/components/Session/artifacts/ArtifactIdResolver', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/components/Session/artifacts/ArtifactIdResolver')>()),
+  getCachedArtifactId: (type: string, identifier: string, sessionId?: string) =>
+    h.cachedIds.get(`${sessionId}|${type}|${identifier}`) ?? null,
+}));
+vi.mock('@client/app/contexts/LLMContext', () => ({
+  useLLM: (selector: (s: { model: string }) => unknown) => selector({ model: 'test-model' }),
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: (selector: (s: { currentUser: { id: string; organizationId: string } }) => unknown) =>
+    selector({ currentUser: { id: 'user-1', organizationId: 'org-1' } }),
+}));
+vi.mock('@client/app/components/Credits/AccountSelector', () => ({ useSelectedAccount: () => null }));
+vi.mock('@client/app/hooks/usePublishShare', () => ({
+  usePublishShare: () => ({ publishAndShare: vi.fn(), modal: null }),
+}));
+vi.mock('@client/app/hooks/useAdminTools', () => ({ useAdminTools: () => ({ canUseAdminTools: false }) }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+vi.mock('@client/app/hooks/data/artifacts', () => ({ useArtifact: () => ({ data: undefined }) }));
+vi.mock('@client/app/hooks/useArtifactPersistence', () => ({ useArtifactPersistence: () => ({ isPersisted: true }) }));
+vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: vi.fn().mockResolvedValue('') }));
+vi.mock('@client/app/utils/filesAPICalls', () => ({ getFabFileByIdFromServer: vi.fn() }));
+
+vi.mock('next/dynamic', () => ({
+  // Every next/dynamic viewer renders the artifact it was handed, so a test can read the shown tab.
+  default: () => (props: { artifact?: { id?: string; title?: string; content?: unknown } }) =>
+    props.artifact ? (
+      <div data-testid="viewer-artifact" data-id={props.artifact.id} data-title={props.artifact.title}>
+        {String(props.artifact.content)}
+      </div>
+    ) : null,
+}));
+vi.mock('react-syntax-highlighter', () => ({ Prism: () => null }));
+vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => ({ oneDark: {} }));
+vi.mock('@client/app/components/ProfileModal/ContentPreviewModal', () => ({ default: () => null }));
+vi.mock('./EditFileDialog', () => ({ default: () => null }));
+vi.mock('./DiffPreview', () => ({ default: () => null }));
+vi.mock('./TextViewer', () => ({ default: () => null }));
+vi.mock('./MarkdownViewer', () => ({ default: () => null, UnmarkedCitedPassage: () => null }));
+vi.mock('./DOCXViewer', () => ({ default: () => null }));
+vi.mock('./CSVViewer', () => ({ default: () => null }));
+vi.mock('./JSONViewer', () => ({ default: () => null }));
+vi.mock('./XLSXViewer', () => ({ default: () => null }));
+vi.mock('../Charts/MermaidChart', () => ({ default: () => null }));
+vi.mock('../Charts/RechartsRenderer', () => ({ default: () => null }));
+vi.mock('../Chess/ChessBoard', () => ({ default: () => null }));
+vi.mock('../Chess/InteractiveChessBoard', () => ({ default: () => null }));
+vi.mock('../common/DownloadMenu', () => ({ default: () => null, downloadFile: vi.fn(), copyToClipboard: vi.fn() }));
+import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
+import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+
+const page = (heading: string) => `<!DOCTYPE html><html><body><h1>${heading}</h1></body></html>`;
+const V1 = page('Plant swap - Saturday');
+const V2 = page('Plant swap - Sunday');
+const V3 = page('Plant swap - Sunday at noon');
+
+const htmlArtifact = (id: string, title: string, content: string): HtmlArtifact => ({
+  id,
+  type: 'html',
+  title,
+  content,
+  metadata: { sanitized: true, allowedScripts: [] },
+  createdAt: new Date(1700000000000),
+  updatedAt: new Date(1700000000000),
+});
+
+/** What ArtifactPreviewCard's open-in-viewer button writes. */
+const openInViewer = (artifact: HtmlArtifact) =>
+  act(() =>
+    setSessionLayout({
+      layout: 'vertical',
+      artifactData: { type: 'html', content: artifact, mimeType: 'text/html', id: artifact.id },
+      selectedArtifactId: artifact.id,
+    })
+  );
+
+/** What useSendMessage does on send: the open artifact is cleared, its tab stays on screen. */
+const sendMessage = () => act(() => setSessionLayout({ selectedArtifactId: undefined, artifactData: undefined }));
+
+const flyerBlock = (content: string, identifier = 'plant-swap-flyer', title = 'Plant swap flyer') =>
+  `<artifact identifier="${identifier}" type="text/html" title="${title}">\n${content}\n</artifact>`;
+
+/** Delivers a completion frame for quest `questId`, as the websocket does for a live or scripted reply. */
+const deliverReply = async (
+  questId: string,
+  reply: string,
+  { sessionId = SESSION_ID, status = 'done' }: { sessionId?: string; status?: 'running' | 'done' } = {}
+) => {
+  const message = {
+    action: 'streamed_chat_completion',
+    quest: { id: questId, sessionId, status, replies: [reply] },
+  } as unknown as IMessageDataToClient;
+  await act(async () => {
+    await Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+  });
+};
+
+/** The artifact in the tab the viewer shows; the other tabs' panels stay mounted but hidden. */
+const shownHtml = () => {
+  const shown = within(screen.getByRole('tabpanel')).getByTestId('viewer-artifact');
+  return { id: shown.dataset.id, title: shown.dataset.title, content: shown.textContent };
+};
+
+const flyerTab = () => useSessionLayout.getState().recentArtifacts.find(a => a.id === FLYER_ID);
+
+const viewerTree = () => (
+  <CssVarsProvider theme={appTheme}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <KnowledgeViewer />
+    </QueryClientProvider>
+  </CssVarsProvider>
+);
+
+describe('KnowledgeViewer following a new version of the open artifact', () => {
+  beforeEach(() => {
+    h.handlers.clear();
+    h.cachedIds.clear();
+    h.cachedIds.set(`${SESSION_ID}|html|plant-swap-flyer`, FLYER_ID);
+    h.cachedIds.set(`${SESSION_ID}|html|potluck-flyer`, OTHER_ID);
+    setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
+    useSessionLayout.setState({
+      layout: 'vertical',
+      recentArtifacts: [],
+      artifactData: undefined,
+      selectedArtifactId: undefined,
+      previewFile: null,
+    });
+  });
+
+  afterEach(() => cleanup());
+
+  it('shows the new version when a later reply in the session carries the same artifact', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    expect(shownHtml()?.content).toBe(V1);
+    sendMessage();
+
+    await deliverReply(
+      'quest-2',
+      `Moved it to Sunday.\n${flyerBlock(V2, 'plant-swap-flyer', 'Plant swap flyer (Sunday)')}`
+    );
+
+    expect(shownHtml()).toMatchObject({ id: FLYER_ID, content: V2, title: 'Plant swap flyer (Sunday)' });
+    expect(useSessionLayout.getState()).toMatchObject({
+      layout: 'vertical',
+      selectedArtifactId: FLYER_ID,
+      artifactData: { id: FLYER_ID, content: { content: V2 } },
+    });
+    expect(useSessionLayout.getState().recentArtifacts).toHaveLength(1);
+  });
+
+  it('waits for the reply to finish before switching', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2), { status: 'running' });
+    expect(shownHtml()?.content).toBe(V1);
+
+    await deliverReply('quest-2', flyerBlock(V2));
+    expect(shownHtml()?.content).toBe(V2);
+  });
+
+  it('takes the last block when one reply carries the artifact twice', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', `${flyerBlock(V2)}\nOne more tweak:\n${flyerBlock(V3)}`);
+
+    expect(shownHtml()?.content).toBe(V3);
+  });
+
+  it('leaves a closed viewer closed', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+    act(() => setSessionLayout({ layout: 'hide' }));
+
+    await deliverReply('quest-2', flyerBlock(V2));
+
+    const state = useSessionLayout.getState();
+    expect(state.layout).toBe('hide');
+    expect(state.artifactData).toBeUndefined();
+    expect((flyerTab()?.content as HtmlArtifact).content).toBe(V1);
+  });
+
+  it('does not move when the reply carries a different artifact', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(page('Potluck'), 'potluck-flyer', 'Potluck flyer'));
+
+    expect(shownHtml()).toMatchObject({ id: FLYER_ID, content: V1 });
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('does not move the viewer off another tab the user is looking at', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    openInViewer(htmlArtifact(OTHER_ID, 'Potluck flyer', page('Potluck')));
+    expect(shownHtml()?.id).toBe(OTHER_ID);
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2));
+
+    expect(shownHtml()?.id).toBe(OTHER_ID);
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+    expect((flyerTab()?.content as HtmlArtifact).content).toBe(V1);
+  });
+
+  it('ignores a reply from another session', async () => {
+    h.cachedIds.set('session-B|html|plant-swap-flyer', FLYER_ID);
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2), { sessionId: 'session-B' });
+
+    expect(shownHtml()?.content).toBe(V1);
+  });
+
+  it('keeps an older version opened by hand until a later reply arrives', async () => {
+    render(viewerTree());
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    sendMessage();
+    await deliverReply('quest-2', flyerBlock(V2));
+    expect(shownHtml()?.content).toBe(V2);
+
+    // The first reply's card opened again: same id, older content.
+    openInViewer(htmlArtifact(FLYER_ID, 'Plant swap flyer', V1));
+    await deliverReply('quest-2', flyerBlock(V2));
+    expect(shownHtml()?.content).toBe(V1);
+
+    sendMessage();
+    await deliverReply('quest-3', flyerBlock(V3));
+    expect(shownHtml()?.content).toBe(V3);
+  });
+});
