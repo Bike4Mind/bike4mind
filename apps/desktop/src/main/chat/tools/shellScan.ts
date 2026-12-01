@@ -117,6 +117,8 @@ export interface ShellCommand {
   gitSigningRisk?: true;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
   deletes?: true;
+  /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
+  deletedPlaces?: string[];
 }
 
 export interface ShellScan {
@@ -8273,10 +8275,8 @@ export async function scanShell(
         return await runCommand(node, tokens, effects, unreadBefore);
       } finally {
         part = outerPart;
-        if (!current.reads) {
-          for (const place of current.places) writtenPlaces.add(place);
-          if (ranIn !== null) writtenPlaces.add(ranIn);
-        }
+        if (ranIn !== null) current.places.push(ranIn);
+        if (!current.reads) for (const place of current.places) writtenPlaces.add(place);
         if (saved) restore(saved);
         writer = outer;
       }
@@ -8978,7 +8978,11 @@ export async function scanShell(
         const named = inCode ? codePathWords(wordValue(arg)).map(noteEnvFile) : [noteEnvFile(arg)];
         for (const envFile of named) if (envFile) (entry.envFiles ??= []).push(envFile);
       }
-      if (deletesFiles(tokens)) entry.deletes = true;
+      if (deletesFiles(tokens)) {
+        entry.deletes = true;
+        // The part's own array: places named after this point, and the folder it ran in, land in it too.
+        if (part) entry.deletedPlaces = part.places;
+      }
       for (const directory of directoryOptionValues(tokens)) await check(directory, state.cwd);
       const trees = treeOperands(name, wrappedRest);
       if (findRun) {

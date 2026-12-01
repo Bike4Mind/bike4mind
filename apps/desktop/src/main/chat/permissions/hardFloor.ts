@@ -118,7 +118,8 @@ export type ShellFloorFacts = {
   commands: readonly {
     /** The command as matched by rules (`ShellCommand.words`). */
     words: string;
-    deletes?: true;
+    /** This part deletes recursively or forcefully, and names or runs in a folder outside the granted ones. */
+    deletesOutside?: true;
     /** A `git push` target the scan read, when this part pushes. */
     push?: { destinations: readonly string[]; force: boolean };
   }[];
@@ -128,8 +129,6 @@ export type ShellFloorFacts = {
   outbound: readonly string[];
   /** Files the script writes. */
   writes: readonly string[];
-  /** Folders outside the granted ones the script may write in (temp and scratch folders are granted). */
-  writtenOutside: readonly string[];
 };
 
 /**
@@ -141,7 +140,7 @@ export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
   const add = (code: ApprovalReasonCode, sentence: string): void => {
     if (!reasons.some(([existing]) => existing === code)) reasons.push([code, sentence]);
   };
-  if (facts.writtenOutside.length > 0 && facts.commands.some(command => command.deletes)) {
+  if (facts.commands.some(command => command.deletesOutside)) {
     add(
       'delete-outside-folders',
       'Deletes files recursively or forcefully where it may reach outside the shared folders, which cannot be undone.'
@@ -190,17 +189,57 @@ function commandWords(text: string): { words: string[]; wrapped: string[] } {
   const wrapped = kept.slice(start).map(unquoted);
   const rest = withoutWrappers(kept.slice(start)).map(unquoted);
   if (rest.length > 0) rest[0] = basename(rest[0]);
-  // A package runner names the tool it runs next: `npx changeset publish`.
-  if (rest.length > 1 && ['npx', 'pnpx', 'bunx'].includes(rest[0])) {
-    return { words: [basename(rest[1]), ...rest.slice(2)], wrapped };
+  let words = rest;
+  // A runner may launch another (`npx pnpm exec ...`); a few steps cover any real chain.
+  for (let depth = 0; depth < 3; depth += 1) {
+    const launched = launchedCommand(words);
+    if (launched === null) break;
+    words = launched;
   }
-  return { words: rest, wrapped };
+  return { words, wrapped };
+}
+
+const PACKAGE_RUNNERS = new Set(['npx', 'pnpx', 'bunx']);
+const RUNNER_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+const RUN_SUBCOMMANDS = new Set(['exec', 'dlx', 'x']);
+
+/**
+ * The words of the tool a package runner launches, or null when `words` is not a runner call:
+ * `npx -y changeset publish`, `npx -p pkg tool`, `pnpm --filter app exec ...`, `npm exec -- npm publish`.
+ */
+function launchedCommand(words: readonly string[]): string[] | null {
+  const [program] = words;
+  let index = 1;
+  if (RUNNER_MANAGERS.has(program)) {
+    while (index < words.length && words[index].startsWith('-')) {
+      index += VALUED_PACKAGE_OPTIONS.has(words[index]) ? 2 : 1;
+    }
+    if (!RUN_SUBCOMMANDS.has(words[index] ?? '')) return null;
+    index += 1;
+  } else if (!PACKAGE_RUNNERS.has(program)) {
+    return null;
+  }
+  while (index < words.length && words[index].startsWith('-')) {
+    if (words[index] === '--') {
+      index += 1;
+      break;
+    }
+    index += VALUED_RUNNER_OPTIONS.has(words[index]) ? 2 : 1;
+  }
+  return index < words.length ? [basename(words[index]), ...words.slice(index + 1)] : null;
 }
 
 const unquoted = (word: string): string => word.replace(/^(['"])(.*)\1$/, '$2');
 
-/** Arguments that are not options. */
-const operands = (words: readonly string[]): string[] => words.slice(1).filter(word => !word.startsWith('-'));
+/** Arguments that are not options, minus the values of the `valued` options before them. */
+function operands(words: readonly string[], valued: ReadonlySet<string> = new Set()): string[] {
+  const out: string[] = [];
+  for (let index = 1; index < words.length; index += 1) {
+    if (valued.has(words[index])) index += 1;
+    else if (!words[index].startsWith('-')) out.push(words[index]);
+  }
+  return out;
+}
 
 function isCredentialFile(path: string): boolean {
   const name = basename(path);
@@ -230,24 +269,24 @@ function isGitClean(words: readonly string[]): boolean {
 
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'changeset', 'lerna', 'poetry', 'uv', 'cargo']);
 /** Package-manager options that take the next word as their value. */
-const VALUED_PACKAGE_OPTIONS = new Set(['--filter', '-F', '--workspace', '-w', '--cwd', '-C', '--dir', '--prefix']);
-
-/** The subcommand words of a package-manager call: operands, minus the values of valued options. */
-function packageSubcommand(words: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let index = 1; index < words.length; index += 1) {
-    if (VALUED_PACKAGE_OPTIONS.has(words[index])) index += 1;
-    else if (!words[index].startsWith('-')) out.push(words[index]);
-  }
-  return out;
-}
-
+const VALUED_PACKAGE_OPTIONS: ReadonlySet<string> = new Set([
+  '--filter',
+  '-F',
+  '--workspace',
+  '-w',
+  '--cwd',
+  '-C',
+  '--dir',
+  '--prefix',
+]);
+/** Package-runner options that take the next word as their value (`npx -p pkg tool`). */
+const VALUED_RUNNER_OPTIONS: ReadonlySet<string> = new Set([...VALUED_PACKAGE_OPTIONS, '-p', '--package']);
 function publishes(words: readonly string[]): boolean {
   const [program] = words;
   const args = operands(words);
   if (words.includes('--dry-run')) return false;
   if (PACKAGE_MANAGERS.has(program)) {
-    const [first, second] = packageSubcommand(words);
+    const [first, second] = operands(words, VALUED_PACKAGE_OPTIONS);
     // `yarn npm publish` runs npm's publish through yarn.
     return first === 'publish' || (first === 'npm' && second === 'publish');
   }
@@ -273,9 +312,16 @@ function ghApiMethod(words: readonly string[]): string | null {
 
 const CLOUD_DELETE = /^(delete|delete-.+|remove-.+|terminate-.+|deregister-.+|destroy|rm|rb|uninstall)$/;
 
+/** Global options that take the next word as their value, so a value is not read as the service or verb. */
+const VALUED_CLOUD_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  aws: new Set(['--profile', '--region', '--endpoint-url', '--output', '--query', '--ca-bundle', '--color']),
+  kubectl: new Set(['-n', '--namespace', '--context', '--kubeconfig', '--cluster', '--user', '-s', '--server']),
+  helm: new Set(['-n', '--namespace', '--kube-context', '--kubeconfig', '--kube-apiserver']),
+};
+
 function deletesRemotely(words: readonly string[]): boolean {
   const [program] = words;
-  const args = operands(words);
+  const args = operands(words, VALUED_CLOUD_OPTIONS[program]);
   switch (program) {
     case 'gh':
       if (args[0] === 'api') return ghApiMethod(words) === 'DELETE';

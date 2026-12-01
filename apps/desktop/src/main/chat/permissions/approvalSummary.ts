@@ -169,6 +169,20 @@ function secondsBetween(from: string | undefined, to: string): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
+function tally(
+  rows: Map<string, PatternRow>,
+  key: string,
+  entry: ApprovalLogEntry,
+  pattern: string,
+  project: string | null
+): void {
+  const row = rows.get(key) ?? { tool: entry.tool, pattern, project, asked: 0, allowed: 0, denied: 0 };
+  row.asked++;
+  if (entry.approval.outcome === 'allowed') row.allowed++;
+  else row.denied++;
+  rows.set(key, row);
+}
+
 export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): ApprovalSummary {
   const asked = entries.filter(entry => entry.approval.asked);
   const waits = asked
@@ -177,22 +191,19 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     .sort((a, b) => a - b);
 
   const rows = new Map<string, PatternRow>();
-  const floorKeys = new Set<string>();
-  const rowKey = (row: PatternRow): string => `${row.tool}\x00${row.pattern}\x00${row.project ?? ''}`;
+  // The same counts over asks no floor item held: a rule could stop only those, so only they make a candidate.
+  const ruleRows = new Map<string, PatternRow>();
   for (const entry of asked) {
     const project = entry.project ? basename(entry.project) : null;
     const floorHeld = (entry.askedFor ?? []).some(isFloorCode);
     for (const pattern of entryPatterns(entry)) {
       const key = `${entry.tool}\x00${pattern}\x00${project ?? ''}`;
-      if (floorHeld) floorKeys.add(key);
-      const row = rows.get(key) ?? { tool: entry.tool, pattern, project, asked: 0, allowed: 0, denied: 0 };
-      row.asked++;
-      if (entry.approval.outcome === 'allowed') row.allowed++;
-      else row.denied++;
-      rows.set(key, row);
+      tally(rows, key, entry, pattern, project);
+      if (!floorHeld) tally(ruleRows, key, entry, pattern, project);
     }
   }
-  const prompted = [...rows.values()].sort((a, b) => b.asked - a.asked || a.pattern.localeCompare(b.pattern));
+  const byAsked = (a: PatternRow, b: PatternRow): number => b.asked - a.asked || a.pattern.localeCompare(b.pattern);
+  const prompted = [...rows.values()].sort(byAsked);
 
   const refused = entries.filter(
     entry =>
@@ -214,9 +225,10 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     deciders: counted('decider', entries.map(deciderLabel)),
     reasons: counted('reason', asked.map(reasonLabel)),
     prompted: prompted.slice(0, TOP_ROWS),
-    // A floor-held pattern asks however often it is allowed, so it is no candidate for a rule.
-    alwaysAllowed: prompted
-      .filter(row => row.asked >= 2 && row.denied === 0 && !floorKeys.has(rowKey(row)))
+    // A floor-held ask recurs however often it is allowed, so it neither makes nor spoils a candidate.
+    alwaysAllowed: [...ruleRows.values()]
+      .filter(row => row.asked >= 2 && row.denied === 0)
+      .sort(byAsked)
       .slice(0, TOP_ROWS),
     refusals: counted(
       'pattern',

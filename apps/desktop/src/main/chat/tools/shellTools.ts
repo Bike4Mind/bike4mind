@@ -708,13 +708,18 @@ export async function shellApproval(
   // not reaching outside the project, so it does not need that folder granted first.
   const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
   const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
+  const reachesOutside = (places: readonly string[]): boolean =>
+    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
   const writtenOutside = outside.filter(directory =>
     written.some(place => isWithin(directory, place) || isWithin(place, directory))
   );
   for (const [code, sentence] of shellFloorReasons({
     commands: scan.commands.map(entry => ({
       words: entry.words,
-      ...(entry.deletes ? { deletes: entry.deletes } : {}),
+      // A deleting part the scan could not place is held whenever the script writes outside at all.
+      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writtenOutside.length > 0)
+        ? { deletesOutside: true as const }
+        : {}),
       ...(entry.outbound?.target?.kind === 'push'
         ? { push: { destinations: entry.outbound.target.destinations, force: entry.outbound.target.force } }
         : {}),
@@ -722,7 +727,6 @@ export async function shellApproval(
     envFiles: scan.envFiles,
     outbound: scan.outbound,
     writes: scan.writes,
-    writtenOutside,
   })) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
   }

@@ -116,6 +116,15 @@ describe('shell approval stop codes', () => {
     expect(prompt.stopCodes).toEqual({ auto: ['git-signing'], full: ['git-signing'] });
   });
 
+  it('holds a delete for reaching outside only when the deleting part itself reaches there', async () => {
+    // Absolute paths: the test HOME is a temp folder, which counts as granted.
+    const outsideCopy = await promptFor('rm -rf dist && cp /outside/data.csv data/');
+    expect(outsideCopy?.reasonCodes).toBeDefined();
+    expect(outsideCopy?.reasonCodes).not.toContain('delete-outside-folders');
+    expect((await promptFor('rm -rf /outside/old'))?.reasonCodes).toContain('delete-outside-folders');
+    expect((await promptFor('cd /outside && rm -rf old'))?.reasonCodes).toContain('delete-outside-folders');
+  });
+
   it('keeps a signing stop beside an .env read that stops only Approve for me', async () => {
     const base = await scanOf('cat .env');
     vi.spyOn(shellScanner, 'scanShell').mockResolvedValue({ ...base, gitSigningRisk: true });

@@ -11,7 +11,6 @@ function facts(overrides: Partial<ShellFloorFacts> & { words?: string[] }): Shel
     envFiles: [],
     outbound: [],
     writes: [],
-    writtenOutside: [],
     ...rest,
   };
 }
@@ -122,10 +121,11 @@ describe('shellFloorReasons', () => {
     }
   });
 
-  it('holds a recursive delete only when the script may write outside the shared folders', () => {
-    const deleting = { commands: [{ words: 'rm -rf build', deletes: true as const }] };
-    expect(codes(facts({ ...deleting }))).toEqual([]);
-    expect(codes(facts({ ...deleting, writtenOutside: ['/Users/me'] }))).toEqual(['delete-outside-folders']);
+  it('holds a recursive delete only when that delete may reach outside the shared folders', () => {
+    expect(codes(facts({ words: ['rm -rf build'] }))).toEqual([]);
+    expect(codes(facts({ commands: [{ words: 'rm -rf ~/x', deletesOutside: true }] }))).toEqual([
+      'delete-outside-folders',
+    ]);
   });
 
   it('holds git clean', () => {
@@ -138,6 +138,12 @@ describe('shellFloorReasons', () => {
     'pnpm -r publish',
     'yarn npm publish',
     'npx changeset publish',
+    'npx -y changeset publish',
+    'npx --package @changesets/cli changeset publish',
+    'pnpm exec changeset publish',
+    'pnpm --filter app dlx changeset publish',
+    'npm exec -- npm publish',
+    'bun x changeset publish',
     'cargo publish',
     'twine upload dist/*',
     'gem push x.gem',
@@ -157,6 +163,11 @@ describe('shellFloorReasons', () => {
     'aws s3 rm s3://bucket/key --recursive',
     'aws ec2 terminate-instances --instance-ids i-1',
     'kubectl delete namespace prod',
+    'aws --profile prod s3 rm s3://bucket --recursive',
+    'aws --region us-east-1 ec2 terminate-instances --instance-ids i-1',
+    'kubectl --context prod -n ns delete pod x',
+    'helm -n ns uninstall rel',
+    'npx -y gh repo delete org/repo --yes',
     'terraform destroy',
     'terraform apply -destroy',
     'gcloud compute instances delete vm-1',
@@ -216,6 +227,9 @@ describe('shellFloorReasons', () => {
   it('reads the subcommand, not any word that happens to match', () => {
     for (const words of [
       'kubectl describe pod delete-me',
+      'kubectl -n delete-me get pods',
+      'npx -y prettier --write .',
+      'pnpm exec vitest run',
       'cargo test publish',
       'npm install publish',
       'aws s3 sync . s3://b',
