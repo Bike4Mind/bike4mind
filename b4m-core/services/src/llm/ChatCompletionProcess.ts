@@ -2594,6 +2594,7 @@ export class ChatCompletionProcess {
         quest.reply = workspaceReply.replies.join('');
         if (workspaceReply.structuredReplies) quest.structuredReplies = workspaceReply.structuredReplies;
         if (workspaceReply.toolResults) quest.toolResults = workspaceReply.toolResults;
+        if (workspaceReply.deepResearchState) quest.deepResearchState = workspaceReply.deepResearchState;
         if (workspaceReply.uiSideEffects) quest.uiSideEffects = workspaceReply.uiSideEffects;
         // Invoke stamped the session's model; no model wrote this reply.
         if (quest.promptMeta?.model) {
