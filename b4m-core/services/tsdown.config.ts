@@ -51,6 +51,8 @@ export default defineConfig({
     'src/userApiKeyService/validate.ts',
     'src/userApiKeyService/trust.ts',
     'src/countersService/incrementUserCounter.ts',
+    // /api/sessions lists notebooks through it without loading the services barrel.
+    'src/sessionService/index.ts',
     'src/llm/refineText.ts',
     'src/llm/artifactGating.ts',
     'src/llm/agents/ServerAgentStore.ts',
