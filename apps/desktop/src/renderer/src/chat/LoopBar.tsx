@@ -52,7 +52,11 @@ export function loopCadence(state: LoopState): string {
 export function LoopBar({ state }: { state: LoopState }) {
   const ended = state.phase === 'ended';
   const now = useSecondTick(state.nextRunAt !== null);
-  const meta = state.nextRunAt !== null ? `Next ${formatElapsed(state.nextRunAt - now)}` : PHASE_LABEL[state.phase];
+  // The tick idles while no run is scheduled, so its first value after a run is stale.
+  const meta =
+    state.nextRunAt !== null
+      ? `Next ${formatElapsed(state.nextRunAt - Math.max(now, Date.now()))}`
+      : PHASE_LABEL[state.phase];
   const message = state.error ?? state.notice;
   const cadence = loopCadence(state);
 
@@ -84,6 +88,7 @@ export function LoopBar({ state }: { state: LoopState }) {
           noWrap
           sx={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}
           title={cadence}
+          aria-live="off"
           data-testid="loop-status-meta"
         >
           {meta}
