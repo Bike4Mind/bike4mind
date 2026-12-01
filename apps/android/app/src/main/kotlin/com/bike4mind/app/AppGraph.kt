@@ -87,6 +87,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 
 /**
  * Every long-lived object, wired once per server. Twin of apps/ios Bike4Mind/AppModel.swift: the screens get
@@ -206,9 +207,11 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
 
     val mediaGallerySaver = MediaGallerySaver(appContext)
 
-    /** Exports land in cache/exports, which xml/capture_paths.xml shares with the share sheet. */
+    /** xml/capture_paths.xml shares this folder with the share sheet. */
+    private val mediaExports = File(appContext.cacheDir, "exports")
+
     fun mediaExport(scope: CoroutineScope) = MediaExportController(
-        MediaExporter(media, { url, target -> downloadStorageFile(storageHttp, url, target) }, File(appContext.cacheDir, "exports")),
+        MediaExporter(media, { url, target -> downloadStorageFile(storageHttp, url, target) }, mediaExports),
         mediaGallerySaver::save,
         scope,
     )
@@ -224,6 +227,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.discardAll()
         mediaFirstPages.invalidate()
         mediaImages.clear()
+        withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
     }
 
     fun settings(scope: CoroutineScope) = SettingsController(account, scope)
