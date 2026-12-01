@@ -1,5 +1,5 @@
 import type { IUserDocument } from '@bike4mind/common';
-import { Organization, organizationRepository } from '@bike4mind/database/infra';
+import { Organization, organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 
 export async function requiresOrganizationMfaEnrollment(user: IUserDocument, now = new Date()): Promise<boolean> {
   if (user.serviceAccountOrganizationId) return false;

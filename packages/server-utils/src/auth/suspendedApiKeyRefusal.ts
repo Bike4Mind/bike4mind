@@ -1,6 +1,6 @@
 import { accountSuspendedError } from '@bike4mind/common';
-import { User } from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { findOwnerOfDisabledUserApiKey } from '@bike4mind/services/userApiKeyService/validate';
 
 /**
