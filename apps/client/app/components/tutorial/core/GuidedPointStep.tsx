@@ -160,9 +160,9 @@ function RingFile({
 
 /**
  * A point step that also follows what the user does: it moves on when the user's action lands, and can aim
- * the card at a sidebar entry that may sit under More or behind the phone's menu button, type a sample value, or
- * ring the sample file. Next
- * stays as the fallback. `step.params` carries the settings; unreadable ones leave a plain point step.
+ * the card at a sidebar entry that may sit under More or behind the phone's menu button, type a sample value,
+ * or ring the sample file. Next stays as the fallback. `step.params` carries the settings; unreadable ones
+ * leave a plain point step.
  */
 export function GuidedPointStep(props: TutorialStepProps) {
   const parsed = paramsSchema.safeParse(props.step.params ?? {});

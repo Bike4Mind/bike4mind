@@ -188,6 +188,8 @@ describe('GuidedPointStep', () => {
       const p = props({ inSideMenu: true });
       render(<GuidedPointStep {...p} />);
       expect(p.setAnchor).toHaveBeenLastCalledWith(SIDE_MENU_BUTTON_ANCHOR, { scope: undefined });
+      // The runner reads `'scope' in options`, so the key has to be present, not merely undefined.
+      expect(vi.mocked(p.setAnchor).mock.calls.at(-1)?.[1]).toHaveProperty('scope');
     });
 
     it('hands back to the step anchor once the user opens the side menu', async () => {
