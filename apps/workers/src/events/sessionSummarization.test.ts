@@ -214,6 +214,16 @@ describe('sessionSummarization summary-file lookup', () => {
     );
   });
 
+  it('drops unjoinable prefix-arm tags when creating a new summary file', async () => {
+    await run();
+
+    expect(h.createFabFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ dropRefusedPrefixArmJoins: true })
+    );
+  });
+
   it("drops unjoinable prefix-arm tags on refresh and passes the user's admin orgs", async () => {
     h.fabFileStore.push({ id: 'summary-1', userId: OWNER, sessionId: SESSION_ID, fileName: 'Notebook Summary.txt' });
 
