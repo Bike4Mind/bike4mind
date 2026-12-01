@@ -67,6 +67,7 @@ export async function coreDraftModules(user: EntitlementUser): Promise<TutorialM
   return drafts.filter((_, i) => visible[i]).map(({ module }) => module);
 }
 
+// Reports the registry's own switch, not what a learner can run: `requires` is a separate axis, applied in coreServiceFor.
 export async function coreSummary(): Promise<TutorialSummary[]> {
   const { modules } = coreContent.effectiveTutorials(await coreContent.readOverrides());
   return CORE_TUTORIALS.map(t => ({
