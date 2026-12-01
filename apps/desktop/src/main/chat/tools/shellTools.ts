@@ -33,6 +33,7 @@ import {
 } from './sandbox';
 import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
@@ -96,34 +97,8 @@ export interface RunOptions {
   adopt?(handover: Handover): BackgroundProcessInfo;
 }
 
-/**
- * Commands refused before they are run.
- *
- * Defence in depth, not the defence: the approval gate is what the user actually relies on, and
- * a pattern list over shell text is easy to slip past. These are here because a user skimming an
- * approval prompt should never be one tired click away from `sudo` or a fork bomb.
- */
-const REFUSED: readonly { pattern: RegExp; reason: string }[] = [
-  { pattern: /\bsudo\b/i, reason: 'runs with elevated privileges' },
-  { pattern: /\bsu\s+(-|root)\b/i, reason: 'switches to the root user' },
-  { pattern: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(\s|$)/i, reason: 'recursively force-deletes a root path' },
-  { pattern: /\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+\/(\s|$)/i, reason: 'recursively force-deletes a root path' },
-  { pattern: /--no-preserve-root/i, reason: 'disables the root delete guard' },
-  { pattern: /\bmkfs\b/i, reason: 'formats a filesystem' },
-  { pattern: /\bfdisk\b/i, reason: 'repartitions a disk' },
-  { pattern: /\bdd\s+[^|;]*\bof=\/dev\//i, reason: 'writes directly to a device' },
-  { pattern: /\b(nc|netcat)\s+[^|;]*-e\s+\/bin\/(ba)?sh/i, reason: 'opens a reverse shell' },
-  { pattern: /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba)?sh/i, reason: 'pipes a remote script into a shell' },
-  { pattern: /:\(\)\s*\{\s*:\|:&\s*\}\s*;/, reason: 'is a fork bomb' },
-  { pattern: /\bLD_PRELOAD\s*=/i, reason: 'injects a library into every process' },
-  { pattern: /\bkill\s+-9\s+-?1\b/, reason: 'kills every process' },
-  { pattern: /\b(shutdown|reboot|halt)\b/i, reason: 'shuts the machine down' },
-];
-
-/** Exported so backgrounding a command cannot be a way around the same refusals. */
-export function refusalReason(command: string): string | null {
-  return REFUSED.find(entry => entry.pattern.test(command))?.reason ?? null;
-}
+/** Exported so backgrounding a command cannot be a way around the same refusals; the list is the hard floor's. */
+export const refusalReason = refusedShellCommand;
 
 /**
  * A leading `bash -lc`, `sh -c`, `zsh -lc` and so on - a second shell wrapped around the script.
@@ -729,6 +704,32 @@ export async function shellApproval(
         ]
       : []),
   ];
+  // A worktree session reading its own main checkout (`git -C <main> status`, `ls <main>/x`) is
+  // not reaching outside the project, so it does not need that folder granted first.
+  const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
+  const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
+  const reachesOutside = (places: readonly string[]): boolean =>
+    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
+  const writtenOutside = outside.filter(directory =>
+    written.some(place => isWithin(directory, place) || isWithin(place, directory))
+  );
+  for (const [code, sentence] of shellFloorReasons({
+    commands: scan.commands.map(entry => ({
+      words: entry.words,
+      // A deleting part the scan could not place is held whenever the script writes outside at all.
+      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writtenOutside.length > 0)
+        ? { deletesOutside: true as const }
+        : {}),
+      ...(entry.outbound?.target?.kind === 'push'
+        ? { push: { destinations: entry.outbound.target.destinations, force: entry.outbound.target.force } }
+        : {}),
+    })),
+    envFiles: scan.envFiles,
+    outbound: scan.outbound,
+    writes: scan.writes,
+  })) {
+    reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
+  }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
   // A part that sets the environment changes what every later part runs, so none is decided alone.
@@ -737,13 +738,6 @@ export async function shellApproval(
     !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
   const reasons = reasonList.map(reason => reason.sentence);
   const codes = reasonList.map(reason => reason.code);
-  // A worktree session reading its own main checkout (`git -C <main> status`, `ls <main>/x`) is
-  // not reaching outside the project, so it does not need that folder granted first.
-  const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
-  const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
-  const writtenOutside = outside.filter(directory =>
-    written.some(place => isWithin(directory, place) || isWithin(place, directory))
-  );
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
   const shapeText =

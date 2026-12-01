@@ -158,6 +158,17 @@ export class AuthService {
     return this.state.status === 'signed-in' ? this.api : null;
   }
 
+  /**
+   * When the stored access token expires (epoch ms), or null when there is none. Only the expiry
+   * leaves this class: a websocket opened with a ticket lasts as long as the token that minted it.
+   */
+  async accessTokenExpiresAt(): Promise<number | null> {
+    if (this.state.status !== 'signed-in') return null;
+    const expiresAt = (await this.currentTokens())?.expiresAt;
+    const ms = expiresAt ? Date.parse(expiresAt) : NaN;
+    return Number.isFinite(ms) ? ms : null;
+  }
+
   /** Bind an operation to the account and environment visible when it starts. */
   getSessionBoundApiClient(): AuthenticatedApiClient | null {
     const base = this.api;

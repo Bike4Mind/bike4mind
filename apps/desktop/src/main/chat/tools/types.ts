@@ -9,6 +9,7 @@ import type {
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
+import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
 import type { LoopResult, LoopStart, LoopState } from '@shared/loop';
@@ -932,6 +933,8 @@ export interface ToolSchema {
 
 export interface ToolDefinition {
   schema: ToolSchema;
+  /** An MCP server tool's own annotations: facts for the approval log, never a reason to run unasked. */
+  mcpHints?: McpToolHints;
   /**
    * Waits on the user for an answer rather than for permission. ChatService validates the call,
    * shows the card, and hands `run` the outcome as `input.outcome`. Never approval-gated and

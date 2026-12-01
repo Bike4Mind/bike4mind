@@ -589,6 +589,12 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
     },
+    watchWebChat: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.claudeImportWatchWebChat, sessionId),
+    onSessionUpdated: listener => {
+      const handler = (_event: unknown, sessionId: string) => listener(sessionId);
+      ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
+    },
   },
   pullRequests: {
     watch: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.prWatch, sessionId),

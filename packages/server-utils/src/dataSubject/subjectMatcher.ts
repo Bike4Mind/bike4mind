@@ -5,7 +5,13 @@ import { findPersonalOrganizationIds, personalFilter, isSubjectOwnedPersonalLake
 import { findOrganizationFileIds } from '../users/purgeAccountFiles';
 import { assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
 import { valuesAt } from './documentPaths';
-import type { DataHolder, DataHolderRegistry, UserReference } from './types';
+import {
+  isNonNullCondition,
+  isShadowedCollectionAlias,
+  type DataHolder,
+  type DataHolderRegistry,
+  type UserReference,
+} from './types';
 
 /**
  * How the registry walks (subjectRecordExport.ts, subjectErasurePlan.ts) find and recognise a
@@ -124,7 +130,7 @@ export class SubjectMatcher {
   filterFor(reference: UserReference): Record<string, unknown> | null {
     const expected = this.expectedValue(reference);
     if (!expected) return null;
-    return { ...reference.where, [reference.path]: { $in: this.storedForms(reference, expected) } };
+    return referenceFilter(reference, this.storedForms(reference, expected));
   }
 
   private storedForms(reference: UserReference, expected: string): unknown[] {
@@ -142,7 +148,9 @@ export class SubjectMatcher {
     return Object.entries(reference.where ?? {}).every(([path, wanted]) => {
       const values = valuesAt(document, path);
       if (wanted === null) return values.every(value => value == null);
-      return values.some(value => String(value) === wanted);
+      if (isNonNullCondition(wanted)) return values.length > 0 && values.every(value => value != null);
+      if (typeof wanted === 'boolean') return values.some(value => value === wanted);
+      return values.some(value => String(value) === String(wanted));
     });
   }
 
@@ -283,6 +291,17 @@ function projectionOf(paths: readonly string[]): Record<string, 1> {
   return Object.fromEntries(kept.map(path => [path, 1]));
 }
 
+/** Used for the initial query and for the conditional write that rechecks the same predicates. */
+export function referenceFilter(reference: UserReference, storedValues: readonly unknown[]): Record<string, unknown> {
+  const where = Object.fromEntries(
+    Object.entries(reference.where ?? {}).map(([path, condition]) => [
+      path,
+      isNonNullCondition(condition) ? { $ne: null } : condition,
+    ])
+  );
+  return { ...where, [reference.path]: { $in: storedValues } };
+}
+
 /** The paths a reference is matched by: its own and those its `where` reads. */
 export const referencePathsOf = (reference: UserReference): string[] => [
   reference.path,
@@ -311,7 +330,7 @@ export function orderParentsFirst(registry: DataHolderRegistry, sizeOf: (model: 
     ordered.push(model);
   };
   const walked = Object.entries(registry)
-    .filter(([, holder]) => isWalked(holder))
+    .filter(([, holder]) => isWalked(holder) && !isShadowedCollectionAlias(holder, registry))
     .map(([model, holder]) => ({ model, tier: WALK_TIER[holder.kind] ?? 0, size: sizeOf(model) }))
     .sort((a, b) => a.tier - b.tier || a.size - b.size || a.model.localeCompare(b.model));
   for (const { model } of walked) visit(model);

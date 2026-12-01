@@ -11,7 +11,7 @@ import { questRepository } from '@bike4mind/database';
 import type { ITutorialModuleProgress, TutorialModels, TutorialModuleStatus } from './models';
 import { progressStoreFor } from './progressStore';
 import type { EnsureSheetOptions } from './sheet';
-import type { TutorialCanvas, TutorialModule } from './types';
+import type { TutorialCanvas, TutorialModule, TutorialTurn } from './types';
 
 /** How long a claimed turn may sit without its quest before a retry inserts it. */
 export const TURN_INSERT_GRACE_MS = 10_000;
@@ -28,6 +28,7 @@ export interface TutorialQuest {
   pinned?: boolean;
   fabFileIds?: string[];
   toolResults?: { tool_use_id: string; content: string; is_error?: boolean }[];
+  deepResearchState?: TutorialTurn['deepResearchState'];
   uiSideEffects: { type: string; payload: unknown }[];
   promptMeta: { session: { id: string; userId: string } };
 }
@@ -101,6 +102,7 @@ export interface TutorialDeps extends TutorialTurnDeps {
 export interface TutorialTurnReply {
   replies: string[];
   toolResults?: TutorialQuest['toolResults'];
+  deepResearchState?: TutorialQuest['deepResearchState'];
   uiSideEffects: TutorialQuest['uiSideEffects'];
 }
 
@@ -144,6 +146,7 @@ function questFor(
     status: 'done',
     ...(t.attachSheet && sheetFileId ? { fabFileIds: [sheetFileId] } : {}),
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
     promptMeta: { session: { id: sessionId, userId } },
   };
@@ -417,6 +420,7 @@ export async function answerTurn(
   return {
     replies: [t.reply],
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
   };
 }

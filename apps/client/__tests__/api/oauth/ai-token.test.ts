@@ -77,7 +77,10 @@ const mockUserFindById = vi.fn();
 const mockAuditCreate = vi.fn();
 const mockFindGrant = vi.fn();
 vi.mock('@bike4mind/database/auth', () => ({
-  oauthClientRepository: { verifyClientSecret: (...a: any[]) => mockVerifyClientSecret(...a) },
+  oauthClientRepository: {
+    verifyClientSecret: (...a: any[]) => mockVerifyClientSecret(...a),
+    findByClientId: async () => ({ clientId: 'client-1' }),
+  },
   oauthGrantRepository: { findGrant: (...a: any[]) => mockFindGrant(...a) },
   userApiKeyRepository: { findByUserId: (...a: any[]) => mockFindByUserId(...a) },
   userRepository: { findById: (...a: any[]) => mockUserFindById(...a) },
@@ -683,7 +686,7 @@ describe('POST /api/oauth/ai-token — federated AI-token exchange', () => {
     it('me:read with a grant that covers it -> mints normally', async () => {
       process.env.OAUTH_AI_TOKEN_ENFORCE_GRANT = 'true';
       mockFindGrant.mockResolvedValue({ userId: 'b4m-user-1', clientId: 'client-1', scopes: ['openid', 'me:read'] });
-      mockCreateUserApiKey.mockResolvedValue({ id: 'key-3', key: 'b4m_live_abc123', scopes: ['me:read'] });
+      mockCreateUserApiKey.mockResolvedValue({ id: 'key-3', key: 'b4m_live_deadbeef', scopes: ['me:read'] });
       const { req, res } = makeReq({ ...VALID_BODY, scope: 'me:read' });
       await handler(req as any, res as any);
 
