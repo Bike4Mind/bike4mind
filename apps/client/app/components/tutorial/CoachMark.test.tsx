@@ -469,6 +469,113 @@ describe('CoachMark', () => {
     await waitFor(() => expect(cardEl).toHaveStyle({ left: `${800 - 340 - 16}px` }));
   });
 
+  describe('over an open dialog', () => {
+    // The project tour's Add Notebooks dialog at 1500 x 900: a footer of actions, a search box and a list of rows,
+    // each with its checkbox at the left.
+    const rows = [260, 320, 380, 440, 500, 560, 620, 680, 740];
+    const addNotebooks = (width: number) => {
+      const left = width < 600 ? 10 : 275;
+      const right = width - left;
+      boxes.set('dlg', rect(left, 45, right, 855));
+      boxes.set('dlg-close', rect(right - 35, 55, right - 10, 80));
+      boxes.set('dlg-search', rect(left + 30, 180, right - 30, 216));
+      rows.forEach((top, i) => boxes.set(`dlg-row-${i}`, rect(left + 45, top, left + 65, top + 20)));
+      boxes.set('dlg-actions', rect(left, 795, right, 855));
+      boxes.set('dlg-select-all', rect(right - 330, 809, right - 190, 841));
+      boxes.set('dlg-add', rect(right - 170, 809, right - 30, 841));
+      return (
+        <div role="dialog" aria-modal="true" data-testid="dlg">
+          <button data-testid="dlg-close">Close</button>
+          <input data-testid="dlg-search" />
+          {rows.map((_, i) => (
+            <input key={i} type="checkbox" data-testid={`dlg-row-${i}`} />
+          ))}
+          <div className="MuiDialogActions-root" data-testid="dlg-actions">
+            <button data-testid="dlg-select-all">Select all</button>
+            <button data-testid="dlg-add" disabled>
+              Add 0 items
+            </button>
+          </div>
+        </div>
+      );
+    };
+    const sizeWindow = (width: number, height: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    };
+
+    it('docks above the footer while the dialog covers its anchor, not over the Add button', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('project-tab-notebooks', rect(400, 200, 500, 230));
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          <div {...{ [a11yAttr('ariaHidden')]: 'true' }}>
+            <button data-testid="project-tab-notebooks">Notebooks</button>
+          </div>
+          {addNotebooks(1500)}
+          <CoachMark
+            stepKey="s"
+            body="Open Notebooks and press Add Notebooks."
+            anchor="project-tab-notebooks"
+            placement="below"
+            onLeave={() => undefined}
+          />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px', bottom: `${900 - 795 + 12}px` }));
+    });
+
+    it("moves to the other side rather than over a row's checkbox in its own corner", async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          {addNotebooks(1500)}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px', bottom: `${900 - 795 + 12}px` }));
+      expect(cardEl.style.left).toBe('');
+    });
+
+    it('keeps off the footer on a phone, where every spot covers some row', async () => {
+      sizeWindow(390, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          {addNotebooks(390)}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ bottom: `${900 - 795 + 12}px` }));
+    });
+
+    it('docks in its corner once the dialog closes', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      const dialog = addNotebooks(1500);
+      const page = (open: boolean) => (
+        <>
+          {open && dialog}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const { rerender } = render(page(true));
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px' }));
+      rerender(page(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', bottom: '24px' }));
+    });
+  });
+
   it('drops the ring while a modal covers the anchor, and brings it back once the modal closes', async () => {
     boxes.set('verb', rect(650, 457, 772, 485));
     boxes.set('tutorial-coach-card', rect(0, 0, 340, 150));
