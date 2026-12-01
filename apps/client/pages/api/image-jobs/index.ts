@@ -235,6 +235,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
         feature: body.mode === 'edit' ? 'image_edit' : 'image_generation',
         operationId: quest.id,
         outcomeSource: 'jobs',
+        jobIds: result.jobs.map(job => job.id),
       });
       const generationJobs: GenerationJobRef[] = result.jobs.map(job => ({ id: job.id, kind: 'image' }));
       // Settled at once: the job cards carry the progress, so the turn itself shows no spinner. A retry replaces the
