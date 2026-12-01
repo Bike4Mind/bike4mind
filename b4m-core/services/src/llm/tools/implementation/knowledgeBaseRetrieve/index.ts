@@ -641,12 +641,21 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               rangeLines += `Range: characters ${start}-${end}`;
               if (moreFollows) {
                 // Only a slide that began inside this window: restarting the one it began in would re-read it.
-                const resume =
-                  span && span.lastAt > start ? `start_slide=${span.last} or offset=${end}` : `offset=${end}`;
-                rangeLines +=
-                  end > MAX_RANGE_OFFSET
-                    ? `. Reading stops here: ${MAX_RANGE_OFFSET} characters is as far as this tool reads`
-                    : `. More follows: call again with file_id and ${resume}`;
+                // Reads must start at or below the cap, so past it the resume is the cap itself.
+                const nextOffset = Math.min(end, MAX_RANGE_OFFSET);
+                if (start >= MAX_RANGE_OFFSET) {
+                  rangeLines += `. Reading stops here: ${MAX_RANGE_OFFSET} is the furthest position this tool reads from`;
+                } else {
+                  // Only a slide that began inside this window: restarting the one it began in would re-read it.
+                  const slideResume = span && span.lastAt > start && span.lastAt <= MAX_RANGE_OFFSET;
+                  const resume = slideResume
+                    ? `start_slide=${span.last} or offset=${nextOffset}`
+                    : `offset=${nextOffset}`;
+                  rangeLines += `. More follows: call again with file_id and ${resume}`;
+                  if (end > MAX_RANGE_OFFSET) {
+                    rangeLines += `. Reads must start at or below ${MAX_RANGE_OFFSET}`;
+                  }
+                }
               }
               rangeLines += '\n';
             }

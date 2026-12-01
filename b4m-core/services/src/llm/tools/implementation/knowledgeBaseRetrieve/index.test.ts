@@ -2163,7 +2163,20 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     const out = await run(ctxFor(rows, pdf), { offset: 999_500, max_chars: 1000 });
 
     expect(out).toContain('Range: characters 999500-1000500');
-    expect(out).toContain('as far as this tool reads');
+    expect(out).toContain('offset=1000000');
+    expect(out).toContain('Reads must start at or below 1000000');
+    expect(out).not.toMatch(/offset=(?!1000000\b)\d/);
+  });
+
+  it('offers no resume for a window that starts at the cap and crosses it', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, text: 'x'.repeat(300_000) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const out = await run(ctxFor(rows, pdf), { offset: 1_000_000, max_chars: 1000 });
+
+    expect(out).toContain('Range: characters 1000000-1001000');
+    expect(out).toContain('Reading stops here');
+    expect(out).toContain('the furthest position this tool reads from');
     expect(out).not.toMatch(/offset=\d/);
   });
 
