@@ -44,7 +44,6 @@ export function useJoinSessionInvite(): { join: (inviteId: string) => Promise<vo
     }
     if (!joined?.documentId) return;
     markSessionJoined(joined.documentId);
-    void queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] });
     await openSessionHome(joined.documentId);
   };
   return { join, isPending: accept.isPending };

@@ -11,8 +11,9 @@ import { useNavigate, useParams } from '@tanstack/react-router';
 import React from 'react';
 import { toast } from 'sonner';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useOpenSessionHome } from '@client/app/hooks/useJoinSessionInvite';
+import { initialsOf } from '@client/app/hooks/useCollaborator';
 import { markSessionJoined } from '@client/app/utils/joinedSession';
 
 // What the invite is for, as it reads after "invited you to", and the verb on the accept button.
@@ -26,14 +27,6 @@ const INVITE_COPY: Record<string, { noun: string; accept: string }> = {
   Space: { noun: 'a space', accept: 'Join space' },
 };
 const DEFAULT_INVITE_COPY = { noun: 'a document', accept: 'Accept' };
-
-const initialsOf = (name: string | null | undefined) => {
-  const parts = (name ?? '')
-    .trim()
-    .split(/[\s._@-]+/)
-    .filter(Boolean);
-  return parts.length ? (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase() : '?';
-};
 
 const CARD_SX = {
   boxSizing: 'border-box',
@@ -106,7 +99,6 @@ const SharePage = () => {
   const { id } = useParams({ strict: false });
   const { currentUser } = useUser();
   const goHome = () => navigate({ to: '/' });
-  const queryClient = useQueryClient();
   const openSession = useOpenSessionHome();
 
   // Parse multiple IDs from URL (comma-separated)

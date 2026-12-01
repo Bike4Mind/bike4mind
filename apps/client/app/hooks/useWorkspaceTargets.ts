@@ -69,24 +69,27 @@ export function useWorkspacePresenter(): (surface: WorkspaceSurface) => Workspac
 }
 
 /**
- * Hideable workspaces the current user can actually open (entitled, and the build ships the route):
- * what the Settings visibility switches list. Empty for a user without access to any of them.
- * Opti is gated by `useOptiAccess`, the predicate its sidebar row uses (it also honours the legacy
- * tag), so every user who sees that row gets a switch for it.
+ * Whether the current user can open a workspace: entitled, and this build ships its route. Opti is
+ * gated by `useOptiAccess`, the predicate its sidebar row uses (it also honours the legacy tag).
  */
-export function useHideableWorkspaces(): WorkspaceSurface[] {
+function useCanOpenWorkspace(): (surface: WorkspaceSurface) => boolean {
   const accessUser = useSurfaceAccessUser();
   const hasOptiAccess = useOptiAccess();
-  return useMemo(
-    () =>
-      WORKSPACE_SURFACES.filter(
-        surface =>
-          surface.hideable &&
-          surfaceRouteExists(surface) &&
-          (surface.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, surface.id))
-      ),
+  return useCallback(
+    surface =>
+      surfaceRouteExists(surface) &&
+      (surface.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, surface.id)),
     [accessUser, hasOptiAccess]
   );
+}
+
+/**
+ * Hideable workspaces the current user can open: what the Settings visibility switches list. Empty
+ * for a user without access to any of them.
+ */
+export function useHideableWorkspaces(): WorkspaceSurface[] {
+  const canOpen = useCanOpenWorkspace();
+  return useMemo(() => WORKSPACE_SURFACES.filter(surface => surface.hideable && canOpen(surface)), [canOpen]);
 }
 
 /**
@@ -94,18 +97,13 @@ export function useHideableWorkspaces(): WorkspaceSurface[] {
  * route and the current user can use it, the notebook route otherwise.
  */
 export function useSessionHomeHref(): (session: Pick<ISessionDocument, 'id' | 'surface'>) => string {
-  const accessUser = useSurfaceAccessUser();
-  const hasOptiAccess = useOptiAccess();
+  const canOpen = useCanOpenWorkspace();
   return useCallback(
     session => {
       const registered = getWorkspaceSurface(session.surface);
-      const usable =
-        registered &&
-        surfaceRouteExists(registered) &&
-        (registered.id === OPTI_SURFACE ? hasOptiAccess : canUseSurface(accessUser, registered.id));
-      return usable ? registered.sessionHref(session.id) : sessionPath(session.id);
+      return registered && canOpen(registered) ? registered.sessionHref(session.id) : sessionPath(session.id);
     },
-    [accessUser, hasOptiAccess]
+    [canOpen]
   );
 }
 

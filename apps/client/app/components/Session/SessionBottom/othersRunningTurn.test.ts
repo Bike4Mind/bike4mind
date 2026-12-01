@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { OTHERS_TURN_STALE_MS, othersRunningTurn } from './othersRunningTurn';
+// @vitest-environment jsdom
+import { renderHook, act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OTHERS_TURN_STALE_MS, othersRunningTurn, useOthersRunningTurn } from './othersRunningTurn';
 
 const NOW = 1_800_000_000_000;
 const turn = (status: 'running' | 'done' | 'stopped', senderId: string | undefined, ageMs = 0) => ({
@@ -37,5 +39,23 @@ describe('othersRunningTurn', () => {
       promptMeta: turn('running', 'anna').promptMeta,
     };
     expect(othersRunningTurn([started], 'me', NOW)).toBe('anna');
+  });
+});
+
+describe('useOthersRunningTurn', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('releases a turn shortly after its own last save, not a full window after render', () => {
+    const turns = [turn('running', 'anna', 50_000)];
+    const { result } = renderHook(() => useOthersRunningTurn(turns, 'me'));
+    expect(result.current).toBe('anna');
+    act(() => vi.advanceTimersByTime(OTHERS_TURN_STALE_MS - 50_000 + 500));
+    expect(result.current).toBe('anna');
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toBe(null);
   });
 });
