@@ -4316,14 +4316,23 @@ async function fireDagNodeTerminalOnRefusal(args: {
       error: msg,
     });
     if (parentExecutionId) {
-      await failExecution(logger, parentExecutionId, { message: `DAG completion hook failed: ${msg}` }, context).catch(
-        markErr => {
-          logger.error('[DAG] markFailed on parent also failed', {
-            parentId: parentExecutionId,
-            error: markErr instanceof Error ? markErr.message : String(markErr),
-          });
-        }
-      );
+      // A failed write leaves the outcome unknown, so it still notifies; only a declined write (parent already terminal) skips.
+      const parentMarkedFailed = await failExecution(
+        logger,
+        parentExecutionId,
+        { message: `DAG completion hook failed: ${msg}` },
+        context
+      ).catch(markErr => {
+        logger.error('[DAG] markFailed on parent also failed', {
+          parentId: parentExecutionId,
+          error: markErr instanceof Error ? markErr.message : String(markErr),
+        });
+        return true;
+      });
+      if (!parentMarkedFailed) {
+        logger.info('[DAG] Parent already terminal, skipping failure notification', { parentId: parentExecutionId });
+        return;
+      }
       await sendWs('failed', { executionId: parentExecutionId, reason: 'dag_hook_error' });
       // This sender belongs to the child's dispatch, so the parent's push is published explicitly.
       await publishAgentTerminalPush(
