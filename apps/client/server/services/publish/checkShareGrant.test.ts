@@ -18,7 +18,12 @@ describe('checkShareGrant (Tier 1: token possession = read)', () => {
 // -- Tiers 2+3 (issue #383): accessGate layered on top of token possession -----
 import { vi } from 'vitest';
 
+const { mockOrg } = vi.hoisted(() => ({ mockOrg: vi.fn() }));
+
 vi.mock('@bike4mind/database', () => ({
+  Organization: {
+    findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
+  },
   User: {
     findById: () => ({
       select: () => ({ lean: () => Promise.resolve({ email: 'jo@acme.com', emailVerified: true }) }),
@@ -42,6 +47,15 @@ describe('checkShareGrant - passphrase gate on a token link', () => {
   });
   it('owner bypasses their own gate', async () => {
     expect(await checkShareGrant(gated, { user: { id: 'owner1' } })).toEqual({ ok: true });
+  });
+  it('an owner who has left the org no longer bypasses the gate on an org-tier page', async () => {
+    mockOrg.mockResolvedValue({ userId: 'boss', users: [{ userId: 'mgr' }], adminUserIds: ['mgr'] });
+    const orgGated = { ...gated, tier: 'organization' as const, scopeId: 'b'.repeat(24) };
+    expect(await checkShareGrant(orgGated, { user: { id: 'owner1' } })).toMatchObject({
+      ok: false,
+      status: 401,
+      reason: 'passphrase',
+    });
   });
 });
 

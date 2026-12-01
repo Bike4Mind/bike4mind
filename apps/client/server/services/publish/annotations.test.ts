@@ -1,4 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+const { mockOrg } = vi.hoisted(() => ({ mockOrg: vi.fn() }));
+vi.mock('@bike4mind/database', () => ({
+  Organization: {
+    findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
+  },
+}));
+
 import { canAnnotate, toAnnotationDto, toPublishUser, type AnnotationLean } from './annotations';
 import type { PublishUser } from './checkScopePermission';
 
@@ -69,6 +77,17 @@ describe('canAnnotate', () => {
       await canAnnotate(
         { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
         viewer,
+        true
+      )
+    ).toBe(false);
+  });
+
+  it('restricted policy refuses an owner who has left the org the page was published into', async () => {
+    mockOrg.mockResolvedValue({ userId: 'boss', users: [{ userId: 'mgr' }], adminUserIds: ['mgr'] });
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'organization', scopeId: 'b'.repeat(24) },
+        owner,
         true
       )
     ).toBe(false);
