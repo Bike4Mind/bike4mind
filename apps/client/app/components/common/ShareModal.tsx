@@ -1,5 +1,6 @@
 import { useBatchShare, useCancelInvite, useShareDocument } from '@client/app/hooks/data/invites';
-import { useUserRevokeSharing } from '@client/app/hooks/data/user';
+import { userQueryKey, useUserRevokeSharing } from '@client/app/hooks/data/user';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -51,7 +52,7 @@ import GroupIcon from '@mui/icons-material/Group';
 import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
-import UsernameText from './UsernameText';
+import UsernameText, { getUserDisplayLabel } from './UsernameText';
 import { FormEvent, useEffect, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
@@ -172,6 +173,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
   const { currentUser } = useUser();
   const confirm = useConfirmation();
+  const queryClient = useQueryClient();
 
   // Determine if this is bulk sharing
   const isBulkSharingFiles = Boolean(files && files.length > 0);
@@ -530,9 +532,16 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   });
 
   const handleUserDelete = async (userId: string) => {
+    // The chip's UsernameText has already fetched this user into the cache.
+    const recipientLabel = getUserDisplayLabel(
+      queryClient.getQueryData<Parameters<typeof getUserDisplayLabel>[0]>(userQueryKey(userId)),
+      true
+    );
     confirm({
       title: `Revoke sharing for user`,
-      description: 'Are you sure you want to revoke sharing for this user?',
+      description: recipientLabel
+        ? `Are you sure you want to revoke sharing for ${recipientLabel}?`
+        : 'Are you sure you want to revoke sharing for this user?',
       onOk: async () => {
         await revokeUserSharing({
           type: type as InviteType.FabFile | InviteType.Session,
@@ -890,9 +899,9 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                 borderRadius: '10px',
               })}
             >
-              {sharedUsers.map((user, index) => (
+              {sharedUsers.map(user => (
                 <UsernameText
-                  key={index}
+                  key={user.userId}
                   id={user.userId as string}
                   parent={props => (
                     <Chip
@@ -903,11 +912,18 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                         backgroundColor: theme.palette.notebooklist.focusedBackground,
                         width: '500px',
                       })}
-                      endDecorator={<ChipDelete onClick={() => handleUserDelete(user.userId as string)} />}
+                      endDecorator={
+                        <ChipDelete
+                          data-testid="share-modal-recipient-revoke-btn"
+                          onClick={() => handleUserDelete(user.userId as string)}
+                        />
+                      }
+                      data-testid="share-modal-recipient-chip"
                       {...props}
                     />
                   )}
                   useEmail
+                  fallbackLabel="Unknown user"
                 />
               ))}
             </Box>
