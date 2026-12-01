@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InviteType, type IInviteDocumentWithDetails } from '@bike4mind/common';
-import { arrivedSessionInvites } from './arrivedInvites';
+import { arrivedSessionInvites, pendingSessionInvites } from './arrivedInvites';
 
 const invite = (id: string, over: Partial<IInviteDocumentWithDetails> = {}) =>
   ({
@@ -14,7 +14,7 @@ const invite = (id: string, over: Partial<IInviteDocumentWithDetails> = {}) =>
 describe('arrivedSessionInvites', () => {
   it('keeps what came after the page loaded, newest first', () => {
     const invites = [invite('old'), invite('a'), invite('b')];
-    const arrived = arrivedSessionInvites(invites, 'me@x.com', new Set(['old']), new Set());
+    const arrived = arrivedSessionInvites(pendingSessionInvites(invites, 'me@x.com'), new Set(['old']), new Set());
     expect(arrived.map(i => i.id)).toEqual(['b', 'a']);
   });
 
@@ -25,7 +25,7 @@ describe('arrivedSessionInvites', () => {
       invite('project', { type: InviteType.Project }),
       invite('mine'),
     ];
-    const arrived = arrivedSessionInvites(invites, 'me@x.com', new Set(), new Set(['later']));
+    const arrived = arrivedSessionInvites(pendingSessionInvites(invites, 'me@x.com'), new Set(), new Set(['later']));
     expect(arrived.map(i => i.id)).toEqual(['mine']);
   });
 });

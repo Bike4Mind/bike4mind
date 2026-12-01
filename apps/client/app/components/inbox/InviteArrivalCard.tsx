@@ -1,10 +1,9 @@
 import { FC, useEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, Box, Button, Typography } from '@mui/joy';
+import { Box, Button, Typography } from '@mui/joy';
 import { Permission, type IInviteDocumentWithDetails } from '@bike4mind/common';
-import { useUser } from '@client/app/contexts/UserContext';
-import { useGetUserInvites } from '@client/app/hooks/data/invites';
-import { initialsOf, useCollaborator } from '@client/app/hooks/useCollaborator';
+import CollaboratorAvatar from '@client/app/components/Session/CollaboratorAvatar';
 import { useJoinSessionInvite } from '@client/app/hooks/useJoinSessionInvite';
+import { useInviteSender, usePendingSessionInvites } from '@client/app/hooks/useSessionInvites';
 import { arrivedSessionInvites } from './arrivedInvites';
 
 /**
@@ -12,19 +11,18 @@ import { arrivedSessionInvites } from './arrivedInvites';
  * way straight in. Invites the page loaded with are left to the inbox and the lists that show them.
  */
 const InviteArrivalCard: FC = () => {
-  const currentUser = useUser(s => s.currentUser);
-  const { data: invites, isSuccess } = useGetUserInvites(currentUser?.id ?? '');
+  const { invites, loaded } = usePendingSessionInvites();
   const known = useRef<Set<string> | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
 
   // The first list this page reads is what was already waiting; only later arrivals get a card.
   useEffect(() => {
-    if (isSuccess && !known.current) known.current = new Set((invites ?? []).map(invite => invite.id));
-  }, [isSuccess, invites]);
+    if (loaded && !known.current) known.current = new Set(invites.map(invite => invite.id));
+  }, [loaded, invites]);
 
   const arrived = useMemo(
-    () => (known.current ? arrivedSessionInvites(invites, currentUser?.email, known.current, dismissed) : []),
-    [invites, currentUser?.email, dismissed]
+    () => (known.current ? arrivedSessionInvites(invites, known.current, dismissed) : []),
+    [invites, dismissed]
   );
   const invite = arrived[0];
   if (!invite) return null;
@@ -32,13 +30,8 @@ const InviteArrivalCard: FC = () => {
 };
 
 const Card: FC<{ invite: IInviteDocumentWithDetails; onLater: () => void }> = ({ invite, onLater }) => {
-  // Someone not yet in the notebook may not be able to look its owner up; the invite names them.
-  const known = useCollaborator(invite.inviterId ?? '');
-  const inviterName = known.name ?? invite.username;
-  const inviter = { ...known, name: inviterName, initials: initialsOf(inviterName) };
+  const { sender, permissions } = useInviteSender(invite);
   const { join, isPending } = useJoinSessionInvite();
-  // The list an invitee reads may leave the permissions out; say nothing then rather than guess.
-  const permissions = 'permissions' in invite ? invite.permissions : [];
 
   return (
     <Box
@@ -66,22 +59,11 @@ const Card: FC<{ invite: IInviteDocumentWithDetails; onLater: () => void }> = ({
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: '11px' }}>
-        <Avatar
-          src={inviter.photoUrl}
-          sx={{
-            '--Avatar-size': '34px',
-            fontSize: '12px',
-            fontWeight: 600,
-            backgroundColor: inviter.color,
-            color: 'background.body',
-          }}
-        >
-          {inviter.initials}
-        </Avatar>
+        <CollaboratorAvatar person={sender} size={34} />
         <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <Typography level="body-sm" data-testid="invite-arrival-from">
             <Typography component="span" sx={{ fontWeight: 600, color: 'text.primary' }}>
-              {inviter.name ?? 'Someone'}
+              {sender.name ?? 'Someone'}
             </Typography>{' '}
             invited you to
           </Typography>
