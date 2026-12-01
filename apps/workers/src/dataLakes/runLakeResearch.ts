@@ -481,6 +481,7 @@ export async function runLakeResearch(
       grants: readonly dataLakeService.LakeGrant[],
       owner: { user: { id: string; isAdmin?: boolean }; administeredOrgIds: string[] }
     ): Promise<boolean> => {
+      // A platform admin's save makes that admin the author, so auto-admit then runs on the admin's trust.
       const authorId = config.lastUpdatedByUserId || config.createdByUserId;
       if (!authorId) return false;
       const author =
