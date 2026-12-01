@@ -2019,7 +2019,7 @@ describe('semanticDataLakeSearch Atlas $vectorSearch cutover', () => {
         scanChunks: chunkRows('f1', 2),
       });
 
-      // No vectorSearch/getAtlasIndexStatus adapters and no vectorIndex: DocumentDB, or any
+      // No vectorSearch/getAtlasIndexStatus adapters and no vectorIndex: a non-Atlas backend, or any
       // deployment where the flag was flipped on without the backend behind it.
       await semanticDataLakeSearch({ ...baseParams(), vectorSearchEnabled: true, logger: logger as never }, {
         db: { fabfiles: { search }, fabfilechunks: { findVectorsByFabFileIds } },
@@ -3193,7 +3193,7 @@ describe('semanticDataLakeSearch withholds mid-(re)index members (#1681)', () =>
  *
  * Both routes have to count, and each was a plausible one-sided implementation: keying on the scan
  * count alone reports every healthy all-ANN deployment as unsearched, and keying on the ann hits
- * alone reports every DocumentDB/self-host deployment the same way.
+ * alone reports every self-host deployment the same way.
  */
 describe('comparedNoPassages', () => {
   const scanOf = (over: Partial<{ annHits: number }> = {}) => ({

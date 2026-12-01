@@ -186,68 +186,33 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check for API files missing baseApi()
-        run: bash scripts/check-no-baseapi.sh
-
-      - name: Check v1 endpoints use the contract abstraction, non-v1 handlers are jwtOnly, and Function URL handlers are contract-routed
-        run: bash scripts/check-contract-gate.sh
-
-      - name: Check provider exception inventory does not grow
-        run: node scripts/check-provider-call-inventory.mjs
-
-      - name: Check user $lookup field projections
-        run: node scripts/check-user-lookup-projection.mjs
-
-      - name: Check tracked files against the overlay-literal allowlist
-        run: bash scripts/check-no-overlay-literals.sh
-
-      # Resolve what "added" means for the two ASCII checks below. Shared with the gitleaks range
-      # scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty means
-      # over-scan) lives in the script. Values arrive as env, never interpolated into the body.
-      - name: Resolve base for the ASCII checks
-        id: ascii-base
+      # Resolve what "added" means for the changed-lines checks below. Shared with the gitleaks
+      # range scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty
+      # means over-scan) lives in the script. Values arrive as env, never interpolated into the body.
+      - name: Resolve base for the changed-lines checks
+        id: guard-base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: echo "base=$(bash scripts/resolve-guard-base.sh)" >> "$GITHUB_OUTPUT"
 
-      # Mirrors the husky pre-commit guard so a `--no-verify` bypass is still caught.
-      - name: Check for raw control bytes in source files
-        run: bash scripts/check-no-control-bytes.sh --changed "$CONTROL_BYTES_BASE"
+      # The same script `pnpm verify` and the pre-push hook run. GUARD_HEAD is empty outside
+      # pull_request, which skips the migration-id check: on push the squash commit would make a
+      # long-lived PR's id look stale after it already passed. packages/scripts checks uniqueness.
+      - name: Run repo guards
+        run: bash scripts/repo-guards.sh --base "$GUARD_BASE" --head "$GUARD_HEAD"
         env:
-          CONTROL_BYTES_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # The other half of the ASCII-only rule. Scans ADDED lines only, so the pre-existing
-      # em-dashes in ~645 tracked files do not gate anything; same base resolution as above.
-      - name: Check for smart punctuation in added lines
-        run: bash scripts/check-no-smart-punctuation.sh --changed "$SMART_PUNCTUATION_BASE"
-        env:
-          SMART_PUNCTUATION_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # Linux runners cannot see a casing collision themselves, so check the tracked paths directly.
-      - name: Check tracked paths do not differ only in casing
-        run: bash scripts/check-no-case-collisions.sh
-
-      # Added core migrations must carry a generator-made id (fresh UTC timestamp), so two PRs
-      # cannot pick the same one. PR-only: the PR head gives the real fork point, and on push the
-      # squash commit would make a long-lived PR's id look stale after it already passed here.
-      # The whole-directory uniqueness test in packages/scripts still runs on push.
-      - name: Check added core migration ids are generated
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-migration-ids.mjs --base "$MIGRATION_IDS_BASE" --head "$MIGRATION_IDS_HEAD"
-        env:
-          MIGRATION_IDS_BASE: ${{ steps.ascii-base.outputs.base }}
-          MIGRATION_IDS_HEAD: ${{ github.event.pull_request.head.sha }}
-
-      - name: Check deploy contract matches infra
-        run: python3 scripts/check-deploy-contract.py
-
-      - name: Check workflows pass values through env, not run-body interpolation
-        run: python3 scripts/check-no-run-interpolation.py
+          GUARD_BASE: ${{ steps.guard-base.outputs.base }}
+          GUARD_HEAD: ${{ github.event.pull_request.head.sha }}
+          # Real account IDs + brand domain live in CI config, not in the shipped
+          # script. Unset on a public fork, those two checks are skipped.
+          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
+          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
 
       # shellcheck and pyflakes stay off: the existing run bodies predate them. Bump the
       # version and checksum together (from the release's checksums.txt).
       - name: Lint workflows with actionlint
+        if: ${{ !cancelled() }}
         env:
           ACTIONLINT_VERSION: 1.7.7
           ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
@@ -259,41 +224,6 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -color
-
-      # ComposeIntegrationTests self-skips with a visible reason when docker is
-      # unavailable; the rest of the suite needs nothing but the stdlib.
-      - name: Run self-host production preflight tests
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_production_preflight.py' -v
-        env:
-          B4M_PREFLIGHT_COMPOSE_TESTS: '1'
-
-      - name: Test self-host backup and restore tool
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_backup.py' -v
-
-      - name: Run self-host chunk pipeline verifier tests
-        run: python3 -m unittest discover -s scripts -p 'test_verify_selfhost_chunk_pipeline.py' -v
-
-      - name: Test native OpenAPI drift check
-        run: python3 -m unittest discover -s scripts -p 'test_check_native_openapi_drift.py' -v
-
-      - name: Test Playwright install recovery
-        run: python3 -m unittest discover -s scripts -p 'test_install_playwright_chromium.py' -v
-
-      - name: Check for account-tied IDs in shippable code (open-core)
-        run: bash scripts/check-no-account-ids.sh
-        env:
-          # Real account IDs + brand domain live in CI config, not in the shipped
-          # script. Unset on a public fork → those two checks are skipped.
-          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
-          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
-
-      - name: Verify open-core snapshot export-ignore exclusions
-        run: |
-          if [ -f scripts/check-export-ignore.sh ]; then
-            bash scripts/check-export-ignore.sh
-          else
-            echo "check-export-ignore.sh absent (post-cut snapshot) — skipping"
-          fi
 
   # Blocking secret scan of the commits a change adds, so a `--no-verify` commit is still caught
   # before merge.

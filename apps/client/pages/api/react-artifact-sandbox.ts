@@ -5,10 +5,10 @@ import {
   BASE_SANDBOX_SCRIPTS,
   SANDBOX_SCRIPT_HOSTS,
   LUCIDE_WRAPPER_FN,
-} from '@client/app/utils/reactArtifactDeps';
+} from '@bike4mind/server-utils/app/utils/reactArtifactDeps';
 import { IMPORT_SCANNER_FACTORY_SRC } from '@client/app/utils/importStatements';
 import { buildSandboxAssetOrigins } from '@server/artifacts/sandboxAssetOrigins';
-import { ARTIFACT_MODULE_RUNTIME_FACTORY_SRC } from '@client/app/utils/reactArtifactModules';
+import { ARTIFACT_MODULE_RUNTIME_FACTORY_SRC } from '@bike4mind/server-utils/app/utils/reactArtifactModules';
 
 /**
  * GET /api/react-artifact-sandbox - iframe target for client-rendered REACT artifacts.

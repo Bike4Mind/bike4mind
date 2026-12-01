@@ -11381,6 +11381,9 @@ async function toCompletionMessages(
   deferredReplies?: Set<number>
 ): Promise<CompletionMessage[]> {
   const wire: CompletionMessage[] = [];
+  // A record whose guidance matches the last one sent changes only tools, which its tool change
+  // message carries; re-sending the guidance would add its full length to the cache write.
+  let sentGuidance: string | undefined;
 
   // Not `session.messages`: everything before the last `/clear` or `/compact` is deliberately
   // not sent. See contextPruning.sentHistory, including what it costs the prompt cache.
@@ -11390,13 +11393,14 @@ async function toCompletionMessages(
     // that cannot see the artifact it just wrote cannot revise it.
     const noted = withNotes(message, frameBoundary(message, frameRelay(message, restoreArtifactMarkup(message))));
     const toolState = toolStateMarks && message.role === 'user' ? message.toolState : undefined;
-    const text = toolState
-      ? noted
-        ? `${noted}\n\n${toolStateReminder(toolState)}`
-        : toolStateReminder(toolState)
-      : noted;
+    // An empty turn still carries its record, or the turn is not sent and its tool change is lost.
+    const guidance =
+      toolState && (toolState.text !== sentGuidance || !noted) ? toolStateReminder(toolState) : undefined;
+    const text = guidance ? (noted ? `${noted}\n\n${guidance}` : guidance) : noted;
     const markToolState = () => {
-      if (toolState) toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      if (!toolState) return;
+      toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      sentGuidance = toolState.text;
     };
 
     if (isImportedToolTurn(message)) {

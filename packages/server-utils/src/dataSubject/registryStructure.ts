@@ -84,6 +84,8 @@ export const WHERE_WITHOUT_ENUM: readonly string[] = [
   // Plain strings; every writer passes CreditHolderType, whose user member is 'User'.
   'CreditTransaction.recipientType',
   'CreditTransaction.senderType',
+  // Typed AdminAuditAction: the keys of ADMIN_AUDIT_CATALOGUE (b4m-core/common adminAuditCatalogue.ts).
+  'AdminAuditLog.action',
   // No writer in the repo; typed string, mirrors CreditTransaction.ownerType (CreditHolderType).
   'FailedRefund.ownerType',
 ];

@@ -17,7 +17,6 @@ function makeParams(overrides: Partial<FabFileSearchParams> = {}): FabFileSearch
     filters: {},
     pagination: { page: 1, limit: 20 },
     order: { by: 'createdAt', direction: 'desc' },
-    useDocumentDB: false,
     ...overrides,
   };
 }
@@ -520,27 +519,12 @@ describe('buildFabFileSearchQuery', () => {
     });
   });
 
-  // ── 10. DocumentDB sort ───────────────────────────────────────────
-  describe('DocumentDB sort', () => {
-    it('uses fileNameLower and null collation for DocumentDB', () => {
-      const result = buildFabFileSearchQuery(
-        makeParams({
-          order: { by: 'fileName', direction: 'asc' },
-          useDocumentDB: true,
-        })
-      );
-      expect(result.sort).toEqual({ fileNameLower: 1, _id: 1 });
-      expect(result.collation).toBeNull();
-    });
-  });
-
   // ── 11. MongoDB sort ──────────────────────────────────────────────
   describe('MongoDB sort', () => {
     it('uses fileName and locale collation for MongoDB', () => {
       const result = buildFabFileSearchQuery(
         makeParams({
           order: { by: 'fileName', direction: 'asc' },
-          useDocumentDB: false,
         })
       );
       expect(result.sort).toEqual({ fileName: 1, _id: 1 });
@@ -560,17 +544,6 @@ describe('buildFabFileSearchQuery', () => {
     it('matches the tiebreaker direction to the primary key', () => {
       const result = buildFabFileSearchQuery(makeParams({ order: { by: 'fileName', direction: 'desc' } }));
       expect(result.sort).toEqual({ fileName: -1, _id: -1 });
-    });
-
-    // The asc case is covered by the DocumentDB sort block above; this is the desc branch.
-    it('applies to the DocumentDB fileNameLower branch too, in either direction', () => {
-      const result = buildFabFileSearchQuery(
-        makeParams({
-          order: { by: 'fileName', direction: 'desc' },
-          useDocumentDB: true,
-        })
-      );
-      expect(result.sort).toEqual({ fileNameLower: -1, _id: -1 });
     });
 
     it('adds an _id tiebreaker to a fileSize sort too', () => {

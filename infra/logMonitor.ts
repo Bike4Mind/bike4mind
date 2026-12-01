@@ -49,6 +49,7 @@ import { allSecrets } from './secrets';
 import { web } from './web';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import { lambdaVpc } from './vpc';
 import { imageProcessor } from './functions';
@@ -183,6 +184,7 @@ const individualLogGroups = $util.all([
   imageProcessor.nodes.logGroup.apply(lg => lg?.name),
   mcpHandler.nodes.logGroup.apply(lg => lg?.name),
   remoteMcpHandler.nodes.logGroup.apply(lg => lg?.name),
+  reactArtifactTranspiler.nodes.logGroup.apply(lg => lg?.name),
   briefComposeSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   delegationProcessSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   sessionAutoNamingSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),

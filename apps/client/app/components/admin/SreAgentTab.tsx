@@ -1202,7 +1202,7 @@ function useHideClosedIssues(): [boolean, (next: boolean) => void] {
 }
 
 // Keep in sync with RETRYABLE_STATUSES in packages/database/src/models/SreErrorTrackingModel.ts
-// (cannot import from @bike4mind/database in client components - pulls in node:fs via documentdb-cert-manager)
+// (cannot import from @bike4mind/database in client components - it pulls in server-only modules)
 const RETRYABLE_STATUSES = new Set([
   'failed',
   'wont_fix',

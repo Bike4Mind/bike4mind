@@ -89,6 +89,7 @@
     "sweep:orphaned-storage": "tsx src/sweep-orphaned-storage.ts",
     "backfill:show-credits-used": "tsx src/backfill-show-credits-used.ts",
     "backfill:subscription-stripe-mirror": "tsx src/backfill-subscription-stripe-mirror.ts",
+    "overwatch:replay-billing-events": "tsx src/replay-overwatch-billing-events.ts",
     "credits:reconcile-purchase-stamps": "tsx src/reconcile-purchase-stamps.ts",
     "backfill:fabfile-owner-organization": "tsx src/backfill-fabfile-owner-organization.ts",
     "report:signup-baseline": "tsx src/signup-baseline.ts",
