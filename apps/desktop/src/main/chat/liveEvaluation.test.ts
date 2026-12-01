@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { effectiveEvaluationArms, evaluationConfigSchema, evaluationStages } from './liveEvaluation';
 
 describe('effective evaluation arms', () => {
@@ -23,7 +24,7 @@ describe('effective evaluation arms', () => {
     const deferred = arms.filter(arm => arm.deferred && !arm.skip);
     expect(deferred.map(arm => [arm.name, arm.startSetMaxTokens])).toEqual([
       ['deferred-zero', 0],
-      ['deferred-default', 100_000],
+      ['deferred-default', DEFAULT_START_SET_MAX_TOKENS],
     ]);
   });
 
