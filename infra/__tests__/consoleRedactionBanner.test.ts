@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { consoleRedactionBanner } from '../consoleRedactionBanner';
+import { consoleRedactionBanner, withBundleMark } from '../consoleRedactionBanner';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // sst.config.ts only loads inside `sst`, so its wiring is asserted against the source text.
@@ -39,10 +39,27 @@ describe('consoleRedactionBanner', () => {
   });
 });
 
+describe('withBundleMark', () => {
+  it('leaves the banner alone when no mark is set', () => {
+    expect(withBundleMark('banner()', undefined)).toBe('banner()');
+    expect(withBundleMark('banner()', '')).toBe('banner()');
+  });
+
+  it('puts the mark in front as a comment, so the bundle changes and the script does not', () => {
+    expect(withBundleMark('banner()', 'redo-123-1')).toBe('/* redo-123-1 */banner()');
+  });
+
+  it('keeps a mark from closing the comment', () => {
+    expect(withBundleMark('banner()', 'a*/process.exit()/*b')).toBe('/* aprocess.exitb */banner()');
+    expect(withBundleMark('banner()', '*/ /*')).toBe('banner()');
+  });
+});
+
 describe('sst.config.ts wiring', () => {
   it('ships the shim as nodejs.banner, not as an esbuild inject', () => {
     // SST's Function builder drops esbuild `inject` without an error, so an inject never reaches the bundle.
     expect(sstConfig).toContain('consoleRedactionBanner($cli.paths.root)');
+    expect(sstConfig).toContain('process.env.FUNCTION_BUNDLE_MARK');
     expect(sstConfig).toMatch(/return \{ \.\.\.nodejs, banner,/);
     expect(sstConfig).not.toMatch(/\binject\b/);
   });

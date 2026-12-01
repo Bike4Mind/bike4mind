@@ -25,3 +25,13 @@ export function consoleRedactionBanner(root: string): string {
   });
   return result.outputFiles[0].text.trim();
 }
+
+/**
+ * `banner` with `mark` in front of it as a comment. A deploy that sets FUNCTION_BUNDLE_MARK gives
+ * every function bundle new bytes, so each function is uploaded again even when its code is
+ * unchanged since the last deploy.
+ */
+export function withBundleMark(banner: string, mark: string | undefined): string {
+  const safe = (mark ?? '').replace(/[^A-Za-z0-9._-]/g, '');
+  return safe ? `/* ${safe} */${banner}` : banner;
+}
