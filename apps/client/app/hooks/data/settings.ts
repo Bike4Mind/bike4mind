@@ -265,8 +265,10 @@ export function usePublicConfig() {
     enabled: isFullyAuthenticated,
     select: config => config.public_config && toPublicConfig(config.public_config),
   });
-  const publicConfig = useQuery({ ...publicConfigQuery, enabled: !isFullyAuthenticated });
-  return isFullyAuthenticated ? bootstrap : publicConfig;
+  const publicConfig = useQuery({ ...publicConfigQuery, enabled: !isFullyAuthenticated || bootstrap.isError });
+  // The disabled public observer still exposes the persisted pre-login cache while bootstrap is pending.
+  if (isFullyAuthenticated && !bootstrap.isError) return { ...bootstrap, data: bootstrap.data ?? publicConfig.data };
+  return publicConfig;
 }
 
 // Runtime capabilities, storage and admin fields are intentionally outside client-config.
@@ -317,7 +319,7 @@ export function useServerStatus() {
     },
     staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: true,
-    enabled: !isFullyAuthenticated,
+    enabled: !isFullyAuthenticated || bootstrap.isError,
   });
-  return isFullyAuthenticated ? bootstrap : publicStatus;
+  return isFullyAuthenticated && !bootstrap.isError ? bootstrap : publicStatus;
 }

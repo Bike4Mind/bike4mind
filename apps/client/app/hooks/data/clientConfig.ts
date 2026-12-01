@@ -11,8 +11,10 @@ export const clientConfigQuery = {
   staleTime: 5 * 60 * 1000,
   refetchOnWindowFocus: false,
   retry: (failureCount: number, error: unknown) => {
-    const status = (error as { response?: { status?: number } }).response?.status;
-    return status !== 401 && !isMfaEnrollmentRequired(error) && failureCount < 3;
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    const permanentClientError =
+      status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+    return !permanentClientError && !isMfaEnrollmentRequired(error) && failureCount < 3;
   },
 };
 

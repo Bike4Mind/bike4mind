@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
+import { AxiosError } from 'axios';
 import { useClientConfig, clientConfigQuery } from './clientConfig';
 import { usePublicConfig, useServerStatus } from './settings';
 
@@ -108,5 +109,13 @@ describe('web client bootstrap', () => {
     expect(retry(0, Object.assign(new Error(), { response: { status: 401 } }))).toBe(false);
     expect(retry(0, new Error('Network Error'))).toBe(true);
     expect(retry(3, new Error('Network Error'))).toBe(false);
+    const mfa = Object.assign(new AxiosError('forbidden'), {
+      response: { status: 403, data: { mfaEnrollmentRequired: true } },
+    });
+    expect(retry(0, mfa)).toBe(false);
+    expect(retry(0, Object.assign(new Error(), { response: { status: 403 } }))).toBe(false);
+    expect(retry(0, Object.assign(new Error(), { response: { status: 426 } }))).toBe(false);
+    expect(retry(0, Object.assign(new Error(), { response: { status: 429 } }))).toBe(true);
+    expect(retry(0, Object.assign(new Error(), { response: { status: 500 } }))).toBe(true);
   });
 });
