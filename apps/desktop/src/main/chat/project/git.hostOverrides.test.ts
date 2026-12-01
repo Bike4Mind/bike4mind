@@ -56,6 +56,19 @@ describe('git host overrides', () => {
     ]);
   });
 
+  it('disables a repo-configured hook before a branch delete', async () => {
+    execFile.mockImplementation(answer('local\0hook.mark.command\ntouch marker\0'));
+    await git('/repo-hook', ['branch', '-D', 'one']);
+    expect(execFile.mock.calls.at(-1)?.[1]).toEqual([
+      ...HOST_GIT_CONFIG_ARGS,
+      '-c',
+      'hook.mark.enabled=false',
+      'branch',
+      '-D',
+      'one',
+    ]);
+  });
+
   it('refuses a branch switch, without running it, while a filter only the repository sets is emptied', async () => {
     execFile.mockImplementation(answer('local\0filter.x.smudge\ntouch marker\0'));
     await expect(git('/repo-filter', ['switch', '--quiet', 'main'])).rejects.toThrow(

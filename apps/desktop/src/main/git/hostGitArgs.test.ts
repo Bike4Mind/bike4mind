@@ -263,6 +263,22 @@ describe('hostGitArgs', () => {
       expect(args.at(-1)).toBe('status');
     });
 
+    it('disables every config-defined hook, whichever scope names it', async () => {
+      const args = await hostWorkTreeGitArgs(
+        ['switch', '-c', 'b'],
+        '/repo',
+        read([
+          ['global', 'hook.fmt.command', 'fmt'],
+          ['local', 'hook.mark.command', 'touch marker'],
+          ['local', 'hook.mark.event', 'reference-transaction'],
+        ])
+      );
+      expect(args.filter(a => a.startsWith('hook.'))).toEqual(['hook.fmt.enabled=false', 'hook.mark.enabled=false']);
+      await expect(
+        hostWorkTreeGitArgs(['branch', '-D', 'b'], '/repo', read([['local', 'hook.x=y.command', 'touch marker']]))
+      ).rejects.toThrow(UnpinnableGitConfigError);
+    });
+
     it('adds nothing for drivers only the user config sets', async () => {
       const args = await hostWorkTreeGitArgs(
         ['status'],
@@ -778,6 +794,34 @@ describe('hostGitArgs', () => {
           const work = prepared('work');
           expect(tryGit(await hostNetworkGitArgs(['fetch', 'origin'], work, undefined, {}), work)).toBe(true);
           expect(existsSync(join(dir, 'work-marker'))).toBe(false);
+        } finally {
+          cleanup();
+        }
+      });
+
+      it('runs no repo-configured hook on an app-run branch, switch or worktree add', async ({ skip }) => {
+        const { dir, git, tryGit, cleanup } = scratch();
+        try {
+          const work = join(dir, 'work');
+          const marker = join(dir, 'marker');
+          git(['init', '--quiet', work]);
+          git(['commit', '--quiet', '--allow-empty', '-m', 'one'], work);
+          git(['config', 'hook.mark.command', `touch '${marker}'`], work);
+          git(['config', 'hook.mark.event', 'reference-transaction'], work);
+          git(['config', '--add', 'hook.mark.event', 'post-checkout'], work);
+          tryGit(['branch', 'control'], work);
+          // Config-defined hooks arrived in git 2.54; an older git has nothing to disable.
+          if (!existsSync(marker)) skip();
+          rmSync(marker);
+          for (const args of [
+            ['branch', 'one'],
+            ['branch', '-D', 'one'],
+            ['switch', '--quiet', '-c', 'two'],
+            ['worktree', 'add', '--quiet', join(dir, 'tree')],
+          ]) {
+            expect(tryGit(await hostWorkTreeGitArgs(args, work), work)).toBe(true);
+          }
+          expect(existsSync(marker)).toBe(false);
         } finally {
           cleanup();
         }

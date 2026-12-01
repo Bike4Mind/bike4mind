@@ -81,9 +81,9 @@ export type ScopedConfigReader = (cwd: string) => Promise<ConfigEntry[] | null>;
 const NETWORK_KEYS =
   '^(credential\\.(.*\\.)?helper|core\\.sshcommand|core\\.askpass|core\\.gitproxy|core\\.alternaterefscommand|alias\\.remote-.+|hook\\..+|remote\\..+\\.(uploadpack|receivepack))$';
 
-/** Repository settings that name a program git runs while it reads or writes work-tree files. */
+/** Repository settings that name a program git runs while it reads or writes work-tree files or updates refs. */
 const PROGRAM_KEYS =
-  '^(filter\\..+\\.(clean|smudge|process|required)|diff\\..+\\.(textconv|command)|merge\\..+\\.driver)$';
+  '^(filter\\..+\\.(clean|smudge|process|required)|diff\\..+\\.(textconv|command)|merge\\..+\\.driver|hook\\..+)$';
 
 /** `git config --show-scope --get-regexp pattern` in `directory`: [] when nothing matches, null when git could not answer. */
 async function scopedConfig(
@@ -220,6 +220,15 @@ const readProgramConfig: ProgramConfigReader = async directory => {
 };
 
 const HOOK_SETTING = /^hook\.(.+)\.[^.]+$/s;
+
+/** Disables every config-defined hook (git 2.54+); throws `unpinnable` for a name `-c` cannot carry. */
+function disabledHooks(entries: readonly ConfigEntry[], unpinnable: () => Error): string[] {
+  const names = new Set(entries.flatMap(entry => HOOK_SETTING.exec(entry.key)?.[1] ?? []));
+  return [...names].flatMap(name => {
+    if (name.includes('=') || name.includes('\n')) throw unpinnable();
+    return ['-c', `hook.${name}.enabled=false`];
+  });
+}
 const UNREADABLE_NETWORK_CONFIG =
   'The app could not confirm which programs a fetch in this repository would run, so it did not contact the remote.';
 
@@ -270,11 +279,7 @@ export async function hostNetworkGitArgs(
     overrides.push('-c', `${key}=${lastTrusted(key) ?? ''}`);
   }
   // git 2.54+ runs `hook.<name>.command` for each `hook.<name>.event` (reference-transaction fires on fetch).
-  const hookNames = new Set(entries.flatMap(entry => HOOK_SETTING.exec(entry.key)?.[1] ?? []));
-  for (const name of hookNames) {
-    if (name.includes('=') || name.includes('\n')) throw new UnpinnableGitConfigError(UNREADABLE_NETWORK_CONFIG);
-    overrides.push('-c', `hook.${name}.enabled=false`);
-  }
+  overrides.push(...disabledHooks(entries, () => new UnpinnableGitConfigError(UNREADABLE_NETWORK_CONFIG)));
   // Autocorrection would turn an unknown `remote-<name>` helper into a built-in such as remote-ext.
   overrides.push('-c', 'help.autocorrect=0');
   // Auto maintenance would run gc, whose multi-valued gc.recentObjectsHook a `-c` cannot reset.
@@ -290,7 +295,7 @@ export async function hostNetworkGitArgs(
 
 /** Thrown when git cannot list the repository settings that name a program, or sets one under a name `-c` cannot override. */
 export class UnpinnableGitConfigError extends Error {
-  constructor(message = 'The repository config sets a filter, diff or merge program the app does not run.') {
+  constructor(message = 'The repository config sets a filter, diff or merge program or a hook the app does not run.') {
     super(message);
     this.name = 'UnpinnableGitConfigError';
   }
@@ -350,7 +355,8 @@ const programReads = new Map<string, Promise<ConfigEntry[] | null>>();
 /**
  * hostGitArgs for a call that may read or write work-tree files: every filter, diff and merge driver setting the
  * repository's own config, or a checked-out submodule's, makes is pinned to the user's system/global value, or
- * emptied, which git treats as no program. git hands `-c` settings down to the git it runs in a submodule. Throws
+ * emptied, which git treats as no program, and every config-defined hook is disabled, since switch, branch and
+ * worktree add fire them. git hands `-c` settings down to the git it runs in a submodule. Throws
  * when git cannot list the settings or one cannot be pinned, and refuses a call that writes work-tree files while a
  * filter needed by a work tree it would write has been emptied.
  */
@@ -374,9 +380,9 @@ export async function hostWorkTreeGitArgs(
   const entries = await read;
   if (entries === null) throw new UnpinnableGitConfigError();
   const writesFiles = args[0] === 'worktree' ? args[1] === 'add' : WRITES_FILES.has(args[0] ?? '');
-  const pins: string[] = [];
   let emptiesSubmoduleFilter = false;
-  const untrusted = entries.filter(entry => !TRUSTED_SCOPES.has(entry.scope));
+  const pins = disabledHooks(entries, () => new UnpinnableGitConfigError());
+  const untrusted = entries.filter(entry => !TRUSTED_SCOPES.has(entry.scope) && !HOOK_SETTING.test(entry.key));
   for (const key of new Set(untrusted.map(entry => entry.key))) {
     if (key.includes('=') || key.includes('\n')) throw new UnpinnableGitConfigError();
     const trusted = entries.filter(entry => entry.key === key && TRUSTED_SCOPES.has(entry.scope)).at(-1)?.value;
