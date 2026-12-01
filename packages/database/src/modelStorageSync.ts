@@ -48,7 +48,7 @@ const failure = (model: string, collection: string, index: string, error: unknow
 
 /**
  * Creates the collection of every model registered on `odm` that does not exist yet, with its schema's
- * collection options. Returns the created collection names.
+ * collection options, skipping schemas that set autoCreate: false. Returns the created collection names.
  */
 export async function createModelCollections(odm: Mongoose, logger: SyncLogger): Promise<string[]> {
   const { db } = odm.connection;
@@ -58,7 +58,7 @@ export async function createModelCollections(odm: Mongoose, logger: SyncLogger):
   for (const name of odm.modelNames()) {
     const model = odm.model(name);
     const collection = model.collection.collectionName;
-    if (existing.has(collection)) continue;
+    if (existing.has(collection) || model.schema.get('autoCreate') === false) continue;
     await model.createCollection();
     existing.add(collection);
     created.push(collection);
@@ -68,8 +68,8 @@ export async function createModelCollections(odm: Mongoose, logger: SyncLogger):
 }
 
 /**
- * Builds the schema indexes the database lacks for every model on `odm`, never dropping one. An index the server
- * rejects is logged and skipped, as mongoose's on-connect build skipped it; a lost connection throws.
+ * Builds the schema indexes the database lacks for every model on `odm` whose schema leaves autoIndex on, never
+ * dropping one. An index the server rejects is logged and skipped; a lost connection throws.
  */
 export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Promise<ModelIndexSyncResult> {
   const created: string[] = [];
@@ -81,6 +81,7 @@ export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Pro
 
   for (const name of odm.modelNames()) {
     const model = odm.model(name);
+    if (model.schema.get('autoIndex') === false) continue;
     const collection = model.collection.collectionName;
     try {
       const toCreate: SchemaIndex[] = (await model.diffIndexes({ indexOptionsToCreate: true })).toCreate;

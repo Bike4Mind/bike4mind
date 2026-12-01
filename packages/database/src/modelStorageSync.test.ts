@@ -40,6 +40,10 @@ describe('model collection and index sync on test models', () => {
   accountSchema.index({ bio: 'text' });
   const Account = odm.model('SyncAccount', accountSchema);
   const Ledger = odm.model('SyncLedger', new Schema({ ref: { type: String, unique: true } }));
+  odm.model(
+    'SyncLegacyLog',
+    new Schema({ entry: { type: String, unique: true } }, { autoCreate: false, autoIndex: false })
+  );
 
   beforeAll(async () => {
     // What a Lambda connect does now: no collection or index work of its own.
@@ -77,6 +81,15 @@ describe('model collection and index sync on test models', () => {
 
     expect(await createModelCollections(odm, logger)).toEqual([]);
     expect(await createModelIndexes(odm, logger)).toEqual({ created: [], failed: [] });
+  });
+
+  it('leaves a schema that sets autoCreate and autoIndex to false alone', async () => {
+    await createModelCollections(odm, logger);
+    expect(await odm.connection.db!.listCollections({ name: 'synclegacylogs' }).toArray()).toEqual([]);
+
+    await odm.connection.db!.createCollection('synclegacylogs');
+    await createModelIndexes(odm, logger);
+    expect(Object.keys(await indexesOf(odm, 'synclegacylogs'))).toEqual(['_id_']);
   });
 
   it('keeps an index no schema declares', async () => {
@@ -134,7 +147,13 @@ describe('model collection and index sync on the @bike4mind/database registry', 
   });
 
   it('builds every registered schema index on an empty database', async () => {
-    const collections = new Set(mongoose.modelNames().map(name => mongoose.model(name).collection.collectionName));
+    const collections = new Set(
+      mongoose
+        .modelNames()
+        .map(name => mongoose.model(name))
+        .filter(model => model.schema.get('autoCreate') !== false)
+        .map(model => model.collection.collectionName)
+    );
 
     expect((await createModelCollections(mongoose, logger)).length).toBe(collections.size);
     const { failed } = await createModelIndexes(mongoose, logger);
