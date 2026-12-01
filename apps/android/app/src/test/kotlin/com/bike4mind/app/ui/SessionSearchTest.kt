@@ -11,7 +11,7 @@ class SessionSearchTest {
 
     private val sessions = listOf(
         session("1", "Quarterly Budget"),
-        session("2", "Café menu ideas"),
+        session("2", "Caf\u00e9 menu ideas"),
         session("3", "Trip to Lisbon"),
     )
 
@@ -32,7 +32,7 @@ class SessionSearchTest {
     @Test
     fun matchingIgnoresDiacriticsBothWays() {
         assertEquals(listOf("2"), ids("cafe"))
-        assertEquals(listOf("2"), ids("café"))
+        assertEquals(listOf("2"), ids("caf\u00e9"))
     }
 
     @Test
