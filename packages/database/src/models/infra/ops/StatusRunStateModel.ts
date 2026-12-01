@@ -22,7 +22,12 @@ export interface IStatusRunStateDoc {
   probesAsOf?: Date;
   lastStartedAt?: Date;
   lastFinishedAt?: Date;
+  /** Maintenance messages up to this time have been posted or reported. */
+  maintenanceCheckedAt?: Date;
   lastError?: string;
+  /** Admin-only notes from the last probe run and the last publish; replaced each run and capped, newest kept. */
+  probeWarnings?: string[];
+  publishWarnings?: string[];
   dirtyDays: string[];
   breakglassAppliedSeq: number;
   externalIgnoredUntil?: Date;
@@ -60,7 +65,10 @@ const StatusRunStateSchema = new Schema<IStatusRunStateDoc, IStatusRunStateModel
     probesAsOf: { type: Date },
     lastStartedAt: { type: Date },
     lastFinishedAt: { type: Date },
+    maintenanceCheckedAt: { type: Date },
     lastError: { type: String },
+    probeWarnings: { type: [String], default: undefined },
+    publishWarnings: { type: [String], default: undefined },
     dirtyDays: { type: [String] },
     breakglassAppliedSeq: { type: Number },
     externalIgnoredUntil: { type: Date },

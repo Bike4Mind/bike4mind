@@ -498,7 +498,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:dataLakeResearchQueue',
-      fingerprint: 'cc86f9366ab0268ba522241476774b11bef33050fa3a1f9915f48af7cfef9680',
+      fingerprint: 'e833d6e63e00c1407bcfce79a2f228d7a863ee9b079ede33d2cf59fc0765469c',
     }
   ),
   broker(
@@ -511,7 +511,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:dataLakeTaxonomyQueue',
-      fingerprint: '856b7ecd105c5b87749d86c7f88a297cda2d21045e2a1155031c1587c439a344',
+      fingerprint: '55ba68e20ea804cf7cde295cea8b67b55248673437df00cecaf86e21f9ae1d4b',
     }
   ),
   broker(
@@ -534,7 +534,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:driveDisconnectPurgeQueue',
-      fingerprint: '1085b5a104e6cd7c3cb67c8b6c7934e650b7913836cae9fcadc8bf9fbdcca557',
+      fingerprint: '4cd7f62bdf15ecd54dea3a1d0ac2deaee0a6dc58e527e48606ddbaa8b22b2cd7',
     }
   ),
   broker(
@@ -547,7 +547,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:driveLakeIngestQueue',
-      fingerprint: '6c4b33c6dd8b87aa84347031a99da6f8a96d4daa9ede6d499496cc772df2d8ab',
+      fingerprint: 'fa379bcee6b05ab3e48adf63e8f48d0a9da02cdea898e303c9c77e182de95e5d',
     }
   ),
   broker(
@@ -560,7 +560,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:fabFileChunkQueue',
-      fingerprint: 'fc1b717968afc9692e23f02bb8c27743af9b3143222647cdf2ee9962c77fdd2a',
+      fingerprint: '547a8376bf8995058db9c5617ba33e3ee156ef713d7664d16a8c9186e933d0e7',
     },
     ['cloudwatch:PutMetricData']
   ),
@@ -578,7 +578,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:fabFileVectorizeQueue',
-      fingerprint: 'f4a9792e9f6ca027f2d15713c0272b58e2357ffb0785c0d3812c9beff4d273fc',
+      fingerprint: '106495cc50ca70c18904826b0370445c5fca70e09c2976079e7878de48ef163d',
     },
     ['bedrock:InvokeModel', 'cloudwatch:PutMetricData']
   ),
@@ -592,7 +592,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:generationCallbackQueue',
-      fingerprint: '24f01ae6dbec0a891984d2568a2aea61254bee3e854ab2d3789d47ba738a2e57',
+      fingerprint: '74bb5082661c774a66662c59614d7ac8f2bfc6f7d547d9f19d89e607cb002e2d',
     },
     ['cloudwatch:PutMetricData']
   ),
@@ -607,7 +607,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:generationJobQueue',
-      fingerprint: '78d8d840e617f5d399fe622b23483de7f31f074d13eab029185d2b5276d27fd4',
+      fingerprint: 'c6a1cf20f075ac4ccc7d1dfaa83b4eafd1b86c359367ddd7c2e9ddcdb02548fd',
     }
   ),
   wired(
@@ -616,7 +616,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:githubLakeIngestQueue',
-      fingerprint: '7c4d74867c745ab30b645db692f4405b4280ce071b30b5e361451ba880543fa8',
+      fingerprint: '0ddafb4a5ea9b2e6c178d0012a6aecbe3cdf9e80cf8b6b76504de99dff6a1d75',
     }
   ),
   broker(
@@ -629,7 +629,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:githubLakeRevokeQueue',
-      fingerprint: '8d13c5141097cd95d20b34b8bab8635930582afa0c13d6aa8fe2e8142257066f',
+      fingerprint: 'c34d0bc4574ab86dfa6fe5ee6a713da2c184321a562678a3c8b98fa760269f53',
     }
   ),
   broker(
@@ -659,7 +659,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:imageEditQueue',
-      fingerprint: 'b9cc76b30f679b7b8379c3236d2301f4356e046bd379dbf060f80b26e1851779',
+      fingerprint: 'fb6fdbe5f8fb9aeaef59274a9690e872f360929945a3654d3653e5a11a620037',
     },
     ['bedrock:*']
   ),
@@ -673,7 +673,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:imageGenerationQueue',
-      fingerprint: 'b257735d5847b28fbeec0709742e998f088f64b5b2e467b415700fc3c37abf71',
+      fingerprint: 'a55a95d101fda0b464182738bff18d40ab3d5363bad3ea03b70f2c06f6a36733',
     },
     ['bedrock:*']
   ),
@@ -814,7 +814,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:researchEngineQueue',
-      fingerprint: 'fd5a80fd800832011414833e63977dee8527badb2ef348b924a10f49c2740428',
+      fingerprint: 'c97603cc4255e7b39d419c9ded2d910933372cb003de63fadaa8d9d237b6e6c1',
     },
     ['bedrock:*']
   ),
@@ -1023,7 +1023,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'schedule:dataLakeBatchReconcile',
-      fingerprint: '634940541e69a0331bec677f5b889bea1524bcb3a28c07f75de9807248ecf263',
+      fingerprint: '4c3a6eaadb2376aeb86193bd28d50f97250b7b8e4f6010140744ff5fc01499cb',
     },
     ['cloudwatch:PutMetricData']
   ),
@@ -1033,7 +1033,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'schedule:dataLakeResearchSchedule',
-      fingerprint: '967a2155b3194dc5ab2286871c29f4a27131d4eae1b2490a86af0921a72f9b41',
+      fingerprint: 'e5e145132ba1a62682ca6470dd02cb342847d4d022c90a78d731fe879a4edc84',
     }
   ),
   gap('schedule:infra/cron.ts:deepAgentWakeCron', 'b05e0f009dc9cacd227b7fc7a75120981412ec2ba9273c1717f1a175411dbed7'),
@@ -1123,7 +1123,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'schedule:modelDiscovery',
-      fingerprint: 'b7ac76192dad99fc97e0bf392e2cfaa5b2caaaac60f61c4b9f8373576232e6e7',
+      fingerprint: '86689ad2de10fe34bee6ab8b0b3032acf68ea1859c2094ec3dadf1852074359d',
     },
     ['bedrock:GetFoundationModelAvailability', 'bedrock:ListFoundationModels', 'cloudwatch:PutMetricData']
   ),
