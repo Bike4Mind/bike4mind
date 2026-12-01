@@ -95,10 +95,12 @@ describe('canOpenAdminTab', () => {
     }
   });
 
-  it('opens Moderation review and Spaces to a moderator and not to a support reader', () => {
+  it('keeps Moderation review and Spaces full-admin, even for a moderator', () => {
     for (const tab of [AdminTab.ModerationIncidents, AdminTab.Spaces]) {
-      expect(canOpenAdminTab(delegate('users:moderate'), tab)).toBe(true);
-      expect(canOpenAdminTab(delegate('support:read', 'settings:manage', 'credits:adjust'), tab)).toBe(false);
+      expect(canOpenAdminTab(admin, tab)).toBe(true);
+      expect(
+        canOpenAdminTab(delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust'), tab)
+      ).toBe(false);
     }
   });
 
@@ -126,9 +128,10 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   CREDITS_PAGE_READ,
 };
 
+const routeSource = (route: string) => readFileSync(path.join(PAGES_API, route), 'utf8');
+
 /** The requirement a route file declares for `method` in its `adminApi({ adminPermissions })`. */
-function declaredRequirement(route: string, method: string): AdminPermissionRequirement | undefined {
-  const source = readFileSync(path.join(PAGES_API, route), 'utf8');
+function declaredRequirement(source: string, method: string): AdminPermissionRequirement | undefined {
   const block = source.match(/adminPermissions:\s*\{([^}]*)\}/)?.[1] ?? '';
   const value = block.match(new RegExp(`\\b${method}:\\s*('[^']+'|\\[[^\\]]*\\]|[A-Z_]+)`))?.[1];
   if (!value) return undefined;
@@ -139,9 +142,62 @@ function declaredRequirement(route: string, method: string): AdminPermissionRequ
   return NAMED_REQUIREMENTS[value];
 }
 
+const fullAdminMethods = (source: string) =>
+  [...(source.match(/fullAdminMethods:\s*\[([^\]]*)\]/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(match => match[1]);
+
+const HANDLER_START = /\)\s*\.(get|post|put|patch|delete)\(\s*async\b/gi;
+
+/**
+ * The full-admin checks (`isFullAdmin(`, `assertFullAdmin...(`) a route runs on `method`: in that
+ * method's handler or in code outside every handler. Other methods' handlers are skipped, so a
+ * full-admin-only write does not count against a delegated GET in the same file.
+ */
+function fullAdminChecks(source: string, method: string): string[] {
+  const starts = [...source.matchAll(HANDLER_START)];
+  const scanned = starts.length
+    ? [
+        source.slice(0, starts[0].index),
+        ...starts.map((start, i) =>
+          start[1].toUpperCase() === method ? source.slice(start.index, starts[i + 1]?.index) : ''
+        ),
+      ].join('\n')
+    : source;
+  return [...scanned.matchAll(/\b(isFullAdmin|assertFullAdmin\w*)\(/g)].map(match => match[1]);
+}
+
+describe('fullAdminChecks', () => {
+  const route = (body: string) =>
+    `const handler = adminApi({ adminPermissions: { GET: 'users:moderate', PUT: 'users:moderate' } })${body};`;
+
+  it('finds a check in the method handler', () => {
+    const source = route(
+      `.get(async (req, res) => {\n  if (!isFullAdmin(req.user)) throw new ForbiddenError('x');\n})`
+    );
+    expect(fullAdminChecks(source, 'GET')).toEqual(['isFullAdmin']);
+  });
+
+  it('finds a full-admin assert helper', () => {
+    const source = route(`\n  .get(async (req, res) => {\n    assertFullAdminForSpaces(req.user);\n  })`);
+    expect(fullAdminChecks(source, 'GET')).toEqual(['assertFullAdminForSpaces']);
+  });
+
+  it("skips another method's handler", () => {
+    const source = route(
+      `\n  .get(async (req, res) => res.json({}))\n  .put(async (req, res) => {\n    assertFullAdmin(req.user, 'x');\n  })`
+    );
+    expect(fullAdminChecks(source, 'GET')).toEqual([]);
+    expect(fullAdminChecks(source, 'PUT')).toEqual(['assertFullAdmin']);
+  });
+
+  it('finds a check outside every handler', () => {
+    const source = `const load = (user: User) => { assertFullAdmin(user, 'x'); };\n${route('.get(async (req, res) => load(req.user))')}`;
+    expect(fullAdminChecks(source, 'GET')).toEqual(['assertFullAdmin']);
+  });
+});
+
 // The routes each tab loads, plus a sample of its writes, as `METHOD route-file`. A delegate holding
-// only the tab's mapped permission must pass every one, or the tab would open onto a 403.
-// declaredRequirement ignores fullAdminMethods, so the identity-provider POST and PUT must stay out.
+// only the tab's mapped permission must pass every one, or the tab would open onto a 403: the declared
+// requirement admits it, the method is not in fullAdminMethods and the handler makes no full-admin check.
 const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
   [
     AdminTab.SystemHealth,
@@ -217,25 +273,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/subscriptions/usage.ts',
     ],
   ],
-  [
-    AdminTab.ModerationIncidents,
-    [
-      'GET admin/moderation-incidents/index.ts',
-      'GET admin/moderation-incidents/summary.ts',
-      'GET admin/moderation-incidents/[id]/view.ts',
-      'POST admin/moderation-incidents/[id]/verdict.ts',
-      'POST admin/moderation-incidents/[id]/escalate.ts',
-    ],
-  ],
-  [
-    AdminTab.Spaces,
-    [
-      'GET admin/spaces/index.ts',
-      'GET admin/spaces/[id]/index.ts',
-      'DELETE admin/spaces/[id]/index.ts',
-      'DELETE admin/spaces/[id]/members/[userId].ts',
-    ],
-  ],
 ];
 
 describe.each(TAB_ROUTES)('tab %s', (tab, routes) => {
@@ -243,13 +280,30 @@ describe.each(TAB_ROUTES)('tab %s', (tab, routes) => {
     const requirement = DELEGATED_ADMIN_TAB_PERMISSIONS[tab];
     expect(requirement).toBeDefined();
     const [method, route] = entry.split(' ');
-    const declared = declaredRequirement(route, method);
+    const source = routeSource(route);
+    const declared = declaredRequirement(source, method);
     expect(declared).toBeDefined();
+    expect(fullAdminMethods(source)).not.toContain(method);
+    expect(fullAdminChecks(source, method)).toEqual([]);
     const holders = typeof requirement === 'string' ? [requirement] : (requirement ?? []);
     for (const permission of holders) {
       expect(meetsAdminPermissionRequirement(delegate(permission), declared as AdminPermissionRequirement)).toBe(true);
     }
   });
+});
+
+// Unmapped on purpose: these routes declare users:moderate, then refuse delegates in the handler. If
+// that check goes, the tab can be mapped.
+it.each([
+  ['Moderation review', 'GET admin/moderation-incidents/[id]/view.ts', AdminTab.ModerationIncidents],
+  ['Spaces', 'GET admin/spaces/index.ts', AdminTab.Spaces],
+  ['Spaces', 'GET admin/spaces/[id]/index.ts', AdminTab.Spaces],
+  ['Spaces', 'DELETE admin/spaces/[id]/index.ts', AdminTab.Spaces],
+  ['Spaces', 'DELETE admin/spaces/[id]/members/[userId].ts', AdminTab.Spaces],
+])('keeps %s unmapped while its handler refuses delegates: %s', (_label, entry, tab) => {
+  const [method, route] = entry.split(' ');
+  expect(fullAdminChecks(routeSource(route), method)).not.toEqual([]);
+  expect(DELEGATED_ADMIN_TAB_PERMISSIONS[tab]).toBeUndefined();
 });
 
 describe('canEnterAdminConsole', () => {

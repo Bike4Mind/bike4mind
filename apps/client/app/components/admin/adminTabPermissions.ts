@@ -97,10 +97,8 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.RateLimits]: MODERATION_PAGE_READ,
   [AdminTab.PublishedPages]: MODERATION_PAGE_READ,
   [AdminTab.TextModerationReview]: MODERATION_PAGE_READ,
-  // users:moderate only, not support:read: the incident view and the admin spaces routes declare it
-  // on their GETs as well as on the verdict, escalation and removal writes.
-  [AdminTab.ModerationIncidents]: 'users:moderate',
-  [AdminTab.Spaces]: 'users:moderate',
+  // Moderation review and Spaces stay full-admin: their routes declare users:moderate, but the incident
+  // view (flagged images) and every admin spaces route (cross-tenant member emails) refuse delegates.
 };
 
 export function canOpenAdminTab(user: AdminIdentity, tab: AdminTab): boolean {
