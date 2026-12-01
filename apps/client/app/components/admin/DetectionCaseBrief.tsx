@@ -125,7 +125,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
           style={{ textDecoration: 'none' }}
         >
           <Typography level="body-sm" sx={{ color: 'admin.link', overflowWrap: 'anywhere' }}>
-            {account?.email ?? account?.maskedEmail ?? member.userId}
+            {account?.maskedEmail ?? member.userId}
           </Typography>
         </Link>
         <Typography level="body-xs" sx={muted}>

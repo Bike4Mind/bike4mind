@@ -12,9 +12,13 @@ import {
 /**
  * The deterministic case brief for one detection (contract: b4m-core/common/src/schemas/detectionCaseBrief.ts).
  * Pure: the loader (loadCaseBriefs.ts) reads the accounts. Conservative by design, precision over recall:
- * - likely_abuse needs 2+ accounts on one device (IP or carrier alone never counts) AND a farming
- *   marker on those accounts: a disposable or alias domain, or shape markers (random plus-tags, dotted
- *   Gmail, keyboard-mash usernames) on 2+ of them or on the newest while a sibling drained its grant.
+ * - likely_abuse needs 2+ accounts on one uncommon device (IP or carrier alone never counts) AND a
+ *   farming marker on those accounts: a disposable or alias domain, or shape markers (random plus-tags,
+ *   dotted Gmail, generated local parts, keyboard-mash usernames) on 2+ of them or on the newest while a
+ *   sibling drained its grant. A device is only a link when it is uncommon: the same spread-across-
+ *   networks guard as the ban-evasion rule (b4m-core/services/src/userService/deviceLinkage.ts), since a
+ *   mainstream profile (one managed laptop model on one browser build) is shared by strangers.
+ * - A suspend recommendation names only the linked accounts that carry a marker or drained a grant.
  * - likely_legitimate needs the same name across accounts, no marker at all and little spend.
  * - Everything else needs a human look.
  * Spend is always usage-event spend: a balance of 0 can be a withheld grant, never proof of spend.
@@ -41,19 +45,32 @@ export type CaseBriefAccountInput = {
   hostingNetwork: boolean | null;
 };
 
+export type CaseBriefOptions = {
+  /**
+   * Whether a device key is a mainstream profile that cannot link accounts. The loader answers from
+   * the baseline network spread and answers true for every key when the spread could not be read.
+   */
+  isCommonDevice: (deviceKey: string) => boolean;
+};
+
 type Reasons = DetectionCaseReason[];
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const credits = (value: number) => Math.round(value).toLocaleString('en-US');
 
-function deviceLinkedIds(accounts: readonly CaseBriefAccountInput[]): Set<string> {
+type DeviceLinks = { linked: Set<string>; commonOnly: boolean };
+
+function deviceLinks(accounts: readonly CaseBriefAccountInput[], options: CaseBriefOptions): DeviceLinks {
   const owners = new Map<string, Set<string>>();
   for (const { account, deviceKeys } of accounts) {
     for (const key of new Set(deviceKeys)) {
       owners.set(key, (owners.get(key) ?? new Set()).add(account.userId));
     }
   }
-  return new Set([...owners.values()].filter(ids => ids.size >= 2).flatMap(ids => [...ids]));
+  const shared = [...owners].filter(([, ids]) => ids.size >= 2);
+  const linking = shared.filter(([key]) => !options.isCommonDevice(key));
+  const linked = new Set(linking.flatMap(([, ids]) => [...ids]));
+  return { linked, commonOnly: shared.length > 0 && linked.size === 0 };
 }
 
 function sharesNetwork(accounts: readonly CaseBriefAccountInput[]): boolean {
@@ -85,7 +102,7 @@ function nameMatch(
   return new Set(firstNames).size === 1 ? 'same_first_name' : 'distinct_names';
 }
 
-const SHAPE_MARKERS = ['randomPlusTag', 'dottedGmail', 'keyboardMashUsername'] as const;
+const SHAPE_MARKERS = ['randomPlusTag', 'dottedGmail', 'generatedLocalPart', 'keyboardMashUsername'] as const;
 const MARKER_REASONS: readonly { flag: keyof DetectionCaseShape; key: DetectionCaseReasonKey; label: string }[] = [
   { flag: 'disposableDomain', key: 'disposable_domain', label: 'Disposable email domain' },
   { flag: 'aliasDomain', key: 'alias_domain', label: 'Personal alias subdomain' },
@@ -96,6 +113,7 @@ const MARKER_REASONS: readonly { flag: keyof DetectionCaseShape; key: DetectionC
 ];
 
 const hasShapeMarker = (shape: DetectionCaseShape) => SHAPE_MARKERS.some(flag => shape[flag]);
+const hasAnyMarker = (shape: DetectionCaseShape) => MARKER_REASONS.some(({ flag }) => shape[flag]);
 
 function markerReasons(scope: readonly CaseBriefAccountInput[]): Reasons {
   return MARKER_REASONS.flatMap(({ flag, key, label }) => {
@@ -113,14 +131,13 @@ function newestOf(scope: readonly CaseBriefAccountInput[]): CaseBriefAccountInpu
   return dated.reduce((newest, input) => (input.account.signedUpAt! > newest.account.signedUpAt! ? input : newest));
 }
 
+const drainedGrant = ({ account }: CaseBriefAccountInput) =>
+  account.grantCredits !== null &&
+  account.grantCredits > 0 &&
+  account.spent30d >= DRAINED_GRANT_SHARE * account.grantCredits;
+
 function drainedSibling(scope: readonly CaseBriefAccountInput[], newest: CaseBriefAccountInput | null) {
-  return scope.find(
-    input =>
-      input !== newest &&
-      input.account.grantCredits !== null &&
-      input.account.grantCredits > 0 &&
-      input.account.spent30d >= DRAINED_GRANT_SHARE * input.account.grantCredits
-  );
+  return scope.find(input => input !== newest && drainedGrant(input));
 }
 
 type FarmingEvidence = { farming: boolean; reasons: Reasons };
@@ -151,9 +168,20 @@ function spendReason(accounts: readonly CaseBriefAccountInput[]): { little: bool
     : { little, reason: { key: 'significant_spend', text: `Spent ${credits(total)} credits in total over 30 days` } };
 }
 
-function deviceReason(deviceLinked: number, network: boolean, hosting: boolean): DetectionCaseReason {
+function deviceReason(
+  deviceLinked: number,
+  commonOnly: boolean,
+  network: boolean,
+  hosting: boolean
+): DetectionCaseReason {
   if (deviceLinked >= 2) {
     return { key: 'shared_device', text: `${plural(deviceLinked, 'account')} signed in from the same device` };
+  }
+  if (commonOnly) {
+    return {
+      key: 'common_device',
+      text: 'The only shared device is a common model and browser build, which strangers share',
+    };
   }
   if (network && !hosting) {
     return {
@@ -178,8 +206,11 @@ function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseActi
   if (domains.size === 1 && domain && scope.every(input => input.account.shape.disposableDomain)) {
     return { kind: 'block_domain', domain, userIds };
   }
-  const active = scope.filter(input => input.account.status === 'active').map(input => input.account.userId);
-  return active.length > 0 ? { kind: 'suspend', userIds: active } : { kind: 'none' };
+  // Only accounts with evidence of their own: a linked sibling with neither stays visible, unrecommended.
+  const suspend = scope
+    .filter(input => input.account.status === 'active' && (hasAnyMarker(input.account.shape) || drainedGrant(input)))
+    .map(input => input.account.userId);
+  return suspend.length > 0 ? { kind: 'suspend', userIds: suspend } : { kind: 'none' };
 }
 
 function closeSignupReason(members: readonly DetectionCaseMember[]): DetectionCaseReason | null {
@@ -189,8 +220,11 @@ function closeSignupReason(members: readonly DetectionCaseMember[]): DetectionCa
   return { key: 'close_signups', text: `Signed up ${gap < 1 ? 'under a minute' : plural(gap, 'minute')} apart` };
 }
 
-export function buildDetectionCaseBrief(accounts: readonly CaseBriefAccountInput[]): DetectionCaseBrief {
-  const deviceLinked = deviceLinkedIds(accounts);
+export function buildDetectionCaseBrief(
+  accounts: readonly CaseBriefAccountInput[],
+  options: CaseBriefOptions
+): DetectionCaseBrief {
+  const { linked: deviceLinked, commonOnly } = deviceLinks(accounts, options);
   const members: DetectionCaseMember[] = accounts.map(input => ({
     userId: input.account.userId,
     role: input.role,
@@ -209,7 +243,7 @@ export function buildDetectionCaseBrief(accounts: readonly CaseBriefAccountInput
 
   const linked = accounts.filter(input => deviceLinked.has(input.account.userId));
   const hosting = accounts.some(input => input.hostingNetwork !== false);
-  const device = deviceReason(linked.length, sharesNetwork(accounts), hosting);
+  const device = deviceReason(linked.length, commonOnly, sharesNetwork(accounts), hosting);
   const spend = spendReason(accounts);
   const names = nameMatch(accounts);
   const close = closeSignupReason(members);
@@ -261,6 +295,7 @@ function needsReviewHeadline(device: DetectionCaseReason, markers: Reasons, spen
       ? 'Same device, but the markers fall short of abuse'
       : 'Same device, but no farming markers';
   }
+  if (device.key === 'common_device') return 'Common device model only, no distinctive shared device';
   if (device.key === 'shared_carrier_network') return 'Carrier network match only, no shared device';
   if (device.key === 'ip_only_match') return 'Network match only, no shared device';
   return spend.key === 'significant_spend'

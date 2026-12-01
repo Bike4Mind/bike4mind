@@ -1015,6 +1015,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
   const [briefSeededRowId, setBriefSeededRowId] = useState<string | null>(null);
+  const [reasonEditedRowId, setReasonEditedRowId] = useState<string | null>(null);
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
   // request names the assessment and the server records the decision.
   const [aiOriginChoice, setAiOriginChoice] = useState<RowChoice<{ overrideReason?: AiOverrideReason }>>(
@@ -1032,13 +1033,22 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
-  const verdict = verdictChoice?.rowId === row.id ? verdictChoice.value : (briefPrefill?.recommendedVerdict ?? null);
-  const conflict = forRow(conflictChoice);
-  if (briefPrefill && briefPrefill.recommendedVerdict !== null && briefSeededRowId !== row.id) {
+  const verdictTouched = verdictChoice?.rowId === row.id;
+  // Seeds on open, or when the briefs land later while the admin has not yet picked or typed anything.
+  if (
+    briefPrefill &&
+    briefPrefill.recommendedVerdict !== null &&
+    briefSeededRowId !== row.id &&
+    !verdictTouched &&
+    reasonEditedRowId !== row.id
+  ) {
     setBriefSeededRowId(row.id);
     setReasonSeed(caseBriefReason(briefPrefill));
     setFormKey(key => key + 1);
   }
+  const briefVerdict = briefSeededRowId === row.id ? (briefPrefill?.recommendedVerdict ?? null) : null;
+  const verdict = verdictTouched ? verdictChoice.value : briefVerdict;
+  const conflict = forRow(conflictChoice);
   const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
     rowId: row.id,
     rows: context.related.get(row.id) ?? EMPTY_RELATED,
@@ -1124,6 +1134,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
       initialReason={reasonSeed}
       formKey={formKey}
+      onReasonEdit={() => setReasonEditedRowId(row.id)}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
       pending={pending}

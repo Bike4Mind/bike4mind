@@ -39,7 +39,6 @@ const account = (over: Partial<DetectionCaseAccountRow>): DetectionCaseAccountRo
   userId: NAMED,
   status: 'active',
   maskedEmail: 'ho***@mailinator.com',
-  email: 'hovibo1043@mailinator.com',
   username: 'hovibo',
   signedUpAt: '2026-11-01T11:00:00.000Z',
   spent30d: 1831.4,
@@ -74,7 +73,7 @@ const brief: DetectionCaseBrief = {
 
 const accounts = new Map([
   [NAMED, account({})],
-  [PEER, account({ userId: PEER, email: null, maskedEmail: 'me***@mailinator.com', status: 'suspended', spent30d: 0 })],
+  [PEER, account({ userId: PEER, maskedEmail: 'me***@mailinator.com', status: 'suspended', spent30d: 0 })],
 ]);
 
 describe('DetectionCaseBriefSection', () => {
@@ -99,7 +98,7 @@ describe('DetectionCaseBriefSection', () => {
     expect(within(named).getByTestId(`detection-case-brief-user-link-${NAMED}`).getAttribute('href')).toBe(
       `/admin/users/${NAMED}`
     );
-    expect(named.textContent).toContain('hovibo1043@mailinator.com');
+    expect(named.textContent).toContain('ho***@mailinator.com');
     expect(named.textContent).toContain('Shared device');
     expect(within(named).getByTestId(`detection-case-brief-spent-${NAMED}`).textContent).toBe('1,831 of 2,000');
 

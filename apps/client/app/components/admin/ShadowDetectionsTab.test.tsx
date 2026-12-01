@@ -1641,7 +1641,6 @@ describe('ShadowDetectionsTab case brief', () => {
     userId,
     status: 'active' as const,
     maskedEmail: `${email.slice(0, 2)}***@example.test`,
-    email,
     username: email.split('@')[0],
     signedUpAt: '2026-10-30T09:00:00.000Z',
     spent30d,
@@ -1733,6 +1732,55 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
     }
     expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+  });
+
+  const BRIEF_REASON =
+    'Case brief: Likely abuse. 2 accounts signed in from the same device; Random plus-tag on 2 accounts.';
+  const openWithoutBriefs = async () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    const { rerender } = renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    const briefsArrive = () => {
+      m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+      rerender(
+        <CssVarsProvider theme={appTheme}>
+          <ShadowDetectionsTab />
+        </CssVarsProvider>
+      );
+    };
+    return { dialog, briefsArrive };
+  };
+
+  it('seeds a late brief into an untouched dialog', async () => {
+    const { briefsArrive } = await openWithoutBriefs();
+    briefsArrive();
+    const dialog = screen.getByTestId('shadow-detection-verdict-dialog');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(BRIEF_REASON);
+  });
+
+  it('never overwrites a reason typed before a late brief arrives', async () => {
+    const { dialog, briefsArrive } = await openWithoutBriefs();
+    fireEvent.change(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input'), {
+      target: { value: 'Looked at the accounts myself' },
+    });
+    briefsArrive();
+    const reopened = screen.getByTestId('shadow-detection-verdict-dialog');
+    expect(within(reopened).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(
+      'Looked at the accounts myself'
+    );
+    expect(within(reopened).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    expect(within(reopened).getByTestId('detection-case-brief')).toBeTruthy();
+  });
+
+  it('keeps a verdict picked before a late brief arrives, and does not seed the reason', async () => {
+    const { dialog, briefsArrive } = await openWithoutBriefs();
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+    briefsArrive();
+    const reopened = screen.getByTestId('shadow-detection-verdict-dialog');
+    expect(within(reopened).getByTestId('shadow-detection-verdict-option-legitimate_human')).toBeChecked();
+    expect(within(reopened).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
   });
 
   it('falls back to the detector summary alone when the list has no briefs', () => {

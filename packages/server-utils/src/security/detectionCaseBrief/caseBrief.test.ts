@@ -30,7 +30,6 @@ function account(spec: Spec): CaseBriefAccountInput {
       userId: spec.id,
       status: spec.status ?? 'active',
       maskedEmail: maskEmail(spec.email),
-      email: spec.email,
       username: spec.username,
       signedUpAt: new Date(T0.getTime() + spec.minutesAfter * 60_000),
       spent30d: spec.spent ?? 0,
@@ -51,22 +50,26 @@ function account(spec: Spec): CaseBriefAccountInput {
 
 const keys = (brief: DetectionCaseBrief) => brief.reasons.map(reason => reason.key);
 
+/** Builds a brief where only the listed device keys are mainstream (seen on many networks). */
+const build = (accounts: CaseBriefAccountInput[], commonDevices: readonly string[] = []) =>
+  buildDetectionCaseBrief(accounts, { isCommonDevice: key => commonDevices.includes(key) });
+
 describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
-  it('two Gmail accounts with random plus-tags on one device, 2 minutes apart', () => {
-    const brief = buildDetectionCaseBrief([
+  it('two accounts with random plus-tags on one device, 2 minutes apart', () => {
+    const brief = build([
       account({
         id: 'a',
-        email: 'sunset42+k3x9qz7w2m@gmail.com',
-        username: 'sally',
-        name: 'Sally',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'river77+p8d2mv5t1x@gmail.com',
-        username: 'sunny',
-        name: 'Sunny',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
         minutesAfter: 2,
         devices: [DEVICE],
       }),
@@ -81,21 +84,21 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
   });
 
   it('a new dotted Gmail account on the device of a sibling that drained its grant', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'old',
-        email: 'quietharbor@gmail.com',
-        username: 'harbor',
-        name: 'Lee',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
         minutesAfter: 0,
         spent: 1831,
         devices: [DEVICE],
       }),
       account({
         id: 'new',
-        email: 'a.b.c.d.e5@gmail.com',
+        email: 'x.y.z.w.v5@gmail.com',
         username: 'qz',
-        name: 'Kim',
+        name: 'Person-R',
         minutesAfter: 600,
         devices: [DEVICE],
       }),
@@ -107,22 +110,22 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
     );
   });
 
-  it('plus-tagged Hotmail and Outlook accounts with keyboard-mash usernames, 13 minutes apart', () => {
-    const brief = buildDetectionCaseBrief([
+  it('plus-tagged accounts with keyboard-mash usernames, 13 minutes apart', () => {
+    const brief = build([
       account({
         id: 'a',
-        email: 'meadow31+t7k2x9qw4z@hotmail.com',
-        username: 'asefsafgas',
-        name: 'Alex Moss',
+        email: 'user-d+t7k2x9qw4z@gmail.com',
+        username: 'asdfgsa1',
+        name: 'Person-D Example',
         minutesAfter: 0,
         spent: 1043,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'meadow32+m4r8v2kq9j@outlook.com',
-        username: 'asfadsfasd',
-        name: 'Sam Reed',
+        email: 'user-e+m4r8v2kq9j@gmail.com',
+        username: 'lkjhgas2',
+        name: 'Person-E Example',
         minutesAfter: 13,
         devices: [DEVICE],
       }),
@@ -132,20 +135,20 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
   });
 
   it('two generated addresses on a disposable domain, 4 minutes apart: block the domain', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
         email: 'hovibo1043@mailinator.com',
-        username: 'hovibo',
-        name: 'Hovi',
+        username: 'user_q',
+        name: 'Person-Q',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
         email: 'mevel98854@mailinator.com',
-        username: 'mevel',
-        name: 'Mevel',
+        username: 'user_t',
+        name: 'Person-T',
         minutesAfter: 4,
         devices: [DEVICE],
       }),
@@ -158,21 +161,21 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
   });
 
   it('suspends only the accounts that are still active', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'sunset42+k3x9qz7w2m@gmail.com',
-        username: 'sally',
-        name: 'Sally',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
         minutesAfter: 0,
         devices: [DEVICE],
         status: 'suspended',
       }),
       account({
         id: 'b',
-        email: 'river77+p8d2mv5t1x@gmail.com',
-        username: 'sunny',
-        name: 'Sunny',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
         minutesAfter: 2,
         devices: [DEVICE],
       }),
@@ -181,21 +184,21 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
   });
 
   it('recommends no action when every device-linked account is already suspended', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'sunset42+k3x9qz7w2m@gmail.com',
-        username: 'sally',
-        name: 'Sally',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
         minutesAfter: 0,
         devices: [DEVICE],
         status: 'suspended',
       }),
       account({
         id: 'b',
-        email: 'river77+p8d2mv5t1x@gmail.com',
-        username: 'sunny',
-        name: 'Sunny',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-B',
         minutesAfter: 2,
         devices: [DEVICE],
         status: 'suspended',
@@ -208,20 +211,20 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
 
 describe('buildDetectionCaseBrief: reviewed legitimate cases', () => {
   it('a school address and a personal Gmail with the same name, nothing spent', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'jordan.park@school.example.edu',
-        username: 'jpark',
-        name: 'Jordan Park',
+        email: 'user-f@school.example.test',
+        username: 'user_f',
+        name: 'Person-F Example',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'jordanpark@gmail.com',
-        username: 'jordanp',
-        name: 'Jordan Park',
+        email: 'user-f@example.test',
+        username: 'user_f2',
+        name: 'Person-F Example',
         minutesAfter: 1,
         devices: [DEVICE],
       }),
@@ -233,20 +236,20 @@ describe('buildDetectionCaseBrief: reviewed legitimate cases', () => {
   });
 
   it('the same first name on two personal Gmails with 96 credits spent in total', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'mariasol@gmail.com',
-        username: 'mariasol',
-        name: 'Maria Sol',
+        email: 'user-g@example.test',
+        username: 'user_g',
+        name: 'Person-G Example',
         minutesAfter: 0,
         spent: 60,
       }),
       account({
         id: 'b',
-        email: 'maria.work@gmail.com',
-        username: 'mariaw',
-        name: 'Maria',
+        email: 'user-g.work@example.test',
+        username: 'user_g2',
+        name: 'Person-G',
         minutesAfter: 6,
         spent: 36,
       }),
@@ -258,9 +261,9 @@ describe('buildDetectionCaseBrief: reviewed legitimate cases', () => {
 
 describe('buildDetectionCaseBrief: reviewed cases that need a look', () => {
   it('two distinct real-looking names a minute apart with nothing spent', () => {
-    const brief = buildDetectionCaseBrief([
-      account({ id: 'a', email: 'nora.lane@gmail.com', username: 'noral', name: 'Nora Lane', minutesAfter: 0 }),
-      account({ id: 'b', email: 'tomas.berg@gmail.com', username: 'tomasb', name: 'Tomas Berg', minutesAfter: 1 }),
+    const brief = build([
+      account({ id: 'a', email: 'user-h@example.test', username: 'user_h', name: 'Person-H Example', minutesAfter: 0 }),
+      account({ id: 'b', email: 'user-i@example.test', username: 'user_i', name: 'Person-I Example', minutesAfter: 1 }),
     ]);
     expect(brief.conclusion).toBe('needs_review');
     expect(brief.recommendedVerdict).toBeNull();
@@ -269,44 +272,50 @@ describe('buildDetectionCaseBrief: reviewed cases that need a look', () => {
   });
 
   it('distinct names 3 minutes apart, one spent 715', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'nora.lane@gmail.com',
-        username: 'noral',
-        name: 'Nora Lane',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
         minutesAfter: 0,
         spent: 715,
       }),
-      account({ id: 'b', email: 'tomas.berg@gmail.com', username: 'tomasb', name: 'Tomas Berg', minutesAfter: 3 }),
+      account({ id: 'b', email: 'user-i@example.test', username: 'user_i', name: 'Person-I Example', minutesAfter: 3 }),
     ]);
     expect(brief.conclusion).toBe('needs_review');
     expect(keys(brief)).toContain('significant_spend');
   });
 
   it('the same name, but the first account spent most of its grant and the second is unused', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'eli.stone@gmail.com',
-        username: 'elis',
-        name: 'Eli Stone',
+        email: 'user-j@example.test',
+        username: 'user_j',
+        name: 'Person-J Example',
         minutesAfter: 0,
         spent: 1500,
       }),
-      account({ id: 'b', email: 'elistone@gmail.com', username: 'elistone', name: 'Eli Stone', minutesAfter: 9 }),
+      account({
+        id: 'b',
+        email: 'user-j2@example.test',
+        username: 'user_j2',
+        name: 'Person-J Example',
+        minutesAfter: 9,
+      }),
     ]);
     expect(brief.conclusion).toBe('needs_review');
     expect(keys(brief)).toEqual(expect.arrayContaining(['same_name', 'significant_spend']));
   });
 
   it('an IP-only match on a national carrier, no shared device, 35 minutes apart, both spent', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'ana.ruiz@gmail.com',
-        username: 'anar',
-        name: 'Ana Ruiz',
+        email: 'user-k@example.test',
+        username: 'user_k',
+        name: 'Person-K Example',
         minutesAfter: 0,
         spent: 400,
         devices: [DEVICE],
@@ -315,9 +324,9 @@ describe('buildDetectionCaseBrief: reviewed cases that need a look', () => {
       }),
       account({
         id: 'b',
-        email: 'raj.mehta@gmail.com',
-        username: 'rajm',
-        name: 'Raj Mehta',
+        email: 'user-l@example.test',
+        username: 'user_l',
+        name: 'Person-L Example',
         minutesAfter: 35,
         spent: 650,
         devices: [OTHER_DEVICE],
@@ -334,19 +343,19 @@ describe('buildDetectionCaseBrief: reviewed cases that need a look', () => {
 
 describe('buildDetectionCaseBrief: conservative guards', () => {
   it('never concludes abuse from a network match, however strong the markers', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'sunset42+k3x9qz7w2m@gmail.com',
-        username: 'asefsafgas',
-        name: 'Sally',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'asdfgsa1',
+        name: 'Person-A',
         minutesAfter: 0,
       }),
       account({
         id: 'b',
-        email: 'river77+p8d2mv5t1x@gmail.com',
-        username: 'asfadsfasd',
-        name: 'Sunny',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'lkjhgas2',
+        name: 'Person-B',
         minutesAfter: 2,
       }),
     ]);
@@ -355,20 +364,20 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('labels an unknown or hosting network as a network-only match', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'nora.lane@gmail.com',
-        username: 'noral',
-        name: 'Nora Lane',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
         minutesAfter: 0,
         hosting: null,
       }),
       account({
         id: 'b',
-        email: 'tomas.berg@gmail.com',
-        username: 'tomasb',
-        name: 'Tomas Berg',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
         minutesAfter: 1,
         hosting: true,
       }),
@@ -377,29 +386,29 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('disposable domains without a shared device still need a look', () => {
-    const brief = buildDetectionCaseBrief([
-      account({ id: 'a', email: 'hovibo1043@mailinator.com', username: 'hovibo', name: 'Hovi', minutesAfter: 0 }),
-      account({ id: 'b', email: 'mevel98854@mailinator.com', username: 'mevel', name: 'Mevel', minutesAfter: 4 }),
+    const brief = build([
+      account({ id: 'a', email: 'hovibo1043@mailinator.com', username: 'user_q', name: 'Person-Q', minutesAfter: 0 }),
+      account({ id: 'b', email: 'mevel98854@mailinator.com', username: 'user_t', name: 'Person-T', minutesAfter: 4 }),
     ]);
     expect(brief.conclusion).toBe('needs_review');
   });
 
   it('colleagues on one company domain sharing a device, with no markers, are not abuse', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'dana@acme.example',
-        username: 'dana',
-        name: 'Dana Fox',
+        email: 'user-o@company.example.test',
+        username: 'user_o',
+        name: 'Person-O Example',
         minutesAfter: 0,
         spent: 300,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'chris@acme.example',
-        username: 'chris',
-        name: 'Chris Wong',
+        email: 'user-p@company.example.test',
+        username: 'user_p',
+        name: 'Person-P Example',
         minutesAfter: 20,
         spent: 250,
         devices: [DEVICE],
@@ -410,20 +419,20 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('a single shape marker on one device-linked account is not enough', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'sunset42+k3x9qz7w2m@gmail.com',
-        username: 'sally',
-        name: 'Sally',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'tomas.berg@gmail.com',
-        username: 'tomasb',
-        name: 'Tomas Berg',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
         minutesAfter: 2,
         devices: [DEVICE],
       }),
@@ -433,21 +442,21 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('a marked new account is not abuse when the sibling spent little of its grant', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'old',
-        email: 'quietharbor@gmail.com',
-        username: 'harbor',
-        name: 'Lee',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
         minutesAfter: 0,
         spent: 300,
         devices: [DEVICE],
       }),
       account({
         id: 'new',
-        email: 'a.b.c.d.e5@gmail.com',
+        email: 'x.y.z.w.v5@gmail.com',
         username: 'qz',
-        name: 'Kim',
+        name: 'Person-R',
         minutesAfter: 600,
         devices: [DEVICE],
       }),
@@ -456,21 +465,21 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('a balance of 0 with no usage spend counts as no spend, and never as a drained grant', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'old',
-        email: 'quietharbor@gmail.com',
-        username: 'harbor',
-        name: 'Lee',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-S',
         minutesAfter: 0,
         spent: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'new',
-        email: 'a.b.c.d.e5@gmail.com',
+        email: 'x.y.z.w.v5@gmail.com',
         username: 'qz',
-        name: 'Kim',
+        name: 'Person-R',
         minutesAfter: 5,
         devices: [DEVICE],
       }),
@@ -481,29 +490,35 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('the same name does not clear accounts that carry farming markers', () => {
-    const brief = buildDetectionCaseBrief([
-      account({ id: 'a', email: 'sunset42+k3x9qz7w2m@gmail.com', username: 'sally', name: 'Sally', minutesAfter: 0 }),
-      account({ id: 'b', email: 'sunset42@gmail.com', username: 'sally2', name: 'Sally', minutesAfter: 2 }),
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+      }),
+      account({ id: 'b', email: 'user-a@example.test', username: 'user_a2', name: 'Person-A', minutesAfter: 2 }),
     ]);
     expect(brief.conclusion).toBe('needs_review');
   });
 
   it('without a known grant, any spend is not little spend', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'jordan.park@school.example.edu',
-        username: 'jpark',
-        name: 'Jordan Park',
+        email: 'user-f@school.example.test',
+        username: 'user_f',
+        name: 'Person-F Example',
         minutesAfter: 0,
         grant: null,
         spent: 5,
       }),
       account({
         id: 'b',
-        email: 'jordanpark@gmail.com',
-        username: 'jordanp',
-        name: 'Jordan Park',
+        email: 'user-f@example.test',
+        username: 'user_f2',
+        name: 'Person-F Example',
         minutesAfter: 1,
         grant: null,
       }),
@@ -511,13 +526,134 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
     expect(brief.conclusion).toBe('needs_review');
   });
 
+  it('a school burst on a common managed laptop, one student on an alias address, needs a look', () => {
+    const LAPTOP = '1366x768|1|Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/131.0.0.0 Safari/537.36';
+    const brief = build(
+      [
+        account({
+          id: 's1',
+          email: 'student1@shop.33mail.com',
+          username: 'student1',
+          name: 'Person-U',
+          minutesAfter: 0,
+          devices: [LAPTOP],
+        }),
+        account({
+          id: 's2',
+          email: 'student2@school.example.test',
+          username: 'student2',
+          name: 'Person-V',
+          minutesAfter: 1,
+          devices: [LAPTOP],
+        }),
+        account({
+          id: 's3',
+          email: 'student3@school.example.test',
+          username: 'student3',
+          name: 'Person-W',
+          minutesAfter: 2,
+          devices: [LAPTOP],
+        }),
+      ],
+      [LAPTOP]
+    );
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
+    expect(keys(brief)).toEqual(expect.arrayContaining(['common_device', 'alias_domain']));
+    expect(keys(brief)).not.toContain('shared_device');
+    expect(brief.members.every(member => !member.sharesDevice)).toBe(true);
+  });
+
+  it('recommends suspending only the linked accounts with a marker or a drained grant', () => {
+    const brief = build([
+      account({
+        id: 'alias',
+        email: 'user-a@shop.33mail.com',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'drained',
+        email: 'user-b@example.test',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 2,
+        spent: 1500,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'plain',
+        email: 'user-c@example.test',
+        username: 'user_c',
+        name: 'Person-C',
+        minutesAfter: 4,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['alias', 'drained'] });
+    expect(brief.members.find(member => member.userId === 'plain')?.sharesDevice).toBe(true);
+  });
+
+  it('generated local parts on two accounts sharing an uncommon device are abuse', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user28af6a@example.test',
+        username: 'user_a',
+        name: 'Person-A',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user91bc3e@example.test',
+        username: 'user_b',
+        name: 'Person-B',
+        minutesAfter: 3,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).toContain('generated_local_part');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['a', 'b'] });
+  });
+
+  it('generated local parts on a common device alone are not abuse', () => {
+    const brief = build(
+      [
+        account({
+          id: 'a',
+          email: 'user28af6a@example.test',
+          username: 'user_a',
+          name: 'Person-A',
+          minutesAfter: 0,
+          devices: [DEVICE],
+        }),
+        account({
+          id: 'b',
+          email: 'user91bc3e@example.test',
+          username: 'user_b',
+          name: 'Person-B',
+          minutesAfter: 3,
+          devices: [DEVICE],
+        }),
+      ],
+      [DEVICE]
+    );
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.headline).toBe('Common device model only, no distinctive shared device');
+  });
+
   it('a single account always needs a look', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
         email: 'hovibo1043@mailinator.com',
-        username: 'hovibo',
-        name: 'Hovi',
+        username: 'user_q',
+        name: 'Person-Q',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
@@ -527,28 +663,28 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('reports each member with its gap and device link', () => {
-    const brief = buildDetectionCaseBrief([
+    const brief = build([
       account({
         id: 'a',
-        email: 'nora.lane@gmail.com',
-        username: 'noral',
-        name: 'Nora Lane',
+        email: 'user-h@example.test',
+        username: 'user_h',
+        name: 'Person-H Example',
         minutesAfter: 0,
         devices: [DEVICE],
       }),
       account({
         id: 'b',
-        email: 'tomas.berg@gmail.com',
-        username: 'tomasb',
-        name: 'Tomas Berg',
+        email: 'user-i@example.test',
+        username: 'user_i',
+        name: 'Person-I Example',
         minutesAfter: 7,
         devices: [DEVICE],
       }),
       account({
         id: 'c',
-        email: 'ivy.chen@gmail.com',
-        username: 'ivyc',
-        name: 'Ivy Chen',
+        email: 'user-m@example.test',
+        username: 'user_m',
+        name: 'Person-M Example',
         minutesAfter: 30,
         role: 'peer',
       }),
@@ -561,7 +697,7 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
   });
 
   it('always returns a brief the shared schema accepts', () => {
-    const brief = buildDetectionCaseBrief([]);
+    const brief = build([]);
     expect(detectionCaseBriefSchema.safeParse(brief).success).toBe(true);
     expect(brief.conclusion).toBe('needs_review');
   });
@@ -569,27 +705,35 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
 
 describe('accountShape', () => {
   it.each([
-    ['sunset42+k3x9qz7w2m@gmail.com', 'randomPlusTag', true],
-    ['sunset42+news@gmail.com', 'randomPlusTag', false],
-    ['a.b.c.d.e5@gmail.com', 'dottedGmail', true],
-    ['john.smith@gmail.com', 'dottedGmail', false],
-    ['a.b.c.d.e5@example.test', 'dottedGmail', false],
+    ['user-a+k3x9qz7w2m@gmail.com', 'randomPlusTag', true],
+    ['user-a+news@gmail.com', 'randomPlusTag', false],
+    ['x.y.z.w.v5@gmail.com', 'dottedGmail', true],
+    ['user.a@gmail.com', 'dottedGmail', false],
+    ['x.y.z.w.v5@example.test', 'dottedGmail', false],
     ['hovibo1043@mailinator.com', 'disposableDomain', true],
-    ['person@gmail.com', 'disposableDomain', false],
+    ['user-n@example.test', 'disposableDomain', false],
     ['me@shop.33mail.com', 'aliasDomain', true],
     ['me@duck.com', 'aliasDomain', false],
-    ['name28af6a@gmail.com', 'generatedLocalPart', true],
-    ['name1985@gmail.com', 'generatedLocalPart', false],
+    ['user28af6a@example.test', 'generatedLocalPart', true],
+    ['user1985@example.test', 'generatedLocalPart', false],
   ] as const)('%s -> %s is %s', (email, flag, expected) => {
     expect(accountShape(email, null)[flag]).toBe(expected);
   });
 
   it.each([
-    ['asefsafgas', true],
-    ['asfadsfasd', true],
-    ['qwerqwer', true],
-    ['dallas', false],
-    ['jordanpark', false],
+    ['asdfgsa1', true],
+    ['lkjhgas2', true],
+    ['qwert99', true],
+    ['xxpoiuyxx', true],
+    ['zxcvb', true],
+    ['qwerqwer', false],
+    ['robertwu', false],
+    ['peterpiper', false],
+    ['typewriter', false],
+    ['etiquette', false],
+    ['tylerporter', false],
+    ['quietwriter', false],
+    ['rupertyoung', false],
     ['qz', false],
     [null, false],
   ] as const)('username %s is keyboard mash: %s', (username, expected) => {
@@ -599,7 +743,7 @@ describe('accountShape', () => {
 
 describe('maskEmail', () => {
   it('keeps the first two characters and the domain', () => {
-    expect(maskEmail('Jordan.Park@School.Example.edu')).toBe('jo***@school.example.edu');
+    expect(maskEmail('User.Ab@School.Example.Test')).toBe('us***@school.example.test');
   });
 
   it('keeps one character of a short local part', () => {

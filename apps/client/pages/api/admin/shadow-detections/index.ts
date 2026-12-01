@@ -36,14 +36,20 @@ const handler = adminApi({
         shadowDetectionRepository.summarize(),
       ]);
       const { accounts, burstPeers, reviewers } = await shadowDetectionRepository.listContext(data);
-      const { caseAccounts, briefs } = await loadCaseBriefs({ items: data, burstPeers, accounts }).catch(
-        (error: unknown): CaseBriefs => {
-          req.logger.warn('Detection case briefs could not be built; listing without them', {
+      const { caseAccounts, briefs } = await loadCaseBriefs({
+        items: data,
+        burstPeers,
+        accounts,
+        onDeviceSpreadError: error =>
+          req.logger.warn('Detection case brief device baseline could not be read; no device links shown', {
             errorName: error instanceof Error ? error.name : typeof error,
-          });
-          return { caseAccounts: [], briefs: [] };
-        }
-      );
+          }),
+      }).catch((error: unknown): CaseBriefs => {
+        req.logger.warn('Detection case briefs could not be built; listing without them', {
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
+        return { caseAccounts: [], briefs: [] };
+      });
       res.setHeader('Cache-Control', 'private, no-store');
       respond(res, shadowDetectionListSchema, {
         data,

@@ -20,7 +20,7 @@ export const detectionCaseShapeSchema = z.object({
   aliasDomain: z.boolean(),
   /** A name followed by a hex counter (signupRiskScore looksGeneratedLocalPart). */
   generatedLocalPart: z.boolean(),
-  /** A username typed as a run along one keyboard row. */
+  /** A username holding a run of 5+ neighbouring keys on one keyboard row (asdfg, lkjhg). */
   keyboardMashUsername: z.boolean(),
 });
 export type DetectionCaseShape = z.infer<typeof detectionCaseShapeSchema>;
@@ -29,10 +29,8 @@ export type DetectionCaseShape = z.infer<typeof detectionCaseShapeSchema>;
 export const detectionCaseAccountSchema = z.object({
   userId: z.string(),
   status: z.enum(DETECTION_CASE_ACCOUNT_STATUSES),
-  /** Local part masked (`ab***@example.test`); null with no address. */
+  /** Local part masked (`ab***@example.test`); null with no address. The user page shows the full one. */
   maskedEmail: z.string().nullable(),
-  /** The full address, for the review dialog. */
-  email: z.string().nullable(),
   username: z.string().nullable(),
   signedUpAt: z.date().nullable(),
   /** Credits spent in the last 30 days, from usage events. Never derived from the balance. */
@@ -53,6 +51,7 @@ export type DetectionCaseConclusion = (typeof DETECTION_CASE_CONCLUSIONS)[number
 export const DETECTION_CASE_REASON_KEYS = [
   'single_account',
   'shared_device',
+  'common_device',
   'no_shared_device',
   'ip_only_match',
   'shared_carrier_network',

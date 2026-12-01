@@ -9,8 +9,20 @@ import { userService } from '@bike4mind/services';
 
 const GMAIL_DOMAINS: ReadonlySet<string> = new Set(['gmail.com', 'googlemail.com']);
 const KEYBOARD_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'] as const;
-const KEYBOARD_MASH_MIN_LENGTH = 8;
-const KEYBOARD_MASH_ROW_SHARE = 0.8;
+/** Names hold short runs (erty in "robertyoung"); five neighbouring keys in a row is a mash. */
+const KEYBOARD_MASH_RUN = 5;
+
+function rowRuns(row: string): string[] {
+  const runs: string[] = [];
+  for (let start = 0; start + KEYBOARD_MASH_RUN <= row.length; start++) {
+    const run = row.slice(start, start + KEYBOARD_MASH_RUN);
+    runs.push(run, [...run].reverse().join(''));
+  }
+  return runs;
+}
+
+const KEYBOARD_MASH_RUNS: readonly string[] = KEYBOARD_ROWS.flatMap(rowRuns);
+
 /** A real name rarely splits into this many dotted parts, most of them single letters. */
 const DOTTED_GMAIL_MIN_SEGMENTS = 4;
 
@@ -48,14 +60,11 @@ export function isAliasSubdomain(domain: string): boolean {
   return userService.isPrivacyRelayDomain(domain) && !userService.PRIVACY_RELAY_DOMAINS.has(domain);
 }
 
+/** A run of KEYBOARD_MASH_RUN neighbouring keys on one row, either direction (asdfg, qwert, lkjhg). */
 export function isKeyboardMash(username: string | null): boolean {
   if (!username) return false;
   const value = username.trim().toLowerCase();
-  if (!new RegExp(`^[a-z]{${KEYBOARD_MASH_MIN_LENGTH},}$`).test(value)) return false;
-  return KEYBOARD_ROWS.some(row => {
-    const onRow = [...value].filter(char => row.includes(char)).length;
-    return onRow / value.length >= KEYBOARD_MASH_ROW_SHARE;
-  });
+  return KEYBOARD_MASH_RUNS.some(run => value.includes(run));
 }
 
 function hasRandomPlusTag(email: string): boolean {
