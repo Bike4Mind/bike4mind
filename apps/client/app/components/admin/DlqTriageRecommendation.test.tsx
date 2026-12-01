@@ -142,8 +142,8 @@ describe('DLQ triage decisions', () => {
     expect(evidence).toHaveTextContent('Expiry: Within 24 hours');
     expect(evidence).not.toHaveTextContent('present-id-withheld');
     expect(evidence).toHaveTextContent('Registered owner: Accounts');
-    expect(evidence).toHaveTextContent(`Failed on commit ${'a'.repeat(12)}; consumer ran ${'a'.repeat(12)}`);
-    expect(evidence).toHaveTextContent('Still on the commit that failed when triaged.');
+    expect(evidence).toHaveTextContent(`Failed on core commit ${'a'.repeat(12)}; consumer ran ${'a'.repeat(12)}`);
+    expect(evidence).toHaveTextContent('Still on the core commit that failed when triaged');
     expect(evidence).toHaveTextContent('Fix verification: unavailable, no fix PR attached.');
     expect(evidence).toHaveTextContent('no fix has been verified');
     expect(screen.getByTestId('dlq-triage-draft-m1')).toHaveTextContent('Fix relationship unavailable');
@@ -171,5 +171,38 @@ describe('DLQ triage decisions', () => {
       '2026-11-17T00:00:00.000Z'
     );
     expect(screen.getByTestId('dlq-triage-m1')).toHaveTextContent('Authorized');
+  });
+  it('omits the commit line when no failure was recorded', async () => {
+    h.get.mockResolvedValue({
+      data: {
+        suggestion: {
+          id: 'a'.repeat(24),
+          verdict: 'investigate',
+          actionClass: 'review-required',
+          status: 'pending',
+          reasons: [],
+          proposedAction: {
+            facts: {
+              coverage: 'partial-sqs-sample',
+              failureSource: 'unavailable',
+              failureCategory: 'unknown',
+              consumerVersion: 'unknown',
+              failedCommit: 'unknown',
+              runningCommit: 'unknown',
+              commitRelation: 'unknown',
+              fixVerification: 'unavailable',
+              entityContext: 'unavailable',
+              owner: null,
+              expiry: { status: 'unavailable', estimatedExpiresAt: null, explanation: 'Unavailable.' },
+              logFallback: { status: 'unavailable', sampledEvents: 0 },
+              issueDraft: null,
+            },
+          },
+        },
+      },
+    });
+    setup();
+    await screen.findByTestId('dlq-triage-evidence-m1');
+    expect(screen.queryByTestId('dlq-triage-commit-m1')).not.toBeInTheDocument();
   });
 });
