@@ -33,6 +33,16 @@
         "types": "./dist/ssrf.d.cts",
         "default": "./dist/ssrf.cjs"
       }
+    },
+    "./atlasSearchIndex": {
+      "import": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.mts",
+        "default": "./dist/dataLake/atlasSearchIndex.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.cts",
+        "default": "./dist/dataLake/atlasSearchIndex.cjs"
+      }
     }
   },
   "files": [

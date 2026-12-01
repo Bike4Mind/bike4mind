@@ -9,7 +9,7 @@ import {
 import { Permission } from '@bike4mind/common';
 import User from '../auth/UserModel';
 import BaseRepository from '@bike4mind/db-core';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { convertPipelineForDocumentDB } from '../../utils/documentdb-compat';
 

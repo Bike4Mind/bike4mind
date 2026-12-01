@@ -210,6 +210,16 @@
         "default": "./dist/registrableDomain.cjs"
       }
     },
+    "./emailToken": {
+      "import": {
+        "types": "./dist/emailToken.d.mts",
+        "default": "./dist/emailToken.mjs"
+      },
+      "require": {
+        "types": "./dist/emailToken.d.cts",
+        "default": "./dist/emailToken.cjs"
+      }
+    },
     "./decisionProviders": {
       "import": {
         "types": "./dist/decisionProviders/index.d.mts",

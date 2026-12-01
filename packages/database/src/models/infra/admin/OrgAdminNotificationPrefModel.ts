@@ -6,7 +6,7 @@ import type {
 } from '@bike4mind/common';
 import { ORG_ALERT_KINDS } from '@bike4mind/common';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { lockLiveOrgAlertUser, orgAlertOrganizationIdSchema } from '../../../utils/orgAlertUsers';
 
 const ModelName = 'OrgAdminNotificationPref';

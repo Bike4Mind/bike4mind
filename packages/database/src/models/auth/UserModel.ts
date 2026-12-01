@@ -13,7 +13,7 @@ import {
   type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import {
   ADMIN_PERMISSIONS,
   AuthStrategy,
@@ -55,7 +55,8 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
-import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { emailTokenStoredValues } from '@bike4mind/utils/emailToken';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
