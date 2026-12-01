@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
-import { isUnderPage, stepPageOf } from './stepPage';
+import { isUnderPage, stepDestinationOf } from './stepPage';
 
 const step = (id: string, anchor?: string): TutorialStep => ({ id, type: 'point', body: '', anchor });
 
@@ -20,7 +20,7 @@ const steps: TutorialStep[] = [
   step('after'),
 ];
 
-describe('stepPageOf', () => {
+describe('stepDestinationOf', () => {
   it.each([
     ['create', '/projects'],
     ['files-tab', '/projects'],
@@ -29,24 +29,37 @@ describe('stepPageOf', () => {
     ['settings', '/profile'],
     ['open-importer', '/profile'],
   ])('puts %s on %s', (stepId, page) => {
-    expect(stepPageOf(steps, stepId)).toBe(page);
+    expect(stepDestinationOf(steps, stepId)?.to).toBe(page);
+  });
+
+  it('opens the profile Settings tab for the import button, which renders only there', () => {
+    expect(stepDestinationOf(steps, 'open-importer')).toEqual({ to: '/profile', search: { tab: 'settings' } });
+  });
+
+  it('opens the Settings tab for the unanchored steps that follow the import button', () => {
+    expect(stepDestinationOf(steps, 'upload')).toEqual({ to: '/profile', search: { tab: 'settings' } });
+    expect(stepDestinationOf(steps, 'after')).toEqual({ to: '/profile', search: { tab: 'settings' } });
+  });
+
+  it('leaves the profile tab to the page default for the settings tab itself, which shows on every tab', () => {
+    expect(stepDestinationOf(steps, 'settings')).toEqual({ to: '/profile' });
   });
 
   it('puts a step with no anchor where the nearest anchored step before it shows', () => {
-    expect(stepPageOf(steps, 'name')).toBe('/projects');
-    expect(stepPageOf(steps, 'after')).toBe('/profile');
-    expect(stepPageOf(steps, 'ask-done')).toBeUndefined();
+    expect(stepDestinationOf(steps, 'name')?.to).toBe('/projects');
+    expect(stepDestinationOf(steps, 'after')?.to).toBe('/profile');
+    expect(stepDestinationOf(steps, 'ask-done')).toBeUndefined();
   });
 
   it('keeps a step whose anchor is on no known page on the notebook', () => {
-    expect(stepPageOf(steps, 'open-projects')).toBeUndefined();
-    expect(stepPageOf(steps, 'ask')).toBeUndefined();
-    expect(stepPageOf([step('a', 'constructor')], 'a')).toBeUndefined();
+    expect(stepDestinationOf(steps, 'open-projects')).toBeUndefined();
+    expect(stepDestinationOf(steps, 'ask')).toBeUndefined();
+    expect(stepDestinationOf([step('a', 'constructor')], 'a')).toBeUndefined();
   });
 
   it('keeps an unknown step, or an unanchored first step, on the notebook', () => {
-    expect(stepPageOf(steps, 'gone')).toBeUndefined();
-    expect(stepPageOf([step('first'), step('next', 'new-project-btn')], 'first')).toBeUndefined();
+    expect(stepDestinationOf(steps, 'gone')).toBeUndefined();
+    expect(stepDestinationOf([step('first'), step('next', 'new-project-btn')], 'first')).toBeUndefined();
   });
 });
 

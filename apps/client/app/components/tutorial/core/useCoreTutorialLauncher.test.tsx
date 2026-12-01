@@ -11,7 +11,9 @@ const transport = vi.hoisted(() => ({
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => undefined));
 const toast = vi.hoisted(() => vi.fn());
-const router = vi.hoisted(() => ({ state: { location: { pathname: '/notebooks/elsewhere' } } }));
+const router = vi.hoisted(() => ({
+  state: { location: { pathname: '/notebooks/elsewhere', search: {} as { tab?: string } } },
+}));
 const changeSession = vi.hoisted(() => vi.fn(async (_sessionId: string) => undefined));
 
 vi.mock('../hostBase', async importOriginal => ({
@@ -81,6 +83,20 @@ const projects = {
   ],
 } as unknown as TutorialRunModule;
 
+// Shaped like the core Import history walk: its import button renders only on the profile Settings tab.
+const importHistory = {
+  id: 'import-history',
+  title: 'Import your history',
+  pitch: '',
+  version: 1,
+  revision: 0,
+  steps: [
+    { id: 'import-history-open-settings', type: 'point', anchor: 'settings-tab', body: '' },
+    { id: 'import-history-open-importer', type: 'point', anchor: 'settings-import-history-btn', body: '' },
+    { id: 'import-history-upload', type: 'point', body: '' },
+  ],
+} as unknown as TutorialRunModule;
+
 const savedAt = (stepId: string) =>
   ({ ...savedWalk, sessionId: 'walk', stepId }) as unknown as TutorialProgressEntry;
 
@@ -104,6 +120,7 @@ afterEach(() => {
   navigate.mockReset();
   navigate.mockResolvedValue(undefined);
   router.state.location.pathname = '/notebooks/elsewhere';
+  router.state.location.search = {};
   resetTutorialStores();
   useTutorialPicker.setState({ open: false, launching: false });
 });
@@ -263,6 +280,41 @@ describe('useCoreTutorialLauncher', () => {
       expect(changeSession).toHaveBeenCalledWith('walk');
       expect(navigate).toHaveBeenCalledTimes(1);
       expect(navigate).toHaveBeenCalledWith({ to: '/projects' });
+    });
+
+    describe('a step that shows on the profile Settings tab', () => {
+      const resumeImportHistoryAt = async (stepId: string) => {
+        transport.progress.mockResolvedValue({ 'import-history': savedAt(stepId) });
+        transport.resume.mockResolvedValue({ sessionId: 'walk', version: 1, revision: 0 });
+        const { launcher } = renderLauncherWithClient([importHistory]);
+        await act(() => launcher.current.resume('import-history'));
+      };
+
+      it('opens the Settings tab, where the import button is', async () => {
+        await resumeImportHistoryAt('import-history-open-importer');
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'settings' } });
+      });
+
+      it('opens the Settings tab for the unanchored step after the import button', async () => {
+        await resumeImportHistoryAt('import-history-upload');
+        expect(navigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'settings' } });
+      });
+
+      it('opens the Settings tab when the user stands on the profile tab of the same page', async () => {
+        router.state.location.pathname = '/profile';
+        router.state.location.search = { tab: 'community' };
+        await resumeImportHistoryAt('import-history-open-importer');
+        expect(navigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: 'settings' } });
+      });
+
+      it('stays when the user already stands on the Settings tab', async () => {
+        router.state.location.pathname = '/profile';
+        router.state.location.search = { tab: 'settings' };
+        await resumeImportHistoryAt('import-history-open-importer');
+        expect(changeSession).toHaveBeenCalledWith('walk');
+        expect(navigate).not.toHaveBeenCalled();
+      });
     });
 
     it('leaves a running walk on its page when the user already stands there', async () => {

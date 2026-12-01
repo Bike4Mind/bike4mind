@@ -11,7 +11,7 @@ import { LANDED_EARLIER_NOTICE } from '../TutorialRunner';
 import { tutorialProgressKey } from '../tutorialKeys';
 import { useTutorialStoreApi } from '../useTutorialStore';
 import { pickUpStep } from './pickUp';
-import { isUnderPage, stepPageOf } from './stepPage';
+import { isUnderPage, stepDestinationOf } from './stepPage';
 import { useTutorialPicker } from './tutorialPickerStore';
 
 export const START_FAILED_NOTICE = "Couldn't start that tutorial - please try again.";
@@ -52,12 +52,15 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
 
   /** Opens the walk where its step shows: its notebook, or the page an off-notebook step points into. */
   const goToStep = async (tutorial: TutorialRunModule, sessionId: string, stepId: string) => {
-    const page = stepPageOf(tutorial.steps, stepId);
-    if (!page) return goToSession(sessionId);
+    const destination = stepDestinationOf(tutorial.steps, stepId);
+    if (!destination) return goToSession(sessionId);
     // Off a notebook the host shows the walk only while its notebook is the current one (CoreTutorialHost), as it
     // is when the user walked from it to this page.
     await changeSession(sessionId);
-    if (!isUnderPage(router.state.location.pathname, page)) await navigate({ to: page });
+    const { pathname, search: current } = router.state.location;
+    // A page that needs a tab to render the step's anchor is not the step's page while another tab is open.
+    const onTab = !destination.search || (current as { tab?: string } | undefined)?.tab === destination.search.tab;
+    if (!isUnderPage(pathname, destination.to) || !onTab) await navigate(destination);
   };
 
   // One launch at a time: a double click must not open two tutorial notebooks. The picker stays open while the launch
