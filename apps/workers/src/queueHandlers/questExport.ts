@@ -355,16 +355,16 @@ ${content}`;
       throw controller.signal.aborted ? timeoutError : error;
     } finally {
       clearTimeout(deadline);
-      const usageStore = createBoundedZeroCreditOperationalUsageStore({
-        lookupTimeoutMS: USAGE_LOOKUP_TIMEOUT_MS,
-        writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
-      });
       const priced = priceCompletionUsage(modelInfo, usage);
       const reported = priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens;
       try {
         if (reported <= 0) {
           logger.warn('Quest export summary provider did not report token usage', { model: modelInfo.id });
         } else {
+          const usageStore = createBoundedZeroCreditOperationalUsageStore({
+            lookupTimeoutMS: USAGE_LOOKUP_TIMEOUT_MS,
+            writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
+          });
           // An org member's usage belongs to the org; when that lookup fails, skip rather than book it personally.
           const organization = requester.organizationId
             ? await usageStore.findOrganizationById(requester.organizationId)

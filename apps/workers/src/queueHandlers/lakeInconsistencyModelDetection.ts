@@ -178,6 +178,16 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         deadlineReached: result.deadlineReached,
         truncated: result.truncated,
       });
+    } catch (err) {
+      // A redelivery would re-read and re-bill every batch already paid for; surface the open reservation once.
+      if (err instanceof dataLakeService.ContradictionSettlementError) {
+        logger.error('[lakeInconsistencyModel] could not settle a model call reservation; stopping run', {
+          dataLakeId: lake.id,
+          cause: err.cause,
+        });
+        return;
+      }
+      throw err;
     } finally {
       // Always release, including when the run throws: the compare-and-clear inside makes this safe
       // against a stale takeover, and skipping it would leave the lake unable to re-run for the full

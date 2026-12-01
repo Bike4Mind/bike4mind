@@ -14,6 +14,12 @@ const h = vi.hoisted(() => ({
   loggerInfo: vi.fn(),
   loggerWarn: vi.fn(),
   loggerError: vi.fn(),
+  // Stand-in for the detector's class; the handler must match it through dataLakeService.
+  ContradictionSettlementError: class ContradictionSettlementError extends Error {
+    constructor(cause: unknown) {
+      super('Could not settle the model contradiction pass reservation', { cause });
+    }
+  },
 }));
 
 vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
@@ -35,6 +41,7 @@ vi.mock('@bike4mind/services', () => ({
     detectLakeInconsistenciesModel: h.detectLakeInconsistenciesModel,
     recordLakeFindings: h.recordLakeFindings,
     MODEL_INCONSISTENCY_DETECTOR: 'model',
+    ContradictionSettlementError: h.ContradictionSettlementError,
     // The real resolver, not a stub: the point of the owner tests below is that this handler routes
     // spend through the same owner rule as the rest of the lake surface, so stubbing it would assert
     // only that the handler calls something.
@@ -164,6 +171,18 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     await expect(invoke()).resolves.toBeUndefined();
     expect(h.releaseModelInconsistencyRun).toHaveBeenCalledOnce();
     expect(h.loggerWarn).toHaveBeenCalledWith(expect.stringContaining('lake owner refused'));
+  });
+
+  it('consumes the message when a reservation cannot be settled, instead of re-billing every batch on redelivery', async () => {
+    const ledgerDown = new Error('ledger unavailable');
+    h.detectLakeInconsistenciesModel.mockRejectedValue(new h.ContradictionSettlementError(ledgerDown));
+
+    await expect(invoke()).resolves.toBeUndefined();
+    expect(h.loggerError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not settle'), {
+      dataLakeId: lake.id,
+      cause: ledgerDown,
+    });
+    expect(h.releaseModelInconsistencyRun).toHaveBeenCalledOnce();
   });
 
   it('still retries a 403 that is not an AI-access refusal', async () => {

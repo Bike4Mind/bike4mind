@@ -18,6 +18,10 @@ import { Logger } from '@bike4mind/observability';
 import { CHUNK_READ_CONCURRENCY } from './detectLakeInconsistencies';
 import { lakeMembershipScope } from './lakeMembershipScope';
 
+// Thrown through the detector unchanged. Exported here so the queue handler matches it from the same
+// package entry point that throws it, keeping instanceof on one class.
+export { ContradictionSettlementError } from '../llm/LakeContradictionReadingService';
+
 /**
  * The four constants below are ONE budget, not four independent knobs, and they are tuned together
  * against a single binding constraint: the handler's 10-minute Lambda timeout (infra/queues.ts).

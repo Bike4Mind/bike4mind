@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   complete: vi.fn<ICompletionBackend['complete']>(),
   findOrganization: vi.fn(),
   recordUsage: vi.fn<(event: IUsageEventInput) => Promise<null>>(),
+  createUsageStore: vi.fn(),
 }));
 
 vi.mock('sst', () => ({
@@ -26,10 +27,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
 }));
 vi.mock('@bike4mind/database/zero-credit-operational-usage', () => ({
-  createBoundedZeroCreditOperationalUsageStore: () => ({
-    findOrganizationById: h.findOrganization,
-    usageEvents: { record: h.recordUsage },
-  }),
+  createBoundedZeroCreditOperationalUsageStore: h.createUsageStore,
 }));
 vi.mock('@bike4mind/utils', () => ({ secureParameters: vi.fn(), getSettingsByNames: vi.fn() }));
 vi.mock('@bike4mind/services', async importOriginal => ({
@@ -63,7 +61,7 @@ vi.mock('./createZipBuffer', () => ({ createZipBuffer: vi.fn() }));
 import { generateSummary } from './questExport';
 
 const model: ModelInfo = {
-  id: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+  id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
   name: 'Test model',
   type: 'text',
   backend: ModelBackend.Bedrock,
@@ -86,6 +84,10 @@ beforeEach(() => {
   h.getAvailableModels.mockResolvedValue([model]);
   h.getLlmByModel.mockReturnValue({ complete: h.complete });
   h.recordUsage.mockResolvedValue(null);
+  h.createUsageStore.mockReturnValue({
+    findOrganizationById: h.findOrganization,
+    usageEvents: { record: h.recordUsage },
+  });
   h.complete.mockImplementation(async (_model, _messages, _options, onText) => {
     await onText(['An executive summary.'], usage);
   });
@@ -218,6 +220,7 @@ describe('quest export summary usage', () => {
     await expect(run()).resolves.toBe('An executive summary.');
 
     expect(h.recordUsage).not.toHaveBeenCalled();
+    expect(h.createUsageStore).not.toHaveBeenCalled();
   });
 
   it('keeps the summary when the usage write fails', async () => {

@@ -306,4 +306,49 @@ describe('LakeContradictionReadingService.evaluate', () => {
     await expect(outcome).resolves.toEqual({ result: null, reserved: 2, closed: 2 });
     expect(completeCalls).toBe(2);
   });
+
+  it('keeps a timely answer whose settlement finishes after the deadline, without a second provider call', async () => {
+    vi.useFakeTimers();
+    const contradiction = {
+      subject: 'refund window',
+      documents: [
+        { fabFileId: 'a', excerpt: 'Refunds within 30 days.' },
+        { fabFileId: 'b', excerpt: 'Refunds within 14 days.' },
+      ],
+    };
+    nextResponse = JSON.stringify({ contradictions: [contradiction] });
+    nextInfo = { inputTokens: 1200, outputTokens: 40 };
+    const settle = vi.fn(
+      () => new Promise<number>(resolve => setTimeout(() => resolve(1), MODEL_CONTRADICTION_TIMEOUT_MS * 2))
+    );
+    const meter = vi.fn().mockResolvedValue({ settle, refund: vi.fn() });
+
+    const outcome = service.evaluate({ apiKeyTable, documents: [doc('a'), doc('b')], meter });
+    await vi.advanceTimersByTimeAsync(MODEL_CONTRADICTION_TIMEOUT_MS * 3);
+
+    await expect(outcome).resolves.toEqual([contradiction]);
+    expect(completeCalls).toBe(1);
+    expect(meter).toHaveBeenCalledOnce();
+    expect(settle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputTokens: 1200, outputTokens: 40 }));
+  });
+
+  it.each([
+    ['a credit', insufficientCreditsError('no credits')],
+    ['an AI-access', new ForbiddenError(AI_ACCESS_REVOKED_MESSAGE)],
+  ])('rethrows %s refusal the meter returns after the deadline, without a retry', async (_kind, refusal) => {
+    vi.useFakeTimers();
+    // Slow admission: the deadline must not be running yet, or the refusal reads as a timeout.
+    const meter = vi.fn(
+      () => new Promise<never>((_, reject) => setTimeout(() => reject(refusal), MODEL_CONTRADICTION_TIMEOUT_MS * 2))
+    );
+
+    const outcome = expect(service.evaluate({ apiKeyTable, documents: [doc('a'), doc('b')], meter })).rejects.toBe(
+      refusal
+    );
+    await vi.advanceTimersByTimeAsync(MODEL_CONTRADICTION_TIMEOUT_MS * 5);
+
+    await outcome;
+    expect(meter).toHaveBeenCalledOnce();
+    expect(completeCalls).toBe(0);
+  });
 });

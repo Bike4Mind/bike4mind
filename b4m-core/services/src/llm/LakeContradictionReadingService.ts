@@ -192,8 +192,9 @@ function tagSettlementFailures(meter: CompletionMeter): CompletionMeter {
 }
 
 /**
- * Cancels the call at the deadline instead of racing it (questExport's summary uses the same
- * boundary), then awaits it, so the attempt's reservation is settled or refunded before this returns.
+ * Cancels the provider call at the deadline instead of racing it (questExport's summary uses the same
+ * boundary). Wraps the RAW backend, inside the meter: admission and settlement run outside the clock,
+ * so a slow ledger cannot turn a paid answer into a timeout or mask a refusal as one.
  */
 function abortAtDeadline(
   target: Pick<ICompletionBackend, 'complete'>,
@@ -213,7 +214,7 @@ function abortAtDeadline(
         );
         controller.signal.throwIfAborted();
       } catch (error) {
-        throw controller.signal.aborted && !(error instanceof ContradictionSettlementError) ? timeoutError : error;
+        throw controller.signal.aborted ? timeoutError : error;
       } finally {
         clearTimeout(deadline);
       }
@@ -273,8 +274,10 @@ export class LakeContradictionReadingService {
       const backend = getLlmByModel(apiKeyTable, { modelInfo, logger: this.logger, endUserId });
       if (!backend) throw new InternalServerError(`Failed to initialize LLM for model: "${model}"`);
 
-      const metered = meter ? meterCompletionBackend(backend, tagSettlementFailures(meter), modelInfo) : backend;
-      const llm = abortAtDeadline(metered, MODEL_CONTRADICTION_TIMEOUT_MS);
+      // The meter awaits its settle or refund before complete() returns, so a timed-out attempt's
+      // reservation is closed before evaluate does.
+      const deadlined = abortAtDeadline(backend, MODEL_CONTRADICTION_TIMEOUT_MS);
+      const llm = meter ? meterCompletionBackend(deadlined, tagSettlementFailures(meter), modelInfo) : deadlined;
       const smallLLM = createSmallLLMService({ llm, modelId: model }, this.logger);
       const prompt = buildContradictionPrompt(documents, randomUUID());
       // timeoutMs 0: SmallLLMService's own timeout races without cancelling; the deadline lives in llm.
