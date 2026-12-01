@@ -341,7 +341,7 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
-import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
+import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -9195,7 +9195,7 @@ export class ChatService {
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
-    const forProject = projectRoot ? projectRules(everywhere) : [];
+    const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
     const answer = await gate.request(
       sessionId,
       allowanceKey,
@@ -11337,14 +11337,6 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
       ? { parts: parts.uncovered.map(shownPart) }
       : {}),
   };
-}
-
-/**
- * The rules "Allow in this project" saves: only when every rule is a prefix, so a one-off command with a
- * SHA or an id in it is never saved where it would never match again.
- */
-function projectRules(rules: readonly string[]): string[] {
-  return rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule)) ? [...rules] : [];
 }
 
 /** Why a question-style card was closed unanswered; a racing click or recheck counts as the close. */
