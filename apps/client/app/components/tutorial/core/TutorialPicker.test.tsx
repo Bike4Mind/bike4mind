@@ -4,6 +4,7 @@ import { buttonClasses } from '@mui/joy/Button';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { COACH_ABOVE_SELECTOR } from '../coachCover';
 import { TutorialPicker, type TutorialPickerProps } from './TutorialPicker';
 import { useTutorialPicker } from './tutorialPickerStore';
 
@@ -55,6 +56,11 @@ const ACTIONS = [
 ];
 
 describe('TutorialPicker', () => {
+  it('marks its root as drawn above the coach card, so the card stays under it', () => {
+    renderPicker();
+    expect(screen.getByTestId('tutorial-picker').closest(COACH_ABOVE_SELECTOR)).not.toBeNull();
+  });
+
   it('groups the tutorials by track and shows where the user stands in each', () => {
     renderPicker();
     const basics = screen.getByTestId('tutorial-picker-group-basics');

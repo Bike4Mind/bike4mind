@@ -46,7 +46,7 @@ export function TutorialOffer() {
         <Typography level="title-sm">Want a quick guided tour?</Typography>
       </Stack>
       <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
-        A few short steps, each one skippable. Leave any time and pick it up later from Help.
+        A few short steps, each one skippable. Leave any time and pick it up later from the account menu, under Tutorials.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         {tracks.map(({ track, label }, index) => (

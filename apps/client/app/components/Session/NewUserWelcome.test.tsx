@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import type { ModelAnswerCost } from '@client/app/utils/creditEstimate';
-import type { SignupGrant } from '@bike4mind/common';
+import { estimateNextInputTokens, modelCreditEstimate, type ModelAnswerCost } from '@client/app/utils/creditEstimate';
+import { OPUS_55_CATALOG, SONNET_55_CATALOG } from '@client/app/utils/__fixtures__/claudeCatalogModels';
+import type { ModelInfo, SignupGrant } from '@bike4mind/common';
 import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 
 const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
     adminSettings: undefined as unknown[] | undefined,
     sessionsFailed: false,
     adminSettingsFailed: false,
+    admissionCredits: 0 as number | null,
   },
   sendPrompt: vi.fn(() => Promise.resolve(true)),
   setChatInputValue: vi.fn(),
@@ -64,8 +66,8 @@ vi.mock('@client/app/hooks/useEffectiveCredits', () => ({
   useEffectiveCredits: (options?: { live?: boolean }) =>
     options?.live ? (state.liveBalance ?? state.balance) : state.balance,
 }));
-vi.mock('@client/app/hooks/useSelectedModelAnswerCost', () => ({
-  useSelectedModelAnswerCost: () => state.answerCost,
+vi.mock('@client/app/hooks/useSelectedModelCreditEstimate', () => ({
+  useSelectedModelCreditEstimate: () => ({ answer: state.answerCost, admissionCredits: state.admissionCredits }),
 }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: logEvent }) }));
 vi.mock('@client/app/hooks/useChatActions', () => ({
@@ -107,6 +109,7 @@ describe('NewUserWelcome', () => {
     state.sessionsFailed = false;
     state.adminSettingsFailed = false;
     useTutorialPicker.setState({ welcomeDeciding: false });
+    state.admissionCredits = 0;
     sendPrompt.mockClear();
     setChatInputValue.mockClear();
     logEvent.mockClear();
@@ -184,6 +187,35 @@ describe('NewUserWelcome', () => {
     expect(screen.getByTestId('new-user-welcome-answers-estimate')).toHaveTextContent(
       /^Estimate: about 180 answers on Claude Sonnet 5\.5\./
     );
+  });
+
+  describe('at 1,000 starting credits on catalog prices (first screen: no context, empty draft)', () => {
+    const setFirstScreen = (model: ModelInfo) => {
+      const estimate = modelCreditEstimate(model, estimateNextInputTokens(undefined, '', model.id), 128_000, {
+        enabled: false,
+        budget_tokens: 16_000,
+      });
+      state.balance = 1_000;
+      state.answerCost = estimate.answer;
+      state.admissionCredits = estimate.admissionCredits;
+    };
+
+    it('quotes no answers on Opus 5.5, whose 1,371-credit hold to start an answer is above the balance', () => {
+      setFirstScreen(OPUS_55_CATALOG);
+      renderWelcome();
+      expect(state.admissionCredits).toBe(1_371);
+      expect(screen.getByTestId('new-user-welcome-credits')).toHaveTextContent("You're starting with 1,000 credits.");
+      expect(screen.queryByTestId('new-user-welcome-answers-estimate')).not.toBeInTheDocument();
+    });
+
+    it('quotes only the answers that can still start on Sonnet 5.5, whose hold is 686', () => {
+      setFirstScreen(SONNET_55_CATALOG);
+      renderWelcome();
+      expect(state.admissionCredits).toBe(686);
+      expect(screen.getByTestId('new-user-welcome-answers-estimate')).toHaveTextContent(
+        /^Estimate: about 6 answers on Claude Sonnet 5\.5\./
+      );
+    });
   });
 
   it('shows no estimate when the selected model is not priced', () => {

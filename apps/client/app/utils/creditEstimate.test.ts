@@ -20,11 +20,14 @@ import {
   findAffordableModelOffer,
   preflightAnswerCredits,
   modelAnswerCost,
+  modelCreditEstimate,
   typicalAnswerCredits,
   TYPICAL_ANSWER_INPUT_TOKENS,
   TYPICAL_ANSWER_OUTPUT_TOKENS,
   TYPICAL_PROMPT_TOKENS,
 } from './creditEstimate';
+import { computeDefaultMaxTokens } from './aiSettingsUtils';
+import { OPUS_55_CATALOG, SONNET_55_CATALOG } from './__fixtures__/claudeCatalogModels';
 
 const model = (id: string, name: string, input: number, output: number): ModelInfo =>
   ({
@@ -339,5 +342,87 @@ describe('formatAnswersEstimate', () => {
     expect(formatAnswersEstimate(10_000, null)).toBeNull();
     expect(formatAnswersEstimate(0, sonnet)).toBeNull();
     expect(formatAnswersEstimate(10, sonnet)).toBeNull();
+  });
+});
+
+// A fresh account on the New Chat screen: catalog prices, the model's default max_tokens, thinking off,
+// no context and an empty draft - the inputs the welcome card and the composer banner both price.
+describe('first-screen estimate at catalog prices', () => {
+  const STARTING_CREDITS = 1_000;
+  const firstScreen = (model: ModelInfo, maxTokens = computeDefaultMaxTokens(model)) =>
+    modelCreditEstimate(model, estimateNextInputTokens(undefined, '', model.id), maxTokens, {
+      enabled: false,
+      budget_tokens: 16_000,
+    });
+  const bannerOffer = (selected: ModelInfo) =>
+    findAffordableModelOffer(
+      [OPUS_55_CATALOG, SONNET_55_CATALOG],
+      selected.id,
+      STARTING_CREDITS,
+      estimateNextInputTokens(undefined, '', selected.id),
+      computeDefaultMaxTokens(selected),
+      { enabled: false, budget_tokens: 16_000 }
+    );
+
+  it('holds 1,371 credits to start an Opus 5.5 answer that bills about 120', () => {
+    const estimate = firstScreen(OPUS_55_CATALOG);
+
+    expect(estimate.admissionCredits).toBe(1_371);
+    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(120, 0);
+    // The server's hold for a model that reasons within its output budget (ChatCompletionProcess).
+    expect(estimate.admissionCredits).toBe(
+      usdToCredits(
+        getTextModelCost(
+          OPUS_55_CATALOG,
+          estimateNextInputTokens(undefined, '', OPUS_55_CATALOG.id),
+          reservationOutputTokens(128_000, true)
+        )
+      )
+    );
+  });
+
+  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,371', () => {
+    const estimate = firstScreen(OPUS_55_CATALOG);
+
+    expect(estimateAnswerCount(STARTING_CREDITS, estimate.answer!.creditsPerAnswer, estimate.admissionCredits!)).toBe(
+      0
+    );
+    expect(formatAnswersEstimate(STARTING_CREDITS, estimate.answer, estimate.admissionCredits!)).toBeNull();
+    expect(bannerOffer(OPUS_55_CATALOG)?.current.creditsPerAnswer).toBe(estimate.admissionCredits);
+  });
+
+  it('counts the answers that can still start on Sonnet 5.5 at 1,000 credits, with no banner', () => {
+    const estimate = firstScreen(SONNET_55_CATALOG);
+
+    expect(estimate.admissionCredits).toBe(686);
+    // 1 + floor((1,000 - 686) / 60) = 6, not the 16 that 1,000 / 60 alone would quote.
+    expect(formatAnswersEstimate(STARTING_CREDITS, estimate.answer, estimate.admissionCredits!)).toMatch(
+      /^Estimate: about 6 answers on Claude Sonnet 5\.5\./
+    );
+    expect(bannerOffer(SONNET_55_CATALOG)).toBeNull();
+  });
+
+  it('starts exactly one answer when the balance equals the hold, and none one credit below', () => {
+    const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
+
+    expect(formatAnswersEstimate(1_371, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
+    expect(formatAnswersEstimate(1_370, answer, admissionCredits!)).toBeNull();
+  });
+
+  it('leaves the last answers the hold blocks out of a large balance', () => {
+    const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
+
+    // 1 + floor(98,629 / 120.2) = 821, rounded to 820; 100,000 / 120.2 alone would quote 830.
+    expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(820);
+  });
+
+  it('never quotes more answers than the balance pays for when the hold is below one answer', () => {
+    // A user who lowered max_tokens to 500 is held about 40 credits for an answer that bills about 60.
+    const { answer, admissionCredits } = firstScreen(SONNET_55_CATALOG, 500);
+
+    expect(admissionCredits).toBeLessThan(answer!.creditsPerAnswer);
+    expect(estimateAnswerCount(STARTING_CREDITS, answer!.creditsPerAnswer, admissionCredits!)).toBe(
+      Math.floor(STARTING_CREDITS / answer!.creditsPerAnswer)
+    );
   });
 });

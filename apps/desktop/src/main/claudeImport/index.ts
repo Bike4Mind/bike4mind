@@ -59,5 +59,8 @@ export function registerClaudeImport(ipcMain: Pick<IpcMain, 'handle'>, deps: Pic
   });
   ipcMain.handle(IPC_CHANNELS.claudeImportDismissHint, (_event, id: unknown) => service.dismissHint(id));
   ipcMain.handle(IPC_CHANNELS.claudeImportRemove, (_event, kind: unknown) => service.removeImported(kind));
+  ipcMain.handle(IPC_CHANNELS.claudeImportWatchWebChat, (_event, sessionId: unknown) =>
+    service.watchWebChat(typeof sessionId === 'string' && sessionId ? sessionId : null)
+  );
   return service;
 }

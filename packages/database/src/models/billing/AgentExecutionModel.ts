@@ -508,8 +508,8 @@ export interface IAgentExecution {
   confidenceOverrides?: number[];
 
   /**
-   * Durable optimizer plan ledger (#680). Present only on opti agent runs; rehydrated each
-   * invocation so the decompose-once / plan-completion guards survive continuation Lambdas.
+   * Durable plan ledger. Present only on runs that capture a plan; rehydrated each invocation
+   * so contributed tool-map guards keep their state across continuation Lambdas.
    */
   optiPlanState?: IOptiPlanState;
 

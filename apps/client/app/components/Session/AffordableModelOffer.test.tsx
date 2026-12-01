@@ -4,7 +4,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ModelInfo } from '@bike4mind/common';
 import { getThemeConfig } from '../../utils/themes';
-import { preflightAnswerCredits } from '../../utils/creditEstimate';
+import { estimateNextInputTokens, preflightAnswerCredits } from '../../utils/creditEstimate';
+import { OPUS_55_CATALOG, SONNET_55_CATALOG } from '../../utils/__fixtures__/claudeCatalogModels';
 import { AffordableModelOffer } from './AffordableModelOffer';
 
 vi.mock('./CreditOfferActions', () => ({
@@ -197,5 +198,29 @@ describe('AffordableModelOffer', () => {
       </CssVarsProvider>
     );
     expect(screen.queryByTestId('affordable-model-offer')).toBeNull();
+  });
+
+  // Same first screen as the welcome card tests: 1,000 credits, catalog prices, no context, empty draft.
+  it.each([
+    ['Opus 5.5', OPUS_55_CATALOG, 'Claude Opus 5.5 needs an estimated 1,371 credits to start the next answer'],
+    ['Sonnet 5.5', SONNET_55_CATALOG, null],
+  ])('at 1,000 starting credits on %s, quotes the hold only when it is above the balance', (_name, selected, copy) => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <AffordableModelOffer
+          enabled
+          models={[OPUS_55_CATALOG, SONNET_55_CATALOG]}
+          accessibleModelIds={[OPUS_55_CATALOG.id, SONNET_55_CATALOG.id]}
+          selectedModelId={selected.id}
+          credits={1_000}
+          inputTokens={estimateNextInputTokens(undefined, '', selected.id)}
+          selectedMaxTokens={128_000}
+          thinking={{ enabled: false, budget_tokens: 16_000 }}
+          onSelect={vi.fn()}
+        />
+      </CssVarsProvider>
+    );
+    if (copy) expect(screen.getByTestId('affordable-model-offer')).toHaveTextContent(copy);
+    else expect(screen.queryByTestId('affordable-model-offer')).toBeNull();
   });
 });

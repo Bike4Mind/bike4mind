@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -41,6 +41,22 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const navigate = useNavigate();
   const closePicker = useTutorialPicker(s => s.setOpen);
   const setLaunching = useTutorialPicker(s => s.setLaunching);
+  const pickerOpen = useTutorialPicker(s => s.open);
+
+  const pickerOpenedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pickerOpen) {
+      pickerOpenedAt.current = null;
+      return;
+    }
+    pickerOpenedAt.current = Date.now();
+    void queryClient.prefetchQuery({
+      queryKey: tutorialProgressKey(apiBase),
+      queryFn: transport.progress,
+      staleTime: 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen]);
 
   const goToSession = (sessionId: string) => navigate({ to: '/notebooks/$id', params: { id: sessionId } });
 
@@ -103,7 +119,9 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       progress = await queryClient.fetchQuery({
         queryKey: tutorialProgressKey(apiBase),
         queryFn: transport.progress,
-        staleTime: 0,
+        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. The +1 keeps
+        // a fetch that landed in the very millisecond of the open (stale at age == staleTime) counted as fresh.
+        staleTime: pickerOpenedAt.current === null ? 0 : Date.now() - pickerOpenedAt.current + 1,
       });
     } catch (error) {
       console.warn('Tutorial progress failed', error);
