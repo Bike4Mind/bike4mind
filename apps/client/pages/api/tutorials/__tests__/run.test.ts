@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   owned: new Set<string>(),
   requires: undefined as unknown[] | undefined,
   imageUsable: true,
+  imageLookupFails: false,
   usableAsked: [] as string[],
 }));
 
@@ -107,10 +108,12 @@ vi.mock('@bike4mind/server-utils/tutorials/coreDeps', () => ({
   }),
 }));
 
-vi.mock('@server/tutorials/usableModel', () => ({
-  tutorialUsableModel: () => async (kind: string) => {
-    state.usableAsked.push(kind);
-    return state.imageUsable;
+// The real module, over a stubbed model list, so the route is tested with its actual per-action rule.
+vi.mock('@server/utils/callerImageModels', () => ({
+  listCallerImageModels: async () => {
+    state.usableAsked.push('image');
+    if (state.imageLookupFails) throw new Error('model list down');
+    return state.imageUsable ? [{ id: 'some-model' }] : [];
   },
 }));
 
@@ -134,6 +137,7 @@ beforeEach(() => {
   state.owned.clear();
   state.requires = undefined;
   state.imageUsable = true;
+  state.imageLookupFails = false;
   state.usableAsked = [];
 });
 
@@ -153,6 +157,26 @@ describe('POST /api/tutorials/run with a usable model required', () => {
     state.imageUsable = false;
     expect((await post({ action: 'modules' })).json.modules).toEqual([]);
     expect((await post({ action: 'start', moduleId: 'fixture' })).status).toBe(404);
+  });
+
+  it('lets a running walk carry on when the model goes away, without reading the model list on its steps', async () => {
+    const started = await post({ action: 'start', moduleId: 'fixture' });
+    expect(started.status).toBe(200);
+    state.imageUsable = false;
+    state.usableAsked = [];
+    const sessionId = started.json.sessionId as string;
+    expect((await post({ action: 'advance', moduleId: 'fixture', sessionId, turn: 0 })).status).toBe(200);
+    expect((await post({ action: 'position', moduleId: 'fixture', stepId: 'done', status: 'finished' })).status).toBe(
+      200
+    );
+    expect((await post({ action: 'progress' })).json.modules.fixture).toMatchObject({ status: 'finished' });
+    expect(state.usableAsked).toEqual([]);
+  });
+
+  it('hides only that tutorial, not the whole route, when the model lookup fails', async () => {
+    state.imageLookupFails = true;
+    const listed = await post({ action: 'modules' });
+    expect(listed).toMatchObject({ status: 200, json: { modules: [] } });
   });
 });
 

@@ -9,7 +9,7 @@ const handler = runRoute({
   api: () => baseApi({ auth: 'jwtOnly' }),
   gates: [requireFeatureEnabled(CORE_TUTORIAL_SETTING)],
   bucket: 'tutorials/run',
-  serviceFor: req => coreServiceFor(req, { usableModel: tutorialUsableModel(req) }),
+  serviceFor: (req, action) => coreServiceFor(req, { usableModel: tutorialUsableModel(req, action) }),
 });
 
 export const config = {

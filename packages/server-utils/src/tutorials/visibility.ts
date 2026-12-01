@@ -33,8 +33,9 @@ export interface TutorialAvailabilityContext {
   /** The caller's request: a Studio feature reads its user and, for a paid audience, the user's plan. */
   req: Request;
   /**
-   * `unchecked` only where a walk is already running (the chat path): its recorded turns spend nothing, so a model
-   * that went away mid-walk does not strand it. Listing, start and resume always check.
+   * `unchecked` only where a walk is already running (the chat path, and the run route's in-walk actions): its
+   * recorded turns spend nothing, so a model that went away mid-walk does not strand it. Listing, start and resume
+   * always check (see apps/client/pages/api/tutorials/run.ts).
    */
   usableModel: UsableModelCheck | 'unchecked';
 }

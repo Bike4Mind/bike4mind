@@ -41,8 +41,11 @@ export const isCoreAdmin = (req: TutorialRequest) => isFullAdmin(req.user);
  * that the user may see, on a product surface available to them. Everything else is absent, so it answers exactly
  * like an id nobody ever heard of. Without `usableModel`, a tutorial that requires a usable model is never available.
  */
-export async function coreServiceFor(req: TutorialRequest, options: { usableModel?: UsableModelCheck } = {}) {
-  const usableModel: UsableModelCheck = options.usableModel ?? (async () => false);
+export async function coreServiceFor(
+  req: TutorialRequest,
+  options: { usableModel?: UsableModelCheck | 'unchecked' } = {}
+) {
+  const usableModel = options.usableModel ?? (async () => false);
   const seen = await filterCoreTutorialsVisibleTo(req.user!, CORE_TUTORIALS);
   const available = await Promise.all(seen.map(t => coreTutorialAvailable(t.requires, { req, usableModel })));
   const visible = new Set(seen.filter((_, i) => available[i]).map(t => t.id));
