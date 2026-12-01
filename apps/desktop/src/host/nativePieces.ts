@@ -1,10 +1,12 @@
 /**
  * The optional native pieces a host may run without. composeHost checks each once at start and
- * leaves out what needs a missing one; none of the checks loads a native module.
+ * leaves out what needs a missing one; no check loads a native module.
+ *
+ * node:sqlite is not among them: the runtime core opens it as it loads (main/chat/evaluationBudget.ts),
+ * so it is a requirement, met by Node 24 (checked before anything loads, see headless/cli.ts) and
+ * by Electron's bundled Node. Local history still stays off when its store fails to open.
  */
 export type NativePieces = {
-  /** `node:sqlite`, behind local history. */
-  sqlite: boolean;
   /** `node-pty`, behind the `terminals` capability. */
   pty: boolean;
   /** The Xcode simulator toolchain, behind the simulator tools. */
@@ -14,19 +16,11 @@ export type NativePieces = {
 export type NativePieceProbes = {
   platform: NodeJS.Platform;
   /**
-   * True when the caller's build can load node-pty. Owned by the caller: only its bundler knows
+   * True when the caller's build can find node-pty. Owned by the caller: only its bundler knows
    * where the module sits, and a headless host ships none, so absent means false.
    */
   resolvePty?(): boolean;
 };
-
-function sqliteLoads(): boolean {
-  try {
-    return process.getBuiltinModule('node:sqlite') !== undefined;
-  } catch {
-    return false;
-  }
-}
 
 /** The simulator tools drive Xcode's `xcrun simctl`, so only a Mac has them. */
 export function simulatorToolsPresent(platform: NodeJS.Platform): boolean {
@@ -35,7 +29,6 @@ export function simulatorToolsPresent(platform: NodeJS.Platform): boolean {
 
 export function detectNativePieces(probes: NativePieceProbes): NativePieces {
   return {
-    sqlite: sqliteLoads(),
     pty: probes.resolvePty?.() ?? false,
     simulator: simulatorToolsPresent(probes.platform),
   };

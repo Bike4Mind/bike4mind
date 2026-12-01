@@ -77,7 +77,11 @@ describe('registerChat composes the local host', () => {
     const chat = registerChat(
       auth,
       { version: '1.2.3', onAuthStateChanged: () => () => undefined },
-      { sessionClosed: () => undefined, releaseSessionTerminals: () => undefined, observeStream: () => undefined }
+      {
+        sessionClosed: () => undefined,
+        releaseSessionTerminals: async () => () => undefined,
+        observeStream: () => undefined,
+      }
     );
 
     expect(state.runtimeOptions).toHaveLength(1);

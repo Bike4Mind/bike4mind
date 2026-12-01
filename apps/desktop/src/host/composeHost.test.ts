@@ -90,6 +90,7 @@ const fakeHistory = {} as unknown as LocalHistory;
 async function compose(overrides: Partial<ComposeHostOptions> & { platform?: NodeJS.Platform } = {}) {
   const directory = await root();
   const { platform = 'darwin', ...rest } = overrides;
+  const logger = { debug: vi.fn(), warn: vi.fn() };
   const host = composeHost({
     environment: {
       dataDirectory: join(directory, 'data'),
@@ -98,7 +99,7 @@ async function compose(overrides: Partial<ComposeHostOptions> & { platform?: Nod
       platform,
     },
     auth,
-    logger: { debug: vi.fn(), warn: vi.fn() },
+    logger,
     control: {
       hostId: async () => 'host-1',
       version: '1.2.3',
@@ -113,7 +114,7 @@ async function compose(overrides: Partial<ComposeHostOptions> & { platform?: Nod
     ...rest,
   });
   disposers.push(() => host.dispose());
-  return host;
+  return { host, logger };
 }
 
 describe('composeHost with headless dependencies', () => {
@@ -167,42 +168,32 @@ describe('composeHost with headless dependencies', () => {
 
 describe('composeHost feature detection', () => {
   it('composes every optional piece when all are present', async () => {
-    const host = await compose();
+    const { host, logger } = await compose();
     expect((await info(host.server)).capabilities).toEqual([...KNOWN_HOST_CAPABILITIES]);
     expect(lastRuntimeOptions().machine?.simulator).toBe(simulator);
     expect(host.history).toBe(fakeHistory);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('without node-pty, starts and leaves out only the terminals capability', async () => {
-    const host = await compose({ optional: { history: () => fakeHistory, simulator, resolvePty: () => false } });
+    const { host, logger } = await compose({
+      optional: { history: () => fakeHistory, simulator, resolvePty: () => false },
+    });
     expect((await info(host.server)).capabilities).toEqual(
       KNOWN_HOST_CAPABILITIES.filter(name => name !== 'terminals')
     );
+    expect(logger.warn).toHaveBeenCalledWith('HOST: not offering terminals, pty is missing');
     expect(lastRuntimeOptions().machine?.simulator).toBe(simulator);
     expect(host.history).toBe(fakeHistory);
   });
 
   it('without a caller that resolves node-pty, does not offer terminals', async () => {
-    const host = await compose({ optional: {} });
+    const { host } = await compose({ optional: {} });
     expect((await info(host.server)).capabilities).not.toContain('terminals');
   });
 
-  it('without node:sqlite, starts without local history and changes nothing else', async () => {
-    const getBuiltinModule = process.getBuiltinModule.bind(process);
-    vi.spyOn(process, 'getBuiltinModule').mockImplementation((id: string) =>
-      id === 'node:sqlite' ? undefined : getBuiltinModule(id)
-    );
-    const history = vi.fn(() => fakeHistory);
-    const host = await compose({ optional: { history, simulator, resolvePty: () => true } });
-    expect(history).not.toHaveBeenCalled();
-    expect(host.history).toBeUndefined();
-    expect(keys(lastRuntimeOptions().collaborators)).not.toContain('history');
-    expect((await info(host.server)).capabilities).toEqual([...KNOWN_HOST_CAPABILITIES]);
-    expect(lastRuntimeOptions().machine?.simulator).toBe(simulator);
-  });
-
   it('starts without local history when its store cannot open', async () => {
-    const host = await compose({
+    const { host, logger } = await compose({
       optional: {
         history: () => {
           throw new Error('disk I/O error');
@@ -210,12 +201,62 @@ describe('composeHost feature detection', () => {
       },
     });
     expect(host.history).toBeUndefined();
+    expect(keys(lastRuntimeOptions().collaborators)).not.toContain('history');
+    expect(logger.warn).toHaveBeenCalledWith('CHAT: local history is unavailable: disk I/O error');
   });
 
   it('off a Mac, starts without the simulator tools and changes nothing else', async () => {
-    const host = await compose({ platform: 'linux' });
+    const { host } = await compose({ platform: 'linux' });
     expect(lastRuntimeOptions().machine).toBeUndefined();
     expect(host.history).toBe(fakeHistory);
     expect((await info(host.server)).capabilities).toEqual([...KNOWN_HOST_CAPABILITIES]);
+  });
+});
+
+describe('composeHost wiring', () => {
+  it('hands the runtime and the shared collaborators exactly what the shell passed in', async () => {
+    const shrinkImage = vi.fn(() => null);
+    const changed = vi.fn();
+    const machine = { browser: {}, screen: {} } as unknown as ComposeHostOptions['machine'];
+    const collaborators = { media: {}, mcp: {} } as unknown as ComposeHostOptions['collaborators'];
+    const hooks = { sessionClosed: vi.fn(), observeStream: vi.fn() };
+    const { host } = await compose({
+      shrinkImage,
+      models: { local: { models: async () => [] }, changed },
+      machine,
+      collaborators,
+      hooks,
+    });
+    const options = lastRuntimeOptions() as RecordedOptions & {
+      machine: Record<string, unknown>;
+      collaborators: Record<string, unknown>;
+    };
+    expect(options.machine.browser).toBe(machine?.browser);
+    expect(options.machine.screen).toBe(machine?.screen);
+    expect(options.collaborators.media).toBe(collaborators?.media);
+    expect(options.collaborators.mcp).toBe(collaborators?.mcp);
+    expect(options.collaborators.attachments).toBe(host.attachments);
+    expect(options.collaborators.models).toBe(host.models);
+    expect(options.hooks).toBe(hooks);
+    // Private, read only to prove the shell's pieces reached the stores built here.
+    expect((host.attachments as unknown as { shrink?: unknown }).shrink).toBe(shrinkImage);
+    expect((host.models as unknown as { deps: { changed?: unknown } }).deps.changed).toBe(changed);
+  });
+
+  it('disposes the server, the runtime, the uploads and the permission stack, in that order', async () => {
+    const { host } = await compose();
+    const calls = [
+      vi.spyOn(host.server, 'dispose'),
+      vi.spyOn(host.runtime.service, 'dispose'),
+      ...(host.runtime.uploads ? [vi.spyOn(host.runtime.uploads, 'dispose')] : []),
+      vi.spyOn(host.skills, 'dispose'),
+      vi.spyOn(host.permissions, 'dispose'),
+    ];
+    expect(host.runtime.uploads).not.toBeNull();
+    host.dispose();
+    // The runtime's own dispose also reaches the stack, so each piece's last call is composeHost's.
+    const order = calls.map(spy => spy.mock.invocationCallOrder.at(-1) ?? 0);
+    expect(order).not.toContain(0);
+    expect([...order].sort((left, right) => left - right)).toEqual(order);
   });
 });

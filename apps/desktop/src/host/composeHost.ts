@@ -43,13 +43,13 @@ export type AppCollaborators = Pick<
 /** The machine tools that need a desktop session; the simulator goes through `optional`. */
 export type AppMachineTools = Omit<HostMachineTools, 'simulator'>;
 
-/** Pieces built only when their native module is present (see nativePieces.ts). */
+/** Pieces a host may run without; see nativePieces.ts. */
 export type OptionalHostPieces = {
-  /** Built only when node:sqlite loads; a store that fails to open leaves history off. */
+  /** A store that fails to open leaves history off rather than failing the host. */
   history?(): NonNullable<HostCollaborators['history']>;
   /** Offered only where the simulator toolchain exists. */
   simulator?: NonNullable<HostMachineTools['simulator']>;
-  /** True when node-pty loads; see NativePieceProbes.resolvePty. */
+  /** True when node-pty can be found; see NativePieceProbes.resolvePty. */
   resolvePty?(): boolean;
 };
 
@@ -95,17 +95,20 @@ const CAPABILITY_NEEDS: Partial<Record<HostCapability, keyof NativePieces>> = { 
 
 function availableCapabilities(
   capabilities: readonly HostCapability[],
-  native: NativePieces
+  native: NativePieces,
+  logger: ChatServiceLogger
 ): readonly HostCapability[] {
   return capabilities.filter(capability => {
     const piece = CAPABILITY_NEEDS[capability];
-    return piece === undefined || native[piece];
+    if (piece === undefined || native[piece]) return true;
+    logger.warn(`HOST: not offering ${capability}, ${piece} is missing`);
+    return false;
   });
 }
 
-function openHistory(options: ComposeHostOptions, native: NativePieces): HostCollaborators['history'] {
+function openHistory(options: ComposeHostOptions): HostCollaborators['history'] {
   const create = options.optional?.history;
-  if (!create || !native.sqlite) return undefined;
+  if (!create) return undefined;
   // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
   try {
     return create();
@@ -136,7 +139,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     },
     options.models.local
   );
-  const history = openHistory(options, native);
+  const history = openHistory(options);
   const simulator = native.simulator ? options.optional?.simulator : undefined;
 
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
@@ -165,7 +168,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
 
   const control = createHostControl({
     ...options.control,
-    capabilities: availableCapabilities(options.control.capabilities, native),
+    capabilities: availableCapabilities(options.control.capabilities, native, logger),
   });
   const server = new HostServer(runtime, relay, logger, control);
 

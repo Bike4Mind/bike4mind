@@ -14,8 +14,9 @@ export type LocalHostControlOptions = {
 };
 
 /**
- * This machine's Desktop as a host, as composeHost's `control`. It has every capability the protocol names, and it signs in
- * through its own window, so `host/auth/start` is refused rather than started here.
+ * This machine's Desktop as a host, as composeHost's `control`. It offers every capability the
+ * protocol names (composeHost drops any whose native piece is missing), and it signs in through
+ * its own window, so `host/auth/start` is refused rather than started here.
  *
  * Local chat goes through the host handshake, so an unreadable `host-id` must not take it offline:
  * the host runs under an id made for this launch instead, and the next launch reads the file again.
