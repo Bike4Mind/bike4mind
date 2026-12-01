@@ -240,4 +240,140 @@ describe('generate-premium-glue.mjs', () => {
       expect(exists(root, CORE)).toBe(false);
     });
   });
+
+  describe('mcpTools', () => {
+    const MCP_TOOLS = 'packages/server-utils/src/premium-generated/premiumMcpTools.generated.ts';
+    const scope = { value: 'example:read', label: 'Read example', description: 'Read example data.', endpoints: [] };
+    const tool = {
+      name: 'example_lookup',
+      title: 'Look up an example',
+      description: 'Fetch one example record.',
+      method: 'GET',
+      path: '/api/premium-example/items/{itemId}',
+      requiredScopes: ['example:read'],
+      requiredEntitlement: 'example:pro',
+      params: [
+        { name: 'itemId', type: 'string', description: 'Item id', required: true, in: 'path' },
+        { name: 'kind', type: 'enum', enum: ['a', 'b'], description: 'Kind', required: false, in: 'query' },
+      ],
+    };
+
+    const withTools = (tools: unknown, scopes: unknown[] = [scope]) =>
+      makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { apiKeyScopes: scopes, mcpTools: tools } }],
+      });
+
+    it('emits an empty array when no overlay is present', () => {
+      const root = makeTree({ premiumDir: false });
+      expect(run(root).status).toBe(0);
+      expect(read(root, MCP_TOOLS)).toContain('premiumMcpTools: readonly PremiumMcpTool[] = [];');
+    });
+
+    it('emits the validated entries as a typed array', () => {
+      const root = withTools([tool]);
+      const result = run(root);
+
+      expect(result.status).toBe(0);
+      const content = read(root, MCP_TOOLS);
+      expect(content).toContain("import type { PremiumMcpTool } from '@bike4mind/common';");
+      expect(content).toContain('"name": "example_lookup"');
+      expect(content).toContain('"requiredEntitlement": "example:pro"');
+      expect(content).toContain('"enum": [\n          "a",\n          "b"\n        ]');
+    });
+
+    it('accepts a scope declared by another overlay', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [
+          { name: '@fixture/fx', dir: 'fx', contributions: { mcpTools: [tool] } },
+          { name: '@fixture/gx', dir: 'gx', contributions: { apiKeyScopes: [scope] } },
+        ],
+      });
+      expect(run(root).status).toBe(0);
+    });
+
+    const body = { name: 'example_create', method: 'POST', path: '/api/premium-example/items', params: [] };
+    it.each([
+      ['a name that breaks the pattern', { ...tool, name: 'Bad-Name' }, 'must match'],
+      ['a name that is too short', { ...tool, name: 'ab' }, 'must match'],
+      ['a path outside the overlay prefix', { ...tool, path: '/api/other/{itemId}' }, 'must start with /api/premium-'],
+      [
+        'a path that is not absolute',
+        { ...tool, path: '//host/api/premium-example/{itemId}' },
+        'must start with /api/premium-',
+      ],
+      [
+        'a path placeholder with no param',
+        { ...tool, path: '/api/premium-example/{missing}' },
+        'no param with in "path" named "missing"',
+      ],
+      ['a path param the path lacks', { ...tool, path: '/api/premium-example/items' }, 'the path has no {itemId}'],
+      ['no required scopes', { ...tool, requiredScopes: [] }, 'non-empty array'],
+      ['a scope no overlay declares', { ...tool, requiredScopes: ['example:write'] }, 'which no overlay declares'],
+      [
+        'enum values on a string param',
+        { ...tool, params: [tool.params[0], { ...tool.params[1], type: 'string' }] },
+        'has enum values but its type is "string"',
+      ],
+      [
+        'an enum param without values',
+        { ...tool, params: [tool.params[0], { ...tool.params[1], enum: undefined }] },
+        'needs a non-empty enum array',
+      ],
+      [
+        'an unknown param type',
+        { ...tool, params: [tool.params[0], { ...tool.params[1], type: 'date' }] },
+        'type of param "kind"',
+      ],
+      [
+        'a body param on a GET',
+        {
+          ...tool,
+          params: [...tool.params, { name: 'b', type: 'string', description: 'B', required: false, in: 'body' }],
+        },
+        'cannot be in the body of a GET',
+      ],
+      ['an unknown method', { ...tool, method: 'DELETE' }, 'method of "example_lookup"'],
+      ['an unknown field', { ...tool, secret: 'x' }, 'unknown field "secret"'],
+      ['a bad entitlement', { ...tool, requiredEntitlement: 'Not Valid' }, 'requiredEntitlement'],
+      ['an optional path param', { ...tool, params: [{ ...tool.params[0], required: false }] }, 'must be required'],
+      [
+        'a POST body entry with a duplicate param',
+        {
+          ...tool,
+          ...body,
+          params: [
+            { name: 'a', type: 'string', description: 'A', required: false, in: 'body' },
+            { name: 'a', type: 'string', description: 'A', required: false, in: 'body' },
+          ],
+        },
+        'declared twice',
+      ],
+    ])('fails the build on %s', (_label, entry, message) => {
+      const result = run(withTools([entry]));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('invalid mcpTools from package "@fixture/fx"');
+      expect(result.stderr).toContain(message);
+    });
+
+    it('fails the build on a name declared twice across overlays', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [
+          { name: '@fixture/fx', dir: 'fx', contributions: { apiKeyScopes: [scope], mcpTools: [tool] } },
+          { name: '@fixture/gx', dir: 'gx', contributions: { mcpTools: [tool] } },
+        ],
+      });
+      const result = run(root);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('is already declared by package "@fixture/fx"');
+    });
+
+    it('fails the build when mcpTools is not an array', () => {
+      const result = run(withTools({ name: 'x' }));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('expected an array');
+    });
+  });
 });
