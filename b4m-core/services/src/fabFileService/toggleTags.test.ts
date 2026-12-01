@@ -777,6 +777,28 @@ describe('toggleTags - prefix-arm-only membership (no meta-tag on the file)', ()
     expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
   });
 
+  it('rejects the whole bulk call, writing no file, when only one file is refused a prefix-arm join', async () => {
+    const adapters = makeAdapters([
+      { id: 'f1', userId: 'owner', tags: [] },
+      { id: 'f2', userId: 'other', tags: [] },
+    ]);
+    adapters.db.dataLakes.find = vi
+      .fn()
+      .mockResolvedValue([
+        lake({ createdByUserId: 'owner' }),
+        lake({ id: 'lake2', datalakeTag: 'datalake:lake2', createdByUserId: 'other' }),
+      ]);
+
+    await expect(toggleTags('owner', { ids: ['f1', 'f2'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'You do not have permission to add files to this data lake via tag "lk:invoices"'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+    expect(adapters.db.fabFiles.pullTagsByFabFileId).not.toHaveBeenCalled();
+    expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+    expect(adapters.store.get('f1')?.tags).toEqual([]);
+    expect(adapters.store.get('f2')?.tags).toEqual([]);
+  });
+
   it('recomputes a shared lake once for a batch where every file leaves it', async () => {
     const adapters = makeAdapters([
       file('f1', [{ name: 'lk:invoices', strength: 1 }]),

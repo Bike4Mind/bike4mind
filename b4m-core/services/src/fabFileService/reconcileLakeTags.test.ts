@@ -620,6 +620,23 @@ describe('reconcileLakeTags', () => {
       expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
     });
 
+    it('refuses the whole write when one of two lakes sharing a prefix refuses the join', async () => {
+      const managed = lake({ id: 'managed', datalakeTag: 'datalake:managed', createdByUserId: 'owner' });
+      const transferred = lake({ id: 'moved', datalakeTag: 'datalake:moved', createdByUserId: 'owner' });
+      const adapters = withPrefixLakes([], [managed, transferred]);
+      (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {
+        listActiveByLakes: vi
+          .fn()
+          .mockResolvedValue([{ dataLakeId: 'moved', principalType: 'user', principalId: 'new-owner', role: 'owner' }]),
+      };
+
+      await expect(reconcileLakeTags(owner, 'f1', [], [tag('lk:invoices', 1)], adapters as never)).rejects.toThrow(
+        'You do not have permission to add files to this data lake via tag "lk:invoices"'
+      );
+      expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+      expect(adapters.db.fabFiles.pullTagsByFabFileId).not.toHaveBeenCalled();
+    });
+
     it('refuses a prefix-arm join by the creator once ownership has moved to someone else', async () => {
       const adapters = withPrefixLakes([], [lake({ createdByUserId: 'owner' })]);
       (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {
