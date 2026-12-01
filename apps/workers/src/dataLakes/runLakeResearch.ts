@@ -20,7 +20,7 @@ import {
   recordOperationalUsage,
   spendFreezeService,
 } from '@bike4mind/services';
-import { resolveWebSearchProviders, safeHostname, searchWithHedge } from '@bike4mind/services/llm';
+import { resolveWebSearchProviders, safeHostname, searchResearchPages } from '@bike4mind/services/llm';
 import { getAvailableModels, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
@@ -81,7 +81,13 @@ export interface ResearchRunOutcome {
  */
 async function fetchSourceForProposal(url: string, logger: Logger) {
   try {
-    const { title, textContent, mimeType, finalUrl } = await fetchAndParseURL(url, { logger });
+    const { title, textContent, mimeType, finalUrl, chromeOnly } = await fetchAndParseURL(url, { logger });
+    // Only navigation survived pruning: the judge scored the search snippet, not this text, so a
+    // proposal built from it would carry site chrome as its excerpt. Counted as `fetchFailed`.
+    if (chromeOnly) {
+      logger.info('[lakeResearch] fetched page held only site chrome', { url });
+      return { unreadable: true as const };
+    }
     const isExtractableText = typeof textContent === 'string' && mimeType.startsWith('text/');
     return { title, finalUrl, text: isExtractableText ? textContent : undefined };
   } catch (error) {
@@ -569,9 +575,9 @@ export async function runLakeResearch(
       ...(isFeedRun ? { readFeed: (url: string) => readFeedFromUrl(url, logger) } : {}),
       search: async (query, maxResults, recencyDays) => {
         if (!provider) throw new Error('Web search is not available for this run');
-        let outcome: Awaited<ReturnType<typeof searchWithHedge>>;
+        let outcome: Awaited<ReturnType<typeof searchResearchPages>>;
         try {
-          outcome = await searchWithHedge(provider, backup, query, maxResults, { recencyDays });
+          outcome = await searchResearchPages(provider, backup, query, maxResults, { recencyDays });
         } catch (error) {
           logger.error('[lakeResearch] search failed', {
             runId,
@@ -582,7 +588,7 @@ export async function runLakeResearch(
           });
           throw error;
         }
-        const { results: rawHits, servedBy } = outcome;
+        const { results: rawHits, servedBy, calls: searchCalls } = outcome;
         // Classification reads the stored URL, so a provider redirect must be resolved here.
         // Sequential: concurrent requests to the redirect host may be refused. The log records why each one fails.
         const sleep = options.sleep ?? defaultSleep;
@@ -602,8 +608,11 @@ export async function runLakeResearch(
           entries.push({ hit, position: index + 1, url, resolved, via, detail, cookies: retryCookies });
         }
 
+        // A link whose display host the source lists would drop gets no wait: the run drops it either way.
         const isRetryable = (entry: (typeof entries)[number]) =>
-          entry.resolved === 'unresolved' && dataLakeResearchService.isRetryableUnresolved(entry.detail);
+          entry.resolved === 'unresolved' &&
+          dataLakeResearchService.isRetryableUnresolved(entry.detail) &&
+          dataLakeResearchService.displayHostDropVerdict(entry.hit.displayHost, claimed.levers) === null;
         const eligible = entries.filter(isRetryable).length;
         const retryTargets = entries.filter(isRetryable).slice(0, GOTO_RETRY_MAX_LINKS);
         const timeLeft = () => options.remainingTimeMs?.() ?? Number.POSITIVE_INFINITY;
@@ -666,6 +675,7 @@ export async function runLakeResearch(
         logger.log('[lakeResearch] search', {
           runId,
           provider: servedBy.name,
+          searchCalls,
           query,
           maxResults,
           recencyDays,
@@ -692,6 +702,7 @@ export async function runLakeResearch(
           url: hit.url,
           snippet: hit.snippet,
           ...(hit.unresolvedRedirect ? { unresolvedRedirect: true } : {}),
+          ...(hit.unresolvedRedirect && hit.displayHost ? { displayHost: hit.displayHost } : {}),
         }));
       },
       judge: async candidate => {
@@ -755,7 +766,13 @@ export async function runLakeResearch(
 
     let result: Awaited<ReturnType<typeof dataLakeResearchService.executeResearchRun>>;
     try {
-      result = await dataLakeResearchService.executeResearchRun(claimed.levers, runId, ports, storedFeedCursor);
+      result = await dataLakeResearchService.executeResearchRun(
+        claimed.levers,
+        runId,
+        ports,
+        storedFeedCursor,
+        claimed.configId
+      );
     } catch (error) {
       if (!(error instanceof dataLakeResearchService.FeedUnavailableError)) throw error;
       // Settled, not rethrown: an SQS retry would hit the same dead feed. The schedule tries again next cadence.

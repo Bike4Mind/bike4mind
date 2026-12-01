@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { organizationService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -17,7 +18,7 @@ import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigA
 import { organizationRepository } from '@bike4mind/database/infra';
 import { userApiKeyRepository, userRepository } from '@bike4mind/database/auth';
 import { recordAdminActionFromRequest, userAuditTarget } from '@bike4mind/server-utils/utils/adminAudit';
-import { groupRepository } from '@bike4mind/database/social';
+import { groupRepository, inviteRepository } from '@bike4mind/database/social';
 import { OrganizationEvents, toSafeOrganization } from '@bike4mind/common';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
@@ -70,7 +71,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
       : null;
     const result = await organizationService.revokeAccess(
       req.user,
-      { ...(req.query as any) },
+      // The offboarding dialog's transfer target also takes the pages, so one removal hands the
+      // member's org content to one person.
+      { ...(req.query as any), pageSuccessorUserId: reassignTo },
       {
         db: {
           organizations: organizationRepository,
@@ -79,6 +82,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           userApiKeys: userApiKeyRepository,
+          publishedArtifacts: publishedArtifactRepository,
+          invites: inviteRepository,
           ...lakeConfigAuditDb,
         },
         // Resolved here rather than in the service: whether this removal came from a browser
@@ -99,6 +104,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
       details: {
         organizationName: result.organization.name,
         revokedOrgBilledKeys: result.revokedOrgBilledApiKeyIds.length,
+        transferredPages: result.transferredPageCount,
       },
     });
     if (reassignTo && reassigned && Object.values(reassigned).some(count => count > 0)) {

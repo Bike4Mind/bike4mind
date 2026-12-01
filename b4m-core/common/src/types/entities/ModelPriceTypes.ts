@@ -43,8 +43,11 @@ export const ModelPrice = z.object({
   modelId: z.string(),
   unit: z.enum(MODEL_PRICE_UNITS).default('per_token'),
   /**
-   * Tier map mirroring ModelInfo.pricing: keys are input-token thresholds
-   * (stringified numbers - JSON/Mongo map keys), values in USD per token
+   * Tier map mirroring ModelInfo.pricing: keys are inclusive upper bounds on
+   * the prompt's input tokens (stringified numbers - JSON/Mongo map keys), and
+   * the largest key also covers every prompt above it. {272000: a, 1050000: b}
+   * bills a up to 272,000 tokens and b above; {0: a} bills every prompt at a.
+   * Values are in USD per token
    * (per minute/image for non-token units, using `input` as the unit rate).
    * Keys must be digits: Number('anything else') is NaN, which scrambles
    * getTextModelCost tier selection.
@@ -91,6 +94,9 @@ export interface IModelPriceRepository extends IBaseRepository<IModelPriceDocume
 
   /** All rows in force at the given time (default now): newest effectiveFrom <= at, one per model+unit. */
   rowsInForce(at?: Date): Promise<IModelPrice[]>;
+
+  /** Newest row per model+unit among rows carrying exactly this note, regardless of effectiveFrom. */
+  newestRowsWithNote(note: string): Promise<IModelPrice[]>;
 
   /** Full history for one model, newest first (audit / invoice disputes). */
   historyForModel(modelId: string): Promise<IModelPrice[]>;

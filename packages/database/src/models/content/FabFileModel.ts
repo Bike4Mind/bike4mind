@@ -6,6 +6,7 @@ import {
   type ChunkStallReason,
   DATALAKE_TAG_PREFIX,
   DataLakeMembershipScope,
+  DataLakeTeardownScope,
   type DataLakeMembershipFileCounts,
   type DataLakeLiveMember,
   type DataLakeSweptFile,
@@ -43,7 +44,7 @@ import mongoose, { Model, PipelineStage, Schema } from 'mongoose';
 import { getAtlasIndexForModel, getAtlasIndexStatus as getAtlasIndexStatusForModel } from '@bike4mind/fab-pipeline';
 import { convertId, convertIds, softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
-import { addLowercaseField, USE_DOCUMENTDB } from '../../utils/documentdb-compat';
+import { addLowercaseField } from '../../utils/lowercaseField';
 import { ShareableDocumentRepository, ShareableDocumentSchema } from './SharableDocumentModel';
 import {
   buildFabFileSearchQuery,
@@ -57,6 +58,7 @@ import {
   buildDataLakeMembershipQuery,
   buildDataLakePrefixOnlyMembershipFilter,
   buildLacksContentPrefixTagFilter,
+  buildDataLakeTeardownFilter,
   buildNoOtherLakeMetaTagFilter,
   LAKE_REPORTING_EXCLUDED_STATUS,
 } from '../../queries/dataLakeLifecycleScope';
@@ -626,8 +628,7 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
     ];
 
     // any: $vectorSearch and the $meta vectorSearchScore projection are Atlas-only aggregation
-    // syntax outside Mongoose's typed PipelineStage union; see documentdb-compat.ts's module
-    // header for the same any-at-the-aggregation-boundary rationale.
+    // syntax outside Mongoose's typed PipelineStage union.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const docs = await this.fabFileChunkModel.aggregate(pipeline as any);
     return docs.map((d: { _id: unknown; fabFileId: unknown; text?: string; score: number }) => ({
@@ -1627,38 +1628,31 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const prefixPattern = usablePrefixes.map(p => escapeRegex(p)).join('|');
     const prefixRegex = new RegExp(`^(${prefixPattern})`);
 
-    // Each file's matched tag names as a deduped set. The default path filters in place; DocumentDB
-    // compatibility mode unwinds instead, with the $unwind/$match pair the old per-tag counter ran there.
-    const ownTagSet: PipelineStage[] = USE_DOCUMENTDB()
-      ? [
-          { $unwind: '$tags' },
-          { $match: { $and: [{ 'tags.name': { $regex: prefixRegex } }, { 'tags.name': NOT_META_TAG }] } },
-          { $group: { _id: '$_id', own: { $addToSet: '$tags.name' } } },
-        ]
-      : [
-          {
-            $project: {
-              own: {
-                $setUnion: [
-                  {
-                    $filter: {
-                      input: '$tags.name',
-                      cond: {
-                        // $regexMatch throws on a non-string input (the old $match skipped it); tags
-                        // are [Object] in the schema, so test the type first. $and short-circuits.
-                        $and: [
-                          { $eq: [{ $type: '$$this' }, 'string'] },
-                          { $regexMatch: { input: '$$this', regex: prefixRegex } },
-                          { $not: [{ $regexMatch: { input: '$$this', regex: META_TAG_REGEX } }] },
-                        ],
-                      },
-                    },
+    // Each file's matched tag names as a deduped set.
+    const ownTagSet: PipelineStage[] = [
+      {
+        $project: {
+          own: {
+            $setUnion: [
+              {
+                $filter: {
+                  input: '$tags.name',
+                  cond: {
+                    // $regexMatch throws on a non-string input (the old $match skipped it); tags
+                    // are [Object] in the schema, so test the type first. $and short-circuits.
+                    $and: [
+                      { $eq: [{ $type: '$$this' }, 'string'] },
+                      { $regexMatch: { input: '$$this', regex: prefixRegex } },
+                      { $not: [{ $regexMatch: { input: '$$this', regex: META_TAG_REGEX } }] },
+                    ],
                   },
-                ],
+                },
               },
-            },
+            ],
           },
-        ];
+        },
+      },
+    ];
 
     // The aggregate stops at one row per distinct tag set, weighted by how many files share it, and
     // the path expansion runs in JS through the same countTagPathsByTagSet the client trees use, so
@@ -3530,9 +3524,13 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return restored;
   }
 
-  async softDeleteByDataLakeTag(scope: DataLakeMembershipScope, at: Date = new Date()): Promise<DataLakeSweptFile[]> {
+  async softDeleteByDataLakeTag(
+    scope: DataLakeMembershipScope,
+    teardown: DataLakeTeardownScope,
+    at: Date = new Date()
+  ): Promise<DataLakeSweptFile[]> {
     const docs = await this.fabFileModel.find(
-      { ...buildDataLakeMembershipFilter(scope), deletedAt: null },
+      { ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: null },
       { _id: 1, userId: 1, organizationId: 1, fileSize: 1, storageChargedAt: 1, status: 1, createdAt: 1 }
     );
     if (docs.length === 0) return [];
@@ -3548,7 +3546,11 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // undeleteByDataLakeTag's own per-row modifiedCount gate for the identical reason.
     const flipped: DataLakeSweptFile[] = [];
     for (const doc of docs) {
-      const result = await this.fabFileModel.updateOne({ _id: doc._id, deletedAt: null }, { $set: { deletedAt: at } });
+      // Membership can change after enumeration; only the final write may decide to delete.
+      const result = await this.fabFileModel.updateOne(
+        { $and: [buildDataLakeTeardownFilter(scope, teardown), { _id: doc._id, deletedAt: null }] },
+        { $set: { deletedAt: at } }
+      );
       if (result.modifiedCount === 1) {
         flipped.push(toSweptFile(doc));
       }
@@ -3658,6 +3660,16 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]> {
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
+      .setOptions({ includeDeleted: true });
+    return docs.map(d => d._id.toString());
+  }
+
+  async findTeardownIdsByDataLakeTag(
+    scope: DataLakeMembershipScope,
+    teardown: DataLakeTeardownScope
+  ): Promise<string[]> {
+    const docs = await this.fabFileModel
+      .find({ ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: { $ne: null } }, { _id: 1 })
       .setOptions({ includeDeleted: true });
     return docs.map(d => d._id.toString());
   }
@@ -4413,12 +4425,10 @@ FabFileSchema.index({ moderationStatus: 1, deletedAt: 1, moderationAttempts: 1, 
 FabFileSchema.index({ 'sourceMetadata.generatedCopyKey': 1 }, { sparse: true });
 
 // No index currently serves the `fileName` sort's `_id` tiebreaker (buildFabFileSearchQuery).
-// Two things to know before adding one: (a) any future `fileName` sort index would need
-// `collation: {locale: 'en'}` to be usable at all - buildFabFileSearchQuery sets that collation
-// on every non-DocumentDB query, and a simple-collation index cannot bound or sort a string key
-// under a different collation (same reason as email_ci/username_ci in UserModel.ts:911-926); and
-// (b) the plugin's `{fileNameLower: 1}` index below stops serving the DocumentDB-branch sort once
-// `_id` is appended to it, since that index has no `_id` key of its own.
+// Any future `fileName` sort index would need `collation: {locale: 'en'}` to be usable at all -
+// buildFabFileSearchQuery sets that collation on every query, and a simple-collation index cannot
+// bound or sort a string key under a different collation (same reason as email_ci/username_ci in
+// UserModel.ts).
 FabFileSchema.plugin(addLowercaseField, { fields: ['fileName'] });
 
 export const FabFile =

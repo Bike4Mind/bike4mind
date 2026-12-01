@@ -62,7 +62,6 @@ import { convertIds } from '../../utils/mongo';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
-import { executeFacetCompatible } from '../../utils/documentdb-compat';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
 import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
@@ -591,7 +590,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.existsOtherUserWithValue('username', username, excludeUserId);
   }
 
-  // A regex rather than .collation() for DocumentDB portability (see existsOtherUserWithValue).
+  // A regex rather than .collation(), for the reason given on existsOtherUserWithValue.
   // A null emailVerifiedAt is a legacy verified row from before the field was written.
   async existsVerifiedUserOnEmailDomain(domain: string, verifiedBefore: Date): Promise<boolean> {
     const normalized = domain.trim().toLowerCase();
@@ -607,9 +606,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return (await this.model.exists(filter)) !== null;
   }
 
-  // An anchored case-insensitive regex instead of .collation(): DocumentDB has no collation
-  // support (see documentdb-compat.ts), so this is the one form that matches the same rows on
-  // both engines. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
+  // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
+  // it into a collation lookup is a separate change. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
   private async existsOtherUserWithValue(
     field: 'email' | 'username',
     value: string,
@@ -1159,8 +1157,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { findSessionIdsByUserId: deps.findSessionIdsByUserId }
     );
 
-    // Execute with DocumentDB compatibility
-    const result = await executeFacetCompatible(this.model, pipeline, facetStages);
+    const result = await this.model.aggregate([...pipeline, { $facet: facetStages }] as unknown as PipelineStage[]);
 
     const totalCount = result[0]?.totalCount?.[0]?.count ?? 0;
     const totalPages = Math.ceil(totalCount / limit);
@@ -2515,6 +2512,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // security-relevant mutations (password reset, MFA change, OAuth unlink)
     // to invalidate every previously-issued token server-side.
     tokenVersion: { type: Number, default: 0 },
+    // Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts).
+    roleAssignmentVersion: { type: Number, select: false },
     // force password change on first login (admin-created users)
     forcePasswordChangeRequired: { type: Boolean, default: false },
 

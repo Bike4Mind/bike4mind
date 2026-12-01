@@ -352,6 +352,34 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     return ids.map(String);
   }
 
+  // No batch id: a client deactivation is not undone key by key, and the spoke re-mints after reactivation.
+  // Keys a bulk suspend already disabled lose their batch id so that suspend's undo cannot revive them.
+  async revokeLiveExchangeKeysByOAuthClientId(
+    oauthClientId: string,
+    { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
+  ): Promise<{ revokedCount: number; keyIds: string[] }> {
+    const scope = { 'metadata.createdFrom': 'oauth-exchange', 'metadata.oauthClientId': oauthClientId };
+    const revokedAt = new Date();
+    const result = await this.model.updateMany(
+      { ...scope, status: { $ne: ApiKeyStatus.DISABLED } },
+      { $set: { status: ApiKeyStatus.DISABLED, revokedAt, revokedBy, revokedReason } },
+      { runValidators: true }
+    );
+    const revoked =
+      result.modifiedCount === 0
+        ? []
+        : await this.model
+            .find({ ...scope, status: ApiKeyStatus.DISABLED, revokedAt })
+            .select('_id')
+            .lean<{ _id: unknown }[]>();
+    await this.model.updateMany(
+      { ...scope, status: ApiKeyStatus.DISABLED, revokedBatchId: { $exists: true } },
+      { $unset: { revokedBatchId: 1 } },
+      { runValidators: true }
+    );
+    return { revokedCount: result.modifiedCount, keyIds: revoked.map(key => String(key._id)) };
+  }
+
   /**
    * Undo of `revokeLiveByUserId`: restores each key's prior status, but only for keys of this user still
    * DISABLED by that same batch, so a key revoked again since (by anyone) stays revoked.

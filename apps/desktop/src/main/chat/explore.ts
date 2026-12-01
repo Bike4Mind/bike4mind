@@ -14,9 +14,8 @@ import type { ExploreContext } from './tools/types';
  */
 export const EXPLORE_MODELS: readonly string[] = [
   ChatModels.CLAUDE_5_SONNET,
-  ChatModels.CLAUDE_5_SONNET_BEDROCK,
+  ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
   ChatModels.CLAUDE_4_6_SONNET,
-  ChatModels.CLAUDE_4_6_SONNET_BEDROCK,
   ChatModels.CLAUDE_4_5_SONNET,
   ChatModels.CLAUDE_4_5_SONNET_BEDROCK,
   ChatModels.GPT5_4_MINI,

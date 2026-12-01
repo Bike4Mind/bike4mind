@@ -380,6 +380,12 @@ export interface ResolvedDefaultChatModel {
   models?: ModelInfo[];
 }
 
+const DIRECT_TWIN_OF_BEDROCK_DEFAULT: Readonly<Record<string, string>> = {
+  [ChatModels.CLAUDE_5_5_SONNET_BEDROCK]: ChatModels.CLAUDE_5_5_SONNET,
+  // The previous schema default, still stored on deployments that saved it explicitly.
+  [ChatModels.CLAUDE_5_SONNET_BEDROCK]: ChatModels.CLAUDE_5_SONNET,
+};
+
 /**
  * Resolve the default chat model for a request that omits `model`.
  *
@@ -400,17 +406,14 @@ export async function resolveDefaultChatModel(params: {
   userId: string;
   logger?: Logger;
 }): Promise<ResolvedDefaultChatModel> {
-  const cloudDefault = params.configuredModel || ChatModels.CLAUDE_5_SONNET_BEDROCK;
+  const cloudDefault = params.configuredModel || ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
 
   if (process.env.B4M_SELF_HOST !== 'true') {
     return { model: cloudDefault };
   }
 
   const keepExplicitBedrock = !!params.configuredModel && bedrockClientCredentials() !== null;
-  const configuredDefault =
-    cloudDefault === ChatModels.CLAUDE_5_SONNET_BEDROCK && !keepExplicitBedrock
-      ? ChatModels.CLAUDE_5_SONNET
-      : cloudDefault;
+  const configuredDefault = (!keepExplicitBedrock && DIRECT_TWIN_OF_BEDROCK_DEFAULT[cloudDefault]) || cloudDefault;
 
   const logger = params.logger ?? new Logger();
   const apiKeys = (await apiKeyService.getEffectiveLLMApiKeys(

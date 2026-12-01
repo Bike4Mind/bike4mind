@@ -26,6 +26,7 @@ import {
   seededModelIds,
   type ResolvedCatalogRecord,
 } from '@bike4mind/llm-adapters';
+import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
 import { modelListChanges } from './modelListImpact';
 import { planCatalogWrites, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
@@ -280,6 +281,15 @@ async function executeRun(
       `${LOG_PREFIX} bedrock skipped: self-host has no BEDROCK_AWS_ACCESS_KEY_ID/BEDROCK_AWS_SECRET_ACCESS_KEY ` +
         '(AWS_* are the MinIO credentials)'
     );
+  }
+  if (!credentials.isSelfHost) {
+    const unkeyed = PLATFORM_KEY_PROVIDERS.filter(provider => !credentials[provider]);
+    if (unkeyed.length > 0) {
+      logger.warn(
+        `${LOG_PREFIX} ${unkeyed.join(', ')} skipped: no platform key in admin settings ` +
+          '(anthropicDemoKey / openaiDemoKey), so its catalog is not being watched'
+      );
+    }
   }
   const history = await recentRunHistory(adapters, startedAt);
   const minInterval = options.minSourceIntervalMs ?? DEFAULT_MIN_SOURCE_INTERVAL_MS;

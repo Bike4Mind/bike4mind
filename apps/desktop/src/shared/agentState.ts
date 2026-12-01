@@ -3,6 +3,7 @@ import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs } fro
 import type { WorkerTask } from './orchestration';
 
 export const MISSING_TASK_RESULT_REASON = 'The attempt stopped without a structured result.';
+export const MISSING_TASK_RESULT_EVIDENCE = 'Read the attempt transcript and request missing acceptance evidence.';
 
 export function isUpdateOnlyTask(state: WorkerTask['state']): boolean {
   return (

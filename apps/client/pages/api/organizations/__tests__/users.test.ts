@@ -38,7 +38,6 @@ vi.mock('@bike4mind/database', () => ({
   User: { aggregate: vi.fn() },
   UserActivityCounter: { find: vi.fn(async () => []) },
   convertIds: (ids: unknown) => ids,
-  convertPipelineForDocumentDB: (pipeline: unknown) => pipeline,
   mongoose: { Types: { ObjectId: class {} } },
 }));
 

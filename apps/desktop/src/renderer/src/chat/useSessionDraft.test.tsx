@@ -144,7 +144,6 @@ describe('renderer-only session drafts', () => {
     });
     await act(async () => controller().setModel('chosen-model'));
     await act(async () => draft.share('/shared'));
-    const id = draft.session!.id;
     await act(async () => {
       await Promise.all([controller().send('Build it'), controller().send('Duplicate')]);
     });
@@ -156,7 +155,8 @@ describe('renderer-only session drafts', () => {
     expect(moveSession).toHaveBeenCalledExactlyOnceWith('created', 'work');
     expect(setSessionModel).toHaveBeenCalledWith('created', 'chosen-model');
     expect(addContextDirectory).toHaveBeenCalledWith('created', '/shared');
-    expect(copyDraftAttachments).toHaveBeenCalledWith(id, 'created', []);
+    // Nothing was staged, so there is nothing to copy across.
+    expect(copyDraftAttachments).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'created', text: 'Build it', attachments: [] });
     expect(placed).toHaveBeenCalledWith(sections);
     expect(opened).toHaveBeenCalledExactlyOnceWith('created');

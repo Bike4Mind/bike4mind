@@ -34,7 +34,7 @@ vi.mock('sst', () => ({
 
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
-  ChatModels: { CLAUDE_4_5_HAIKU_BEDROCK: 'claude-haiku', CLAUDE_4_5_HAIKU: 'anthropic-haiku' },
+  ChatModels: { CLAUDE_5_5_HAIKU_BEDROCK: 'claude-haiku', CLAUDE_4_5_HAIKU: 'anthropic-haiku' },
   ORG_FEEDBACK_SUMMARY_JOB_TYPE: 'orgFeedbackSummary',
   ORG_FEEDBACK_SUMMARY_TAG_LIMIT: 20,
 }));
@@ -389,7 +389,7 @@ it.each([2, 4])('releases the active window and suppresses the next side effect 
 
 describe('org feedback summary usage', () => {
   const model: ModelInfo = {
-    id: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
     name: 'Test model',
     type: 'text',
     backend: ModelBackend.Bedrock,

@@ -142,6 +142,8 @@ export const dataLakeKeys = {
   proposals: (dataLakeId: string | null, status?: string) => ['dataLakeProposals', dataLakeId, { status }] as const,
   /** Invalidation prefix covering every status variant of one lake's queue. */
   proposalsOf: (dataLakeId: string) => ['dataLakeProposals', dataLakeId] as const,
+  /** Per-host approve/decline counts. Under the `proposalsOf` prefix, so every queue invalidation refreshes it. */
+  proposalHostCounts: (dataLakeId: string | null) => ['dataLakeProposals', dataLakeId, 'hostCounts'] as const,
   /**
    * One lake's detected corpus problems (GET /api/data-lakes/:id/findings), #3039. Outside `list`
    * for the same reason as `spend` and `proposals`, and keyed by the filter pair because the route

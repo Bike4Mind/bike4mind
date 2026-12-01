@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   connectionRow: null as Record<string, unknown> | null,
   verifyClaims: vi.fn(),
-  assertSessionActive: vi.fn(),
   endConnections: vi.fn(),
   deleteEndedConnections: vi.fn(),
   reauthenticate: vi.fn(),
@@ -23,9 +22,6 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@server/websocket/verifyWsAccessToken', () => ({
   verifyWsAccessTokenClaims: (...args: unknown[]) => mocks.verifyClaims(...args),
-}));
-vi.mock('@server/websocket/realtimeSession', () => ({
-  assertRealtimeSessionActive: (...args: unknown[]) => mocks.assertSessionActive(...args),
 }));
 vi.mock('@bike4mind/server-utils/websocket/closeConnection', () => ({
   closeConnection: (...args: unknown[]) => mocks.closeConnection(...args),
@@ -74,7 +70,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.connectionRow = { connectionId: 'conn-1', userId: 'user-1', sid: 'sid-1', tokenVersion: 3 };
   mocks.verifyClaims.mockResolvedValue(claims());
-  mocks.assertSessionActive.mockResolvedValue(undefined);
   mocks.endConnections.mockResolvedValue({ connectionIds: ['conn-1'] });
   mocks.deleteEndedConnections.mockResolvedValue(1);
   mocks.reauthenticate.mockResolvedValue(true);
@@ -88,7 +83,6 @@ describe('reauth_connection', () => {
 
     expect(result.statusCode).toBe(200);
     expect(mocks.verifyClaims).toHaveBeenCalledWith('fresh-jwt');
-    expect(mocks.assertSessionActive).toHaveBeenCalledWith('sid-1');
     expect(mocks.reauthenticate).toHaveBeenCalledWith('conn-1', { tokenVersion: 3, authExpiresAt: EXPIRES_AT });
     expect(mocks.sendToConnection).toHaveBeenCalledWith('conn-1', ENDPOINT, { action: 'resubscribe_required' });
     expect(mocks.endConnections).not.toHaveBeenCalled();
@@ -122,7 +116,7 @@ describe('reauth_connection', () => {
   });
 
   it('ends the connection when the session is no longer active', async () => {
-    mocks.assertSessionActive.mockRejectedValue(new UnauthorizedError('Session expired'));
+    mocks.verifyClaims.mockRejectedValue(new UnauthorizedError('Session expired'));
     expectConnectionEnded(await invoke());
   });
 
@@ -182,7 +176,7 @@ describe('reauth_connection', () => {
   });
 
   it('propagates a failed session lookup instead of refusing', async () => {
-    mocks.assertSessionActive.mockRejectedValue(new Error('connection timed out'));
+    mocks.verifyClaims.mockRejectedValue(new Error('connection timed out'));
 
     await expect(invoke()).rejects.toThrow('connection timed out');
 

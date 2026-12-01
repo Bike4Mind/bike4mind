@@ -84,7 +84,10 @@ export default $config({
           if (!external.includes(dep)) external.push(dep);
         }
         const banner = nodejs?.banner ? `${CONSOLE_REDACTION_BANNER}\n${nodejs.banner}` : CONSOLE_REDACTION_BANNER;
-        return { ...nodejs, banner, esbuild: { ...esbuild, external } };
+        // No function runs with source maps enabled, so skip generating one per function.
+        // This has to be the esbuild option: `nodejs.sourcemap: false` packs the map into the code zip instead.
+        const sourcemap = esbuild.sourcemap ?? false;
+        return { ...nodejs, banner, esbuild: { ...esbuild, external, sourcemap } };
       });
       // Default log retention where a Function sets none (SST's own default is "1 month").
       // dev and every other non-production stage deliberately get 1 week, so this is a

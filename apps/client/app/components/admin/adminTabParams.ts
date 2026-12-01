@@ -7,13 +7,24 @@ import { EVENTS_TAB_PARAMS } from './EventMetrics/eventsTabSearch';
 import { CAMPAIGN_WATCH_SEARCH_PARAM, SHADOW_DETECTION_TAB_PARAMS } from './shadowDetectionSearch';
 import { STRIPE_DISPUTE_TAB_PARAMS } from './stripeDisputeSearch';
 import { ADMIN_RATE_LIMITS_TAB_SLUG, RATE_LIMITS_TAB_PARAMS } from './RateLimits/rateLimitsSearch';
-import { CREDIT_TAB_PARAM, CREDIT_TAB_SEARCH_PARSERS, type CreditTabSearch } from './CreditAnalysis/creditTabSearch';
+import {
+  CREDIT_TAB_PARAM,
+  CREDIT_TAB_SEARCH_PARSERS,
+  SIDE_APP_PARAM,
+  type CreditTabSearch,
+} from './CreditAnalysis/creditTabSearch';
 import { MODEL_METRICS_TAB_PARAMS } from './ModelMetrics/modelMetricsSearch';
 import { ADMIN_SPEND_EXPLORER_TAB_SLUG, SPEND_EXPLORER_TAB_PARAMS } from './SpendExplorer/spendExplorerSearch';
 import {
   ADMIN_INTEGRATION_HEALTH_TAB_SLUG,
   INTEGRATION_HEALTH_TAB_PARAMS,
 } from './IntegrationHealth/integrationHealthSearch';
+import {
+  ADMIN_SPACES_TAB_SLUG,
+  SPACES_SEARCH_PARSERS,
+  SPACES_TAB_PARAMS,
+  type SpacesSearch,
+} from './Spaces/spacesTabSearch';
 import { AUDIT_SUMMARY_WINDOW_PARAM } from './AuditLog/auditLogTabSearch';
 import { SIGNUP_DOMAIN_HOLDS_TAB_PARAMS } from './signupDomainHoldsSearch';
 import {
@@ -109,7 +120,15 @@ export const ADMIN_GLOBAL_PARAMS = [EMERGENCY_ACCESS_PARAM, ADMIN_TAB_PARAM] as 
  */
 export const ADMIN_TAB_PARAMS = {
   [ADMIN_SPEND_EXPLORER_TAB_SLUG]: SPEND_EXPLORER_TAB_PARAMS,
-  'credit-analytics': ['creditView', CREDIT_TAB_PARAM, 'economyFrom', 'economyTo', 'economyOwner', 'economyFlow'],
+  'credit-analytics': [
+    'creditView',
+    CREDIT_TAB_PARAM,
+    SIDE_APP_PARAM,
+    'economyFrom',
+    'economyTo',
+    'economyOwner',
+    'economyFlow',
+  ],
   [ADMIN_USERS_TAB_SLUG]: USERS_TAB_PARAMS,
   [ADMIN_FEEDBACK_TAB_SLUG]: FEEDBACK_TAB_PARAMS,
   [ADMIN_AUDIT_LOG_TAB_SLUG]: [...AUDIT_LOG_FILTER_PARAMS, AUDIT_ENTRY_ID_PARAM, AUDIT_SUMMARY_WINDOW_PARAM],
@@ -118,6 +137,7 @@ export const ADMIN_TAB_PARAMS = {
   [ADMIN_MODEL_LOGS_TAB_SLUG]: MODEL_LOGS_TAB_PARAMS,
   [ADMIN_INTEGRATION_DEMAND_TAB_SLUG]: INTEGRATION_DEMAND_TAB_PARAMS,
   [ADMIN_ORGANIZATIONS_TAB_SLUG]: ORGS_TAB_PARAMS,
+  [ADMIN_SPACES_TAB_SLUG]: SPACES_TAB_PARAMS,
   [ADMIN_SUBSCRIPTIONS_TAB_SLUG]: SUBSCRIPTIONS_TAB_PARAMS,
   [ADMIN_REVENUE_TAB_SLUG]: [
     ...REVENUE_TAB_PARAMS,
@@ -159,6 +179,7 @@ type TypedAdminSearch = UsersSearch &
   WebhookAuditLogsSearch &
   ModelLogsSearch &
   OrganizationsSearch &
+  SpacesSearch &
   SubscriptionsSearch &
   RevenueSearch &
   SecurityDashboardSearch &
@@ -177,6 +198,7 @@ const TYPED_PARAM_PARSERS: ReadonlyMap<string, (value: unknown, search: Record<s
     ...WEBHOOK_AUDIT_LOGS_SEARCH_PARSERS,
     ...MODEL_LOGS_SEARCH_PARSERS,
     ...ORGS_SEARCH_PARSERS,
+    ...SPACES_SEARCH_PARSERS,
     ...SUBSCRIPTIONS_SEARCH_PARSERS,
     ...REVENUE_SEARCH_PARSERS,
     ...SECURITY_DASHBOARD_SEARCH_PARSERS,

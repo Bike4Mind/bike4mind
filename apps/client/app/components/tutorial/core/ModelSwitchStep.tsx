@@ -11,7 +11,28 @@ import type { TutorialStepProps } from '../types';
  *
  * While the picker is open the card docks (the picker fills a phone screen) and shows the step's shorter
  * `doneBody`, so it covers less of the list.
+ *
+ * The picker saves a pick as the default for every new chat. A tour must not change that, so a pick made here is
+ * kept as this notebook's pin instead: the prior default goes into `sessionModelOverride`, which is what storage
+ * keeps and what leaving the notebook restores (see `selectSessionModel` and `partialize` in LLMContext). That
+ * holds however the walk ends, reload included, because the default is never written. The notebook keeps the
+ * pick through its server-side `lastUsedModel`.
  */
+type LLMState = ReturnType<typeof useLLM.getState>;
+
+/** Re-pins a pick the picker saved as the new-chat default (it clears the override) as a notebook-only choice. */
+function keepPriorDefault(state: LLMState, prior: LLMState) {
+  if (state.sessionModelOverride) return;
+  useLLM.setState({
+    sessionModelOverride: prior.sessionModelOverride ?? {
+      model: prior.model,
+      max_tokens: prior.max_tokens,
+      temperature: prior.temperature,
+      lastUsedTextModel: prior.lastUsedTextModel,
+    },
+  });
+}
+
 export function ModelSwitchStep({ complete, setAnchor, markDone }: TutorialStepProps) {
   const open = useAdvancedAISettings(state => state.showAdvancedSettings);
   useEffect(() => {
@@ -27,8 +48,9 @@ export function ModelSwitchStep({ complete, setAnchor, markDone }: TutorialStepP
   useEffect(
     () =>
       useLLM.subscribe((state, prior) => {
-        if (state.model !== prior.model && state.hasExplicitSessionModelSelection && !isImageModel(state.model))
-          completeRef.current();
+        if (state.model === prior.model || !state.hasExplicitSessionModelSelection) return;
+        keepPriorDefault(state, prior);
+        if (!isImageModel(state.model)) completeRef.current();
       }),
     []
   );

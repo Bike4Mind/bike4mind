@@ -3,6 +3,7 @@ import { ADMIN_TAB_PARAM, ADMIN_USERS_TAB_SLUG, USER_ID_PARAM } from '@bike4mind
 import {
   ADMIN_USERS_PAGE_SIZES,
   ADMIN_USERS_SORT_FIELDS,
+  fromLegacyPlanFilter,
   isUtcDay,
   SIGNUP_CLIENT_ID_PATTERN,
   USER_FUNNEL_STEP_FILTERS,
@@ -190,7 +191,8 @@ const parseUsersPage = (value: unknown, search: Record<string, unknown> = {}): n
  * Per-key coercion for the route's `validateSearch`, given the whole raw search as well; anything
  * invalid becomes undefined.
  */
-const parsePlan = oneOf(USER_PLAN_FILTERS);
+const parsePlanFilter = oneOf(USER_PLAN_FILTERS);
+const parsePlan = (value: unknown) => parsePlanFilter(fromLegacyPlanFilter(value));
 const parseFlag = oneOf(['true'] as const);
 // A campaign part as the Analytics row carries it; the server folds case and spacing.
 const parseAcquisitionPart = (value: unknown): string | undefined => {

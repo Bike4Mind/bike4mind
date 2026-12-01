@@ -39,6 +39,11 @@ const draft: AttachmentDraft = {
   attachments: [],
   busy: false,
   rejected: [],
+  uploads: [],
+  failed: [],
+  cancel: () => undefined,
+  retry: async () => undefined,
+  dismissFailed: () => undefined,
   dismissRejected: () => {},
   add: async () => {},
   pick: async () => {},
@@ -945,6 +950,24 @@ describe('the "+" menu', () => {
     expect(host?.querySelector('[data-testid="composer-attach-btn"]')).not.toBeNull();
   });
 
+  it('hides attaching for a host that takes no uploads, keeping Add folder', () => {
+    const pick = vi.fn(async () => {});
+    mount({ attachments: { ...draft, pick }, canAttach: false, addFolder: null });
+    expect(plus()).toBeNull();
+    expect(host?.querySelector('[data-testid="composer-attach-btn"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, metaKey: true }));
+    });
+    expect(pick).not.toHaveBeenCalled();
+
+    act(() => root?.unmount());
+    host?.remove();
+    mount({ attachments: { ...draft, pick }, canAttach: false, addFolder: { onClick: vi.fn() } });
+    open();
+    expect(item('composer-attach-item')).toBeNull();
+    expect(item('composer-add-folder-item')).not.toBeNull();
+  });
+
   it('offers Attach a file and Add folder, each running its own action', () => {
     const pick = vi.fn(async () => {});
     const onClick = vi.fn();
@@ -1658,12 +1681,8 @@ const PDF: ChatAttachment = {
   pages: 3,
 };
 
-/**
- * readAttachment is what the tile awaits for its bytes. Static rendering never runs the effect,
- * so the stub only has to exist; the markup under test is the pre-bytes tile either way.
- */
+/** Static rendering never runs the effect that reads a tile's bytes, so this is the pre-bytes tile. */
 function markup(attachments: readonly ChatAttachment[]): string {
-  vi.stubGlobal('window', { b4m: { chat: { readAttachment: () => Promise.resolve(null) } } });
   return renderToStaticMarkup(<AttachmentRow sessionId="s1" attachments={attachments} />);
 }
 
