@@ -1121,6 +1121,28 @@ describe('CoachMark over a step dialog', () => {
     await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
   });
 
+  it("lets a click on the card bubble to the step dialog's React parents only while the card sits in it", async () => {
+    const onClick = vi.fn();
+    const Wrapped = ({ open }: { open: boolean }) => (
+      <CssVarsProvider theme={appTheme}>
+        <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined} />
+        <div onClick={onClick}>
+          <Modal open={open}>
+            <ModalDialog aria-label="Import" data-testid="import-dialog" />
+          </Modal>
+        </div>
+      </CssVarsProvider>
+    );
+    const { rerender } = render(<Wrapped open={false} />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).not.toHaveBeenCalled();
+
+    rerender(<Wrapped open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   it('sends Shift+Tab from the card back into the step dialog, where focus stays', async () => {
     render(<Page open />);
     await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());

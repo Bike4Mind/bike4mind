@@ -610,6 +610,7 @@ export function CoachMark({
   // The card and pill render into `layer`, which sits in `home` (where the card renders) or, while a modal dialog
   // is open, in that modal's root: a Joy Modal hides its siblings from assistive tech, so the card has to move in.
   // Moving the node, not the portal's target, keeps the step inside the card from remounting.
+  // While moved, React also bubbles card events (clicks, keys) up through the modal's own React parents.
   const [layer] = useState(() => {
     const div = document.createElement('div');
     div.style.display = 'contents';
