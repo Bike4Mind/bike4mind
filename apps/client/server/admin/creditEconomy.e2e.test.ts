@@ -21,7 +21,7 @@ const tx = (type: string, credits: number, extra = {}) => ({
   ...extra,
 });
 
-describe.each(['false', 'true'])('credit economy read accounting (DocumentDB compatibility: %s)', compatibility => {
+describe('credit economy read accounting', () => {
   beforeAll(async () => {
     mongo = await createMongoServer();
     await mongoose.connect(mongo.getUri(), { autoIndex: false });
@@ -33,7 +33,6 @@ describe.each(['false', 'true'])('credit economy read accounting (DocumentDB com
   });
   afterEach(() => vi.unstubAllEnvs());
   beforeEach(async () => {
-    vi.stubEnv('USE_DOCUMENTDB_COMPATIBILITY', compatibility);
     await Promise.all([
       CreditTransaction.deleteMany({}),
       UsageEvent.deleteMany({}),
@@ -170,37 +169,22 @@ describe.each(['false', 'true'])('credit economy read accounting (DocumentDB com
     expect(report.balances.currentAvailable).toBeNull();
     expect(report.balances.missingBalances).toBe(1);
   });
-  it.skipIf(compatibility !== 'true')(
-    'executes bounded compatible pipelines without unsupported DocumentDB operators',
-    async () => {
-      const transactionAggregate = vi.spyOn(CreditTransaction, 'aggregate');
-      const usageAggregate = vi.spyOn(UsageEvent, 'aggregate');
-      const lotAggregate = vi.spyOn(CreditLot, 'aggregate');
-      const userAggregate = vi.spyOn(User, 'aggregate');
-      const organizationAggregate = vi.spyOn(Organization, 'aggregate');
-      const spies = [transactionAggregate, usageAggregate, lotAggregate, userAggregate, organizationAggregate];
-      const checkOperators = (value: unknown): void => {
-        if (!value || typeof value !== 'object') return;
-        for (const [key, child] of Object.entries(value)) {
-          expect(['$set', '$isNumber', '$facet']).not.toContain(key);
-          checkOperators(child);
+  it('bounds every aggregate it runs with maxTimeMS', async () => {
+    const spies = [CreditTransaction, UsageEvent, CreditLot, User, Organization].map(model =>
+      vi.spyOn(model, 'aggregate')
+    );
+    try {
+      await readEconomyReport(query, now);
+      await expect(readEconomyPage(query)).resolves.toEqual({ rows: [], total: 0 });
+      for (const spy of spies) {
+        expect(spy).toHaveBeenCalled();
+        for (const result of spy.mock.results) {
+          expect(result.type).toBe('return');
+          expect(result.value.options.maxTimeMS).toBe(15000);
         }
-      };
-      try {
-        await readEconomyReport(query, now);
-        await expect(readEconomyPage(query)).resolves.toEqual({ rows: [], total: 0 });
-        for (const spy of spies) {
-          expect(spy).toHaveBeenCalled();
-          for (const [pipeline] of spy.mock.calls) checkOperators(pipeline);
-          for (const result of spy.mock.results) {
-            expect(result.type).toBe('return');
-            expect(result.value.options.maxTimeMS).toBe(15000);
-          }
-        }
-        expect(transactionAggregate).toHaveBeenCalledTimes(4);
-      } finally {
-        for (const spy of spies) spy.mockRestore();
       }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
-  );
+  });
 });

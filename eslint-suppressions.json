@@ -297,7 +297,7 @@
   "packages/scripts/migrate/migrations/20250108123000_add_system_prompts_to_projects.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/scripts/migrate/migrations/20250123223300_add-clonedsourceid-and-forkedsourceid-to-sessionmodels.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/scripts/migrate/migrations/20250128133728_add-photourl-to-collection.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "packages/scripts/migrate/migrations/20250210183952_change-ids-to-strings-in-quests.ts": { "b4m/require-update-validators": { "count": 12 } },
+  "packages/scripts/migrate/migrations/20250210183952_change-ids-to-strings-in-quests.ts": { "b4m/require-update-validators": { "count": 6 } },
   "packages/scripts/migrate/migrations/20250313152624_add-lastusedmodel-to-sessionmodels.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/scripts/migrate/migrations/20250325153205_fix-existing-organization-data.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/scripts/migrate/migrations/20250422132525_add-api-key-expiration.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -2988,7 +2988,7 @@
   },
   "apps/client/pages/api/users/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 21
+      "count": 18
     }
   },
   "apps/client/pages/api/users/__tests__/report.test.ts": {
@@ -4629,39 +4629,14 @@
       "count": 1
     }
   },
-  "packages/database/src/__tests__/collation-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "packages/database/src/__tests__/fabFilePullTags.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
   },
-  "packages/database/src/__tests__/facet-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    }
-  },
-  "packages/database/src/__tests__/flag-validation.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 11
-    }
-  },
-  "packages/database/src/__tests__/lookup-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
   "packages/database/src/__tests__/mfa-secret-select.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
-    }
-  },
-  "packages/database/src/__tests__/real-world-validation.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "packages/database/src/models/ai/RapidReplyAuditLogModel.ts": {
@@ -4736,11 +4711,6 @@
     }
   },
   "packages/database/src/models/infra/email/EmailSendAttemptModel.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "packages/database/src/models/social/FeedbackReportQueries.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
