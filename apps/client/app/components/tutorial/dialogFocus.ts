@@ -23,13 +23,12 @@ export function topModalDialog(): HTMLElement | null {
 
 /** Whether `step` points into `dialog`, by its anchor or by what its card avoids, so it expects the dialog open. */
 export function stepTargetsDialog(step: TutorialStep, dialog: Element): boolean {
-  if (step.anchor) {
-    const selector = `${step.anchorScope ? `${step.anchorScope} ` : ''}[data-testid="${CSS.escape(step.anchor)}"]`;
-    if (Array.from(document.querySelectorAll(selector)).some(element => dialog.contains(element))) return true;
-  }
-  if (!step.avoid) return false;
   try {
-    return Boolean(dialog.querySelector(step.avoid));
+    if (step.anchor) {
+      const selector = `${step.anchorScope ? `${step.anchorScope} ` : ''}[data-testid="${CSS.escape(step.anchor)}"]`;
+      if (Array.from(document.querySelectorAll(selector)).some(element => dialog.contains(element))) return true;
+    }
+    return Boolean(step.avoid && dialog.querySelector(step.avoid));
   } catch {
     return false;
   }

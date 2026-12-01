@@ -73,8 +73,11 @@ describe('stepTargetsDialog', () => {
     expect(stepTargetsDialog(step({}), dialog())).toBe(false);
   });
 
-  it('is false for an avoid selector the browser cannot parse', () => {
+  it('is false for an avoid selector or anchor scope the browser cannot parse', () => {
     mount(page);
     expect(stepTargetsDialog(step({ avoid: '[data-testid=' }), dialog())).toBe(false);
+    expect(
+      stepTargetsDialog(step({ anchor: 'create-project-submit-btn', anchorScope: '[data-testid=' }), dialog())
+    ).toBe(false);
   });
 });
