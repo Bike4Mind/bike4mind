@@ -503,14 +503,15 @@ export const SUBAGENT_ABORT_POLL_MS = 5_000;
 /**
  * Every failure write in this handler goes through here: a socket-level retry within the Lambda
  * budget, and a status guard so a late write cannot overwrite a finished run or its original error.
+ * Resolves to whether the write landed (false when the run was already terminal).
  */
 async function failExecution(
   logger: Logger,
   executionId: string,
   error: Parameters<typeof agentExecutionRepository.markFailedIfActive>[1],
   context?: Context
-): Promise<void> {
-  await markFailedWithRetry(() => agentExecutionRepository.markFailedIfActive(executionId, error), logger, {
+): Promise<boolean> {
+  return markFailedWithRetry(() => agentExecutionRepository.markFailedIfActive(executionId, error), logger, {
     getRemainingMs: context ? () => context.getRemainingTimeInMillis() : undefined,
   });
 }
@@ -3430,7 +3431,9 @@ async function runExecution(
           },
         },
         {
-          markFailed: (id, error) => failExecution(logger, id, error, context),
+          markFailed: async (id, error) => {
+            await failExecution(logger, id, error, context);
+          },
           sendWs,
           persistRunAsQuest: (id, message) =>
             persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3453,7 +3456,9 @@ async function runExecution(
           },
         },
         {
-          markFailed: (id, error) => failExecution(logger, id, error, context),
+          markFailed: async (id, error) => {
+            await failExecution(logger, id, error, context);
+          },
           sendWs,
           persistRunAsQuest: (id, message) =>
             persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3497,7 +3502,9 @@ async function runExecution(
             },
           },
           {
-            markFailed: (id, error) => failExecution(logger, id, error, context),
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
             sendWs,
             persistRunAsQuest: (id, message) =>
               persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3729,7 +3736,9 @@ async function runExecution(
             },
           },
           {
-            markFailed: (id, error) => failExecution(logger, id, error, context),
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
             sendWs,
             persistRunAsQuest: (id, message) =>
               persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -4278,10 +4287,20 @@ async function fireDagNodeTerminalOnRefusal(args: {
   childExecutionId: string;
   connectionId: string;
   logger: Logger;
+  context: Context;
   sendWs: ReturnType<typeof createWsSender>;
   status?: 'completed' | 'failed' | 'aborted';
 }): Promise<void> {
-  const { dagNodeId, parentExecutionId, childExecutionId, connectionId, logger, sendWs, status = 'failed' } = args;
+  const {
+    dagNodeId,
+    parentExecutionId,
+    childExecutionId,
+    connectionId,
+    logger,
+    context,
+    sendWs,
+    status = 'failed',
+  } = args;
   if (!dagNodeId) return;
   try {
     await onDagNodeTerminal({
@@ -4297,7 +4316,7 @@ async function fireDagNodeTerminalOnRefusal(args: {
       error: msg,
     });
     if (parentExecutionId) {
-      await failExecution(logger, parentExecutionId, { message: `DAG completion hook failed: ${msg}` }).catch(
+      await failExecution(logger, parentExecutionId, { message: `DAG completion hook failed: ${msg}` }, context).catch(
         markErr => {
           logger.error('[DAG] markFailed on parent also failed', {
             parentId: parentExecutionId,
@@ -4546,6 +4565,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4587,6 +4607,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4611,6 +4632,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4649,6 +4671,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4686,6 +4709,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4750,6 +4774,7 @@ async function processSubagentDispatch(
       await failExecution(logger, childExecutionId, { message }, context);
       await sendWs('subagent_failed', { executionId: parentId, childExecutionId, agentName, error, isTimeout: false });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4855,6 +4880,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -5529,6 +5555,7 @@ async function processSubagentDispatch(
         // hook fires below, so fire it here - every terminal exit must reach
         // `onDagNodeTerminal` or the parent wedges.
         await fireDagNodeTerminalOnRefusal({
+          context,
           dagNodeId,
           parentExecutionId: dagParentExecutionId,
           childExecutionId,
@@ -5567,6 +5594,7 @@ async function processSubagentDispatch(
       // so any newly-unblocked siblings get dispatched, or the parent gets
       // woken if the whole DAG is done.
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId: child.dagNodeId,
         parentExecutionId: child.parentExecutionId,
         childExecutionId,
@@ -5649,6 +5677,7 @@ async function processSubagentDispatch(
       // it'll detect the failed dep and dispatch only nodes that don't
       // depend on this one (or none if everything cascades).
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId: child.dagNodeId,
         parentExecutionId: child.parentExecutionId,
         childExecutionId,
@@ -5687,6 +5716,7 @@ async function processSubagentDispatch(
       }
       // Idempotent: re-reads sibling state, so it runs even when the child was already terminal.
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
