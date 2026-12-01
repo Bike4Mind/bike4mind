@@ -27,6 +27,10 @@ Tools are filtered by toolset and scope **before** registration, so listing is d
 3. Validate ids with the validators in `src/ids.ts` before any transport call.
 4. Add the tool to `ALL_TOOLS` in `src/register.ts`. A new toolset also needs an entry in `TOOLSETS`.
 
+`OPERATIONS` is the whole set of routes a tool can reach. `apps/client/server/__tests__/mcpOperationScopeGate.test.ts`
+sends each entry through its route's real middleware chain with an MCP key, so a new entry must name a contract route
+that declares a scope an MCP key can hold (`MCP_API_KEY_SCOPES`). An exception goes in that test's ledger with a reason.
+
 `src/registry.rules.test.ts` runs `checkToolDesign` over every registered tool, so a tool that breaks a rule fails the
 build. The rules: `verb_noun` snake_case name, a title, all four hints, an `outputSchema`, a description of 600
 characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` result), list tools take `limit`
