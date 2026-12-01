@@ -23,6 +23,8 @@ export interface WebNotebook {
   updatedAt: string;
   /** Changes whenever the notebook does; compared with the cursor to decide whether to read it. */
   version: string;
+  /** The model the web last answered in it with; what a synced copy starts on. */
+  lastUsedModel?: string;
 }
 
 export interface MappedQuests {
@@ -64,7 +66,15 @@ export function readNotebook(raw: unknown): WebNotebook | null {
       .sort()
       .at(-1) ?? createdAt;
   const name = str(row.name)?.trim() || 'Untitled notebook';
-  return { id, name, createdAt, updatedAt, version: webNotebookVersion(lastUpdated ?? updated ?? '', name) };
+  const lastUsedModel = str(row.lastUsedModel)?.trim();
+  return {
+    id,
+    name,
+    createdAt,
+    updatedAt,
+    version: webNotebookVersion(lastUpdated ?? updated ?? '', name),
+    ...(lastUsedModel ? { lastUsedModel } : {}),
+  };
 }
 
 /**

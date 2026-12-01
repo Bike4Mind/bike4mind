@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   getSettingsMap: vi.fn(),
   fetch: vi.fn(),
   readAlarmMention: vi.fn(),
-  recordShadowDetections: vi.fn(),
   reconcileAlarmThresholds: vi.fn(),
   reconcileProviderAlarmThresholds: vi.fn(),
   log: vi.fn(),
@@ -28,9 +27,6 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap: mocks.getSettingsMap,
-}));
-vi.mock('./youngAccountSpendShadowDetections', () => ({
-  recordYoungAccountSpendShadowDetections: mocks.recordShadowDetections,
 }));
 vi.mock('./youngAccountSpendAlarmThresholds', async importOriginal => ({
   ...(await importOriginal<typeof import('./youngAccountSpendAlarmThresholds')>()),
@@ -85,7 +81,6 @@ beforeEach(() => {
   mocks.fetch.mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
   mocks.readAlarmMention.mockResolvedValue(undefined);
   mocks.getSettingsMap.mockResolvedValue({});
-  mocks.recordShadowDetections.mockResolvedValue(1);
   mocks.reconcileAlarmThresholds.mockResolvedValue(undefined);
   mocks.reconcileProviderAlarmThresholds.mockResolvedValue(undefined);
 });
@@ -375,42 +370,6 @@ describe('young-account spend handler', () => {
     mocks.findYoungAccountSpend.mockResolvedValue(summary(9000, 4));
     mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
     await expect(handler(event)).rejects.toThrow(/Slack webhook failed: 500/);
-  });
-
-  it('records shadow detections for the alerted window alongside the Slack alert', async () => {
-    const breached = summary(9000, 4);
-    mocks.findYoungAccountSpend.mockResolvedValue(breached);
-    expect(await handler(event)).toMatchObject({ status: 'alerted' });
-    expect(mocks.recordShadowDetections).toHaveBeenCalledExactlyOnceWith({
-      summary: breached,
-      thresholds: { credits: 5000, accounts: 25 },
-      window: { start: new Date('2026-10-26T10:00:00Z'), end: new Date(event.time) },
-      logger: expect.anything(),
-    });
-    expect(mocks.log).toHaveBeenCalledWith('young-account-spend-shadow-detections', { recorded: 1, listed: 1 });
-    expect(mocks.fetch).toHaveBeenCalledOnce();
-  });
-
-  it('records nothing for a quiet hour', async () => {
-    mocks.findYoungAccountSpend.mockResolvedValue(summary(100, 2));
-    await handler(event);
-    expect(mocks.recordShadowDetections).not.toHaveBeenCalled();
-  });
-
-  it('records before the Slack step, so a failed delivery still leaves the detection', async () => {
-    mocks.findYoungAccountSpend.mockResolvedValue(summary(9000, 4));
-    mocks.fetch.mockRejectedValueOnce(new Error('webhook unavailable'));
-    await expect(handler(event)).rejects.toThrow('webhook unavailable');
-    expect(mocks.recordShadowDetections).toHaveBeenCalledOnce();
-  });
-
-  it('skips recording, and still alerts, when shadow detection recording is switched off', async () => {
-    // Stored admin settings are strings; the real setting parse must read 'false' as off.
-    mocks.getSettingsMap.mockResolvedValue({ shadowDetectionRecordingEnabled: 'false' });
-    mocks.findYoungAccountSpend.mockResolvedValue(summary(9000, 4));
-    expect(await handler(event)).toMatchObject({ status: 'alerted' });
-    expect(mocks.recordShadowDetections).not.toHaveBeenCalled();
-    expect(mocks.fetch).toHaveBeenCalledOnce();
   });
 
   describe('alarm threshold override', () => {

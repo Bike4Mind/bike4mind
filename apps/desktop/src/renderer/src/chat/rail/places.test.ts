@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readPlaceMemory, writePlaceMemory } from './places';
+import { PLACES, isSessionPlace, placeHasSidebar, readPlaceMemory, writePlaceMemory } from './places';
 
 afterEach(() => {
   window.localStorage.clear();
@@ -49,5 +49,25 @@ describe('place memory', () => {
     });
     expect(() => writePlaceMemory({ place: 'chat' })).not.toThrow();
     expect(readPlaceMemory()).toBeNull();
+  });
+});
+
+describe('the Artifacts place', () => {
+  it('sits right after Studio, with the digits following rail order', () => {
+    expect(PLACES.map(entry => [entry.place, entry.digit])).toEqual([
+      ['chat', 1],
+      ['code', 2],
+      ['studio', 3],
+      ['artifacts', 4],
+      ['agents', 5],
+      ['library', 6],
+    ]);
+  });
+
+  it('has a sidebar, is not a session place, and is remembered as the last place', () => {
+    expect(placeHasSidebar('artifacts')).toBe(true);
+    expect(isSessionPlace('artifacts')).toBe(false);
+    writePlaceMemory({ place: 'artifacts' });
+    expect(readPlaceMemory()).toEqual({ place: 'artifacts' });
   });
 });
