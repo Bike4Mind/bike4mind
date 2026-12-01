@@ -1,5 +1,6 @@
 import type { PipelineStage } from 'mongoose';
-import { UsageEvent } from '@bike4mind/database';
+import { FeatureOperation, FeatureOperationCoverage, UsageEvent } from '@bike4mind/database';
+import type { FeatureOperationFeature, FeatureOperationOutcome } from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import {
   isCountedUser,
@@ -11,6 +12,10 @@ import {
 import {
   ADOPTION_FEATURES,
   ADOPTION_LABELS,
+  ADOPTION_RECEIPTS_PAGE_SIZE,
+  type AdoptionOutcomeCounts,
+  type AdoptionReceipt,
+  type AdoptionReceiptsQuery,
   type FeatureAdoption,
   type FeatureAdoptionQuery,
 } from '@client/app/utils/featureAdoption';
@@ -20,6 +25,7 @@ const DEADLINE_MS = 15_000;
 export const ADOPTION_GROUP_LIMIT = 5000;
 export class FeatureAdoptionQueryError extends Error {}
 export class FeatureAdoptionCapacityError extends Error {}
+export class FeatureAdoptionNotFoundError extends Error {}
 
 export function adoptionWindow(query: FeatureAdoptionQuery, now: Date): FeatureAdoption['window'] {
   const today = formatDay(now);
@@ -84,33 +90,123 @@ export function adoptionPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
   ];
 }
 
+export type OutcomeGroup = {
+  _id: {
+    userId: string;
+    feature: FeatureOperationFeature;
+    previous: boolean;
+    outcome: FeatureOperationOutcome | null;
+    reason: string | null;
+  };
+  operations: number;
+};
+
+/** Recorded attempts and outcomes, assigned to the period of the operation's first attempt. */
+export function outcomesPipeline(query: FeatureAdoptionQuery, window: FeatureAdoption['window']): PipelineStage[] {
+  return [
+    {
+      $match: {
+        feature: { $in: [...ADOPTION_FEATURES] },
+        firstAttemptAt: {
+          $gte: new Date(`${window.previousFrom}T00:00:00Z`),
+          $lt: new Date(`${shiftDay(window.to, 1)}T00:00:00Z`),
+        },
+        ...(query.client === 'all' ? {} : { client: query.client }),
+      },
+    },
+    {
+      $group: {
+        _id: {
+          userId: '$userId',
+          feature: '$feature',
+          previous: { $lt: ['$firstAttemptAt', new Date(`${window.from}T00:00:00Z`)] },
+          outcome: { $ifNull: ['$outcome', null] },
+          reason: { $ifNull: ['$outcomeReason', null] },
+        },
+        operations: { $sum: 1 },
+      },
+    },
+    { $limit: ADOPTION_GROUP_LIMIT + 1 },
+  ];
+}
+
+function outcomeCounts(groups: OutcomeGroup[]): AdoptionOutcomeCounts {
+  const reasons = new Map<string, number>();
+  const counts = { attempted: 0, succeeded: 0, failed: 0, stopped: 0, unresolved: 0 };
+  for (const group of groups) {
+    counts.attempted += group.operations;
+    if (group._id.outcome === null) counts.unresolved += group.operations;
+    else counts[group._id.outcome] += group.operations;
+    if (group._id.outcome === 'failed') {
+      const reason = group._id.reason ?? 'unknown';
+      reasons.set(reason, (reasons.get(reason) ?? 0) + group.operations);
+    }
+  }
+  return {
+    ...counts,
+    users: new Set(groups.map(group => group._id.userId)).size,
+    failureReasons: [...reasons]
+      .map(([reason, operations]) => ({ reason, operations }))
+      .sort((a, b) => b.operations - a.operations || a.reason.localeCompare(b.reason)),
+  };
+}
+
+/** Analytics account classification plus its access exclusions, shared by the aggregate and its receipts. */
+export function isInAudience(
+  query: Pick<FeatureAdoptionQuery, 'accounts'>,
+  user: UserFlags | undefined,
+  context: CountingContext
+): boolean {
+  if (user && aiAccessDeniedMessage(user) !== null) return false;
+  const external = isCountedUser(user, context);
+  return query.accounts === 'all' || external === (query.accounts === 'external');
+}
+
+const tooManyGroups = () =>
+  new FeatureAdoptionCapacityError('Too many user groups. Choose a shorter period or a single client.');
+
 export function summarizeAdoption(
   query: FeatureAdoptionQuery,
   window: FeatureAdoption['window'],
   groups: AdoptionGroup[],
   users: Map<string, UserFlags>,
-  context: CountingContext
+  context: CountingContext,
+  outcomeGroups: OutcomeGroup[] = [],
+  coverage: Map<FeatureOperationFeature, Date> = new Map()
 ): FeatureAdoption {
-  if (groups.length > ADOPTION_GROUP_LIMIT) {
-    throw new FeatureAdoptionCapacityError('Too many user groups. Choose a shorter period or a single client.');
-  }
-  const eligible = groups.filter(group => {
-    const user = users.get(group._id.userId);
-    if (user && aiAccessDeniedMessage(user) !== null) return false;
-    const external = isCountedUser(user, context);
-    return query.accounts === 'all' || external === (query.accounts === 'external');
-  });
+  if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
+  const inAudience = (userId: string) => isInAudience(query, users.get(userId), context);
+  const eligible = groups.filter(group => inAudience(group._id.userId));
+  const eligibleOutcomes = outcomeGroups.filter(group => inAudience(group._id.userId));
   const features = ADOPTION_FEATURES.map(feature => {
-    const contributions = new Map<string, { userId: string; operations: number; previousOperations: number }>();
-    for (const group of eligible.filter(row => row._id.feature === feature)) {
-      const row = contributions.get(group._id.userId) ?? {
-        userId: group._id.userId,
+    const since = coverage.get(feature);
+    const covers = (day: string) => !!since && since <= new Date(`${day}T00:00:00Z`);
+    const recorded = eligibleOutcomes.filter(group => group._id.feature === feature);
+    const currentRecorded = covers(window.from) ? recorded.filter(group => !group._id.previous) : null;
+    const contributions = new Map<
+      string,
+      { userId: string; operations: number; previousOperations: number; attempts: number; attemptSuccesses: number }
+    >();
+    const contribution = (userId: string) => {
+      const row = contributions.get(userId) ?? {
+        userId,
         operations: 0,
         previousOperations: 0,
+        attempts: 0,
+        attemptSuccesses: 0,
       };
+      contributions.set(userId, row);
+      return row;
+    };
+    for (const group of eligible.filter(row => row._id.feature === feature)) {
+      const row = contribution(group._id.userId);
       if (group._id.previous) row.previousOperations += group.operations;
       else row.operations += group.operations;
-      contributions.set(row.userId, row);
+    }
+    for (const group of currentRecorded ?? []) {
+      const row = contribution(group._id.userId);
+      row.attempts += group.operations;
+      if (group._id.outcome === 'succeeded') row.attemptSuccesses += group.operations;
     }
     const rows = [...contributions.values()].sort((a, b) => a.userId.localeCompare(b.userId));
     const successfulUsers = rows.filter(row => row.operations > 0).length;
@@ -125,6 +221,11 @@ export function summarizeAdoption(
       repeatUsers:
         previousUsers === null ? null : rows.filter(row => row.operations > 0 && row.previousOperations > 0).length,
       repeatDenominator: previousUsers,
+      outcomes: {
+        coverageSince: since?.toISOString() ?? null,
+        current: currentRecorded && outcomeCounts(currentRecorded),
+        previous: covers(window.previousFrom) ? outcomeCounts(recorded.filter(group => group._id.previous)) : null,
+      },
       users: rows,
     };
   });
@@ -133,15 +234,70 @@ export function summarizeAdoption(
 
 export async function getFeatureAdoption(query: FeatureAdoptionQuery, now = new Date()): Promise<FeatureAdoption> {
   const window = adoptionWindow(query, now);
-  const [groups, context] = await Promise.all([
+  const [groups, outcomeGroups, coverage, context] = await Promise.all([
     UsageEvent.aggregate<AdoptionGroup>(adoptionPipeline(query, window))
       .allowDiskUse(true)
       .option({ maxTimeMS: DEADLINE_MS }),
+    FeatureOperation.aggregate<OutcomeGroup>(outcomesPipeline(query, window))
+      .allowDiskUse(true)
+      .option({ maxTimeMS: DEADLINE_MS }),
+    loadFeatureCoverage(),
     loadCountingContext(),
   ]);
-  if (groups.length > ADOPTION_GROUP_LIMIT) {
-    throw new FeatureAdoptionCapacityError('Too many user groups. Choose a shorter period or a single client.');
+  if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
+  const userIds = new Set([...groups, ...outcomeGroups].map(group => group._id.userId));
+  const users = await loadUserFlags([...userIds], DEADLINE_MS);
+  return summarizeAdoption(query, window, groups, users, context, outcomeGroups, coverage);
+}
+
+export async function loadFeatureCoverage(): Promise<Map<FeatureOperationFeature, Date>> {
+  const rows = await FeatureOperationCoverage.find({}, { feature: 1, since: 1 }).lean().maxTimeMS(DEADLINE_MS);
+  return new Map(rows.map(row => [row.feature, row.since]));
+}
+
+/**
+ * One user's recorded operations for a feature over both periods, newest first. The user must belong to the
+ * selected audience, so a drill-down never shows someone the aggregate excluded.
+ */
+export async function getAdoptionReceipts(
+  query: AdoptionReceiptsQuery,
+  now = new Date()
+): Promise<{ receipts: AdoptionReceipt[]; nextCursor: string | null }> {
+  const window = adoptionWindow(query, now);
+  const [context, users] = await Promise.all([loadCountingContext(), loadUserFlags([query.userId], DEADLINE_MS)]);
+  if (!isInAudience(query, users.get(query.userId), context)) {
+    throw new FeatureAdoptionNotFoundError('No such user in the selected audience.');
   }
-  const users = await loadUserFlags([...new Set(groups.map(group => group._id.userId))], DEADLINE_MS);
-  return summarizeAdoption(query, window, groups, users, context);
+  const from = new Date(`${window.from}T00:00:00Z`);
+  const rows = await FeatureOperation.find({
+    userId: query.userId,
+    feature: query.feature,
+    firstAttemptAt: {
+      $gte: new Date(`${window.previousFrom}T00:00:00Z`),
+      $lt: new Date(`${shiftDay(window.to, 1)}T00:00:00Z`),
+    },
+    ...(query.client === 'all' ? {} : { client: query.client }),
+    ...(query.cursor ? { _id: { $lt: query.cursor } } : {}),
+  })
+    .sort({ _id: -1 })
+    .limit(ADOPTION_RECEIPTS_PAGE_SIZE + 1)
+    .lean()
+    .maxTimeMS(DEADLINE_MS);
+  const page = rows.slice(0, ADOPTION_RECEIPTS_PAGE_SIZE);
+  return {
+    receipts: page.map(row => ({
+      id: String(row._id),
+      operationId: row.operationId,
+      client: row.client,
+      outcomeSource: row.outcomeSource,
+      registryVersion: row.registryVersion,
+      attempts: row.attempts,
+      firstAttemptAt: row.firstAttemptAt.toISOString(),
+      lastAttemptAt: row.lastAttemptAt.toISOString(),
+      outcome: row.outcome ?? null,
+      outcomeReason: row.outcomeReason ?? null,
+      previous: row.firstAttemptAt < from,
+    })),
+    nextCursor: rows.length > ADOPTION_RECEIPTS_PAGE_SIZE ? String(page.at(-1)?._id) : null,
+  };
 }

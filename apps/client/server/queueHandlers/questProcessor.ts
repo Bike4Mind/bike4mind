@@ -1,5 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -494,6 +495,7 @@ export async function processQuest(
     throw error;
   }
   await liveActivity.end();
+  await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({
     user,

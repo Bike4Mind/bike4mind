@@ -1,0 +1,97 @@
+import {
+  FEATURE_REGISTRY_VERSION,
+  questFeatureOutcome,
+  type FeatureOperationClient,
+  type FeatureOperationFeature,
+  type FeatureOutcomeSource,
+  type IGenerationJobDocument,
+} from '@bike4mind/common';
+import {
+  FeatureOperation,
+  FeatureOperationCoverage,
+  Quest,
+  markFeatureCoverage,
+  recordFeatureAttempt,
+  recordFeatureOutcome,
+} from '@bike4mind/database';
+import type { Logger } from '@bike4mind/observability';
+
+// The unique (operationId, feature) index must exist before the first upserts race, and coverage is written once
+// per feature per process.
+let ready: Promise<unknown> | undefined;
+const covered = new Set<FeatureOperationFeature>();
+
+/**
+ * Record one admitted attempt at a user operation. Analytics only: never throws, so a lost row can only make a
+ * reported rate unavailable or lower-coverage, never fail the request.
+ */
+export async function recordFeatureOperationAttempt(
+  input: {
+    feature: FeatureOperationFeature;
+    operationId: string;
+    userId: string;
+    client: FeatureOperationClient;
+    outcomeSource: FeatureOutcomeSource;
+  },
+  logger: Logger
+): Promise<void> {
+  try {
+    ready ??= Promise.all([FeatureOperation.init(), FeatureOperationCoverage.init()]).catch((error: unknown) => {
+      ready = undefined;
+      throw error;
+    });
+    await ready;
+    const at = new Date();
+    await recordFeatureAttempt({ ...input, registryVersion: FEATURE_REGISTRY_VERSION, at });
+    if (!covered.has(input.feature)) {
+      await markFeatureCoverage(input.feature, at);
+      covered.add(input.feature);
+    }
+  } catch (error) {
+    logger.warn('[feature-operations] failed to record an attempt', { feature: input.feature, error });
+  }
+}
+
+/** Settle the operation a quest backs from the quest's terminal state; a quest still running is left unresolved. */
+export async function settleFeatureOperationFromQuest(questId: string, logger: Logger): Promise<void> {
+  try {
+    const quest = await Quest.findById(questId, { status: 1, type: 1, errorCode: 1 }).lean();
+    const settled = quest && questFeatureOutcome(quest);
+    if (!settled) return;
+    await recordFeatureOutcome({
+      operationId: questId,
+      outcomeSource: 'quest',
+      outcome: settled.outcome,
+      reason: settled.reason,
+      at: new Date(),
+    });
+  } catch (error) {
+    logger.warn('[feature-operations] failed to settle a quest operation', { questId, error });
+  }
+}
+
+/** Settle an in-app image operation from one of its terminal jobs; a job with no recorded operation is ignored. */
+export async function settleFeatureOperationFromJob(job: IGenerationJobDocument, logger: Logger): Promise<void> {
+  if (job.kind !== 'image' || !job.questId) return;
+  const outcome =
+    job.state === 'succeeded'
+      ? 'succeeded'
+      : job.state === 'failed' || job.state === 'blocked'
+        ? 'failed'
+        : job.state === 'cancelled'
+          ? 'stopped'
+          : undefined;
+  if (!outcome) return;
+  try {
+    await recordFeatureOutcome({
+      feature: job.payload.request.mode === 'edit' ? 'image_edit' : 'image_generation',
+      operationId: job.questId,
+      outcomeSource: 'jobs',
+      outcome,
+      reason: outcome === 'failed' ? (job.error?.code ?? job.state) : undefined,
+      at: new Date(),
+    });
+  } catch (error) {
+    logger.warn('[feature-operations] failed to settle a job operation', { jobId: job.id, error });
+  }
+}

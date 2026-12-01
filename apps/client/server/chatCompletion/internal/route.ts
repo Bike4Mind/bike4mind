@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { FlaggedContentError, isExpectedCompletionError } from '@bike4mind/utils';
 import { timingSafeEqual } from 'crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -92,6 +93,7 @@ export async function handleQuestProcessingFailure(
     if (!settled) {
       logger.info('Quest already settled by the processor; kept its own error reply', { questId });
     }
+    await settleFeatureOperationFromQuest(questId, logger);
   } catch (updateErr) {
     logger.error('Failed to mark quest stopped after processing error', {
       error: updateErr instanceof Error ? updateErr.message : String(updateErr),

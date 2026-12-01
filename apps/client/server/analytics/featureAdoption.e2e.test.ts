@@ -1,7 +1,21 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { UsageEvent } from '@bike4mind/database';
+import {
+  FeatureOperation,
+  FeatureOperationCoverage,
+  Quest,
+  UsageEvent,
+  recordFeatureAttempt,
+  recordFeatureOutcome,
+} from '@bike4mind/database';
+import { FEATURE_REGISTRY_VERSION, type IGenerationJobDocument } from '@bike4mind/common';
+import type { Logger } from '@bike4mind/observability';
+import {
+  recordFeatureOperationAttempt,
+  settleFeatureOperationFromJob,
+  settleFeatureOperationFromQuest,
+} from '@bike4mind/server-utils/analytics/featureOperations';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import {
   ADOPTION_CLIENTS,
@@ -12,7 +26,9 @@ import {
   ADOPTION_GROUP_LIMIT,
   adoptionPipeline,
   adoptionWindow,
+  getAdoptionReceipts,
   getFeatureAdoption,
+  outcomesPipeline,
   summarizeAdoption,
 } from './featureAdoption';
 
@@ -54,6 +70,9 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await UsageEvent.deleteMany({});
+  await FeatureOperation.deleteMany({});
+  await FeatureOperationCoverage.deleteMany({});
+  await Quest.collection.deleteMany({});
   await mongoose.connection.collection('users').deleteMany({});
   await mongoose.connection.collection('users').insertMany([
     { _id: ids.external, email: 'person@external.example', emailVerified: true },
@@ -182,5 +201,193 @@ describe('feature adoption ledger aggregation', () => {
     expect(() => summarizeAdoption(query, window, groups, new Map(), { staffRegex: null, testDomains: [] })).toThrow(
       'Too many user groups'
     );
+  });
+});
+
+const logger = { warn: vi.fn() } as unknown as Logger;
+const operation = (operationId: string, at: string, extra: Record<string, unknown> = {}) =>
+  FeatureOperation.collection.insertOne({
+    feature: 'chat',
+    operationId,
+    userId: String(ids.external),
+    client: 'web',
+    outcomeSource: 'quest',
+    registryVersion: FEATURE_REGISTRY_VERSION,
+    attempts: 1,
+    firstAttemptAt: new Date(at),
+    lastAttemptAt: new Date(at),
+    ...extra,
+  });
+const covered = (since: string, feature = 'chat') =>
+  FeatureOperationCoverage.collection.insertOne({ feature, since: new Date(since) });
+const imageJob = (state: IGenerationJobDocument['state'], extra: Partial<IGenerationJobDocument> = {}) =>
+  ({
+    id: String(new mongoose.Types.ObjectId()),
+    kind: 'image',
+    state,
+    questId: 'image-quest',
+    payload: { request: { mode: 'generate' } },
+    ...extra,
+  }) as unknown as IGenerationJobDocument;
+
+describe('feature operation telemetry', () => {
+  it('counts a retry as one operation, clears its outcome until it settles, and ignores unrecorded operations', async () => {
+    const input = {
+      feature: 'chat' as const,
+      operationId: 'q1',
+      userId: String(ids.external),
+      client: 'web' as const,
+      outcomeSource: 'quest' as const,
+      registryVersion: FEATURE_REGISTRY_VERSION,
+    };
+    await recordFeatureAttempt({ ...input, at: new Date('2026-06-10T01:00:00Z') });
+    expect(
+      await recordFeatureOutcome({ operationId: 'q1', outcomeSource: 'quest', outcome: 'failed', reason: 'x', at: now })
+    ).toBe(true);
+    await recordFeatureAttempt({ ...input, at: new Date('2026-06-10T02:00:00Z') });
+    const retried = await FeatureOperation.findOne({ operationId: 'q1' }).lean();
+    expect(retried).toMatchObject({ attempts: 2, firstAttemptAt: new Date('2026-06-10T01:00:00Z') });
+    expect(retried?.outcome).toBeUndefined();
+    expect(retried?.outcomeReason).toBeUndefined();
+    expect(
+      await recordFeatureOutcome({
+        operationId: 'never-recorded',
+        outcomeSource: 'quest',
+        outcome: 'succeeded',
+        at: now,
+      })
+    ).toBe(false);
+    expect(await FeatureOperation.countDocuments()).toBe(1);
+  });
+
+  it('settles quest operations from the quest and marks coverage once', async () => {
+    const questId = new mongoose.Types.ObjectId();
+    await Quest.collection.insertOne({ _id: questId, status: 'running' });
+    await recordFeatureOperationAttempt(
+      {
+        feature: 'chat',
+        operationId: String(questId),
+        userId: String(ids.external),
+        client: 'cli',
+        outcomeSource: 'quest',
+      },
+      logger
+    );
+    await settleFeatureOperationFromQuest(String(questId), logger);
+    expect((await FeatureOperation.findOne().lean())?.outcome).toBeUndefined();
+    await Quest.collection.updateOne(
+      { _id: questId },
+      { $set: { status: 'stopped', type: 'error', errorCode: 'timeout' } }
+    );
+    await settleFeatureOperationFromQuest(String(questId), logger);
+    expect(await FeatureOperation.findOne().lean()).toMatchObject({
+      client: 'cli',
+      outcome: 'failed',
+      outcomeReason: 'timeout',
+    });
+    const coverage = await FeatureOperationCoverage.find().lean();
+    expect(coverage.map(row => row.feature)).toEqual(['chat']);
+  });
+
+  it('settles a batch as succeeded once any image succeeds, whatever the order of its jobs', async () => {
+    await operation('image-quest', '2026-06-10', { feature: 'image_generation', outcomeSource: 'jobs' });
+    await settleFeatureOperationFromJob(imageJob('failed', { error: { code: 'provider_error', message: '' } }), logger);
+    expect(await FeatureOperation.findOne().lean()).toMatchObject({
+      outcome: 'failed',
+      outcomeReason: 'provider_error',
+    });
+    await settleFeatureOperationFromJob(imageJob('succeeded'), logger);
+    await settleFeatureOperationFromJob(imageJob('cancelled'), logger);
+    await settleFeatureOperationFromJob(imageJob('failed'), logger);
+    const settled = await FeatureOperation.findOne().lean();
+    expect(settled?.outcome).toBe('succeeded');
+    expect(settled?.outcomeReason).toBeUndefined();
+    // An edit job or a chat tool job sharing the quest id belongs to no recorded image generation operation.
+    await settleFeatureOperationFromJob(
+      imageJob('failed', { payload: { request: { mode: 'edit' } } } as unknown as Partial<IGenerationJobDocument>),
+      logger
+    );
+    expect((await FeatureOperation.findOne().lean())?.outcome).toBe('succeeded');
+  });
+
+  it('reports attempts and outcomes only for fully covered periods, by audience and client', async () => {
+    await covered('2026-05-31T09:00:00Z');
+    await operation('ok', '2026-06-09', { outcome: 'succeeded' });
+    await operation('failed', '2026-06-10', { outcome: 'failed', outcomeReason: 'provider_error' });
+    await operation('stopped', '2026-06-10', { outcome: 'stopped' });
+    await operation('pending', '2026-06-14', { client: 'api' });
+    await operation('previous', '2026-06-03', { outcome: 'succeeded' });
+    await operation('internal', '2026-06-10', { userId: String(ids.internal), outcome: 'succeeded' });
+    await operation('banned', '2026-06-10', { userId: String(ids.banned), outcome: 'succeeded' });
+    await operation('outside', '2026-06-15', { outcome: 'succeeded' });
+    const result = featureAdoptionResponseSchema.parse(await getFeatureAdoption(query, now));
+    const chat = result.features[0];
+    expect(chat.outcomes.current).toEqual({
+      attempted: 4,
+      succeeded: 1,
+      failed: 1,
+      stopped: 1,
+      unresolved: 1,
+      users: 1,
+      failureReasons: [{ reason: 'provider_error', operations: 1 }],
+    });
+    expect(chat.outcomes.previous).toMatchObject({ attempted: 1, succeeded: 1 });
+    expect(chat.outcomes.coverageSince).toBe('2026-05-31T09:00:00.000Z');
+    // A user with recorded attempts but no ledger success still appears in the detail, agreeing with the aggregate.
+    expect(chat.users).toEqual([
+      { userId: String(ids.external), operations: 0, previousOperations: 0, attempts: 4, attemptSuccesses: 1 },
+    ]);
+    expect(result.features[1].outcomes).toEqual({ coverageSince: null, current: null, previous: null });
+    const internal = await getFeatureAdoption({ ...query, accounts: 'internal' }, now);
+    expect(internal.features[0].outcomes.current).toMatchObject({ attempted: 1, succeeded: 1, users: 1 });
+    const api = await getFeatureAdoption({ ...query, client: 'api' }, now);
+    expect(api.features[0].outcomes.current).toMatchObject({ attempted: 1, unresolved: 1 });
+  });
+
+  it('marks a period that recording only partly covered as unavailable rather than zero', async () => {
+    await covered('2026-06-09T12:00:00Z');
+    await operation('ok', '2026-06-10', { outcome: 'succeeded' });
+    const chat = (await getFeatureAdoption(query, now)).features[0];
+    expect(chat.outcomes.current).toBeNull();
+    expect(chat.outcomes.previous).toBeNull();
+    expect(chat.users.every(user => user.attempts === 0)).toBe(true);
+    await FeatureOperationCoverage.deleteMany({});
+    await covered('2026-06-04T00:00:00Z');
+    const later = (await getFeatureAdoption(query, now)).features[0];
+    expect(later.outcomes.current).toMatchObject({ attempted: 1 });
+    expect(later.outcomes.previous).toBeNull();
+  });
+
+  it('pages receipts that agree with the aggregate and hides users outside the audience', async () => {
+    await covered('2026-05-01T00:00:00Z');
+    for (let i = 0; i < 52; i++) await operation(`op-${i}`, '2026-06-10', { outcome: 'succeeded' });
+    await operation('previous', '2026-06-02', { outcome: 'failed', outcomeReason: 'timeout' });
+    await operation('other-feature', '2026-06-10', { feature: 'image_edit', outcomeSource: 'jobs' });
+    const receiptsQuery = { ...query, feature: 'chat' as const, userId: String(ids.external) };
+    const first = await getAdoptionReceipts(receiptsQuery, now);
+    expect(first.receipts).toHaveLength(50);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await getAdoptionReceipts({ ...receiptsQuery, cursor: first.nextCursor! }, now);
+    expect(second.nextCursor).toBeNull();
+    const all = [...first.receipts, ...second.receipts];
+    expect(new Set(all.map(row => row.operationId)).size).toBe(53);
+    expect(all.find(row => row.operationId === 'previous')).toMatchObject({
+      previous: true,
+      outcome: 'failed',
+      outcomeReason: 'timeout',
+    });
+    const aggregate = (await getFeatureAdoption(query, now)).features[0].outcomes;
+    expect(all.filter(row => !row.previous)).toHaveLength(aggregate.current!.attempted);
+    expect(all.filter(row => row.previous)).toHaveLength(aggregate.previous!.attempted);
+    await expect(getAdoptionReceipts({ ...receiptsQuery, accounts: 'internal' }, now)).rejects.toThrow(
+      'selected audience'
+    );
+  });
+
+  it('bounds the outcome aggregation like the ledger one', () => {
+    expect(outcomesPipeline(query, window).at(-1)).toEqual({ $limit: ADOPTION_GROUP_LIMIT + 1 });
+    expect(outcomesPipeline({ ...query, client: 'desktop' }, window)[0]).toMatchObject({
+      $match: { client: 'desktop' },
+    });
   });
 });

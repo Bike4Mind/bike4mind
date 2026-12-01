@@ -7,6 +7,7 @@
  * legacy /api/ai/generate-image and /api/ai/edit-image routes stay for API callers. Validation, billing and the job
  * lifecycle live in createImageJobs; a request the model cannot honour answers 422 with every why-not reason.
  */
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { z } from 'zod';
 import {
   ChatImageJobsBodySchema,
@@ -230,6 +231,11 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       }
 
       inputsHandedToJobs = true;
+      await recordRequestFeatureAttempt(req, {
+        feature: body.mode === 'edit' ? 'image_edit' : 'image_generation',
+        operationId: quest.id,
+        outcomeSource: 'jobs',
+      });
       const generationJobs: GenerationJobRef[] = result.jobs.map(job => ({ id: job.id, kind: 'image' }));
       // Settled at once: the job cards carry the progress, so the turn itself shows no spinner. A retry replaces the
       // previous run's jobs and output rather than adding to them.
