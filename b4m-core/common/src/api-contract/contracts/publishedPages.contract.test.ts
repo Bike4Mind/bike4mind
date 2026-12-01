@@ -54,6 +54,18 @@ describe('published pages contracts', () => {
     expect(JSON.stringify(parsed)).not.toContain('secret-token');
   });
 
+  it('documents file_source_scope_required on the upload and finalize 403', () => {
+    const body = {
+      error: 'Copying a stored file needs files:read',
+      errorCode: 'file_source_scope_required',
+      required_scopes: ['files:read'],
+    };
+    for (const contract of [c.createPublishedPageUploadContract, c.finalizePublishedPageContract]) {
+      const forbidden = contract.responses[403] as { schema: { safeParse: (b: unknown) => { success: boolean } } };
+      expect(forbidden.schema.safeParse(body).success).toBe(true);
+    }
+  });
+
   it('requires share_url on the create response', () => {
     expect(CreatedPublishedPageShareLinkSchema.safeParse({ id: 'l1', expires_at: null }).success).toBe(false);
   });

@@ -14889,7 +14889,7 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?: 'account_suspended' | 'account_trust_required' | 'file_source_scope_required';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -14940,7 +14940,7 @@ export interface components {
       comment_policy?: 'none' | 'open' | 'restricted';
       /** @description Exact https origins allowed to embed the page. */
       embed_origins?: string[];
-      /** @description Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`). */
+      /** @description Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`). `files` and `keep` together must have between 1 and 50 entries. */
       files: (
         | {
             /** @description Path relative to the bundle root, e.g. `index.html`. */
@@ -14956,14 +14956,14 @@ export interface components {
             file_id: string;
           }
       )[];
-      /** @description Files of the current version to carry over unchanged. Requires `base_sha256_index`. */
+      /** @description Files of the current version to carry over unchanged. Requires `base_sha256_index`. `files` and `keep` together must have between 1 and 50 entries. */
       keep?: {
         /** @description A path of the current version to carry over unchanged. */
         path: string;
         /** @description The SHA-256 of that file in the current version; the server re-hashes it. */
         sha256: string;
       }[];
-      /** @description The `index.html` SHA-256 of the version this republish was built on. Finalize answers 409 if the page has moved on. */
+      /** @description The `index.html` SHA-256 of the version this republish was built on. Upload and finalize answer 409 when the current `index.html` differs. It pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is listed in `keep`. */
       base_sha256_index?: string;
     };
     /**
@@ -15028,7 +15028,7 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?: 'account_suspended' | 'account_trust_required' | 'file_source_scope_required';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -43858,7 +43858,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug is published by another user, `base_sha256_index` is not the current version or the page does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). */
+      /** @description The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is listed in `keep`. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44057,7 +44057,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug was published by another request, the page moved on from `base_sha256_index` (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
+      /** @description The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

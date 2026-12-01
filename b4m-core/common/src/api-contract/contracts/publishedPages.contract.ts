@@ -48,6 +48,12 @@ const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
     .optional()
     .describe('With `trustReason: not_yet_trusted`: when the account becomes eligible (ISO 8601).'),
 });
+/** The upload and finalize 403: also refuses a `file_id` source when the key lacks `files:read`. */
+const PublishFileSourceForbiddenErrorSchema = PublishForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE, 'file_source_scope_required'])
+    .optional(),
+});
 const TRUST_403 =
   'The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: ' +
   '`errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an ' +
@@ -142,7 +148,7 @@ export const createPublishedPageUploadContract = defineEndpoint({
       description:
         TRUST_403 +
         ' A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`).',
-      schema: PublishForbiddenErrorSchema,
+      schema: PublishFileSourceForbiddenErrorSchema,
     },
     404: {
       description: 'A `file_id` names a file that does not exist or you cannot read (`file_source_not_found`).',
@@ -157,8 +163,10 @@ export const createPublishedPageUploadContract = defineEndpoint({
     },
     409: {
       description:
-        'The slug is published by another user, `base_sha256_index` is not the current version or the page does not exist ' +
-        '(`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`).',
+        'The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page ' +
+        'does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
+        'base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is ' +
+        'listed in `keep`.',
       schema: ApiErrorSchema,
     },
     429: RATE_LIMITED,
@@ -196,7 +204,7 @@ export const finalizePublishedPageContract = defineEndpoint({
       description:
         TRUST_403 +
         ' A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`).',
-      schema: PublishForbiddenErrorSchema,
+      schema: PublishFileSourceForbiddenErrorSchema,
     },
     404: {
       description:
@@ -206,7 +214,7 @@ export const finalizePublishedPageContract = defineEndpoint({
     },
     409: {
       description:
-        'The slug was published by another request, the page moved on from `base_sha256_index` ' +
+        'The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` ' +
         '(`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned ' +
         '(`file_source_not_ready`).',
       schema: ApiErrorSchema,

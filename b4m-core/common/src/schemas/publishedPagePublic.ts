@@ -93,14 +93,22 @@ export const CreatePublishedPageUploadRequestSchema = z
     files: z
       .array(z.union([UploadFileSchema, StoredFileSourceSchema]))
       .max(PUBLISH_LIMITS.maxFiles)
-      .describe('Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`).'),
+      .describe(
+        'Files to upload (`size` and `mime_type`) or to copy from a stored file (`file_id`). `files` and `keep` ' +
+          `together must have between 1 and ${PUBLISH_LIMITS.maxFiles} entries.`
+      ),
     keep: z
       .array(KeepFileSchema)
       .max(PUBLISH_LIMITS.maxFiles)
       .optional()
-      .describe('Files of the current version to carry over unchanged. Requires `base_sha256_index`.'),
+      .describe(
+        'Files of the current version to carry over unchanged. Requires `base_sha256_index`. `files` and `keep` ' +
+          `together must have between 1 and ${PUBLISH_LIMITS.maxFiles} entries.`
+      ),
     base_sha256_index: Sha256Schema.optional().describe(
-      'The `index.html` SHA-256 of the version this republish was built on. Finalize answers 409 if the page has moved on.'
+      'The `index.html` SHA-256 of the version this republish was built on. Upload and finalize answer 409 when the ' +
+        'current `index.html` differs. It pins `index.html` only: a re-uploaded file under an unchanged `index.html` is ' +
+        'last-writer-wins unless it is listed in `keep`.'
     ),
   })
   .strict()
