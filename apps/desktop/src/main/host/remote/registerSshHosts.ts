@@ -37,11 +37,24 @@ export type SshHostsOptions = {
 const hostIdInput = z.string().min(1);
 const updateOptionsInput = z.object({ force: z.boolean() }).strict();
 
+/**
+ * Each host's latest install or update step until it finishes. An install main starts on its own
+ * can fail before any window listens, so a new listener is sent these first (installProgressReplay).
+ */
+const unfinishedProgress = new Map<string, HostInstallProgressEvent>();
+
 /** Sends install progress for any host, the local one included, to every window. */
 export function broadcastInstallProgress(event: HostInstallProgressEvent): void {
+  if (event.progress.phase === 'done') unfinishedProgress.delete(event.hostId);
+  else unfinishedProgress.set(event.hostId, event);
   for (const window of appWindows()) {
     if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.hostInstallProgress, event);
   }
+}
+
+/** What a window that starts listening to install progress has missed: each unfinished host's latest step. */
+export function installProgressReplay(): HostInstallProgressEvent[] {
+  return [...unfinishedProgress.values()];
 }
 
 /**
@@ -99,6 +112,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     await loaded;
     return (await directory.add(valid)).id;
   });
+  ipcMain.handle(IPC_CHANNELS.hostInstallProgressReplay, (): HostInstallProgressEvent[] => installProgressReplay());
   ipcMain.handle(IPC_CHANNELS.hostInstall, async (_event, hostId: unknown): Promise<HostInstallResult> => {
     const valid = hostIdInput.parse(hostId);
     if (valid === LOCAL_HOST_ID && options.localProvisioner) return options.localProvisioner.install(valid);

@@ -85,8 +85,17 @@ const api: DesktopApi = {
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
     onInstallProgress: listener => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
+      let live = true;
       ipcRenderer.on(IPC_CHANNELS.hostInstallProgress, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      // Steps sent before this listener existed, such as a failed install main started at launch.
+      ipcRenderer
+        .invoke(IPC_CHANNELS.hostInstallProgressReplay)
+        .then((missed: HostInstallProgressEvent[]) => missed.forEach(event => live && listener(event)))
+        .catch((error: unknown) => console.warn('Could not replay install progress', error));
+      return () => {
+        live = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      };
     },
   },
   library: {
