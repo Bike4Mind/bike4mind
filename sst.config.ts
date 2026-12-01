@@ -75,10 +75,7 @@ export default $config({
     const { resolveDefaultLogging } = await import('@bike4mind/infra');
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
     const { consoleRedactionBanner, withBundleMark } = await import('./infra/consoleRedactionBanner');
-    const CONSOLE_REDACTION_BANNER = withBundleMark(
-      consoleRedactionBanner($cli.paths.root),
-      process.env.FUNCTION_BUNDLE_MARK
-    );
+    const CONSOLE_REDACTION_BANNER = withBundleMark(consoleRedactionBanner($cli.paths.root));
     const { resolveDeployCommit } = await import('./infra/deployCommit');
     const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
     const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);

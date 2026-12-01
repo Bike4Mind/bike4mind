@@ -41,8 +41,15 @@ describe('consoleRedactionBanner', () => {
 
 describe('withBundleMark', () => {
   it('leaves the banner alone when no mark is set', () => {
-    expect(withBundleMark('banner()', undefined)).toBe('banner()');
     expect(withBundleMark('banner()', '')).toBe('banner()');
+  });
+
+  it('reads the mark from the deploy environment by default', () => {
+    vi.stubEnv('FUNCTION_BUNDLE_MARK', 'redo-7-2');
+    expect(withBundleMark('banner()')).toBe('/* redo-7-2 */banner()');
+    vi.stubEnv('FUNCTION_BUNDLE_MARK', '');
+    expect(withBundleMark('banner()')).toBe('banner()');
+    vi.unstubAllEnvs();
   });
 
   it('puts the mark in front as a comment, so the bundle changes and the script does not', () => {
@@ -58,8 +65,7 @@ describe('withBundleMark', () => {
 describe('sst.config.ts wiring', () => {
   it('ships the shim as nodejs.banner, not as an esbuild inject', () => {
     // SST's Function builder drops esbuild `inject` without an error, so an inject never reaches the bundle.
-    expect(sstConfig).toContain('consoleRedactionBanner($cli.paths.root)');
-    expect(sstConfig).toContain('process.env.FUNCTION_BUNDLE_MARK');
+    expect(sstConfig).toContain('withBundleMark(consoleRedactionBanner($cli.paths.root))');
     expect(sstConfig).toMatch(/return \{ \.\.\.nodejs, banner,/);
     expect(sstConfig).not.toMatch(/\binject\b/);
   });

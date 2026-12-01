@@ -31,7 +31,7 @@ export function consoleRedactionBanner(root: string): string {
  * every function bundle new bytes, so each function is uploaded again even when its code is
  * unchanged since the last deploy.
  */
-export function withBundleMark(banner: string, mark: string | undefined): string {
+export function withBundleMark(banner: string, mark = process.env.FUNCTION_BUNDLE_MARK): string {
   const safe = (mark ?? '').replace(/[^A-Za-z0-9._-]/g, '');
   return safe ? `/* ${safe} */${banner}` : banner;
 }
