@@ -57,7 +57,12 @@ describe('resolveConsumerLogs', () => {
       .on(GetFunctionConfigurationCommand)
       .resolves({ FunctionName: 'app-dev-webhook', LoggingConfig: { LogGroup: '/sst/app/dev/webhook' } });
     const result = await resolveConsumerLogs(QUEUE_URL);
-    expect(result).toEqual({ region: 'us-east-2', logGroups: ['/sst/app/dev/webhook'], retryWindowMs: 1_500_000 });
+    expect(result).toEqual({
+      region: 'us-east-2',
+      logGroups: ['/sst/app/dev/webhook'],
+      retryWindowMs: 1_500_000,
+      resolvedAt: expect.any(Number),
+    });
     expect(lambdaMock.commandCalls(ListEventSourceMappingsCommand)[0].args[0].input.EventSourceArn).toBe(QUEUE_ARN);
   });
 

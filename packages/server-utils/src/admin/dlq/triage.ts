@@ -85,9 +85,11 @@ export async function visibleDlqSuggestion(
 }
 
 // The collector warms this lookup before sampling, so it resolves at once; the budget only covers a cold cache.
+// The debug lines are local-only, since minLevel never leaves 'info' on a deployed stage; the evidence
+// record's runningCommit 'unknown' is the durable signal.
 const RUNNING_COMMIT_BUDGET_MS = 500;
 
-async function runningConsumerCommit(sourceQueueUrl: string | null | undefined) {
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, failedAt: Date) {
   if (!sourceQueueUrl) return undefined;
   const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], RUNNING_COMMIT_BUDGET_MS).catch(
     error => {
@@ -97,7 +99,9 @@ async function runningConsumerCommit(sourceQueueUrl: string | null | undefined) 
       return [];
     }
   );
-  return logs?.consumerCommit;
+  // A cached read from before the failure may predate a deploy, so it cannot say what is running now.
+  if (!logs || logs.resolvedAt < failedAt.getTime()) return undefined;
+  return logs.consumerCommit;
 }
 
 export async function triageDlqMessage(
@@ -162,7 +166,7 @@ export async function triageDlqMessage(
     : null;
   // As with failures: a failed read cannot establish that no fix is attached.
   if (fixLink === undefined) return null;
-  const runningCommit = failure ? await runningConsumerCommit(facts.sourceQueueUrl) : undefined;
+  const runningCommit = failure ? await runningConsumerCommit(facts.sourceQueueUrl, failure.failedAt) : undefined;
   // A lookup that misses cannot overturn a verified fix: skip rather than supersede the decision with 'unverified'.
   if (fixLink?.check?.status === 'verified' && !runningCommit) return null;
   const evidence = buildDlqTriageEvidence({

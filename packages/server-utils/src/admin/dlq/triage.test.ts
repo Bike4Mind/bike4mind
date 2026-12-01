@@ -160,10 +160,27 @@ describe('DLQ triage orchestration', () => {
       logGroups: [],
       retryWindowMs: 0,
       consumerCommit: 'b'.repeat(40),
+      resolvedAt: new Date('2026-01-02').getTime(),
     });
     const suggestion = await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
     expect(suggestion?.proposedAction).toMatchObject({
       facts: { failedCommit: 'a'.repeat(40), runningCommit: 'b'.repeat(40), commitRelation: 'different-commit' },
+    });
+  });
+  it('does not trust a cached consumer read taken before the failure', async () => {
+    h.failures.mockResolvedValue([
+      { category: 'bug', failedAt: new Date('2026-01-02'), consumerVersion: '$LATEST', consumerCommit: 'a'.repeat(40) },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'b'.repeat(40),
+      resolvedAt: new Date('2026-01-01').getTime(),
+    });
+    const suggestion = await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
+    expect(suggestion?.proposedAction).toMatchObject({
+      facts: { runningCommit: 'unknown', commitRelation: 'unknown' },
     });
   });
   it('stores one explanation per stable message input and records zero-cost telemetry', async () => {
