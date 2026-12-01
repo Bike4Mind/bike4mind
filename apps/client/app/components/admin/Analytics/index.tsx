@@ -36,12 +36,14 @@ import { ActivationFunnelSection } from './ActivationFunnelSection';
 import { CohortsSection } from './CohortsSection';
 import { ByCountrySection } from './ByCountry/ByCountrySection';
 import { useAnalyticsByCountry } from './useAnalyticsByCountry';
+import { useScrollToHash } from './useScrollToHash';
 import { SignupsSection, type SignupWindowSelection } from './SignupsSection';
 import { CreditsSection, FeatureUsageSection, ModelUsageSection } from './UsageSections';
 import { TopAccountsSection } from './TopAccountsSection';
 import { downloadAnalyticsExport } from './analyticsExport';
 import { useAnalyticsTopAccounts } from './useAnalyticsTopAccounts';
 import {
+  ANALYTICS_BY_COUNTRY_ANCHOR,
   ANALYTICS_SEARCH_KEYS,
   readAcquisitionControls,
   readCountryMeasure,
@@ -225,6 +227,7 @@ const AnalyticsTab = () => {
     },
     queryReady
   );
+  useScrollToHash(ANALYTICS_BY_COUNTRY_ANCHOR, !byCountryQuery.isPending);
 
   const setQuery = (patch: Partial<AnalyticsOverviewQuery>) =>
     updateUrl({
@@ -564,16 +567,18 @@ const AnalyticsTab = () => {
         onSelectRow={openAcquisitionRow}
       />
 
-      <ByCountrySection
-        data={byCountryQuery.data}
-        loading={byCountryQuery.isPending && !byCountryQuery.isError}
-        error={byCountryQuery.isError}
-        updating={byCountryQuery.isPlaceholderData}
-        measure={countryMeasure}
-        onMeasureChange={setCountryMeasure}
-        onRetry={() => void byCountryQuery.refetch()}
-        onShowDefaultRange={showDefaultRange}
-      />
+      <Box id={ANALYTICS_BY_COUNTRY_ANCHOR} sx={{ scrollMarginTop: 16 }}>
+        <ByCountrySection
+          data={byCountryQuery.data}
+          loading={byCountryQuery.isPending && !byCountryQuery.isError}
+          error={byCountryQuery.isError}
+          updating={byCountryQuery.isPlaceholderData}
+          measure={countryMeasure}
+          onMeasureChange={setCountryMeasure}
+          onRetry={() => void byCountryQuery.refetch()}
+          onShowDefaultRange={showDefaultRange}
+        />
+      </Box>
 
       <CohortsSection signups={query.signups} />
 
