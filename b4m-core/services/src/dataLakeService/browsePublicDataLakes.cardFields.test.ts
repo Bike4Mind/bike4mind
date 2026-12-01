@@ -53,6 +53,16 @@ describe('browsePublicDataLakes - Discover card fields', () => {
     ]);
   });
 
+  it('still returns the page, without the decoration fields, when the follow or trusted-site read fails', async () => {
+    const db = makeDb();
+    db.lakeFollows.countByLakes.mockRejectedValueOnce(new Error('down'));
+    db.researchConfigs.listTrustedDomainsByLakes.mockRejectedValueOnce(new Error('down'));
+    const { data } = await browsePublicDataLakes(actor, {}, { db } as never);
+
+    expect(data.map(l => l.id)).toEqual(['a', 'b', 'c']);
+    expect(data.every(l => l.followerCount === undefined && l.trustedSites === undefined)).toBe(true);
+  });
+
   it('omits the follow fields and reads no follows while EnableLakeFollow is off', async () => {
     const db = makeDb({ followOn: false });
     const { data } = await browsePublicDataLakes(actor, {}, { db } as never);

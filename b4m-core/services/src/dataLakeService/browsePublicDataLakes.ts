@@ -142,10 +142,11 @@ export const browsePublicDataLakes = async (
   }
 
   const pageLakeIds = lakes.map(l => l.id);
+  // Card decoration only: a failed read drops these fields rather than failing the catalog page.
   const [followState, trustedByLake] = await Promise.all([
-    resolvePageFollowState(db, actor.userId, pageLakeIds),
+    resolvePageFollowState(db, actor.userId, pageLakeIds).catch(() => null),
     db.researchConfigs && pageLakeIds.length > 0
-      ? db.researchConfigs.listTrustedDomainsByLakes(pageLakeIds, DISCOVER_TRUSTED_SITES_PER_LAKE)
+      ? db.researchConfigs.listTrustedDomainsByLakes(pageLakeIds, DISCOVER_TRUSTED_SITES_PER_LAKE).catch(() => null)
       : Promise.resolve(null),
   ]);
 
