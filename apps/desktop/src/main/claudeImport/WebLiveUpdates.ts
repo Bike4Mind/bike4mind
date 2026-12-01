@@ -47,6 +47,8 @@ export class WebLiveUpdates {
   /** By notebook id, oldest first. */
   private readonly watched = new Map<string, Watched>();
   private openSessionId: string | null = null;
+  /** The renderer's latest watch() request; kept through suspend() so resume() can replay it. */
+  private requestedSessionId: string | null = null;
   /** Bumped per watch() call, so a slow notebook lookup for a chat already left is dropped. */
   private watchTicket = 0;
   private readonly refreshing = new Map<string, Promise<void>>();
@@ -67,7 +69,9 @@ export class WebLiveUpdates {
 
   /** The chat now on screen, or null. Called by the renderer whenever it changes. */
   async watch(sessionId: string | null): Promise<void> {
-    if (this.disposed || sessionId === this.openSessionId) return;
+    if (this.disposed) return;
+    this.requestedSessionId = sessionId;
+    if (sessionId === this.openSessionId) return;
     const ticket = ++this.watchTicket;
     const previous = this.openSessionId;
     this.openSessionId = sessionId;
@@ -83,6 +87,8 @@ export class WebLiveUpdates {
     this.watched.set(notebookId, { sessionId, notebookId, lingerTimer: null });
     this.evictOverflow();
     this.applySocket();
+    // Opening a chat is a wake too: start() does nothing once the socket has given up.
+    this.deps.socket.wake();
     // Opening a chat catches it up once; the poll may be minutes old.
     if (this.socketOpen) this.refresh(notebookId);
   }
@@ -92,7 +98,7 @@ export class WebLiveUpdates {
     if (this.watched.size > 0) this.deps.socket.wake();
   }
 
-  /** Signed out, account switched or web sync turned off: forget everything and close. */
+  /** Signed out or account switched: forget everything and close. */
   reset(): void {
     for (const entry of this.watched.values()) if (entry.lingerTimer) clearTimeout(entry.lingerTimer);
     for (const reply of this.replies.values()) if (reply.timer) clearTimeout(reply.timer);
@@ -101,8 +107,25 @@ export class WebLiveUpdates {
     this.seenQuests.clear();
     this.settledQuests.clear();
     this.openSessionId = null;
+    this.requestedSessionId = null;
     this.watchTicket++;
     this.applySocket();
+  }
+
+  /** Web sync turned off: close like reset(), but remember the chat on screen for resume(). */
+  suspend(): void {
+    const requested = this.requestedSessionId;
+    this.reset();
+    this.requestedSessionId = requested;
+  }
+
+  /**
+   * Web sync turned back on: follow the chat on screen again. The renderer re-watches only when its
+   * chat changes, and a watch() made while sync was off found nothing to follow.
+   */
+  resume(): Promise<void> {
+    this.openSessionId = null;
+    return this.watch(this.requestedSessionId);
   }
 
   dispose(): void {

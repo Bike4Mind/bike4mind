@@ -455,8 +455,11 @@ export class ClaudeImportService {
       const input = (patch && typeof patch === 'object' ? patch : {}) as Partial<WebSyncSettings>;
       const enabled = typeof input.enabled === 'boolean' ? input.enabled : current.web.enabled;
       await this.states.writeSettings({ ...current, web: { enabled } });
-      if (!enabled) this.live?.reset();
-      if (enabled && !current.web.enabled) void this.syncWeb();
+      if (!enabled) this.live?.suspend();
+      if (enabled && !current.web.enabled) {
+        void this.syncWeb();
+        void this.live?.resume();
+      }
       return this.state();
     });
   }

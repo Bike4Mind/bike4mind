@@ -203,4 +203,54 @@ describe('WebLiveUpdates', () => {
     expect(live.isWatching('nb1')).toBe(false);
     expect(deps.socket.stop).toHaveBeenCalled();
   });
+
+  it('wakes a socket that gave up when a synced chat is opened', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    vi.mocked(deps.socket.wake).mockClear();
+    await live.watch('bw-nb2');
+    expect(deps.socket.wake).toHaveBeenCalledTimes(1);
+    await live.watch('local-chat');
+    expect(deps.socket.wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('resume follows the chat that stayed on screen through suspend', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.suspend();
+    expect(live.isWatching('nb1')).toBe(false);
+    expect(deps.socket.stop).toHaveBeenCalled();
+    vi.mocked(deps.socket.start).mockClear();
+    await live.resume();
+    expect(live.isWatching('nb1')).toBe(true);
+    expect(deps.socket.start).toHaveBeenCalled();
+  });
+
+  it('resume follows a chat opened while suspended', async () => {
+    let syncOn = true;
+    const { live } = setup({
+      notebookOf: vi.fn(async (sessionId: string) =>
+        syncOn && sessionId.startsWith('bw-') ? sessionId.slice(3) : null
+      ),
+    });
+    await live.watch('bw-nb1');
+    live.suspend();
+    syncOn = false;
+    await live.watch('bw-nb2');
+    expect(live.isWatching('nb2')).toBe(false);
+    syncOn = true;
+    await live.resume();
+    expect(live.isWatching('nb2')).toBe(true);
+    expect(live.isWatching('nb1')).toBe(false);
+  });
+
+  it('resume after reset follows nothing', async () => {
+    const { live, deps } = setup();
+    await live.watch('bw-nb1');
+    live.reset();
+    vi.mocked(deps.socket.start).mockClear();
+    await live.resume();
+    expect(live.isWatching('nb1')).toBe(false);
+    expect(deps.socket.start).not.toHaveBeenCalled();
+  });
 });
