@@ -121,11 +121,16 @@ public final class SessionsViewModel {
   }
 
   /// Pages until the list is exhausted or a page fails, so a title query can reach older notebooks. Waits out a
-  /// refresh in flight; stops when cancelled, or when a page makes no progress (cached rows not yet confirmed).
+  /// refresh or a page already in flight; stops when cancelled, or when a page makes no progress (cached rows not
+  /// yet confirmed).
   public func loadAllPages() async {
     while hasMore, loadMoreError == nil, !Task.isCancelled {
       if let refreshTask {
         await refreshTask.value
+        continue
+      }
+      if isLoadingMore {
+        try? await Task.sleep(for: .milliseconds(50))
         continue
       }
       let cursorBefore = pages.nextCursor

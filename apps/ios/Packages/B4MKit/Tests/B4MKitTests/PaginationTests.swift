@@ -80,6 +80,31 @@ final class SessionsViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c2", "c3"])
   }
 
+  func testLoadAllPagesWaitsOutAPageAlreadyInFlight() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a"), Samples.session("b")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("c"), Samples.session("d")], nextCursor: "c3"),
+      "c3": Page(items: [Samples.session("e")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache(), pageSize: 2)
+    await model.refresh()
+
+    await api.holdSessionLists()
+    let rowTriggered = Task { await model.loadMore() }
+    while !model.isLoadingMore { await Task.yield() }
+    let search = Task { await model.loadAllPages() }
+    try? await Task.sleep(for: .milliseconds(120))
+    await api.releaseSessionLists()
+    await rowTriggered.value
+    await search.value
+
+    XCTAssertFalse(model.hasMore)
+    XCTAssertEqual(model.sessions.map(\.id), ["a", "b", "c", "d", "e"])
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", "c3"])
+  }
+
   func testLoadAllPagesWithNothingMoreIsANoOp() async {
     let api = FakeAPI()
     await api.setSessionPages([nil: Page(items: [Samples.session("a")], nextCursor: nil)])

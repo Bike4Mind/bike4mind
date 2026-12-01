@@ -61,8 +61,13 @@ class SessionListBodyTest {
 
     @Test
     fun morePagesKeepLoadingWhileAQueryHidesEveryLoadedRow() {
+        // Enough rows that the load-more sentinel starts below the fold, so only the filter can bring it on screen.
+        val manySessions = (1..60).map { session("row-$it", "Notebook $it") }
         var loads = 0
-        show(SessionListState(sessions = sessions, nextCursor = "next"), loadMore = { loads++ })
+        show(SessionListState(sessions = manySessions, nextCursor = "next"), loadMore = { loads++ })
+        compose.waitForIdle()
+        assertEquals("the sentinel is off screen before any query", 0, loads)
+
         compose.onNodeWithTag("sessions-search-field").performTextInput("zzz")
         compose.waitForIdle()
         assertTrue("expected a page load while filtering", loads >= 1)
