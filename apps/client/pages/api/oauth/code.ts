@@ -89,8 +89,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   // narrower grant it never notices.
   const requestedScopes = scope.split(' ').filter(Boolean);
   // offline_access is admitted for every relying party without a client-registration backfill: the
-  // user's consent prompt is the control, and it only yields a refresh token at /api/oauth/token. `roles` is admitted only for a relying party
-  // that defines roles.
+  // user's consent prompt is the control, and it only yields a refresh token at /api/oauth/token.
+  // `roles` is admitted only for a relying party that defines roles.
   const disallowedScopes = requestedScopes.filter(
     s =>
       !client.allowedScopes.includes(s) &&

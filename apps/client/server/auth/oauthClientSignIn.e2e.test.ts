@@ -393,6 +393,7 @@ describe('roles claim in the id_token against a real database', () => {
       'suspended user',
       (userId: string) => User.updateOne({ _id: userId }, { $set: { 'moderation.status': 'suspended' } }),
     ],
+    ['deleted user', (userId: string) => User.deleteOne({ _id: userId })],
   ])('refuses a refresh with invalid_grant after a %s', async (_label, breakIt) => {
     const userId = await seedRoleUser('roles-refused');
     const first = await signIn(userId);
@@ -403,14 +404,5 @@ describe('roles claim in the id_token against a real database', () => {
     expect(res._getStatusCode()).toBe(400);
     expect(res._getJSONData()).toMatchObject({ error: 'invalid_grant' });
     expect(res._getJSONData().id_token).toBeUndefined();
-  });
-
-  it('releases no roles on a refresh for a soft-deleted user', async () => {
-    const userId = await seedRoleUser('roles-deleted');
-    const first = await signIn(userId);
-    // deletedAt is not in the User schema, so a strict update would drop it.
-    await User.updateOne({ _id: userId }, { $set: { deletedAt: new Date() } }, { strict: false });
-
-    expect(rolesIn(await refresh(first._getJSONData().refresh_token))).toEqual([]);
   });
 });
