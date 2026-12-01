@@ -6,6 +6,7 @@ import {
   IOrganizationRepository,
   IUserDocument,
   IUserRepository,
+  isOrgMember,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -100,7 +101,7 @@ export const revokeAccess = async (
   // billing owner to pass a departed creator's lakes on to; the lapse is attributed to the REMOVING
   // admin, the principal whose action ended the access.
   const pageSuccessor =
-    pageSuccessorUserId && pageSuccessorUserId !== userId && isCurrentOrgMember(organization, pageSuccessorUserId)
+    pageSuccessorUserId && pageSuccessorUserId !== userId && isOrgMember({ id: pageSuccessorUserId }, organization)
       ? pageSuccessorUserId
       : organization.userId;
   const purged = await purgeOrgMembershipArtifacts(userId, organization, { userId: user.id }, adapters, pageSuccessor);

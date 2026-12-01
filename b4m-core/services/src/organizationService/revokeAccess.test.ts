@@ -446,6 +446,21 @@ describe('organizationService - revokeAccess', () => {
     expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
   });
 
+  it('falls back to the billing owner when the named successor holds a roster row with no membership permission', async () => {
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      users: [userToRevoke, { ...secondUser, permissions: [] }],
+    });
+
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
   it('should validate and secure parameters', async () => {
     const revokeParams = {
       id: 'org1',

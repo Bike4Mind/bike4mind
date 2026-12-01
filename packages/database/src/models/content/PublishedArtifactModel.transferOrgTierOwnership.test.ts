@@ -41,6 +41,7 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
     });
     const otherOrg = await makeArtifact({ tier: 'organization', scopeId: 'org2', ownerId: 'leaver' });
     const personal = await makeArtifact({ tier: 'user', scopeId: 'leaver', ownerId: 'leaver', visibility: 'public' });
+    const otherTier = await makeArtifact({ tier: 'project', scopeId: 'org1', ownerId: 'leaver' });
     const colleague = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'stayer' });
 
     const moved = await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
@@ -51,6 +52,7 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
     expect(await ownerOf(deleted._id)).toBe('owner');
     expect(await ownerOf(otherOrg._id)).toBe('leaver');
     expect(await ownerOf(personal._id)).toBe('leaver');
+    expect(await ownerOf(otherTier._id)).toBe('leaver');
     expect(await ownerOf(colleague._id)).toBe('stayer');
   });
 });
