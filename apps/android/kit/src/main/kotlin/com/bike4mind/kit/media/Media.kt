@@ -59,6 +59,9 @@ interface MediaApi {
 
     /** One item with a freshly signed URL. */
     suspend fun item(id: String): MediaItem
+
+    /** What [id] was made from and into. */
+    suspend fun lineage(id: String): FileLineage
 }
 
 /** A 2xx answer whose body is not a media list or file. */
