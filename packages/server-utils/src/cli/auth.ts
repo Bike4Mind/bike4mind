@@ -129,7 +129,7 @@ export async function verifyJwtToken(
       throw new Error('Invalid token type');
     }
 
-    // The session read runs alongside the user read, so the liveness check adds no latency. A lookup
+    // The session read runs alongside the user read rather than after it. A lookup
     // failure stays a 5xx (toApiKeyAuthError) so callers treat it as retryable, not as a bad token.
     const [user, session] = await Promise.all([
       User.findById(decoded.id),
@@ -151,8 +151,8 @@ export async function verifyJwtToken(
       throw new Error('Session expired');
     }
 
-    // A token carrying a sid is only as live as its AuthSession: logout, per-device sign-out and
-    // reuse detection revoke the session without bumping tokenVersion. Same check as the REST
+    // A token carrying a sid is only as live as its AuthSession, which logout, per-device sign-out and
+    // reuse detection revoke. Same check as the REST
     // strategy (apps/client/server/auth/verifyJwtPayload.ts). It runs before assertCliSessionAllowed,
     // whose admin/developer early return must not skip it. Sid-less tokens have no session to check.
     if (decoded.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
