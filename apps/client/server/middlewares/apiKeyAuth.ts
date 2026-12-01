@@ -1,7 +1,7 @@
 import { validateUserApiKey } from '@bike4mind/services/userApiKeyService/validate';
 import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { User } from '@bike4mind/database';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   ApiKeyScope,
   ApiKeyScopeValue,

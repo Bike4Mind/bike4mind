@@ -78,6 +78,17 @@ vi.mock('@bike4mind/database', async orig => {
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
+  };
+});
 
 import { Session } from '@bike4mind/database/auth';
 import handler from '../index';

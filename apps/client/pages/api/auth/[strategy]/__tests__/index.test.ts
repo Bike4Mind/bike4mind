@@ -43,6 +43,15 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrement },
 }));
+vi.mock('@bike4mind/database/models/auth/BlockedIPModel', () => ({
+  blockedIPRepository: { isBlocked: h.isBlocked },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrement },
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap: async () => ({}),

@@ -42,6 +42,7 @@ vi.mock('@bike4mind/database', async orig => {
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
   decryptToken: (...a: unknown[]) => mockDecrypt(...a),

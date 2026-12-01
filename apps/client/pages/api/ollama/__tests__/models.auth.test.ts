@@ -49,6 +49,19 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: {
+      ...(actual.adminSettingsRepository as object),
+      findBySettingNames: (...a: unknown[]) => mockFindSettings(...a),
+    },
+  };
+});
 
 const JWT_USER = { id: 'jwt-user', _id: 'jwt-user', isBanned: false, disputePending: false };
 const LIVE_JWT = 'live-jwt';

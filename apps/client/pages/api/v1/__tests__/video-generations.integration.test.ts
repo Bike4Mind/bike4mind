@@ -50,6 +50,12 @@ vi.mock('@bike4mind/services/videoJobs', async orig =>
 vi.mock('@bike4mind/database', async orig =>
   (await import('@server/generations/__test__/routeHarness')).databaseMock(orig)
 );
+vi.mock('@bike4mind/database/connect', async () =>
+  (await import('@server/generations/__test__/routeHarness')).connectMock()
+);
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).userModelMock(orig)
+);
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', async () =>
   (await import('@server/generations/__test__/routeHarness')).wiringMock()
 );

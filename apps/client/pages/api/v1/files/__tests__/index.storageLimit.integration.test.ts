@@ -79,6 +79,32 @@ vi.mock('@bike4mind/database', async orig => {
     organizationRepository: { findById: vi.fn() },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+    userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: { findById: vi.fn() },
+  };
+});
 
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),

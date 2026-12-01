@@ -53,6 +53,9 @@ vi.mock('@bike4mind/services/userApiKeyService/validate', async importOriginal =
   validateUserApiKey: validateUserApiKeyMock,
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
+  userApiKeyRepository: {},
+}));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: findUserMock },
   userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
@@ -61,7 +64,20 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: {},
   organizationRepository: {},
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: findUserMock },
+  userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {},
+}));
 vi.mock('@bike4mind/database/infra', () => ({
+  organizationRepository: { findIdsAdministeredBy: vi.fn().mockResolvedValue([]) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findIdsAdministeredBy: vi.fn().mockResolvedValue([]) },
 }));
 vi.mock('@server/skillMarket/marketStatus', () => ({ attachMarketStatus: async (rows: unknown[]) => rows }));

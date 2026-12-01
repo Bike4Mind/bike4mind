@@ -275,6 +275,49 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => mockFindById(...a),
+      // The JWT most-recent fallback writes lastNotebookId; the API-key / newConversation paths
+      // must never reach it.
+      findByIdAndUpdate: (...a: unknown[]) => mockFindByIdAndUpdate(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      // Hoisted so tests can assert the per-user limiter actually ran, and drive
+      // the over-limit path.
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // apiKeyBillingOrg reads the key's billing org to check it still exists and holds the holder.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
+    },
+  };
+});
 
 // A successful JWT verifier for the "JWT unaffected" case. authMiddleware is
 // preserved; only the final `auth` verifier is overridden, and only when no

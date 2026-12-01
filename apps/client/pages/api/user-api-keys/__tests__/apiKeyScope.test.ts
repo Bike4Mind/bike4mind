@@ -50,6 +50,14 @@ vi.mock('@bike4mind/database', async importOriginal => {
     userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
   };
 });
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    User: { findById: findUserMock },
+    userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
+  };
+});
 // Every route's handler opens with this guard, so a call to it means the scope gate let the request through.
 vi.mock('@server/auth/assertNotOrgServiceAccount', () => ({ assertNotOrgServiceAccount: handlerReached }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({

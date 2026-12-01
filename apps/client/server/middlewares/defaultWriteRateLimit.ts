@@ -7,7 +7,8 @@ import {
   TooManyRequestsError,
   type SettingKey,
 } from '@bike4mind/common';
-import { adminSettingsRepository, cacheRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { isDevelopment } from '@bike4mind/server-utils/utils/config';
 import type { NextFunction, Request, Response } from 'express';

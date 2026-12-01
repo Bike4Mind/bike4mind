@@ -50,7 +50,43 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mocks.findUserById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    authSessionRepository: {
+      ...(actual.authSessionRepository as object),
+      findBySid: async (sid: string) => ({
+        sid,
+        userId: sid.replace(/^sid-/, ''),
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        revokedAt: null,
+      }),
+    },
+  };
+});
 vi.mock('@bike4mind/database/infra', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    secretRotationRepository: {
+      ...(actual.secretRotationRepository as object),
+      findByKeyNameWithSecret: (...a: unknown[]) => mocks.findRotation(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,

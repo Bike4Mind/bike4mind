@@ -4,7 +4,7 @@ import type { OrgApiKeyGrant } from '@bike4mind/common';
 import { resolveOrgApiKeyReach } from './orgApiKeyReach';
 
 const { mockFindByOrganization } = vi.hoisted(() => ({ mockFindByOrganization: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({
   groupRepository: { findByOrganization: mockFindByOrganization },
 }));
 
