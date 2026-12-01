@@ -34,6 +34,8 @@ export type RecordableToolUse = {
   success?: boolean;
   /** Wall-clock ms the tool took to run, success or failure. Undefined when the caller has none. */
   executionTime?: number;
+  /** Gemini's signature for this call, streamed so a client-run tool loop can echo it back. */
+  thought_signature?: string;
 };
 
 export function truncateToolResult(observation: string): string {
