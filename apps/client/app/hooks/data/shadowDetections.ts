@@ -7,6 +7,7 @@ import {
   shadowDetectionItemSchema,
   shadowDetectionVerdictEntrySchema,
   type AbuseAssessmentRunResponse,
+  type DetectionCaseAccount,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   type ShadowDetectionBulkVerdictRequest,
   type ShadowDetectionList,
@@ -46,7 +47,13 @@ export const shadowDetectionRowSchema = shadowDetectionItemSchema.extend({
 });
 export type ShadowDetectionRow = z.infer<typeof shadowDetectionRowSchema>;
 
-export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data'> & { data: ShadowDetectionRow[] };
+/** A case brief account as it arrives over JSON. */
+export type DetectionCaseAccountRow = Omit<DetectionCaseAccount, 'signedUpAt'> & { signedUpAt: string | null };
+
+export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts'> & {
+  data: ShadowDetectionRow[];
+  caseAccounts: DetectionCaseAccountRow[];
+};
 
 export function useShadowDetections(query: ShadowDetectionListQuery) {
   return useQuery({

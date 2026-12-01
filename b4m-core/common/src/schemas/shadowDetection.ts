@@ -3,6 +3,7 @@ import { accountCampaignGroupSchema } from './accountCampaign';
 import { completionSynchronyEvidenceSchema } from './completionSynchrony';
 import { completionSequenceEvidenceSchema } from './completionSequence';
 import { assessmentAiDecisionSchema } from './adminAi';
+import { detectionCaseAccountSchema, detectionCaseBriefEntrySchema } from './detectionCaseBrief';
 
 /**
  * Shadow detections: what an abuse detector WOULD have done to an actor, recorded next to its alert
@@ -280,6 +281,10 @@ export const shadowDetectionListSchema = z.object({
   burstPeers: z.array(shadowDetectionBurstPeersSchema),
   /** Everyone who recorded a verdict on the listed detections, so the page can name them. */
   reviewers: z.array(shadowDetectionReviewerSchema),
+  /** The facts each case brief reads, one entry per account in `accounts`. */
+  caseAccounts: z.array(detectionCaseAccountSchema),
+  /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */
+  briefs: z.array(detectionCaseBriefEntrySchema),
 });
 export type ShadowDetectionList = z.infer<typeof shadowDetectionListSchema>;
 
