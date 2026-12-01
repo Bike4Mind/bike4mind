@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { z } from 'zod';
 import {
   ASSIGNABLE_ORG_ROLES,
@@ -72,7 +73,11 @@ const handler = adminApi({
           'Cannot remove the organization owner; transfer organization ownership first, then remove them.'
         );
       }
-      const { organization: updated, revokedOrgBilledApiKeyIds } = await organizationService.revokeAccess(
+      const {
+        organization: updated,
+        revokedOrgBilledApiKeyIds,
+        transferredPageCount,
+      } = await organizationService.revokeAccess(
         req.user,
         { id: organizationId, userId },
         {
@@ -83,6 +88,7 @@ const handler = adminApi({
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             userApiKeys: userApiKeyRepository,
+            publishedArtifacts: publishedArtifactRepository,
             invites: inviteRepository,
             ...lakeConfigAuditDb,
           },
@@ -95,7 +101,12 @@ const handler = adminApi({
         organizationId,
         summary: `removed from organization ${organization.name}`,
         reason,
-        details: { organizationName: organization.name, role, revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length },
+        details: {
+          organizationName: organization.name,
+          role,
+          revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length,
+          transferredPages: transferredPageCount,
+        },
       });
       return updated;
     });
