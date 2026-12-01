@@ -5,6 +5,10 @@ import {
   FEATURE_OPERATION_OUTCOMES,
   FEATURE_OUTCOME_SOURCES,
   FEATURE_REGISTRY,
+  FEATURE_OPERATION_CLIENTS,
+  FEATURE_RELEASE_KINDS,
+  FEATURE_RELEASE_NOTE_MAX,
+  FEATURE_RELEASE_PLANS,
 } from '@bike4mind/common';
 import { ANALYTICS_ACCOUNTS } from './analyticsOverview';
 
@@ -35,6 +39,59 @@ export const featureAdoptionQuerySchema = z.object({
 export type FeatureAdoptionQuery = z.infer<typeof featureAdoptionQuerySchema>;
 
 const count = z.number().int().nonnegative();
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const isRealDay = (day: string) => {
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day;
+};
+export const featureReleaseInputSchema = z
+  .object({
+    feature: z.enum(FEATURE_OPERATION_FEATURES),
+    kind: z.enum(FEATURE_RELEASE_KINDS),
+    effectiveDay: z.string().regex(DAY).refine(isRealDay, 'Effective day must be a real UTC date.'),
+    clients: z
+      .array(z.enum(FEATURE_OPERATION_CLIENTS))
+      .max(FEATURE_OPERATION_CLIENTS.length)
+      .refine(clients => new Set(clients).size === clients.length, 'Clients must not repeat.'),
+    plans: z.enum(FEATURE_RELEASE_PLANS),
+    note: z.string().trim().min(1).max(FEATURE_RELEASE_NOTE_MAX),
+    reason: z.string().trim().min(1).max(FEATURE_RELEASE_NOTE_MAX),
+  })
+  .strict();
+export type FeatureReleaseInput = z.infer<typeof featureReleaseInputSchema>;
+const releaseEntrySchema = z.object({
+  id: z.string(),
+  kind: z.enum(FEATURE_RELEASE_KINDS),
+  effectiveDay: z.string(),
+  clients: z.array(z.enum(FEATURE_OPERATION_CLIENTS)),
+  plans: z.enum(FEATURE_RELEASE_PLANS),
+  note: z.string(),
+  createdAt: z.string(),
+});
+export type AdoptionReleaseEntry = z.infer<typeof releaseEntrySchema>;
+const eligibilitySchema = z.object({
+  available: z.boolean(),
+  clients: z.array(z.enum(FEATURE_OPERATION_CLIENTS)),
+  plans: z.enum(FEATURE_RELEASE_PLANS),
+});
+export type AdoptionEligibility = z.infer<typeof eligibilitySchema>;
+const releasePeriodSchema = z.object({
+  /** State at the start of the period; null when no history entry precedes it. */
+  eligibility: eligibilitySchema.nullable(),
+  /** An entry took effect inside the period, so the period mixes two eligibility states. */
+  changedWithin: z.boolean(),
+  /** Active users in the audience while the feature was open to all of them; null where that is not reliable. */
+  eligiblePopulation: count.nullable(),
+});
+export const ADOPTION_MATURITY = ['unknown', 'immature', 'eligibility_changed', 'mature'] as const;
+const releaseSchema = z.object({
+  launchedOn: z.string().nullable(),
+  maturity: z.enum(ADOPTION_MATURITY),
+  current: releasePeriodSchema,
+  previous: releasePeriodSchema,
+  history: z.array(releaseEntrySchema),
+});
+export type AdoptionRelease = z.infer<typeof releaseSchema>;
 const contributionSchema = z.object({
   userId: z.string(),
   operations: count,
@@ -70,12 +127,15 @@ const featureSchema = z.object({
   repeatUsers: z.number().int().nonnegative().nullable(),
   repeatDenominator: z.number().int().nonnegative().nullable(),
   outcomes: outcomesSchema,
+  release: releaseSchema,
   users: z.array(contributionSchema),
 });
 export const featureAdoptionResponseSchema = z.object({
   query: featureAdoptionQuerySchema,
   window: z.object({ from: z.string(), to: z.string(), previousFrom: z.string(), previousTo: z.string() }),
   coverage: z.literal('unknown'),
+  /** True when the active population exceeded the counting budget, so every eligible population is null. */
+  populationOverBudget: z.boolean(),
   features: z.array(featureSchema),
 });
 export type FeatureAdoption = z.infer<typeof featureAdoptionResponseSchema>;
@@ -117,4 +177,11 @@ export function adoptionQueryParams(query: FeatureAdoptionQuery): string {
     days: String(query.days),
     ...(query.end ? { end: query.end } : {}),
   }).toString();
+}
+
+/** The last day of a release-aware comparison: `days` complete days from `effectiveDay`, after an equal window before it. */
+export function releaseComparisonEnd(effectiveDay: string, days: number): string {
+  const end = new Date(`${effectiveDay}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + days - 1);
+  return end.toISOString().slice(0, 10);
 }

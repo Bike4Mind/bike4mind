@@ -24,6 +24,7 @@ import {
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import { EVENTS_SEARCH_KEYS } from './eventsTabSearch';
 import { AdoptionReceipts } from './AdoptionReceipts';
+import { AdoptionReleases, MATURITY_LABELS } from './AdoptionReleases';
 
 const ratio = (numerator: number, denominator: number) => `${numerator} / ${denominator}`;
 
@@ -147,7 +148,8 @@ export function AdoptionView() {
       </Stack>
       <Typography level="body-sm">
         Observed successful use, not total product adoption. Launch date, rollout/plan eligibility and eligible
-        population are unknown. Discovery is not measured. No release-effect or demand verdict is supported.
+        population come from the recorded release history and are unknown where none is recorded. Discovery is not
+        measured. No release-effect or demand verdict is supported.
       </Typography>
       <Typography level="body-sm">
         Successful users and operations come from the usage ledger: one operation per feature, user and request ID,
@@ -192,7 +194,10 @@ export function AdoptionView() {
             <Typography level="body-sm" data-testid="adoption-window">
               Complete UTC days: {data.window.from} to {data.window.to}; previous: {data.window.previousFrom} to{' '}
               {data.window.previousTo}. Comparisons are observations over equal windows, not signup-cohort retention.
-              Maturity is unknown. No previous records means unavailable, not zero. Counts are not population rates.
+              Comparison maturity comes from each feature&apos;s release history. No previous records means unavailable,
+              not zero. Counts are not population rates.
+              {data.populationOverBudget &&
+                ' Eligible populations are unavailable: too many active users to classify for this period.'}
             </Typography>
             <DataTable<AdoptionFeature>
               rows={data.features}
@@ -261,6 +266,14 @@ export function AdoptionView() {
                   label: 'Succeeded / attempted',
                   render: row => attemptRate(row.outcomes.current),
                 },
+                {
+                  id: 'maturity',
+                  label: 'Comparison',
+                  render: row =>
+                    row.release.current.eligibility && !row.release.current.eligibility.available
+                      ? 'Not available'
+                      : MATURITY_LABELS[row.release.maturity],
+                },
               ]}
             />
             {selected && (
@@ -276,6 +289,14 @@ export function AdoptionView() {
                 </Typography>
                 <OutcomeSummary title="Current" counts={selected.outcomes.current} />
                 <OutcomeSummary title="Previous" counts={selected.outcomes.previous} />
+                {parsed.success && (
+                  <AdoptionReleases
+                    feature={selected}
+                    query={parsed.data}
+                    window={data.window}
+                    onCompare={end => patch({ end })}
+                  />
+                )}
                 <Button
                   size="sm"
                   variant="plain"

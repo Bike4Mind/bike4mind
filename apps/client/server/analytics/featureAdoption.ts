@@ -20,6 +20,14 @@ import {
   type FeatureAdoptionQuery,
 } from '@client/app/utils/featureAdoption';
 import { formatDay, shiftDay } from '@bike4mind/server-utils/analytics/analyticsRollup';
+import {
+  loadActiveUsers,
+  loadReleaseHistory,
+  populationCountable,
+  summarizeRelease,
+  type PopulationGroup,
+  type ReleaseHistory,
+} from './featureReleases';
 
 const DEADLINE_MS = 15_000;
 export const ADOPTION_GROUP_LIMIT = 5000;
@@ -172,12 +180,17 @@ export function summarizeAdoption(
   users: Map<string, UserFlags>,
   context: CountingContext,
   outcomeGroups: OutcomeGroup[] = [],
-  coverage: Map<FeatureOperationFeature, Date> = new Map()
+  coverage: Map<FeatureOperationFeature, Date> = new Map(),
+  releases: ReleaseHistory = new Map(),
+  activeUsers: PopulationGroup[] | null = []
 ): FeatureAdoption {
   if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
   const inAudience = (userId: string) => isInAudience(query, users.get(userId), context);
   const eligible = groups.filter(group => inAudience(group._id.userId));
   const eligibleOutcomes = outcomeGroups.filter(group => inAudience(group._id.userId));
+  const population = (previous: boolean) =>
+    activeUsers && activeUsers.filter(group => group._id.previous === previous && inAudience(group._id.userId)).length;
+  const populations = { current: population(false), previous: population(true) };
   const features = ADOPTION_FEATURES.map(feature => {
     const since = coverage.get(feature);
     const covers = (day: string) => !!since && since <= new Date(`${day}T00:00:00Z`);
@@ -221,6 +234,7 @@ export function summarizeAdoption(
       repeatUsers:
         previousUsers === null ? null : rows.filter(row => row.operations > 0 && row.previousOperations > 0).length,
       repeatDenominator: previousUsers,
+      release: summarizeRelease(releases.get(feature) ?? [], window, populations, query),
       outcomes: {
         coverageSince: since?.toISOString() ?? null,
         current: currentRecorded && outcomeCounts(currentRecorded),
@@ -229,12 +243,12 @@ export function summarizeAdoption(
       users: rows,
     };
   });
-  return { query, window, coverage: 'unknown', features };
+  return { query, window, coverage: 'unknown', populationOverBudget: activeUsers === null, features };
 }
 
 export async function getFeatureAdoption(query: FeatureAdoptionQuery, now = new Date()): Promise<FeatureAdoption> {
   const window = adoptionWindow(query, now);
-  const [groups, outcomeGroups, coverage, context] = await Promise.all([
+  const [groups, outcomeGroups, coverage, context, releases] = await Promise.all([
     UsageEvent.aggregate<AdoptionGroup>(adoptionPipeline(query, window))
       .allowDiskUse(true)
       .option({ maxTimeMS: DEADLINE_MS }),
@@ -243,11 +257,24 @@ export async function getFeatureAdoption(query: FeatureAdoptionQuery, now = new 
       .option({ maxTimeMS: DEADLINE_MS }),
     loadFeatureCoverage(),
     loadCountingContext(),
+    loadReleaseHistory(DEADLINE_MS),
   ]);
   if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
-  const userIds = new Set([...groups, ...outcomeGroups].map(group => group._id.userId));
+  const activeUsers = needsPopulation(query, window, releases) ? await loadActiveUsers(window, DEADLINE_MS) : [];
+  const userIds = new Set([...groups, ...outcomeGroups, ...(activeUsers ?? [])].map(group => group._id.userId));
   const users = await loadUserFlags([...userIds], DEADLINE_MS);
-  return summarizeAdoption(query, window, groups, users, context, outcomeGroups, coverage);
+  return summarizeAdoption(query, window, groups, users, context, outcomeGroups, coverage, releases, activeUsers);
+}
+
+function needsPopulation(
+  query: FeatureAdoptionQuery,
+  window: FeatureAdoption['window'],
+  releases: ReleaseHistory
+): boolean {
+  return [...releases.values()].some(entries => {
+    const { current, previous } = summarizeRelease(entries, window, { current: null, previous: null }, query);
+    return populationCountable(current, query) || populationCountable(previous, query);
+  });
 }
 
 export async function loadFeatureCoverage(): Promise<Map<FeatureOperationFeature, Date>> {
