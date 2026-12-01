@@ -40,3 +40,32 @@ export interface PremiumApiKeyScope {
   readonly endpoints: readonly string[];
   readonly requiredEntitlement?: string;
 }
+
+/** A parameter of a contributed MCP tool, mapped onto the REST request by its `in`. */
+export interface PremiumMcpToolParam {
+  readonly name: string;
+  readonly type: 'string' | 'number' | 'boolean' | 'enum' | 'object';
+  /** Present only when `type` is `enum`. */
+  readonly enum?: readonly string[];
+  readonly description: string;
+  readonly required: boolean;
+  readonly in: 'path' | 'query' | 'body';
+}
+
+/**
+ * An MCP tool an overlay advertises (`b4mContributions.mcpTools`), served by GET /api/mcp/tools and
+ * registered by the CLI's stdio MCP server. Literal data. `path` starts with `/api/premium-<overlay>/`,
+ * every `{x}` in it has an `in: 'path'` param, and each `requiredScopes` value is declared by some
+ * overlay's `apiKeyScopes`. A caller sees the entry when they hold any one of the scopes and, if set,
+ * the entitlement.
+ */
+export interface PremiumMcpTool {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly method: 'GET' | 'POST' | 'PATCH';
+  readonly path: string;
+  readonly requiredScopes: readonly string[];
+  readonly requiredEntitlement?: string;
+  readonly params: readonly PremiumMcpToolParam[];
+}
