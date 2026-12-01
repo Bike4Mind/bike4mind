@@ -119,6 +119,9 @@ describe('DLQ triage decisions', () => {
               failureSource: 'recorded',
               failureCategory: 'bug',
               consumerVersion: 'unknown',
+              failedCommit: 'a'.repeat(40),
+              runningCommit: 'a'.repeat(40),
+              commitRelation: 'same-commit',
               fixVerification: 'unavailable',
               entityContext: 'present-id-withheld',
               owner: 'Accounts',
@@ -139,6 +142,8 @@ describe('DLQ triage decisions', () => {
     expect(evidence).toHaveTextContent('Expiry: Within 24 hours');
     expect(evidence).not.toHaveTextContent('present-id-withheld');
     expect(evidence).toHaveTextContent('Registered owner: Accounts');
+    expect(evidence).toHaveTextContent(`Failed on commit ${'a'.repeat(12)}; consumer now runs ${'a'.repeat(12)}`);
+    expect(evidence).toHaveTextContent('Still on the commit that failed.');
     expect(evidence).toHaveTextContent('no fix has been verified');
     expect(screen.getByTestId('dlq-triage-draft-m1')).toHaveTextContent('Fix relationship unavailable');
     expect(screen.queryByTestId('dlq-triage-approve-m1')).not.toBeInTheDocument();

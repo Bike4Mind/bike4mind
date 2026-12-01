@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/client-lambda';
 import { GetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { Logger } from '@bike4mind/observability';
+import { DEPLOY_COMMIT_ENV, parseDeployCommit } from './deployCommit';
 import { getSourceQueueUrl, type SourceQueueName } from './dlqRegistry';
 
 export interface ConsumerLogs {
@@ -18,6 +19,8 @@ export interface ConsumerLogs {
   retryWindowMs: number;
   consumerDeployedAt?: string;
   consumerVersion?: string;
+  /** The git commit the single consumer is deployed from, when it carries one. */
+  consumerCommit?: string;
 }
 
 const MIN_RETRY_WINDOW_MS = 15 * 60_000;
@@ -193,7 +196,7 @@ export function resolveFunctionLogGroup(
     `${region}/${functionId}`,
     async () => {
       try {
-        // Never retain the response's environment variables.
+        // Never retain the response's environment variables; only the validated deploy commit is read.
         const config = await lambdaClientFor(region).send(
           new GetFunctionConfigurationCommand({ FunctionName: functionId })
         );
@@ -244,9 +247,10 @@ async function lookupConsumerLogs(sourceQueueUrl: string, deadline: number): Pro
     const logGroups = new Set<string>();
     let consumerDeployedAt: string | undefined;
     let consumerVersion: string | undefined;
+    let consumerCommit: string | undefined;
     for (const functionArn of functionArns) {
       if (Date.now() >= deadline) return { value: null, retryable: true };
-      // Never retain the response's environment variables.
+      // Never retain the response's environment variables; only the validated deploy commit is read.
       const config = await lambda.send(new GetFunctionConfigurationCommand({ FunctionName: functionArn }));
       // Multiple consumers cannot be attributed to a single recorded failure.
       if (
@@ -258,6 +262,7 @@ async function lookupConsumerLogs(sourceQueueUrl: string, deadline: number): Pro
       ) {
         consumerDeployedAt = new Date(config.LastModified).toISOString();
         consumerVersion = config.Version;
+        consumerCommit = parseDeployCommit(config.Environment?.Variables?.[DEPLOY_COMMIT_ENV]);
       }
       logGroups.add(functionLogGroup(config, functionArn.split(':')[6]));
     }
@@ -269,6 +274,7 @@ async function lookupConsumerLogs(sourceQueueUrl: string, deadline: number): Pro
         logGroups: [...logGroups].sort(),
         retryWindowMs: retryWindow(attrs.VisibilityTimeout, attrs.RedrivePolicy),
         ...(consumerDeployedAt ? { consumerDeployedAt, consumerVersion } : {}),
+        ...(consumerCommit ? { consumerCommit } : {}),
       },
       retryable: false,
     };

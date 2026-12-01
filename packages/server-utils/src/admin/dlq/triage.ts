@@ -10,6 +10,7 @@ import { adminAiSuggestionRepository, adminSettingsRepository, dlqFailureReposit
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { getDlqByLabel, getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { resolveConsumerLogs, settleWithinBudget } from '@bike4mind/server-utils/utils/dlqConsumerLogs';
 import { getAdminAiClassReadiness } from '../ai/readiness';
 import { recordAdminAiAttempt } from '../ai/telemetry';
 import { DLQ_TRIAGE_POLICY_VERSION, recommendDlqAction } from './triagePolicy';
@@ -74,6 +75,14 @@ export async function visibleDlqSuggestion(
   return suggestion;
 }
 
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, deadline?: number) {
+  if (!sourceQueueUrl) return undefined;
+  const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
+  if (budgetMs <= 0) return undefined;
+  const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], budgetMs).catch(() => []);
+  return logs?.consumerCommit;
+}
+
 export async function triageDlqMessage(
   queueLabel: string,
   messageId: string,
@@ -132,6 +141,7 @@ export async function triageDlqMessage(
     ...facts,
     failure,
     owner: entry.owner,
+    runningCommit: failure ? await runningConsumerCommit(facts.sourceQueueUrl, facts.logFallbackDeadline) : undefined,
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),

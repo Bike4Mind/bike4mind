@@ -96,6 +96,28 @@ describe('resolveConsumerLogs', () => {
     }
   });
 
+  it('keeps only the validated deploy commit from the consumer environment', async () => {
+    mappings(fnArn('a'));
+    lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+      FunctionName: 'a',
+      LastModified: '2026-01-02T00:00:00.000+0000',
+      LastUpdateStatus: 'Successful',
+      Environment: { Variables: { B4M_DEPLOY_COMMIT: 'd'.repeat(40), SECRET_VALUE: 'do-not-keep' } },
+    });
+    const result = await resolveConsumerLogs(QUEUE_URL);
+    expect(result).toMatchObject({ consumerCommit: 'd'.repeat(40) });
+    expect(JSON.stringify(result)).not.toContain('do-not-keep');
+    resetConsumerLogsCacheForTests();
+    mappings(fnArn('a'));
+    lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+      FunctionName: 'a',
+      LastModified: '2026-01-02T00:00:00.000+0000',
+      LastUpdateStatus: 'Successful',
+      Environment: { Variables: { B4M_DEPLOY_COMMIT: 'unknown' } },
+    });
+    expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerCommit');
+  });
+
   it('returns null when no mapping consumes the queue', async () => {
     mappings();
     expect(await resolveConsumerLogs(QUEUE_URL)).toBeNull();
