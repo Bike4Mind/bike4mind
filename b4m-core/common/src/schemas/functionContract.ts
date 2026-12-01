@@ -425,15 +425,22 @@ export const MAX_CONTRACT_DEPTH = 64;
 
 const TOO_DEEP_MESSAGE = 'FUNCTION is nested too deeply to read';
 
-/** Iterative so a hostile value cannot overflow the stack. A cycle is skipped and left to JSON.stringify to refuse. */
+/**
+ * Iterative so a hostile value cannot overflow the stack. A cycle is skipped and left to JSON.stringify to refuse.
+ * A node shared by several paths is re-walked only when reached deeper than before, so work is bounded by nodes x limit.
+ */
 function exceedsContractDepth(root: unknown, limit: number): boolean {
   const ancestors = new Set<object>();
+  const deepest = new Map<object, number>();
   const stack: { node: object; children: unknown[]; next: number }[] = [];
   const enter = (value: unknown): boolean => {
     if (typeof value !== 'object' || value === null || ancestors.has(value)) return false;
+    const depth = stack.length + 1;
+    if ((deepest.get(value) ?? 0) >= depth) return false;
+    deepest.set(value, depth);
     ancestors.add(value);
     stack.push({ node: value, children: Object.values(value), next: 0 });
-    return stack.length > limit;
+    return depth > limit;
   };
   if (enter(root)) return true;
   while (stack.length > 0) {

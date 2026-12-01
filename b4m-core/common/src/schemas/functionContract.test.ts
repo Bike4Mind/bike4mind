@@ -302,6 +302,15 @@ describe('parseFunctionContract', () => {
     expect(problemsOf(withDescriptionDepth(100000))).toEqual(tooDeep);
   });
 
+  it('walks nodes shared by many paths once, so a branching chain cannot stall the depth check', () => {
+    // 2^40 paths over 40 distinct nodes, with the over-deep branch last so the whole shared chain is walked first.
+    let shared: unknown = 1;
+    for (let i = 0; i < 40; i++) shared = { a: shared, b: shared };
+    const contract = sampleContract();
+    inputProperties(contract).span.description = { a: shared, b: nestedValue(MAX_CONTRACT_DEPTH + 1) };
+    expect(problemsOf(contract)).toEqual(tooDeep);
+  });
+
   it('still reports a cyclic contract as not valid JSON', () => {
     const contract = sampleContract() as Record<string, unknown>;
     contract.self = contract;
