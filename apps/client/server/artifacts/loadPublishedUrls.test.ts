@@ -1,20 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockFind } = vi.hoisted(() => ({ mockFind: vi.fn() }));
+const { mockFind, mockSort } = vi.hoisted(() => ({ mockFind: vi.fn(), mockSort: vi.fn() }));
 
 vi.mock('@bike4mind/database', () => ({ PublishedArtifact: { find: mockFind } }));
-vi.mock('@server/services/publish', () => ({
+vi.mock('@bike4mind/server-utils/services/publish/paths', () => ({
   buildPublishUrlPath: (tier: string, scopeId: string, slug: string) => `/p/${tier}/${scopeId}/${slug}`,
 }));
-vi.mock('@server/services/publish/publishStoredArtifact', () => ({
+vi.mock('@server/services/publish/publishedPageUrl', () => ({
   absolutePublishUrl: (path: string) => `https://app.example.com${path}`,
+  LATEST_PAGE_FIRST: { publishedAt: -1, _id: -1 },
 }));
 
 import { loadPublishedUrls } from './loadPublishedUrls';
 
 function stubPages(pages: unknown[]) {
   const lean = vi.fn().mockResolvedValue(pages);
-  mockFind.mockReturnValue({ select: () => ({ lean }) });
+  mockSort.mockReturnValue({ select: () => ({ lean }) });
+  mockFind.mockReturnValue({ sort: mockSort });
 }
 
 describe('loadPublishedUrls', () => {
@@ -40,5 +42,17 @@ describe('loadPublishedUrls', () => {
       scopeId: 'u1',
       deletedAt: null,
     });
+  });
+
+  it('keeps the latest page when an artifact has several', async () => {
+    stubPages([
+      { slug: 'newest', source: { artifactId: 'a1' } },
+      { slug: 'older', source: { artifactId: 'a1' } },
+    ]);
+
+    const urls = await loadPublishedUrls('u1', ['a1']);
+
+    expect(urls.get('a1')).toBe('https://app.example.com/p/user/u1/newest');
+    expect(mockSort).toHaveBeenCalledWith({ publishedAt: -1, _id: -1 });
   });
 });
