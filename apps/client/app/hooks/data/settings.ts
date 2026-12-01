@@ -19,7 +19,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { z } from 'zod';
 import type { ServerConfig } from '@pages/api/settings/serverConfig';
-import type { ServerConfigPublic } from '@pages/api/settings/serverConfigPublic';
 import type { ScopedOverrideDeleteQuery, ScopedOverridePutBody } from '@pages/api/admin/scoped-settings';
 import {
   ADMIN_SETTINGS_QUERY_KEY,
@@ -30,6 +29,7 @@ import {
 } from './queryKeys';
 import { useAccessToken, useIsFullyAuthenticated } from '@client/app/hooks/useAccessToken';
 import { isMfaEnrollmentRequired } from '@client/app/utils/mfaEnrollmentInterceptor';
+import { clientConfigQuery, publicConfigQuery, toPublicConfig } from './clientConfig';
 
 export function useUpdateSettings() {
   const queryClient = useQueryClient();
@@ -259,17 +259,17 @@ export function useLogoSettings() {
 }
 
 export function usePublicConfig() {
-  return useQuery({
-    queryKey: ['server-config-public'],
-    queryFn: async () => {
-      const response = await api.get<ServerConfigPublic>('/api/settings/serverConfigPublic');
-      return response.data;
-    },
-    staleTime: 1000 * 60 * 5, // 5 minutes
-    refetchOnWindowFocus: false,
+  const isFullyAuthenticated = useIsFullyAuthenticated();
+  const bootstrap = useQuery({
+    ...clientConfigQuery,
+    enabled: isFullyAuthenticated,
+    select: config => config.public_config && toPublicConfig(config.public_config),
   });
+  const publicConfig = useQuery({ ...publicConfigQuery, enabled: !isFullyAuthenticated });
+  return isFullyAuthenticated ? bootstrap : publicConfig;
 }
 
+// Runtime capabilities, storage and admin fields are intentionally outside client-config.
 export function useConfig() {
   const isFullyAuthenticated = useIsFullyAuthenticated();
 
@@ -301,7 +301,14 @@ export function useConfig() {
 }
 
 export function useServerStatus() {
-  return useQuery({
+  const isFullyAuthenticated = useIsFullyAuthenticated();
+  const bootstrap = useQuery({
+    ...clientConfigQuery,
+    enabled: isFullyAuthenticated,
+    refetchOnWindowFocus: true,
+    select: config => ({ serverStatus: config.server.status as ServerStatusEnum }),
+  });
+  const publicStatus = useQuery({
     queryKey: ['server-status'],
     queryFn: async () => {
       const response = await api.get<{ serverStatus: ServerStatusEnum }>('/api/settings/serverStatus');
@@ -310,5 +317,7 @@ export function useServerStatus() {
     },
     staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: true,
+    enabled: !isFullyAuthenticated,
   });
+  return isFullyAuthenticated ? bootstrap : publicStatus;
 }
