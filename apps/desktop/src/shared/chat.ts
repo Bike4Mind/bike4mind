@@ -908,6 +908,8 @@ export interface ChatMessage {
   childReport?: ChatChildReport;
   /** The child this settled report is from. Set even when `childReport` is withheld from a hosted parent. */
   reportedChildId?: string;
+  /** A notice the startup sweep left about work the host stopped under; see host/recovery/startupSweep. */
+  hostStopped?: true;
   /**
    * Set with `system` on the notice a spawned session leaves when it starts waiting on the user,
    * so the thread can fold every notice from one child into its live card (ChildSessionCards).
@@ -2409,6 +2411,17 @@ export const SERVER_CREDENTIALS_STOP = 'server_credentials';
  */
 export const RUN_BUDGET_STOP = 'run_budget_exhausted';
 
+/**
+ * The stop reason of a turn the host was not running to finish: it stopped (crashed, was killed,
+ * or the machine went down) while the turn was in flight, and the startup sweep
+ * (host/recovery/startupSweep) marked it. Resumable: only settled replies are stored, so the
+ * transcript ends on the user's prompt or on a complete round, as an expired session's does.
+ */
+export const HOST_STOPPED_STOP = 'host_stopped';
+
+/** How a turn stopped with HOST_STOPPED_STOP reads wherever it is shown. */
+export const HOST_STOPPED_LABEL = 'Interrupted: the host stopped';
+
 /** What raising a run budget did: how many paused sessions it continued, or why it was refused. */
 export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; error: string };
 
@@ -2418,5 +2431,10 @@ export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; 
  * budget-stopped one does, or on the user's own prompt.
  */
 export function isResumableStop(reason?: string): boolean {
-  return isTurnBudgetStop(reason) || reason === SESSION_EXPIRED_STOP || reason === RUN_BUDGET_STOP;
+  return (
+    isTurnBudgetStop(reason) ||
+    reason === SESSION_EXPIRED_STOP ||
+    reason === RUN_BUDGET_STOP ||
+    reason === HOST_STOPPED_STOP
+  );
 }

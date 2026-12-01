@@ -13,7 +13,12 @@ const modules = import.meta.glob(['./**/*.ts', '!./**/*.test.ts', '!./**/__fixtu
 describe('src/host without Electron', () => {
   it('finds the modules it checks', () => {
     expect(Object.keys(modules)).toEqual(
-      expect.arrayContaining(['./HostRuntime.ts', './server/HostServer.ts', './attachments/AttachmentUploads.ts'])
+      expect.arrayContaining([
+        './HostRuntime.ts',
+        './server/HostServer.ts',
+        './attachments/AttachmentUploads.ts',
+        './recovery/startupSweep.ts',
+      ])
     );
   });
 

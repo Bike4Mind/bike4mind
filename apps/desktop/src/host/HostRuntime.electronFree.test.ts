@@ -50,10 +50,12 @@ function recordingSink() {
 
 async function headlessRuntime(
   pullRequests?: { forget: (sessionId: string) => Promise<void> },
-  withAttachments = false
+  withAttachments = false,
+  /** Another run's directory, to start a host where a previous one stopped. */
+  existingDirectory?: string
 ) {
-  const dataDirectory = await mkdtemp(join(tmpdir(), 'b4m-host-runtime-'));
-  roots.push(dataDirectory);
+  const dataDirectory = existingDirectory ?? (await mkdtemp(join(tmpdir(), 'b4m-host-runtime-')));
+  if (!existingDirectory) roots.push(dataDirectory);
   const environment: HostEnvironment = {
     dataDirectory,
     homeDirectory: join(dataDirectory, 'home'),
@@ -85,6 +87,60 @@ async function headlessRuntime(
 }
 
 describe('HostRuntime without Electron', () => {
+  it('tells a parent, on the next start, about a child task the stopped host left running', async () => {
+    const stopped = await headlessRuntime();
+    const parent = await stopped.runtime.store.create();
+    const child = await stopped.runtime.store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task' },
+      workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+      workerTask: {
+        version: 1,
+        contract: {
+          version: 1,
+          outcome: 'Bounded task',
+          rationale: 'Focused scope',
+          role: 'implementation',
+          paths: [],
+          contextReferences: [],
+          ownedChanges: [],
+          coordinationConstraints: [],
+          nonGoals: [],
+          acceptanceCriteria: ['Observed result'],
+          verification: [],
+          assumptions: [],
+          escalationConditions: [],
+        },
+        automaticUpgrades: 0,
+        resolvedDecisions: [],
+        attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+        state: { status: 'running' },
+      },
+    });
+    await stopped.runtime.store.appendMessage(child.id, {
+      id: 'task-prompt',
+      role: 'user',
+      content: 'Do the task',
+      createdAt: '2026-11-30T11:00:00.000Z',
+    });
+    stopped.runtime.service.dispose();
+
+    const next = await headlessRuntime(undefined, false, stopped.dataDirectory);
+    await next.runtime.listSessions();
+
+    const report = await vi.waitUntil(
+      async () =>
+        (await next.runtime.store.get(parent.id))?.messages.find(message => message.reportedChildId === child.id),
+      { timeout: 5000, interval: 10 }
+    );
+    expect(report).toMatchObject({
+      system: true,
+      display: 'The session "Do the task" was stopped before it finished.',
+    });
+    const swept = await next.runtime.store.get(child.id);
+    expect(swept?.workerTask?.state.status).toBe('blocked');
+    expect(swept?.messages.at(-1)?.stopReason).toBe('host_stopped');
+  });
+
   it('lists no sessions on a fresh data directory', async () => {
     const { runtime } = await headlessRuntime();
 

@@ -28,9 +28,10 @@ import {
 import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
 import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
-import { isUpdateOnlyTask, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
+import { isUpdateOnlyTask, MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState } from '@shared/loop';
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
+import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
@@ -1077,6 +1078,8 @@ export class ChatService {
 
   /** The events of each reply in flight since its 'start'; see getSession. */
   private readonly live = new Map<string, { messageId: string; startedAt: number; events: ChatStreamEvent[] }>();
+  /** Which reply each session has in flight, on disk, for the startup sweep; see turnMarkers. */
+  private readonly turnMarkers: TurnMarkers;
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
@@ -1259,6 +1262,7 @@ export class ChatService {
   private readonly eventLog: SessionEventLog;
 
   constructor(private readonly deps: ChatServiceDeps) {
+    this.turnMarkers = new TurnMarkers(deps.store, deps.logger);
     this.eventLog = deps.eventLog ?? new SessionEventLog();
     this.wake = deps.background
       ? new BackgroundWake(
@@ -4726,6 +4730,8 @@ export class ChatService {
     const controller = new AbortController();
     this.active.set(sessionId, controller);
     this.deps.activity?.replyStarted(sessionId);
+    // runReply waits for this before the turn stores anything.
+    this.turnMarkers.start(sessionId, { replyId, startedAt: new Date().toISOString() });
     if (hops !== undefined) this.turnRelay.set(sessionId, { hops, sends: 0 });
 
     let finalReply = { content: '' } as { content: string; stopReason?: string };
@@ -4754,6 +4760,8 @@ export class ChatService {
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
+        // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
+        this.turnMarkers.end(sessionId);
         this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
@@ -5035,6 +5043,7 @@ export class ChatService {
     try {
       // Read before any await: a folder changed while the config loads must still reach the first refresh.
       let scopeVersion = this.scopeVersion(sessionId);
+      await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
       // A local turn posts nowhere, so it needs no completions endpoint.
@@ -5926,6 +5935,10 @@ export class ChatService {
         const arrivals = controller.signal.aborted ? [] : await this.takeArrivals(sessionId, session.model);
         if (arrivals.length > 0) {
           const unaccepted = [...arrivals];
+          // Moved first, so a stop anywhere below leaves a marker naming a reply that is not stored.
+          const nextReplyId = randomUUID();
+          this.turnMarkers.start(sessionId, { replyId: nextReplyId, startedAt: new Date().toISOString() });
+          await this.turnMarkers.written(sessionId);
           try {
             await settleSegment();
             segmentSettled = true;
@@ -5946,7 +5959,7 @@ export class ChatService {
           // The rest of the turn is a new reply under the new messages. The resumed message, if
           // any, was just written back whole, so nothing more carries over from it.
           resume = undefined;
-          replyId = randomUUID();
+          replyId = nextReplyId;
           segmentSettled = false;
           content = '';
           toolCalls = [];
@@ -8465,7 +8478,7 @@ export class ChatService {
                 state: {
                   status: 'blocked',
                   reason: MISSING_TASK_RESULT_REASON,
-                  evidence: ['Read the attempt transcript and request missing acceptance evidence.'],
+                  evidence: [MISSING_TASK_RESULT_EVIDENCE],
                 },
               }
             : task
@@ -8479,6 +8492,33 @@ export class ChatService {
       if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
     }
     await this.wakeParentForAgents(parentId);
+  }
+
+  /**
+   * The half of settleSpawnedTurn a host that stopped never got to: the startup sweep
+   * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
+   * and wakes an Orchestrate parent whose agents have now all settled.
+   */
+  async reportRecoveredAgents(childIds: readonly string[]): Promise<void> {
+    const parents = new Set<string>();
+    for (const childId of childIds) {
+      try {
+        const child = await this.deps.store.get(childId);
+        const parentId = child?.origin?.parentSessionId;
+        if (!child || !parentId) continue;
+        this.emitSummary(summarizeSession(child));
+        if (pendingDecisionOf(child.workerTask)) continue;
+        await this.reportSettledAgent(parentId, child, isLocalModel(child.model));
+        parents.add(parentId);
+      } catch (error) {
+        this.deps.logger.warn(`CHAT: could not report recovered task ${childId}: ${String(error)}`);
+      }
+    }
+    for (const parentId of parents) {
+      await this.wakeParentForAgents(parentId).catch(error =>
+        this.deps.logger.warn(`CHAT: could not wake ${parentId} after recovery: ${String(error)}`)
+      );
+    }
   }
 
   /** Tell the parent how a spawned session ended, and count it toward the parent's next wake. */
@@ -9126,6 +9166,7 @@ export class ChatService {
         });
       },
       {
+        tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
@@ -9343,7 +9384,7 @@ export class ChatService {
       },
       // A question card, so a new message closes it via cancelQuestions; never remembered, so no
       // earlier click stands in for this one.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const answered = (outcome: ChatToolApproval['outcome'], decidedBy: ChatApprovalDecidedBy) =>
       approvalRecord(outcome, decidedBy, shownCard(answer, requestedAt));
@@ -9432,7 +9473,7 @@ export class ChatService {
       },
       // Never remembered, so no earlier click stands in for this one, and a question card so a
       // new message closes it rather than leaving a live button on an abandoned turn.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const withOutcome = (
       outcome: McpServerRequestOutcome,
@@ -9575,7 +9616,7 @@ export class ChatService {
           call: { ...call, input, status: 'awaiting-approval', approvalId },
         });
       },
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
 
     let outcome: ChatQuestionOutcome;
