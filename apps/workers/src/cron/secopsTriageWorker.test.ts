@@ -4,6 +4,7 @@ const mockForSystem = vi.fn();
 const mockEmitMetric = vi.fn();
 const mockServiceRun = vi.fn();
 const mockServicePrepare = vi.fn();
+const mockServicePrepareRun = vi.fn();
 const mockFindOne = vi.fn();
 const mockRecordRun = vi.fn();
 const mockRepoCheck = vi.fn();
@@ -31,6 +32,7 @@ vi.mock('@workers/services/secopsTriageService', () => ({
   createSecopsTriageService: () => ({
     run: (...args: unknown[]) => mockServiceRun(...args),
     prepare: (...args: unknown[]) => mockServicePrepare(...args),
+    prepareRun: (...args: unknown[]) => mockServicePrepareRun(...args),
   }),
 }));
 
@@ -152,6 +154,10 @@ const recordedRun = () => {
 
 describe('secopsTriageWorker handler', () => {
   beforeEach(() => {
+    mockServicePrepareRun.mockImplementation(async (...args: unknown[]) => ({
+      enrichmentEnabled: await mockServicePrepare(args[2]),
+      run: (slackBotToken?: string) => mockServiceRun(...args, slackBotToken),
+    }));
     mockServicePrepare.mockImplementation(async (config: { llmEnrichment?: boolean; modelId?: string }) =>
       Boolean(config.llmEnrichment && config.modelId)
     );
@@ -456,6 +462,46 @@ describe('secopsTriageWorker handler', () => {
       await run();
       expect(mockServiceRun).toHaveBeenCalledOnce();
       expect(mockCompleteExecution).toHaveBeenCalledOnce();
+    });
+
+    it('does not claim while the invocation read preflight is still pending', async () => {
+      let releasePreflight: (() => void) | undefined;
+      mockServicePrepareRun.mockImplementationOnce(
+        (...args: unknown[]) =>
+          new Promise(resolve => {
+            releasePreflight = () =>
+              resolve({
+                enrichmentEnabled: true,
+                run: (slackBotToken?: string) => mockServiceRun(...args, slackBotToken),
+              });
+          })
+      );
+      const pending = run();
+      await vi.waitFor(() => expect(mockServicePrepareRun).toHaveBeenCalledOnce());
+      expect(mockClaimExecution).not.toHaveBeenCalled();
+      expect(mockServiceRun).not.toHaveBeenCalled();
+      expect(releasePreflight).toBeDefined();
+      releasePreflight!();
+      await pending;
+      expect(mockClaimExecution.mock.invocationCallOrder[0]).toBeLessThan(mockServiceRun.mock.invocationCallOrder[0]);
+    });
+
+    it('retains a read preflight failure as retryable without inserting an execution claim', async () => {
+      mockServicePrepareRun.mockRejectedValueOnce(new Error('temporary issue-list failure'));
+      await expect(run()).rejects.toThrow('temporary issue-list failure');
+      expect(mockClaimExecution).not.toHaveBeenCalled();
+      expect(mockCompleteExecution).not.toHaveBeenCalled();
+      expect(mockServiceRun).not.toHaveBeenCalled();
+      await expect(run()).resolves.toBeUndefined();
+      expect(mockClaimExecution).toHaveBeenCalledOnce();
+      expect(mockServiceRun).toHaveBeenCalledOnce();
+    });
+
+    it('does not execute a prepared invocation after losing its unique claim', async () => {
+      mockClaimExecution.mockResolvedValueOnce(false);
+      await expect(run()).rejects.toMatchObject({ reason: 'execution_requires_manual_recovery' });
+      expect(mockServicePrepareRun).toHaveBeenCalledOnce();
+      expect(mockServiceRun).not.toHaveBeenCalled();
     });
 
     it('fails closed for concurrent delivery or a prior uncertain execution', async () => {

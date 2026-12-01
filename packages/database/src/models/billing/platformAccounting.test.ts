@@ -357,6 +357,74 @@ describe('platform accounting prerequisites', () => {
     expect(await UsageEvent.countDocuments()).toBe(1);
   });
 
+  it('reads and recovers a historical null request id without rewriting usage or dispatching again', async () => {
+    await dispatched();
+    await platformAttemptRepository.stageUsage('call-1', fact());
+    // Reproduce an older BSON Mixed document independently of today's producer/validator.
+    await PlatformAttempt.collection.updateOne(
+      { providerCallId: 'call-1' },
+      { $set: { 'usage.providerRequestId': null } }
+    );
+    const stored = await PlatformAttempt.collection.findOne({ providerCallId: 'call-1' });
+    expect(stored?.usage?.providerRequestId).toBeNull();
+    expect((await platformAttemptRepository.get('call-1'))?.usage).not.toHaveProperty('providerRequestId');
+    expect((await accounting().diagnostics({ limit: 10 })).attempts[0].usage).not.toHaveProperty('providerRequestId');
+    const recoverable = await platformAttemptRepository.recoverable({ now: at, limit: 10 });
+    expect(recoverable.attempts[0].usage).not.toHaveProperty('providerRequestId');
+    const dispatch = vi.spyOn(platformAttemptRepository, 'claimDispatch');
+    expect(await accounting().recover({ now: at, limit: 10 })).toEqual({ recorded: 1, unresolved: 0, failed: [] });
+    expect(await accounting().recover({ now: at, limit: 10 })).toEqual({ recorded: 0, unresolved: 0, failed: [] });
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await usageEventRepository.findPlatformCall('call-1')).toMatchObject({
+      costUsd: fact().costUsd,
+      providerInputTokens: fact().providerInputTokens,
+      providerOutputTokens: fact().providerOutputTokens,
+    });
+    const recorded = await PlatformAttempt.collection.findOne({ providerCallId: 'call-1' });
+    expect(recorded?.state).toBe('recorded');
+    expect(recorded?.usage?.providerRequestId).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('adapts the actual Mixed write result when an optional request id was explicitly undefined', async () => {
+    await dispatched();
+    const staged = await platformAttemptRepository.stageUsage('call-1', { ...fact(), providerRequestId: undefined });
+    expect(staged.usage).not.toHaveProperty('providerRequestId');
+    await accounting().settle('call-1', fact());
+    expect((await platformAttemptRepository.get('call-1'))?.state).toBe('recorded');
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('preserves a real request id and rejects null supplied as new usage', async () => {
+    await dispatched();
+    await expect(
+      platformAttemptRepository.stageUsage('call-1', {
+        ...fact(),
+        providerRequestId: null,
+      } as unknown as IPlatformUsageEventInput)
+    ).rejects.toThrow();
+    expect((await platformAttemptRepository.get('call-1'))?.state).toBe('dispatched');
+    await accounting().settle('call-1', { ...fact(), providerRequestId: 'provider-request-1' });
+    expect((await platformAttemptRepository.get('call-1'))?.usage?.providerRequestId).toBe('provider-request-1');
+    expect((await usageEventRepository.findPlatformCall('call-1'))?.providerRequestId).toBe('provider-request-1');
+  });
+
+  it('keeps unrelated invalid persisted facts blocked rather than clearing them during recovery', async () => {
+    await dispatched();
+    await platformAttemptRepository.stageUsage('call-1', fact());
+    await PlatformAttempt.collection.updateOne(
+      { providerCallId: 'call-1' },
+      { $set: { 'usage.providerRequestId': null, 'usage.providerInputTokens': null } }
+    );
+    expect(await accounting().recover({ now: at, limit: 10 })).toEqual({
+      recorded: 0,
+      unresolved: 0,
+      failed: [{ providerCallId: 'call-1', code: 'persistence_pending' }],
+    });
+    expect((await platformAttemptRepository.get('call-1'))?.state).toBe('usage_known');
+    expect(await UsageEvent.countDocuments()).toBe(0);
+  });
+
   it('repairs a crash between canonical write and journal acknowledgment idempotently', async () => {
     await dispatched();
     await platformAttemptRepository.stageUsage('call-1', fact());

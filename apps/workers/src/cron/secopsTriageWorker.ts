@@ -243,17 +243,23 @@ export const handler = dispatchWithLogger(async (event: SQSEvent, context: Conte
       await recoverSecopsTriageAccounting(accounting, status === 'completed');
       if (status === 'completed') return;
       if (status === 'running') throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
-      if (await service.prepare(config)) {
-        if (!(await secopsTriageRunRepository.claimExecution(executionId))) {
-          throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
-        }
-        executionClaimed = true;
-      }
     } catch (error) {
       if (isPlatformCompletionAccountingError(error)) throw error;
       throw new PlatformCompletionAccountingError('execution_claim_failed', undefined, { cause: error });
     }
-    const result = await service.run(payload, githubService, config, slackBotToken ?? undefined);
+    const preparedRun = await service.prepareRun(payload, githubService, config);
+    if (preparedRun.enrichmentEnabled) {
+      try {
+        if (!(await secopsTriageRunRepository.claimExecution(executionId))) {
+          throw new PlatformCompletionAccountingError('execution_requires_manual_recovery');
+        }
+        executionClaimed = true;
+      } catch (error) {
+        if (isPlatformCompletionAccountingError(error)) throw error;
+        throw new PlatformCompletionAccountingError('execution_claim_failed', undefined, { cause: error });
+      }
+    }
+    const result = await preparedRun.run(slackBotToken ?? undefined);
     if (executionClaimed) {
       try {
         await secopsTriageRunRepository.completeExecution(executionId);

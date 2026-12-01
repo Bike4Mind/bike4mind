@@ -92,6 +92,12 @@ export interface SecopsTriageResult {
   closedIssueLinks: SecopsTriageIssueLink[];
 }
 
+/** One invocation's complete read preflight; consuming it twice could repeat external effects. */
+export type PreparedSecopsTriageRun = Readonly<{
+  enrichmentEnabled: boolean;
+  run: (slackBotToken?: string) => Promise<SecopsTriageResult>;
+}>;
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const FINGERPRINT_COMMENT_PREFIX = '<!-- secops-fingerprint:';
@@ -886,290 +892,319 @@ export function createSecopsTriageService(logger: Logger, accounting?: PlatformC
     llmInit = null;
     logger.warn('[SECOPS-TRIAGE] LLM enrichment disabled for the remaining run', { reason: error.reason });
   }
+  async function prepareRun(
+    payload: SecopsTriagePayload,
+    githubService: GitHubService,
+    config: SecopsTriageConfig
+  ): Promise<PreparedSecopsTriageRun> {
+    const enrichmentEnabled = await prepare(config);
+    const repo = config.githubRepo;
+    const sourceMeta = getScanSourceMeta(payload.scanSource);
+    // 3. Fetch this source's triage issues, open and closed, for dedup, reopen and auto-close
+    const issues: GitHubIssue[] = [];
+    for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
+      const batch = await githubService.listIssues(repo, {
+        state: 'all',
+        labels: `${sourceMeta.issueLabel},auto-triage`,
+        per_page: ISSUE_PAGE_SIZE,
+        sort: 'created',
+        direction: 'desc',
+        page,
+      });
+      // listIssues drops pull requests from each page, so only an empty page marks the end.
+      if (batch.length === 0) break;
+      issues.push(...batch);
+      if (page === MAX_ISSUE_PAGES) {
+        logger.warn('[SECOPS-TRIAGE] Issue listing stopped at the page cap; older issues were not read', {
+          repo,
+          pages: MAX_ISSUE_PAGES,
+        });
+      }
+    }
+    let consumed = false;
+    return {
+      enrichmentEnabled,
+      async run(slackBotToken?: string): Promise<SecopsTriageResult> {
+        if (consumed) throw new Error('Prepared SecOps triage run already consumed');
+        consumed = true;
+        return executePreparedRun(payload, githubService, config, issues, slackBotToken);
+      },
+    };
+  }
+
+  async function executePreparedRun(
+    payload: SecopsTriagePayload,
+    githubService: GitHubService,
+    config: SecopsTriageConfig,
+    issues: readonly GitHubIssue[],
+    slackBotToken?: string
+  ): Promise<SecopsTriageResult> {
+    const { stage, targetUrl = 'unknown', findings, scanSource } = payload;
+    const sourceMeta = getScanSourceMeta(scanSource);
+    const repo = config.githubRepo;
+    const dryRun = config.dryRun ?? false;
+    const maxIssues = config.maxIssuesPerScan ?? 20;
+
+    const result: SecopsTriageResult = {
+      issuesCreated: 0,
+      issuesUpdated: 0,
+      issuesReopened: 0,
+      issuesClosed: 0,
+      issuesDeduplicated: 0,
+      issuesSuppressed: 0,
+      skippedBelowThreshold: 0,
+      skippedRateLimit: 0,
+      dryRun,
+      createdIssueLinks: [],
+      updatedIssueLinks: [],
+      reopenedIssueLinks: [],
+      closedIssueLinks: [],
+    };
+
+    const issueBaseUrl = `https://github.com/${repo}/issues`;
+
+    const findingsByFingerprint = new Map<string, SecopsTriageFinding>();
+    for (const finding of findings) {
+      const key = fingerprint(finding.id, stage, sourceMeta.issueLabel);
+      const existing = findingsByFingerprint.get(key);
+      if (!existing || SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[existing.severity]) {
+        findingsByFingerprint.set(key, finding);
+      }
+    }
+    const uniqueFindings = Array.from(findingsByFingerprint.values());
+
+    // 1. Filter by severity threshold
+    const eligible = uniqueFindings.filter(f => meetsThreshold(f.severity, config.severityThreshold));
+    result.skippedBelowThreshold = uniqueFindings.length - eligible.length;
+
+    // 2. Sort: critical first, then high
+    eligible.sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99));
+
+    // Collect fingerprints from ALL findings in the scan (not just toProcess) so that findings
+    // below the threshold or beyond the maxIssuesPerScan cap don't trigger false-positive auto-closes.
+    const fingerprintsSeen = new Set<string>();
+    for (const finding of findings) {
+      fingerprintsSeen.add(fingerprint(finding.id, stage, sourceMeta.issueLabel));
+    }
+    for (const id of payload.unverifiedFindingIds ?? []) {
+      fingerprintsSeen.add(fingerprint(id, stage, sourceMeta.issueLabel));
+    }
+
+    // Build maps of fingerprint -> issue for O(1) lookup; a closed fingerprint keeps its newest issue
+    const openByFingerprint = new Map<string, { number: number; title: string; stage: string | null }>();
+    const closedByFingerprint = new Map<string, { number: number; title: string; stateReason: string | null }>();
+    for (const issue of issues) {
+      const match = issue.body?.match(FINGERPRINT_PATTERN);
+      if (!match) continue;
+      if (issue.state === 'open') {
+        openByFingerprint.set(match[1], { number: issue.number, title: issue.title, stage: issueStage(issue.body) });
+      } else if (issue.state === 'closed') {
+        const known = closedByFingerprint.get(match[1]);
+        if (!known || issue.number > known.number) {
+          closedByFingerprint.set(match[1], {
+            number: issue.number,
+            title: issue.title,
+            stateReason: issue.state_reason ?? null,
+          });
+        }
+      }
+    }
+
+    // 4. Cap at maxIssuesPerScan. A finding whose issue was closed as not planned or duplicate is left alone
+    // and does not count toward the cap.
+    const actionable: SecopsTriageFinding[] = [];
+    for (const finding of eligible) {
+      const fp = fingerprint(finding.id, stage, sourceMeta.issueLabel);
+      const closed = closedByFingerprint.get(fp);
+      if (openByFingerprint.has(fp) || !closed || !LEFT_CLOSED_REASONS.has(closed.stateReason ?? '')) {
+        actionable.push(finding);
+        continue;
+      }
+      result.issuesSuppressed++;
+      if (dryRun) {
+        logger.info(
+          `[SECOPS-TRIAGE] DRY RUN - would leave issue #${closed.number} closed (${closed.stateReason}): ${closed.title}`
+        );
+      } else {
+        logger.info('[SECOPS-TRIAGE] Leaving issue closed', {
+          issueNumber: closed.number,
+          stateReason: closed.stateReason,
+          findingId: finding.id,
+        });
+      }
+    }
+
+    const toProcess = actionable.slice(0, maxIssues);
+    result.skippedRateLimit = Math.max(0, actionable.length - maxIssues);
+
+    if (result.skippedRateLimit > 0) {
+      logger.warn('[SECOPS-TRIAGE] Rate limit cap applied', {
+        eligible: eligible.length,
+        processing: toProcess.length,
+        skipped: result.skippedRateLimit,
+      });
+    }
+
+    // 5. Process each eligible finding
+    for (const finding of toProcess) {
+      const fp = fingerprint(finding.id, stage, sourceMeta.issueLabel);
+      const priority = getPriority(finding.severity, config);
+      const labels = [sourceMeta.issueLabel, 'auto-triage', priority];
+      const title = `[${sourceMeta.titlePrefix}][${priority}] ${finding.title}`;
+
+      const existing = openByFingerprint.get(fp);
+      const closed = closedByFingerprint.get(fp);
+
+      if (existing) {
+        // Existing open issue - add rescan comment
+        result.issuesDeduplicated++;
+        const comment = buildRescanComment(finding, scanSource);
+
+        if (dryRun) {
+          logger.info(`[SECOPS-TRIAGE] DRY RUN \u2014 would update issue #${existing.number}: ${existing.title}`);
+        } else {
+          await githubService.addIssueComment(repo, existing.number, comment);
+          result.issuesUpdated++;
+          result.updatedIssueLinks.push({ title: existing.title, url: `${issueBaseUrl}/${existing.number}` });
+          logger.info('[SECOPS-TRIAGE] Updated existing issue with rescan comment', {
+            issueNumber: existing.number,
+            fingerprint: fp,
+          });
+        }
+      } else if (closed) {
+        // Not closed by choice (those were left out above): reopen, no enrichment
+        if (dryRun) {
+          logger.info(`[SECOPS-TRIAGE] DRY RUN - would reopen issue #${closed.number}: ${closed.title}`);
+        } else {
+          const reopened = await githubService.reopenIssue(repo, closed.number);
+          if (reopened) {
+            await githubService.addIssueComment(repo, closed.number, buildReopenComment(scanSource));
+            result.issuesReopened++;
+            result.reopenedIssueLinks.push({ title: closed.title, url: `${issueBaseUrl}/${closed.number}` });
+            logger.info('[SECOPS-TRIAGE] Reopened closed issue for a finding detected again', {
+              issueNumber: closed.number,
+              fingerprint: fp,
+              stateReason: closed.stateReason,
+            });
+          }
+        }
+      } else {
+        // New finding - optionally enrich with LLM, then create issue
+        let enrichment: FindingEnrichment | null = null;
+        if (llmInit) {
+          try {
+            enrichment = await generateFindingEnrichment(finding, llmInit, logger, scanSource);
+          } catch (error) {
+            disableOptionalEnrichment(error);
+          }
+        }
+
+        const body = buildIssueBody(finding, fp, priority, stage, targetUrl, enrichment, scanSource);
+
+        if (dryRun) {
+          logger.info(`[SECOPS-TRIAGE] DRY RUN \u2014 would create issue: ${title}`, {
+            llmEnriched: enrichment !== null,
+          });
+        } else {
+          const issue = await githubService.createIssue(repo, { title, body, labels });
+          if (issue) {
+            result.issuesCreated++;
+            result.createdIssueLinks.push({ title, url: issue.html_url });
+            logger.info('[SECOPS-TRIAGE] Created GitHub issue', {
+              issueNumber: issue.number,
+              title,
+              fingerprint: fp,
+              severity: finding.severity,
+              priority,
+              llmEnriched: enrichment !== null,
+            });
+          }
+        }
+      }
+    }
+
+    // 6. Auto-close open issues of this stage whose fingerprint was NOT in this scan
+    const autoCloseSkipped = payload.findingsComplete === false;
+    if (autoCloseSkipped) {
+      logger.info('[SECOPS-TRIAGE] Skipping auto-close: scan findings list is incomplete', { stage });
+    }
+    for (const [fp, issue] of openByFingerprint.entries()) {
+      if (!autoCloseSkipped && issue.stage === stage && !fingerprintsSeen.has(fp)) {
+        if (dryRun) {
+          logger.info(`[SECOPS-TRIAGE] DRY RUN \u2014 would auto-close issue #${issue.number}: ${issue.title}`);
+        } else {
+          await githubService.addIssueComment(repo, issue.number, buildAutoCloseComment(scanSource));
+          await githubService.closeIssue(repo, issue.number);
+          result.issuesClosed++;
+          result.closedIssueLinks.push({ title: issue.title, url: `${issueBaseUrl}/${issue.number}` });
+          logger.info('[SECOPS-TRIAGE] Auto-closed resolved issue', {
+            issueNumber: issue.number,
+            fingerprint: fp,
+          });
+        }
+      }
+    }
+
+    logger.info('[SECOPS-TRIAGE] Triage complete', {
+      stage,
+      ...result,
+    });
+
+    // 7. Generate health assessment if LLM enrichment is enabled
+    let healthAssessment: string | null = null;
+    if (llmInit) {
+      try {
+        healthAssessment = await generateHealthAssessment(
+          toProcess,
+          eligible,
+          result,
+          stage,
+          targetUrl,
+          llmInit,
+          logger,
+          scanSource
+        );
+      } catch (error) {
+        disableOptionalEnrichment(error);
+      }
+      if (healthAssessment) {
+        logger.info('[SECOPS-TRIAGE] LLM health assessment generated');
+      }
+    }
+
+    // 8. Post Slack summary if channel and bot token are configured
+    if (config.slackChannelId && slackBotToken) {
+      try {
+        const slackClient = new SlackClient(slackBotToken, logger);
+        const blocks = buildSlackSummaryBlocks(result, stage, targetUrl, findings, healthAssessment);
+        await slackClient.sendMessage({
+          channel: config.slackChannelId,
+          text: `🛡️ SecOps Triage \u2014 ${stage}`,
+          blocks,
+        });
+        logger.info('[SECOPS-TRIAGE] Posted summary to Slack', { channel: config.slackChannelId });
+      } catch (slackError) {
+        // Non-fatal - Slack failure must never affect triage result
+        logger.error('[SECOPS-TRIAGE] Failed to post Slack summary (non-fatal)', {
+          error: slackError instanceof Error ? slackError.message : String(slackError),
+        });
+      }
+    }
+
+    return result;
+  }
+
   return {
     prepare,
+    prepareRun,
     async run(
       payload: SecopsTriagePayload,
       githubService: GitHubService,
       config: SecopsTriageConfig,
       slackBotToken?: string
     ): Promise<SecopsTriageResult> {
-      const { stage, targetUrl = 'unknown', findings, scanSource } = payload;
-      const sourceMeta = getScanSourceMeta(scanSource);
-      const repo = config.githubRepo;
-      const dryRun = config.dryRun ?? false;
-      const maxIssues = config.maxIssuesPerScan ?? 20;
-
-      const result: SecopsTriageResult = {
-        issuesCreated: 0,
-        issuesUpdated: 0,
-        issuesReopened: 0,
-        issuesClosed: 0,
-        issuesDeduplicated: 0,
-        issuesSuppressed: 0,
-        skippedBelowThreshold: 0,
-        skippedRateLimit: 0,
-        dryRun,
-        createdIssueLinks: [],
-        updatedIssueLinks: [],
-        reopenedIssueLinks: [],
-        closedIssueLinks: [],
-      };
-
-      const issueBaseUrl = `https://github.com/${repo}/issues`;
-
-      await prepare(config);
-      const findingsByFingerprint = new Map<string, SecopsTriageFinding>();
-      for (const finding of findings) {
-        const key = fingerprint(finding.id, stage, sourceMeta.issueLabel);
-        const existing = findingsByFingerprint.get(key);
-        if (!existing || SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[existing.severity]) {
-          findingsByFingerprint.set(key, finding);
-        }
-      }
-      const uniqueFindings = Array.from(findingsByFingerprint.values());
-
-      // 1. Filter by severity threshold
-      const eligible = uniqueFindings.filter(f => meetsThreshold(f.severity, config.severityThreshold));
-      result.skippedBelowThreshold = uniqueFindings.length - eligible.length;
-
-      // 2. Sort: critical first, then high
-      eligible.sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99));
-
-      // 3. Fetch this source's triage issues, open and closed, for dedup, reopen and auto-close
-      const issues: GitHubIssue[] = [];
-      for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
-        const batch = await githubService.listIssues(repo, {
-          state: 'all',
-          labels: `${sourceMeta.issueLabel},auto-triage`,
-          per_page: ISSUE_PAGE_SIZE,
-          sort: 'created',
-          direction: 'desc',
-          page,
-        });
-        // listIssues drops pull requests from each page, so only an empty page marks the end.
-        if (batch.length === 0) break;
-        issues.push(...batch);
-        if (page === MAX_ISSUE_PAGES) {
-          logger.warn('[SECOPS-TRIAGE] Issue listing stopped at the page cap; older issues were not read', {
-            repo,
-            pages: MAX_ISSUE_PAGES,
-          });
-        }
-      }
-
-      // Collect fingerprints from ALL findings in the scan (not just toProcess) so that findings
-      // below the threshold or beyond the maxIssuesPerScan cap don't trigger false-positive auto-closes.
-      const fingerprintsSeen = new Set<string>();
-      for (const finding of findings) {
-        fingerprintsSeen.add(fingerprint(finding.id, stage, sourceMeta.issueLabel));
-      }
-      for (const id of payload.unverifiedFindingIds ?? []) {
-        fingerprintsSeen.add(fingerprint(id, stage, sourceMeta.issueLabel));
-      }
-
-      // Build maps of fingerprint -> issue for O(1) lookup; a closed fingerprint keeps its newest issue
-      const openByFingerprint = new Map<string, { number: number; title: string; stage: string | null }>();
-      const closedByFingerprint = new Map<string, { number: number; title: string; stateReason: string | null }>();
-      for (const issue of issues) {
-        const match = issue.body?.match(FINGERPRINT_PATTERN);
-        if (!match) continue;
-        if (issue.state === 'open') {
-          openByFingerprint.set(match[1], { number: issue.number, title: issue.title, stage: issueStage(issue.body) });
-        } else if (issue.state === 'closed') {
-          const known = closedByFingerprint.get(match[1]);
-          if (!known || issue.number > known.number) {
-            closedByFingerprint.set(match[1], {
-              number: issue.number,
-              title: issue.title,
-              stateReason: issue.state_reason ?? null,
-            });
-          }
-        }
-      }
-
-      // 4. Cap at maxIssuesPerScan. A finding whose issue was closed as not planned or duplicate is left alone
-      // and does not count toward the cap.
-      const actionable: SecopsTriageFinding[] = [];
-      for (const finding of eligible) {
-        const fp = fingerprint(finding.id, stage, sourceMeta.issueLabel);
-        const closed = closedByFingerprint.get(fp);
-        if (openByFingerprint.has(fp) || !closed || !LEFT_CLOSED_REASONS.has(closed.stateReason ?? '')) {
-          actionable.push(finding);
-          continue;
-        }
-        result.issuesSuppressed++;
-        if (dryRun) {
-          logger.info(
-            `[SECOPS-TRIAGE] DRY RUN - would leave issue #${closed.number} closed (${closed.stateReason}): ${closed.title}`
-          );
-        } else {
-          logger.info('[SECOPS-TRIAGE] Leaving issue closed', {
-            issueNumber: closed.number,
-            stateReason: closed.stateReason,
-            findingId: finding.id,
-          });
-        }
-      }
-
-      const toProcess = actionable.slice(0, maxIssues);
-      result.skippedRateLimit = Math.max(0, actionable.length - maxIssues);
-
-      if (result.skippedRateLimit > 0) {
-        logger.warn('[SECOPS-TRIAGE] Rate limit cap applied', {
-          eligible: eligible.length,
-          processing: toProcess.length,
-          skipped: result.skippedRateLimit,
-        });
-      }
-
-      // 5. Process each eligible finding
-      for (const finding of toProcess) {
-        const fp = fingerprint(finding.id, stage, sourceMeta.issueLabel);
-        const priority = getPriority(finding.severity, config);
-        const labels = [sourceMeta.issueLabel, 'auto-triage', priority];
-        const title = `[${sourceMeta.titlePrefix}][${priority}] ${finding.title}`;
-
-        const existing = openByFingerprint.get(fp);
-        const closed = closedByFingerprint.get(fp);
-
-        if (existing) {
-          // Existing open issue - add rescan comment
-          result.issuesDeduplicated++;
-          const comment = buildRescanComment(finding, scanSource);
-
-          if (dryRun) {
-            logger.info(`[SECOPS-TRIAGE] DRY RUN — would update issue #${existing.number}: ${existing.title}`);
-          } else {
-            await githubService.addIssueComment(repo, existing.number, comment);
-            result.issuesUpdated++;
-            result.updatedIssueLinks.push({ title: existing.title, url: `${issueBaseUrl}/${existing.number}` });
-            logger.info('[SECOPS-TRIAGE] Updated existing issue with rescan comment', {
-              issueNumber: existing.number,
-              fingerprint: fp,
-            });
-          }
-        } else if (closed) {
-          // Not closed by choice (those were left out above): reopen, no enrichment
-          if (dryRun) {
-            logger.info(`[SECOPS-TRIAGE] DRY RUN - would reopen issue #${closed.number}: ${closed.title}`);
-          } else {
-            const reopened = await githubService.reopenIssue(repo, closed.number);
-            if (reopened) {
-              await githubService.addIssueComment(repo, closed.number, buildReopenComment(scanSource));
-              result.issuesReopened++;
-              result.reopenedIssueLinks.push({ title: closed.title, url: `${issueBaseUrl}/${closed.number}` });
-              logger.info('[SECOPS-TRIAGE] Reopened closed issue for a finding detected again', {
-                issueNumber: closed.number,
-                fingerprint: fp,
-                stateReason: closed.stateReason,
-              });
-            }
-          }
-        } else {
-          // New finding - optionally enrich with LLM, then create issue
-          let enrichment: FindingEnrichment | null = null;
-          if (llmInit) {
-            try {
-              enrichment = await generateFindingEnrichment(finding, llmInit, logger, scanSource);
-            } catch (error) {
-              disableOptionalEnrichment(error);
-            }
-          }
-
-          const body = buildIssueBody(finding, fp, priority, stage, targetUrl, enrichment, scanSource);
-
-          if (dryRun) {
-            logger.info(`[SECOPS-TRIAGE] DRY RUN — would create issue: ${title}`, {
-              llmEnriched: enrichment !== null,
-            });
-          } else {
-            const issue = await githubService.createIssue(repo, { title, body, labels });
-            if (issue) {
-              result.issuesCreated++;
-              result.createdIssueLinks.push({ title, url: issue.html_url });
-              logger.info('[SECOPS-TRIAGE] Created GitHub issue', {
-                issueNumber: issue.number,
-                title,
-                fingerprint: fp,
-                severity: finding.severity,
-                priority,
-                llmEnriched: enrichment !== null,
-              });
-            }
-          }
-        }
-      }
-
-      // 6. Auto-close open issues of this stage whose fingerprint was NOT in this scan
-      const autoCloseSkipped = payload.findingsComplete === false;
-      if (autoCloseSkipped) {
-        logger.info('[SECOPS-TRIAGE] Skipping auto-close: scan findings list is incomplete', { stage });
-      }
-      for (const [fp, issue] of openByFingerprint.entries()) {
-        if (!autoCloseSkipped && issue.stage === stage && !fingerprintsSeen.has(fp)) {
-          if (dryRun) {
-            logger.info(`[SECOPS-TRIAGE] DRY RUN — would auto-close issue #${issue.number}: ${issue.title}`);
-          } else {
-            await githubService.addIssueComment(repo, issue.number, buildAutoCloseComment(scanSource));
-            await githubService.closeIssue(repo, issue.number);
-            result.issuesClosed++;
-            result.closedIssueLinks.push({ title: issue.title, url: `${issueBaseUrl}/${issue.number}` });
-            logger.info('[SECOPS-TRIAGE] Auto-closed resolved issue', {
-              issueNumber: issue.number,
-              fingerprint: fp,
-            });
-          }
-        }
-      }
-
-      logger.info('[SECOPS-TRIAGE] Triage complete', {
-        stage,
-        ...result,
-      });
-
-      // 7. Generate health assessment if LLM enrichment is enabled
-      let healthAssessment: string | null = null;
-      if (llmInit) {
-        try {
-          healthAssessment = await generateHealthAssessment(
-            toProcess,
-            eligible,
-            result,
-            stage,
-            targetUrl,
-            llmInit,
-            logger,
-            scanSource
-          );
-        } catch (error) {
-          disableOptionalEnrichment(error);
-        }
-        if (healthAssessment) {
-          logger.info('[SECOPS-TRIAGE] LLM health assessment generated');
-        }
-      }
-
-      // 8. Post Slack summary if channel and bot token are configured
-      if (config.slackChannelId && slackBotToken) {
-        try {
-          const slackClient = new SlackClient(slackBotToken, logger);
-          const blocks = buildSlackSummaryBlocks(result, stage, targetUrl, findings, healthAssessment);
-          await slackClient.sendMessage({
-            channel: config.slackChannelId,
-            text: `🛡️ SecOps Triage — ${stage}`,
-            blocks,
-          });
-          logger.info('[SECOPS-TRIAGE] Posted summary to Slack', { channel: config.slackChannelId });
-        } catch (slackError) {
-          // Non-fatal - Slack failure must never affect triage result
-          logger.error('[SECOPS-TRIAGE] Failed to post Slack summary (non-fatal)', {
-            error: slackError instanceof Error ? slackError.message : String(slackError),
-          });
-        }
-      }
-
-      return result;
+      const preparedRun = await prepareRun(payload, githubService, config);
+      return preparedRun.run(slackBotToken);
     },
   };
 }

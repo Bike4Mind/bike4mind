@@ -105,7 +105,7 @@ export function pricePlatformUsage(params: {
     dispatchedAt: attempt.dispatchedAt,
     completedAt: params.completedAt,
     recordedAt: now,
-    providerRequestId: params.providerRequestId,
+    ...(params.providerRequestId !== undefined && { providerRequestId: params.providerRequestId }),
     createdAt: now,
     updatedAt: now,
   });

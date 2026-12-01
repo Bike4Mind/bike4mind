@@ -87,6 +87,17 @@ describe('platform usage pricing', () => {
     });
   });
 
+  it('omits an absent provider request id before persisting the fact as a Mixed document', () => {
+    expect(pricePlatformUsage(params)).not.toHaveProperty('providerRequestId');
+  });
+
+  it('retains a supplied provider request id', () => {
+    expect(pricePlatformUsage({ ...params, providerRequestId: 'request-1' })).toHaveProperty(
+      'providerRequestId',
+      'request-1'
+    );
+  });
+
   it('rejects missing counts, invalid caches, model mismatch and absent price provenance', () => {
     for (const changed of [
       { usage: { inputTokens: undefined, outputTokens: 0 } },
