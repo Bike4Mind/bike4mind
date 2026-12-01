@@ -58,8 +58,10 @@ export function TutorialPicker({
   }
   const actionProps = (moduleId: string, action: PickerAction, run: (moduleId: string) => void) => {
     const key = `${action}:${moduleId}`;
+    const busy = launching && clicked === key;
     return {
-      loading: launching && clicked === key,
+      loading: busy,
+      'aria-busy': busy || undefined,
       disabled: launching && clicked !== key,
       onClick: () => {
         setClicked(key);

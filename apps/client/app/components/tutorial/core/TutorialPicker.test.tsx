@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { buttonClasses } from '@mui/joy/Button';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -87,7 +88,7 @@ describe('TutorialPicker', () => {
   describe('while a launch is pending', () => {
     // The launcher raises `launching` from inside the click, so the handlers do the same.
     const launchOnClick = () => vi.fn(() => useTutorialPicker.getState().setLaunching(true));
-    const isLoading = (testId: string) => screen.getByTestId(testId).className.includes('loading');
+    const isLoading = (testId: string) => screen.getByTestId(testId).classList.contains(buttonClasses.loading);
 
     it.each([
       ['resume', 'tutorial-picker-resume-going', 'onResume'],
@@ -101,6 +102,7 @@ describe('TutorialPicker', () => {
       fireEvent.click(screen.getByTestId(clicked));
       expect(handlers[handler]).toHaveBeenCalledTimes(1);
       expect(isLoading(clicked)).toBe(true);
+      expect(screen.getByTestId(clicked)).toHaveAttribute('aria-busy', 'true');
       ACTIONS.filter(id => id !== clicked).forEach(id => {
         expect(screen.getByTestId(id)).toBeDisabled();
         expect(isLoading(id)).toBe(false);
