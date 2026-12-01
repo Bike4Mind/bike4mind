@@ -84,11 +84,14 @@ export async function visibleDlqSuggestion(
   return suggestion;
 }
 
-async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, deadline?: number) {
+// The collector warms this lookup before sampling, so it resolves at once; the budget only covers a cold cache.
+const RUNNING_COMMIT_BUDGET_MS = 500;
+
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined) {
   if (!sourceQueueUrl) return undefined;
-  const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
-  if (budgetMs <= 0) return undefined;
-  const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], budgetMs).catch(() => []);
+  const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], RUNNING_COMMIT_BUDGET_MS).catch(
+    () => []
+  );
   return logs?.consumerCommit;
 }
 
@@ -156,9 +159,9 @@ export async function triageDlqMessage(
     : null;
   // As with failures: a failed read cannot establish that no fix is attached.
   if (fixLink === undefined) return null;
-  const runningCommit = failure
-    ? await runningConsumerCommit(facts.sourceQueueUrl, facts.logFallbackDeadline)
-    : undefined;
+  const runningCommit = failure ? await runningConsumerCommit(facts.sourceQueueUrl) : undefined;
+  // A lookup that misses cannot overturn a verified fix: skip rather than supersede the decision with 'unverified'.
+  if (fixLink?.check?.status === 'verified' && !runningCommit) return null;
   const evidence = buildDlqTriageEvidence({
     ...facts,
     failure,

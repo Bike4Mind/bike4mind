@@ -98,6 +98,53 @@ describe('DLQ triage orchestration', () => {
     expect(await triageDlqMessage('fixture', 'm1', { onEvidence })).toBeNull();
     expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ coverage: 'partial-sqs-sample' }));
   });
+  it('resolves the running commit after the log-fallback deadline has passed', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'b'.repeat(40),
+    });
+    await triageDlqMessage('fixture', 'm1', {
+      sourceQueueUrl: 'https://example.test/source',
+      logFallbackDeadline: Date.now() - 1,
+    });
+    expect(h.create.mock.calls[0][0].proposedAction).toMatchObject({ facts: { runningCommit: 'b'.repeat(40) } });
+  });
+  it('does not downgrade a verified fix when the running commit cannot be read', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.fixLink.mockResolvedValue({
+      queueLabel: 'source',
+      signature: 'sig',
+      repository: 'owner/repo',
+      pullNumber: 7,
+      attachedBy: 'u',
+      attachedAt: new Date(),
+      check: { runningCommit: 'b'.repeat(40), status: 'verified', checkedAt: new Date() },
+    });
+    h.consumer.mockResolvedValue(null);
+    expect(await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' })).toBeNull();
+    expect(h.create).not.toHaveBeenCalled();
+  });
   it('does not triage when the attached fix cannot be read', async () => {
     h.fixLink.mockRejectedValue(new Error('db down'));
     expect(await triageDlqMessage('fixture', 'm1')).toBeNull();
