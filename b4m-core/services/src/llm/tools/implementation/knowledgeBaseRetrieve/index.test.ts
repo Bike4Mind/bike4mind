@@ -2156,6 +2156,27 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
     expect(second).toContain(`Range: characters ${next}-2000`);
   });
 
+  it('lets a head read be followed by ranged reads past the retrieve cap, then withholds the hint', async () => {
+    const rows = [{ id: 'c1', text: 'abcdefghij'.repeat(3000) }];
+    const ctx = ctxFor(rows, { fileName: 'Notes.pdf', mimeType: 'application/pdf' });
+    const toolFn = knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn;
+    const call = (params: Record<string, unknown>) =>
+      toolFn({ file_id: FILE_ID, max_chars: 1000, ...params }) as Promise<string>;
+
+    await call({});
+    expect(await call({})).toContain('More follows: call again with file_id and offset=1000');
+    for (const offset of [1000, 2000, 3000]) {
+      expect(await call({ offset })).toContain(`offset=${offset + 1000}`);
+    }
+
+    const last = await call({ offset: 4000 });
+    expect(last).toContain('Range: characters 4000-5000');
+    expect(last).toContain('the range-read limit for this answer is spent');
+    expect(last).not.toContain('call again');
+
+    expect(await call({ offset: 5000 })).toContain('STOP retrieving');
+  });
+
   it('stops offering offsets once the next one is past the cap', async () => {
     const rows = Array.from({ length: 4 }, (_, i) => ({ id: `c${i}`, text: 'x'.repeat(300_000) }));
     const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };

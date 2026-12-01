@@ -127,6 +127,10 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
     // eager models still over-retrieve, so cap it and steer them back to composing.
     let retrieveCallCount = 0;
     const MAX_RETRIEVES = 2;
+    // Ranged file_id reads follow this tool's own "More follows" hint through one document, so they
+    // draw on a separate cap; the hint is withheld once that cap is spent.
+    let rangedReadCount = 0;
+    const MAX_RANGED_READS = 4;
     // Per-completion set of `datalake:` tags whose lake prompt has already been injected this turn,
     // so multiple retrieve calls never restate the same lake's instructions (#1108).
     const injectedLakeTags = new Set<string>();
@@ -140,8 +144,18 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
         const startSlide = typeof start_slide === 'number' ? Math.max(1, Math.floor(start_slide)) : undefined;
         const charBudget = Math.min(max_chars ?? DEFAULT_MAX_CHARS, ABSOLUTE_MAX_CHARS);
 
-        retrieveCallCount++;
-        if (retrieveCallCount > MAX_RETRIEVES) {
+        if (ranged) {
+          rangedReadCount++;
+          if (rangedReadCount > MAX_RANGED_READS) {
+            context.logger.log(
+              `Knowledge Retrieve: ranged read #${rangedReadCount} capped, instructing model to answer`
+            );
+            return (
+              `You have already read ${MAX_RANGED_READS} document ranges and they are in the conversation above. ` +
+              `STOP retrieving and compose your complete answer NOW from what you have.`
+            );
+          }
+        } else if (++retrieveCallCount > MAX_RETRIEVES) {
           context.logger.log(`📖 Knowledge Retrieve: call #${retrieveCallCount} — capped, instructing model to answer`);
           return (
             `You have already retrieved ${retrieveCallCount - 1} documents and the content is in the conversation above. ` +
@@ -644,6 +658,8 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 const nextOffset = Math.min(end, MAX_RANGE_OFFSET);
                 if (start >= MAX_RANGE_OFFSET) {
                   rangeLines += `. Reading stops here: ${MAX_RANGE_OFFSET} is the furthest position this tool reads from`;
+                } else if (rangedReadCount >= MAX_RANGED_READS) {
+                  rangeLines += `. More follows, but the range-read limit for this answer is spent: answer from what you have`;
                 } else {
                   // Only a slide that began inside this window: restarting the one it began in would re-read it.
                   const slideResume = span && span.lastAt > start && span.lastAt <= MAX_RANGE_OFFSET;
