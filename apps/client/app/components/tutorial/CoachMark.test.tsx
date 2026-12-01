@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { a11yAttr } from './a11y';
+import { Modal, ModalDialog } from '@mui/joy';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import {
@@ -963,5 +964,127 @@ describe('CoachMark', () => {
     } finally {
       target.remove();
     }
+  });
+});
+
+describe('CoachMark over a step dialog', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const title = 'Open the import dialog';
+  const hiddenAncestor = (el: HTMLElement) => el.closest('[aria-hidden="true"]');
+
+  function MountProbe({ onMount }: { onMount: () => void }) {
+    useEffect(onMount, [onMount]);
+    return null;
+  }
+
+  function Page({
+    open,
+    stacked = false,
+    keepMounted = false,
+    coach = true,
+    onMount = () => undefined,
+  }: {
+    open: boolean;
+    stacked?: boolean;
+    keepMounted?: boolean;
+    coach?: boolean;
+    onMount?: () => void;
+  }) {
+    return (
+      <CssVarsProvider theme={appTheme}>
+        {coach && (
+          <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined}>
+            <MountProbe onMount={onMount} />
+          </CoachMark>
+        )}
+        <Modal open={open} keepMounted={keepMounted}>
+          <ModalDialog aria-label="Import" data-testid="import-dialog">
+            <button type="button">Choose file</button>
+          </ModalDialog>
+        </Modal>
+        <Modal open={stacked}>
+          <ModalDialog aria-label="Confirm" data-testid="confirm-dialog">
+            <button type="button">OK</button>
+          </ModalDialog>
+        </Modal>
+      </CssVarsProvider>
+    );
+  }
+
+  it('moves the card into an open dialog so assistive tech reads it, and back home after, without remounting the step', async () => {
+    const onMount = vi.fn();
+    const { rerender } = render(<Page open={false} onMount={onMount} />);
+    const home = screen.getByTestId('tutorial-coach-home');
+    expect(home).toContainElement(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open onMount={onMount} />);
+    // The modal hides the page the card renders in, so only a card that moved is still read.
+    await waitFor(() => expect(hiddenAncestor(home)).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    expect(screen.getByRole('dialog', { name: title })).toBe(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open={false} onMount={onMount} />);
+    await waitFor(() => expect(home).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pill readable while the card is tucked away over an open dialog', async () => {
+    render(<Page open />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-hide'));
+    const pill = await screen.findByTestId('tutorial-coach-pill');
+    await waitFor(() => expect(hiddenAncestor(pill)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Show tutorial card' })).toBe(pill);
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull();
+  });
+
+  it('follows the topmost of two stacked dialogs, and returns to the one under it when that closes', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+
+    rerender(<Page open stacked />);
+    await waitFor(() =>
+      expect(screen.getByTestId('confirm-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    rerender(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('comes home when a dialog kept mounted closes, which only flips aria-hidden', async () => {
+    const { rerender } = render(<Page open keepMounted />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} keepMounted />);
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('import-dialog')).toBeInTheDocument();
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('leaves nothing behind in the dialog when the card unmounts there', async () => {
+    const { rerender } = render(<Page open />);
+    const modalRoot = screen.getByTestId('import-dialog').parentElement as HTMLElement;
+    await waitFor(() => expect(modalRoot).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    const withCard = modalRoot.childElementCount;
+
+    rerender(<Page open coach={false} />);
+    expect(screen.queryByTestId('tutorial-coach-card')).toBeNull();
+    expect(modalRoot.childElementCount).toBe(withCard - 1);
   });
 });

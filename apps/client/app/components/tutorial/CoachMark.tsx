@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Button, IconButton, Sheet, Stack, Typography } from '@mui/joy';
 import { keyframes } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
@@ -244,13 +245,26 @@ function useRects(selector: string | undefined) {
   return rects;
 }
 
-/** Whether an overlay marked with `coachCover` is open over the page, and the anchor is not inside it. */
-function useCovered(element: HTMLElement | null) {
+/** The child of the body that holds `node`. A Joy Modal portals its root there and hides every other one. */
+function bodyChildOf(node: HTMLElement | null): HTMLElement | null {
+  for (let current = node; current; current = current.parentElement) {
+    if (current.parentElement === document.body) return current;
+  }
+  return null;
+}
+
+/**
+ * `covered`: an overlay marked with `coachCover` is open over the page, and the anchor is not inside it.
+ * `modalRoot`: the root of the modal dialog the user is working in, or null with none open.
+ */
+function useOverlays(element: HTMLElement | null) {
   const [covered, setCovered] = useState(false);
+  const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const sync = () => {
       const covers = Array.from(document.querySelectorAll(COACH_COVER_SELECTOR));
       setCovered(covers.length > 0 && !covers.some(cover => !!element && cover.contains(element)));
+      setModalRoot(bodyChildOf(topModalDialog()));
     };
     sync();
     const observer = new MutationObserver(sync);
@@ -258,11 +272,12 @@ function useCovered(element: HTMLElement | null) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: [COACH_COVER_ATTR],
+      // aria-hidden: a modal stacked over another, or one kept mounted while closed, changes which one is on top.
+      attributeFilter: [COACH_COVER_ATTR, 'aria-hidden'],
     });
     return () => observer.disconnect();
   }, [element]);
-  return covered;
+  return { covered, modalRoot };
 }
 
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
@@ -574,6 +589,22 @@ export function CoachMark({
   const { element, rect: anchorRect, scopeRect } = useAnchorRect(panel ? undefined : anchor, anchorScope, stepKey);
   const rect = anchorRect && onScreen(anchorRect) ? anchorRect : null;
   const avoided = useRects(avoid);
+  const { covered, modalRoot } = useOverlays(element);
+  // The card and pill render into `layer`, which sits in `home` (where the card renders) or, while a modal dialog
+  // is open, in that modal's root: a Joy Modal hides its siblings from assistive tech, so the card has to move in.
+  // Moving the node, not the portal's target, keeps the step inside the card from remounting.
+  const [layer] = useState(() => {
+    const div = document.createElement('div');
+    div.style.display = 'contents';
+    return div;
+  });
+  const homeRef = useRef<HTMLDivElement>(null);
+  // Declared before useSize, so the card is attached when it is first measured.
+  useLayoutEffect(() => {
+    const into = modalRoot ?? homeRef.current;
+    if (into && layer.parentElement !== into) into.appendChild(layer);
+  }, [layer, modalRoot]);
+  useLayoutEffect(() => () => layer.remove(), [layer]);
   const card = useSize(cardRef);
   const viewport = useViewport();
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -593,7 +624,7 @@ export function CoachMark({
     setHidden(false);
   }
   // An open nav drawer over the page covers the card, unless the step points into it.
-  const veiled = useCovered(element) && !panel;
+  const veiled = covered && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
   const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
@@ -794,137 +825,143 @@ export function CoachMark({
           }}
         />
       )}
-      <Sheet
-        ref={cardRef}
-        role="dialog"
-        {...a11y({
-          ...(title ? { ariaLabelledby: titleId } : { ariaLabel: 'Tutorial' }),
-          ariaModal: panel || undefined,
-        })}
-        data-testid="tutorial-coach-card"
-        variant="outlined"
-        // The panel's keys are handled on the document (see the effect above).
-        onKeyDown={panel ? undefined : onKeyDown}
-        tabIndex={panel ? -1 : undefined}
-        data-layout={panel ? 'panel' : undefined}
-        sx={{
-          position: 'fixed',
-          ...frame,
-          // Not display:none, so the card keeps its measured size and returns where it belongs.
-          ...(hidden || veiled ? { visibility: 'hidden', pointerEvents: 'none' } : {}),
-          // Its own surface, so the card does not read as one more panel or canvas node of the app: the
-          // selected session row's tint, laid over the opaque surface since the tint itself is translucent.
-          // The tint is the host theme's own token; Joy's default theme (as in unit tests) has no such palette.
-          background: theme => {
-            const surface = theme.vars.palette.background.surface;
-            const tint: string | undefined = theme.palette.notebooklist?.focusedBackground;
-            return tint ? `linear-gradient(${tint}, ${tint}), ${surface}` : surface;
-          },
-          borderColor: 'neutral.outlinedBorder',
-          borderRadius: 'md',
-          boxShadow: 'lg',
-          zIndex: LAYER,
-        }}
-      >
-        <Stack direction="row" alignItems="flex-start" gap={1}>
-          <Stack gap={0.75} sx={{ flex: 1, minWidth: 0 }}>
-            {onShowSteps ? (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onShowSteps}
-                data-testid="tutorial-coach-steps"
-                sx={{
-                  alignSelf: 'flex-start',
-                  minHeight: 0,
-                  px: 0.5,
-                  py: 0.25,
-                  mx: -0.5,
-                  fontSize: 'xs',
-                  fontWeight: 'md',
-                }}
-              >
-                {label ?? 'Steps'}
-              </Button>
-            ) : (
-              label && (
-                <Typography level="body-xs" data-testid="tutorial-coach-progress">
-                  {label}
-                </Typography>
-              )
+      <Box ref={homeRef} data-testid="tutorial-coach-home" sx={{ display: 'contents' }} />
+      {createPortal(
+        <>
+          <Sheet
+            ref={cardRef}
+            role="dialog"
+            {...a11y({
+              ...(title ? { ariaLabelledby: titleId } : { ariaLabel: 'Tutorial' }),
+              ariaModal: panel || undefined,
+            })}
+            data-testid="tutorial-coach-card"
+            variant="outlined"
+            // The panel's keys are handled on the document (see the effect above).
+            onKeyDown={panel ? undefined : onKeyDown}
+            tabIndex={panel ? -1 : undefined}
+            data-layout={panel ? 'panel' : undefined}
+            sx={{
+              position: 'fixed',
+              ...frame,
+              // Not display:none, so the card keeps its measured size and returns where it belongs.
+              ...(hidden || veiled ? { visibility: 'hidden', pointerEvents: 'none' } : {}),
+              // Its own surface, so the card does not read as one more panel or canvas node of the app: the
+              // selected session row's tint, laid over the opaque surface since the tint itself is translucent.
+              // The tint is the host theme's own token; Joy's default theme (as in unit tests) has no such palette.
+              background: theme => {
+                const surface = theme.vars.palette.background.surface;
+                const tint: string | undefined = theme.palette.notebooklist?.focusedBackground;
+                return tint ? `linear-gradient(${tint}, ${tint}), ${surface}` : surface;
+              },
+              borderColor: 'neutral.outlinedBorder',
+              borderRadius: 'md',
+              boxShadow: 'lg',
+              zIndex: LAYER,
+            }}
+          >
+            <Stack direction="row" alignItems="flex-start" gap={1}>
+              <Stack gap={0.75} sx={{ flex: 1, minWidth: 0 }}>
+                {onShowSteps ? (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onShowSteps}
+                    data-testid="tutorial-coach-steps"
+                    sx={{
+                      alignSelf: 'flex-start',
+                      minHeight: 0,
+                      px: 0.5,
+                      py: 0.25,
+                      mx: -0.5,
+                      fontSize: 'xs',
+                      fontWeight: 'md',
+                    }}
+                  >
+                    {label ?? 'Steps'}
+                  </Button>
+                ) : (
+                  label && (
+                    <Typography level="body-xs" data-testid="tutorial-coach-progress">
+                      {label}
+                    </Typography>
+                  )
+                )}
+                {title && (
+                  <Typography
+                    id={titleId}
+                    level={panel ? 'h3' : 'title-sm'}
+                    sx={{ whiteSpace: 'pre-line', textWrap: 'balance' }}
+                  >
+                    {title}
+                  </Typography>
+                )}
+                <Typography level={panel ? 'body-md' : 'body-sm'}>{body}</Typography>
+              </Stack>
+              {panel ? (
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  {...a11y({ ariaLabel: 'Leave tutorial' })}
+                  data-testid="tutorial-coach-leave"
+                  onClick={onLeave}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              ) : (
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  {...a11y({ ariaLabel: 'Hide card' })}
+                  data-testid="tutorial-coach-hide"
+                  onClick={hide}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              )}
+            </Stack>
+            {children && <Box sx={{ mt: 1.5, '&:empty': { display: 'none' } }}>{children}</Box>}
+            {!panel && (onSkip || offerLeave) && (
+              <Stack direction="row" justifyContent="flex-end" gap={onSkip ? 1.5 : undefined} sx={{ mt: 1 }}>
+                {onSkip && (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onSkip}
+                    data-testid="tutorial-coach-skip"
+                    sx={{ minHeight: 0, px: 0.5, py: 0.25, fontSize: 'xs', fontWeight: 'md' }}
+                  >
+                    Skip step
+                  </Button>
+                )}
+                {offerLeave && (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onLeave}
+                    data-testid="tutorial-coach-leave"
+                    sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
+                  >
+                    Leave tutorial
+                  </Button>
+                )}
+              </Stack>
             )}
-            {title && (
-              <Typography
-                id={titleId}
-                level={panel ? 'h3' : 'title-sm'}
-                sx={{ whiteSpace: 'pre-line', textWrap: 'balance' }}
-              >
-                {title}
-              </Typography>
-            )}
-            <Typography level={panel ? 'body-md' : 'body-sm'}>{body}</Typography>
-          </Stack>
-          {panel ? (
-            <IconButton
-              size="sm"
-              variant="plain"
-              {...a11y({ ariaLabel: 'Leave tutorial' })}
-              data-testid="tutorial-coach-leave"
-              onClick={onLeave}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          ) : (
-            <IconButton
-              size="sm"
-              variant="plain"
-              {...a11y({ ariaLabel: 'Hide card' })}
-              data-testid="tutorial-coach-hide"
-              onClick={hide}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
+          </Sheet>
+          {hidden && !veiled && (
+            <StepPill
+              label={label}
+              side={dockSide}
+              viewport={viewport}
+              avoided={[...pillAvoided, ...avoided]}
+              onShow={show}
+            />
           )}
-        </Stack>
-        {children && <Box sx={{ mt: 1.5, '&:empty': { display: 'none' } }}>{children}</Box>}
-        {!panel && (onSkip || offerLeave) && (
-          <Stack direction="row" justifyContent="flex-end" gap={onSkip ? 1.5 : undefined} sx={{ mt: 1 }}>
-            {onSkip && (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onSkip}
-                data-testid="tutorial-coach-skip"
-                sx={{ minHeight: 0, px: 0.5, py: 0.25, fontSize: 'xs', fontWeight: 'md' }}
-              >
-                Skip step
-              </Button>
-            )}
-            {offerLeave && (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onLeave}
-                data-testid="tutorial-coach-leave"
-                sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
-              >
-                Leave tutorial
-              </Button>
-            )}
-          </Stack>
-        )}
-      </Sheet>
-      {hidden && !veiled && (
-        <StepPill
-          label={label}
-          side={dockSide}
-          viewport={viewport}
-          avoided={[...pillAvoided, ...avoided]}
-          onShow={show}
-        />
+        </>,
+        layer
       )}
     </>
   );
