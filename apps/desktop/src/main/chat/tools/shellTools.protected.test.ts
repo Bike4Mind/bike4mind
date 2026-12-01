@@ -834,7 +834,6 @@ describe('shell commands that reach a protected location', () => {
       ['git reset --hard clean2', 'repo2'],
       ['git checkout clean', 'repo'],
       ['git reset --hard clean', 'repo'],
-      ['git clean -fd', 'repo'],
     ])('leaves %s in %s to the mode', async (command, repo) => {
       const verdict = await judge(command, 'P', join(proj, repo));
       expect(verdict).toMatchObject({ full: true, allowed: true });

@@ -10,6 +10,7 @@ import { Config } from '@bike4mind/server-utils/utils/config';
  * (server/generationCallback).
  */
 
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { getImageGeneration } from '@bike4mind/server-utils/imageGenerations/imageGeneration';
 import {
@@ -177,6 +178,11 @@ const handler = nextRouteForContract(generateImageContract).post(async (req, res
     });
 
     const endTime = performance.now();
+    await recordRequestFeatureAttempt(req, {
+      feature: 'image_generation',
+      operationId: quest.id,
+      outcomeSource: 'quest',
+    });
 
     await armGenerationCallback(quest.id, callback, req.logger);
 

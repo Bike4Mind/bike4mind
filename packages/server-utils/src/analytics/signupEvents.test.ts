@@ -12,6 +12,7 @@ vi.mock('../utils/config', () => ({ Config: { OVERWATCH_PSEUDONYM_SALT: 'test-sa
 
 import { pseudonymize } from './pseudonymize';
 import {
+  billingEventCopies,
   emitBillingEvent,
   emitPurchaseEvents,
   emitSignupForSourceProducts,
@@ -432,6 +433,24 @@ describe('emitBillingEvent', () => {
         userAction: false,
       });
     }
+  });
+
+  // A replay rebuilds lost copies from billingEventCopies, so the emit must send exactly those.
+  it('emits exactly the copies billingEventCopies describes', async () => {
+    mockKeyFor.mockImplementation((p: string) => (p === 'widgets' || p === 'bike4mind' ? 'key' : undefined));
+    const input = {
+      user: { ...subscriber, isAdmin: true },
+      event: 'payment_failed' as const,
+      occurrence: 'in_1:2',
+      metadata: { kind: 'subscription', value: 29.99, currency: 'USD', attempt: 2 },
+      visitId: 'visit_1',
+    };
+    await emitBillingEvent(input);
+    expect(mockEmit.mock.calls.map(([call]) => call)).toEqual(billingEventCopies(input));
+    expect(billingEventCopies(input).map(c => c.eventId)).toEqual([
+      stableEventId('payment_failed', 'bike4mind', 'in_1:2'),
+      stableEventId('payment_failed', 'widgets', 'in_1:2'),
+    ]);
   });
 
   it('keeps the marks it adds over whatever the caller put in metadata, on every copy', async () => {

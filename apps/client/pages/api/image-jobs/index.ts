@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { z } from 'zod';
 import {
   ChatImageJobsBodySchema,
@@ -235,6 +236,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       }
 
       inputsHandedToJobs = true;
+      await recordRequestFeatureAttempt(req, {
+        feature: body.mode === 'edit' ? 'image_edit' : 'image_generation',
+        operationId: quest.id,
+        outcomeSource: 'jobs',
+        jobIds: result.jobs.map(job => job.id),
+      });
       const generationJobs: GenerationJobRef[] = result.jobs.map(job => ({ id: job.id, kind: 'image' }));
       // Settled at once: the job cards carry the progress, so the turn itself shows no spinner. A retry replaces the
       // previous run's jobs and output rather than adding to them.

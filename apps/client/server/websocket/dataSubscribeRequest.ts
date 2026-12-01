@@ -1,6 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { GoneException } from '@aws-sdk/client-apigatewaymanagementapi';
-import { DataSubscribeRequestAction, Permission, canViewOrgMemberCredits, limitConcurrency } from '@bike4mind/common';
+import { DataSubscribeRequestAction, Permission, canViewOrgMemberCredits } from '@bike4mind/common';
 import { z } from 'zod';
 import {
   AdminSettings,
@@ -42,6 +42,9 @@ const HARD_LIMIT = 200;
 // be slow; this makes the database abort it instead of letting it pin a pooled connection for the
 // whole Lambda timeout.
 const INITIAL_FETCH_MAX_TIME_MS = 5_000;
+
+/** Rows of the initial fetch sent to the client at once. */
+const INITIAL_SEND_BATCH_SIZE = 50;
 
 /** Best-effort extraction, for the notifySubscribeError call on a frame that failed to parse. */
 function extractRawSubscriptionId(rawBody: unknown): string | undefined {
@@ -324,23 +327,24 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     if (initialDataAfterSubscribe) {
       await registerSubscriber();
     }
-    const limit = limitConcurrency(50);
-    const sendingOutcomes = await Promise.allSettled(
-      results.map(r =>
-        limit(async () => {
-          await assertConnectionStillRegistered();
-          const payload = r.deletedAt
-            ? { operationType: 'delete', data: { _id: r._id.toString(), id: r.id } }
-            : { operationType: 'insert', data: r.toJSON() };
-          return sendToConnection(connectionId, endpoint, {
-            action: 'data_update',
-            subscriptionId: clientSubscriberId,
-            collectionName,
-            ...payload,
-          });
-        })
-      )
-    );
+    // The connection is re-checked before each batch after the first, which the checks above
+    // cover. The rows of a batch are in flight together, so a check per row would stop no more.
+    const sendingOutcomes: PromiseSettledResult<unknown>[] = [];
+    for (let start = 0; start < results.length; start += INITIAL_SEND_BATCH_SIZE) {
+      if (start > 0) await assertConnectionStillRegistered();
+      const batch = results.slice(start, start + INITIAL_SEND_BATCH_SIZE).map(async r => {
+        const payload = r.deletedAt
+          ? { operationType: 'delete', data: { _id: r._id.toString(), id: r.id } }
+          : { operationType: 'insert', data: r.toJSON() };
+        return sendToConnection(connectionId, endpoint, {
+          action: 'data_update',
+          subscriptionId: clientSubscriberId,
+          collectionName,
+          ...payload,
+        });
+      });
+      sendingOutcomes.push(...(await Promise.allSettled(batch)));
+    }
 
     sendingOutcomes.forEach((outcome, i) => {
       if (outcome.status === 'rejected') {

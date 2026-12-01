@@ -12,6 +12,7 @@ import { decodeCursor, encodeCursor } from '@server/utils/cursorPagination';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { UnprocessableEntityError } from '@bike4mind/server-utils/utils/errors';
 import { toPublicArtifact } from '@server/artifacts/toPublicArtifact';
+import { loadPublishedUrls } from '@server/artifacts/loadPublishedUrls';
 
 const CURSOR_SCOPE = 'v1.artifacts.search';
 
@@ -28,10 +29,14 @@ const handler = nextRouteForContract(searchArtifactsContract, {
 
   const page = await artifactRepository.searchOwnedBeforeId(req.user.id, q, { type, beforeId, limit });
   const lastId = page.data.at(-1)?._id;
+  const publishedUrls = await loadPublishedUrls(
+    req.user.id,
+    page.data.map(artifact => artifact.id)
+  );
 
   res.setHeader('Cache-Control', 'private, no-store');
   return res.json({
-    data: page.data.map(artifact => toPublicArtifact(artifact, null)),
+    data: page.data.map(artifact => toPublicArtifact(artifact, null, publishedUrls.get(artifact.id) ?? null)),
     next_cursor: page.hasMore && lastId ? encodeCursor(CURSOR_SCOPE, String(lastId)) : null,
   });
 });

@@ -251,7 +251,7 @@ export interface LakeSupersession {
 export interface IFabFile {
   userId: string;
   fileName: string;
-  /** DocumentDB compatibility: lowercase filename for case-insensitive sorting */
+  /** Lowercased fileName, kept by the addLowercaseField schema plugin */
   fileNameLower?: string;
 
   fileSize: number;

@@ -1,3 +1,4 @@
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { spendFreezeRepository, usageEventRepository, userRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
@@ -190,6 +191,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
     });
 
     if (!quest) throw new NotFoundError('Failed to create quest');
+    await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
     // Pushed only once the quest exists, so a failed invoke() does not move the pointer.
     asyncPromises.push(userRepository.update({ id: req.user.id, lastNotebookId: sessionId }));

@@ -8,7 +8,9 @@ import com.bike4mind.app.calendar.BusyBlockPermissionStore
 import com.bike4mind.app.calendar.BusyBlockSyncWorker
 import com.bike4mind.app.calendar.CalendarBusyBlockReader
 import com.bike4mind.app.capture.MediaAudioRecorder
+import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
+import com.bike4mind.app.media.downloadStorageFile
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
@@ -57,7 +59,10 @@ import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.media.FileMediaListCache
+import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
+import com.bike4mind.kit.media.MediaExportController
+import com.bike4mind.kit.media.MediaExporter
 import com.bike4mind.kit.media.MediaFirstPageStore
 import com.bike4mind.kit.media.MediaGalleryController
 import com.bike4mind.kit.media.MediaItem
@@ -82,6 +87,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 
 /**
  * Every long-lived object, wired once per server. Twin of apps/ios Bike4Mind/AppModel.swift: the screens get
@@ -199,6 +205,19 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
 
     fun mediaDetail(item: MediaItem, scope: CoroutineScope) = MediaDetailController(item, media, scope)
 
+    val mediaGallerySaver = MediaGallerySaver(appContext)
+
+    /** xml/capture_paths.xml shares this folder with the share sheet. */
+    private val mediaExports = File(appContext.cacheDir, "exports")
+
+    fun mediaExport(scope: CoroutineScope) = MediaExportController(
+        MediaExporter(media, { url, target -> downloadStorageFile(storageHttp, url, target) }, mediaExports),
+        mediaGallerySaver::save,
+        scope,
+    )
+
+    fun lineage(fileId: String, scope: CoroutineScope) = LineageController(fileId, media, scope)
+
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see
      * this one's gallery, from memory or disk, and its calendar trigger must never write to the next account.
@@ -208,6 +227,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.discardAll()
         mediaFirstPages.invalidate()
         mediaImages.clear()
+        withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
     }
 
     fun settings(scope: CoroutineScope) = SettingsController(account, scope)
