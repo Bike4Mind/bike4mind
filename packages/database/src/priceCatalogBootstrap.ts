@@ -17,8 +17,11 @@ import { assertUniqueIndexes, type IndexKeys } from './utils/uniqueIndexes';
 
 let catalogWired = false;
 let catalogSeedSettled: Promise<boolean> | null = null;
-// Set when the last attempt skipped a seed for a missing unique index; the next connect tries again.
+// Set when the last attempt skipped a seed for a missing unique index; a later connect tries again, at most
+// once per SEED_RETRY_INTERVAL_MS, so an index that never builds does not cost every connect a recheck.
 let seedRetryPending = false;
+let lastSeedStartedAt = 0;
+const SEED_RETRY_INTERVAL_MS = 60_000;
 const warnedMissing = new Set<string>();
 
 /**
@@ -123,6 +126,7 @@ async function seedCatalogs(): Promise<boolean> {
 
 function startSeed(): Promise<boolean> {
   seedRetryPending = false;
+  lastSeedStartedAt = Date.now();
   // seedCatalogs catches per collection; this catch only keeps the
   // fire-and-forget promise from ever rejecting, which whenCatalogSeeded's
   // callers rely on.
@@ -158,7 +162,7 @@ export async function seedModelCatalogs(): Promise<boolean> {
  * before the async seed resolves, so a failed seed is never retried in-process.
  * Acceptable for the same reason - the next process boot retries and the
  * fallback tier is correct meanwhile. A seed skipped for a missing unique index
- * is the exception: the next connect after that attempt settles tries again.
+ * is the exception: a connect at least a minute after that attempt started tries again.
  *
  * Tests use the unwrapped connectDB via packages/database/src/utils/mongo so
  * in-memory suites are not seeded and no global provider leaks across tests.
@@ -175,7 +179,7 @@ export const connectDB: typeof baseConnectDB = async (url, logger, overrides) =>
     setModelPriceRowsProvider(() => modelPriceRepository.rowsInForce());
     setModelListRevisionProvider(readModelListRevision);
     startSeed();
-  } else if (seedRetryPending) {
+  } else if (seedRetryPending && Date.now() - lastSeedStartedAt >= SEED_RETRY_INTERVAL_MS) {
     startSeed();
   }
   return result;

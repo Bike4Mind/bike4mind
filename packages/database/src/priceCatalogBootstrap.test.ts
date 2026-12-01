@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock every collaborator so the module-level wiring latch is the only thing
 // under test; no mongoose or real backend is touched.
@@ -58,6 +58,9 @@ describe('priceCatalogBootstrap.connectDB', () => {
     seedModelPrices.mockResolvedValue({ inserted: 0, skipped: 0 });
     seedModelCatalog.mockResolvedValue({ inserted: 0, skipped: 0 });
     assertUniqueIndexes.mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('wires both providers and seeds exactly once across repeated connects', async () => {
@@ -143,8 +146,11 @@ describe('priceCatalogBootstrap.connectDB', () => {
     );
   });
 
-  it('retries a skipped seed on the next connect, warning once while the index stays missing', async () => {
+  it('retries a skipped seed on a connect a minute later, warning once while the index stays missing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+    const catalogChecks = () => assertUniqueIndexes.mock.calls.filter(([model]) => model === ModelCatalog).length;
+    const minuteLater = () => vi.setSystemTime(Date.now() + 60_000);
 
     vi.resetModules();
     const bootstrap = await import('./priceCatalogBootstrap');
@@ -152,12 +158,18 @@ describe('priceCatalogBootstrap.connectDB', () => {
     await flushSeeding();
     await bootstrap.connectDB('mongodb://x');
     await flushSeeding();
+    expect(catalogChecks()).toBe(1);
 
-    expect(assertUniqueIndexes.mock.calls.filter(([model]) => model === ModelCatalog)).toHaveLength(2);
+    minuteLater();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(catalogChecks()).toBe(2);
     expect(logWarn).toHaveBeenCalledTimes(1);
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
 
     assertUniqueIndexes.mockResolvedValue(undefined);
+    minuteLater();
     await bootstrap.connectDB('mongodb://x');
     await flushSeeding();
 
@@ -165,21 +177,32 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(seedModelPrices).toHaveBeenCalledTimes(3);
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
 
+    minuteLater();
     await bootstrap.connectDB('mongodb://x');
     await flushSeeding();
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it('seedModelCatalogs seeds again after the attempt in flight and resolves to the catalog result', async () => {
-    assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+  it('seedModelCatalogs starts only once the attempt in flight settles, and resolves to the catalog result', async () => {
+    let release!: () => void;
+    seedModelCatalog.mockImplementationOnce(
+      () => new Promise(resolve => (release = () => resolve({ inserted: 0, skipped: 0 })))
+    );
 
     vi.resetModules();
     const bootstrap = await import('./priceCatalogBootstrap');
     await bootstrap.connectDB('mongodb://x');
-    assertUniqueIndexes.mockResolvedValue(undefined);
+    await flushSeeding();
+    const seeded = bootstrap.seedModelCatalogs();
+    await flushSeeding();
 
-    await expect(bootstrap.seedModelCatalogs()).resolves.toBe(true);
+    expect(assertUniqueIndexes).toHaveBeenCalledTimes(4);
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+
+    release();
+    await expect(seeded).resolves.toBe(true);
+    expect(assertUniqueIndexes).toHaveBeenCalledTimes(8);
+    expect(seedModelCatalog).toHaveBeenCalledTimes(2);
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
   });
 
