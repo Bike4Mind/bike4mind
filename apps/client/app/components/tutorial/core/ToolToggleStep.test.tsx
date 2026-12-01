@@ -26,6 +26,11 @@ const { llm } = vi.hoisted(() => {
   };
 });
 
+const { config } = vi.hoisted(() => ({ config: { availability: undefined as Record<string, boolean> | undefined } }));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useConfig: () => ({ data: { toolAvailability: config.availability } }),
+}));
+
 vi.mock('@client/app/contexts/LLMContext', async () => {
   const { useSyncExternalStore } = await import('react');
   return {
@@ -61,7 +66,10 @@ function renderStep(step: TutorialStep = STEP) {
   return { ...props, ...view };
 }
 
-afterEach(() => llm.reset());
+afterEach(() => {
+  llm.reset();
+  config.availability = undefined;
+});
 
 describe('ToolToggleStep', () => {
   it('waits for the toggle, without completing on its own', () => {
@@ -69,6 +77,13 @@ describe('ToolToggleStep', () => {
     expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
     expect(markDone).toHaveBeenLastCalledWith(false);
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('does not hold Next back when the tool cannot be toggled for lack of a provider key', () => {
+    config.availability = { deep_research: false };
+    const { complete } = renderStep();
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(complete).toHaveBeenCalledTimes(1);
   });
 
   it('enables Next once the tool is on, and completes on Next', () => {
