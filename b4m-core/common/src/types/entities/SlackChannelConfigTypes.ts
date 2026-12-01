@@ -11,7 +11,8 @@ import { IModelConfig } from './ModelConfigTypes';
  *
  * Also carries the channel's default GitHub repository (owner + repo),
  * used when a user creates an issue from Slack without naming a repo, and the
- * channel's opt-in for posting through the public API (`POST /api/v1/slack/messages`).
+ * channel's opt-ins for posting through the public API (`POST /api/v1/slack/messages`) and for
+ * in-app reading of its messages.
  */
 export interface ISlackChannelConfig extends IModelConfig {
   channelId: string;
@@ -38,7 +39,10 @@ export interface ISlackChannelConfig extends IModelConfig {
    * absent on older documents, which read as off.
    */
   appReadEnabled?: boolean;
-  /** The organization whose admin turned app reading on. Reads are refused for any other organization. */
+  /**
+   * The organization whose admin turned app reading on. A reader must refuse any other organization,
+   * and must also check the organization's linked workspace is still this `slackTeamId`.
+   */
   appReadOrganizationId?: string;
 }
 
@@ -56,9 +60,8 @@ export interface ISlackChannelApiPostingUpdate {
 /** The app-reading opt-in fields an org admin sets on a channel. */
 export interface ISlackChannelAppReadUpdate {
   slackTeamId: string;
-  /** Required when enabling: the organization granting the opt-in. */
-  organizationId?: string;
-  appReadEnabled: boolean;
+  /** The organization granting the opt-in. */
+  organizationId: string;
   /** B4M user id of the org admin who changed the setting; written only when the config is created. */
   configuredBy: string;
 }

@@ -77,7 +77,6 @@ const handler = baseApi({ auth: 'jwtOnly' })
       const saved = await slackChannelConfigRepository.setAppReadByChannelId(update.channelId, {
         slackTeamId: workspace.slackTeamId,
         organizationId: org.id,
-        appReadEnabled: true,
         configuredBy: req.user!.id,
       });
       if (!saved) throw new ConflictError('This channel is configured under a different Slack workspace.');

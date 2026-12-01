@@ -196,14 +196,14 @@ class SlackChannelConfigRepository
     channelId: string,
     update: ISlackChannelAppReadUpdate
   ): Promise<(ISlackChannelConfigDocument & IMongoDocument) | null> {
-    const { slackTeamId, organizationId, appReadEnabled, configuredBy } = update;
+    const { slackTeamId, organizationId, configuredBy } = update;
     try {
       // Pinned to slackTeamId like setApiPostingByChannelId: another workspace's config makes the insert
       // collide with the unique channelId index instead of being re-homed.
       const result = await this.model.findOneAndUpdate(
         { channelId, slackTeamId },
         {
-          $set: { appReadEnabled, appReadOrganizationId: organizationId },
+          $set: { appReadEnabled: true, appReadOrganizationId: organizationId },
           $setOnInsert: { channelId, slackTeamId, configuredBy },
         },
         { upsert: true, new: true, runValidators: true }

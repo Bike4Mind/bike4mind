@@ -197,7 +197,6 @@ describe('SlackChannelConfigModel - app read opt-in', () => {
   const readUpdate = {
     slackTeamId: 'T-team-a',
     organizationId: 'org-a',
-    appReadEnabled: true,
     configuredBy: 'owner-1',
   };
 

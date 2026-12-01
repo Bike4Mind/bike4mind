@@ -132,7 +132,6 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
     expect(mockSetAppRead).toHaveBeenCalledWith(CHANNEL, {
       slackTeamId: TEAM,
       organizationId: ORG,
-      appReadEnabled: true,
       configuredBy: OWNER,
     });
     expect(res._getJSONData()).toEqual({ channelId: CHANNEL, appReadEnabled: true, botIsMember: true });
@@ -208,11 +207,56 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
     expect(mockSetAppRead).not.toHaveBeenCalled();
   });
 
-  it('404s when the org has no Slack workspace', async () => {
+  it.each([true, false])('404s when the org has no Slack workspace (appReadEnabled %s)', async appReadEnabled => {
     mockFindWorkspaceWithToken.mockResolvedValue(null);
-    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled });
 
     await expect(routeHandlers.PUT(req, res)).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockSetAppRead).not.toHaveBeenCalled();
+    expect(mockDisableAppRead).not.toHaveBeenCalled();
+  });
+
+  it('409s an enable when the workspace connection has no bot token, without asking Slack', async () => {
+    mockFindWorkspaceWithToken.mockResolvedValue({ id: 'ws_1', organizationId: ORG, slackTeamId: TEAM });
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+
+    await expect(routeHandlers.PUT(req, res)).rejects.toBeInstanceOf(ConflictError);
+    expect(mockConversationsInfo).not.toHaveBeenCalled();
+    expect(mockSetAppRead).not.toHaveBeenCalled();
+  });
+
+  it('passes through a Slack error other than channel_not_found', async () => {
+    mockConversationsInfo.mockRejectedValue(
+      Object.assign(new Error('ratelimited'), { data: { ok: false, error: 'ratelimited' } })
+    );
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+
+    await expect(routeHandlers.PUT(req, res)).rejects.toThrow('ratelimited');
+    expect(mockSetAppRead).not.toHaveBeenCalled();
+  });
+
+  it('audits a re-enable of an already enabled channel as before true', async () => {
+    mockFindConfig.mockResolvedValue({ channelId: CHANNEL, slackTeamId: TEAM, appReadEnabled: true });
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+
+    await routeHandlers.PUT(req, res);
+
+    expect(mockRecordAdminAction).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: true, after: true }] })
+    );
+  });
+
+  it("audits an enable as before false when the channel's record is from another workspace", async () => {
+    mockFindConfig.mockResolvedValue({ channelId: CHANNEL, slackTeamId: 'T0THERTEAM', appReadEnabled: true });
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, appReadEnabled: true });
+
+    await routeHandlers.PUT(req, res);
+
+    expect(mockRecordAdminAction).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: false, after: true }] })
+    );
   });
 
   it('409s a channel already configured under another workspace', async () => {
@@ -244,6 +288,21 @@ describe('GET /api/organizations/[id]/integrations/slack/read-channels', () => {
 
     expect(mockFindEnabled).toHaveBeenCalledWith(TEAM);
     expect(res._getJSONData()).toEqual({ channels: [{ channelId: CHANNEL, appReadEnabled: true }] });
+  });
+
+  it('404s when the org has no Slack workspace', async () => {
+    mockFindWorkspace.mockResolvedValue(null);
+    const { req, res } = makeReq(owner, undefined, 'GET');
+
+    await expect(routeHandlers.GET(req, res)).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockFindEnabled).not.toHaveBeenCalled();
+  });
+
+  it('refuses a non-member', async () => {
+    const { req, res } = makeReq(stranger, undefined, 'GET');
+
+    await expect(routeHandlers.GET(req, res)).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockFindWorkspace).not.toHaveBeenCalled();
   });
 
   it('refuses a team manager without reading the workspace', async () => {
