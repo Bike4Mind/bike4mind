@@ -8,10 +8,11 @@
 
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { isUnconfiguredSecret, requireEnv } from '@bike4mind/common';
+import { isUnconfiguredSecret, OAUTH_ROLES_SCOPE, requireEnv } from '@bike4mind/common';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import {
   oauthClientRepository,
+  oauthClientRoleAssignmentRepository,
   oauthAuthorizationCodeRepository,
   systemSecretRepository,
   IOAuthClientDocument,
@@ -205,17 +206,24 @@ export interface OAuthTokens {
  * name/picture (OIDC Core 5.4). A first-party / legacy token is NOT scope-limited and keeps the full
  * claim set (the pre-scoping behavior). Single source of truth for BOTH the id_token
  * (generateIdToken below) and the userinfo endpoint (pages/api/oauth/userinfo.ts) so the two
- * projections cannot drift apart.
+ * projections cannot drift apart. `roles` is per-client, so it needs its scope even when not scope-limited.
  */
 export function releasedIdentityClaims(opts: { scopes: string[]; scopeLimited: boolean }): {
   email: boolean;
   profile: boolean;
+  roles: boolean;
 } {
   const releaseAll = !opts.scopeLimited;
   return {
     email: releaseAll || opts.scopes.includes('email'),
     profile: releaseAll || opts.scopes.includes('profile'),
+    roles: opts.scopes.includes(OAUTH_ROLES_SCOPE),
   };
+}
+
+/** Read live on every call; a lookup failure must propagate rather than release a partial claim. */
+export async function releasedRolesClaim(userId: string, clientId: string | undefined): Promise<string[]> {
+  return clientId ? oauthClientRoleAssignmentRepository.listRolesForUserAndClient(userId, clientId) : [];
 }
 
 export async function generateIdToken(params: {
@@ -251,6 +259,7 @@ export async function generateIdToken(params: {
     payload.name = params.name;
     if (params.picture) payload.picture = params.picture;
   }
+  if (release.roles) payload.roles = await releasedRolesClaim(params.userId, params.clientId);
   if (params.nonce) payload.nonce = params.nonce;
 
   return jwt.sign(payload, privateKey, {
@@ -322,12 +331,12 @@ export function getOidcDiscovery() {
     response_types_supported: ['code'],
     subject_types_supported: ['public'],
     id_token_signing_alg_values_supported: ['RS256'],
-    scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
+    scopes_supported: ['openid', 'email', 'profile', 'offline_access', OAUTH_ROLES_SCOPE],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     // The token endpoint reads client_secret only from the POST body, and public clients
     // (PKCE, no secret) are supported - so advertise exactly those two, not client_secret_basic.
     token_endpoint_auth_methods_supported: ['client_secret_post', 'none'],
-    claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'email', 'name', 'picture'],
+    claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'email', 'name', 'picture', 'roles'],
     code_challenge_methods_supported: ['S256'],
   };
 }

@@ -24,6 +24,10 @@ describe('toConsentScopes', () => {
     ]);
   });
 
+  it('labels the roles scope', () => {
+    expect(toConsentScopes(['roles'])).toEqual([{ id: 'roles', label: 'See your roles in this app' }]);
+  });
+
   it('labels the federated admin-status scope', () => {
     expect(toConsentScopes(['federated:admin-status'])).toEqual([
       { id: 'federated:admin-status', label: 'See whether you are a Bike4Mind administrator' },
