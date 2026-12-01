@@ -38,7 +38,8 @@ const OrgSpaceDetail: React.FC<{
   onClose: () => void;
 }> = ({ organizationId, spaceId, onClose }) => {
   const query = useOrgSpace(organizationId, spaceId);
-  const isUnknown = isAxiosError(query.error) && query.error.response?.status === 404;
+  const status = isAxiosError(query.error) ? query.error.response?.status : undefined;
+  const isUnknown = status === 400 || status === 404;
 
   useEffect(() => {
     if (!spaceId || !isUnknown) return;
@@ -46,7 +47,7 @@ const OrgSpaceDetail: React.FC<{
     onClose();
   }, [spaceId, isUnknown, onClose]);
 
-  const detail = query.data?.space.id === spaceId ? query.data : undefined;
+  const detail = query.data;
   const space = detail?.space;
 
   return (

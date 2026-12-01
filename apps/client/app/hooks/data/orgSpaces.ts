@@ -56,6 +56,7 @@ export function useOrgSpace(orgId: string, spaceId: string | null) {
     enabled: !!spaceId,
     queryFn: async () =>
       (await api.get<OrgSpaceDetail>(`${base(orgId)}/${encodeURIComponent(spaceId as string)}`)).data,
-    retry: (count, error) => !(isAxiosError(error) && error.response?.status === 404) && count < 2,
+    retry: (count, error) =>
+      !(isAxiosError(error) && (error.response?.status === 400 || error.response?.status === 404)) && count < 2,
   });
 }

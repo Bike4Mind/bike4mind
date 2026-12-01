@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   search: {} as Record<string, unknown>,
   useOrgSpaces: vi.fn(),
   useOrgSpace: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -17,6 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: (opts?: { select?: (s: Record<string, unknown>) => unknown }) =>
     opts?.select ? opts.select(mocks.search) : mocks.search,
 }));
+vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('@client/app/hooks/data/orgSpaces', () => ({
   useOrgSpaces: mocks.useOrgSpaces,
   useOrgSpace: mocks.useOrgSpace,
@@ -128,6 +130,43 @@ describe('OrgSpacesTab', () => {
     expect(within(detail).getByTestId(`org-space-member-${GUEST_ID}`)).toHaveTextContent('user-1');
     expect(within(detail).getByTestId(`org-space-member-${GUEST_ID}`)).not.toHaveTextContent('@');
     expect(within(detail).getByTestId('org-space-domains')).toHaveTextContent('acme.com');
+  });
+
+  it('closes the dialog with a not-found toast when the detail fetch is rejected with 400', () => {
+    mocks.search = { tab: 'spaces', space: 'not-an-id' };
+    mocks.useOrgSpace.mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: Object.assign(new Error('Bad Request'), { isAxiosError: true, response: { status: 400 } }),
+      refetch: vi.fn(),
+    });
+    renderTab();
+    expect(mocks.toastError).toHaveBeenCalledWith('That Space could not be found.', { id: 'org-space-not-found' });
+    const call = mocks.navigate.mock.calls.at(-1)?.[0] as { search: (prev: Record<string, unknown>) => unknown };
+    expect(call.search({ tab: 'spaces', space: 'not-an-id' })).toEqual({ tab: 'spaces', space: undefined });
+    expect(screen.queryByText('This Space could not be loaded.')).toBeNull();
+  });
+
+  it('renders the detail when the returned id differs in case from the URL id', () => {
+    mocks.search = { tab: 'spaces', space: SPACE_ID.toUpperCase() };
+    mocks.useOrgSpace.mockImplementation((_orgId: string, id: string | null) => ({
+      data: id && {
+        space: {
+          id: id.toLowerCase(),
+          name: 'Platform',
+          description: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          owner: person(OWNER_ID, 'owner', true),
+          members: [],
+        },
+        domains: [],
+      },
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+    renderTab();
+    expect(within(screen.getByTestId('org-space-detail')).getByTestId('org-space-name')).toHaveTextContent('Platform');
   });
 
   it('offers no mutation buttons in the table or the detail', () => {
