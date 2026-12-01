@@ -8,6 +8,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { finalizeBundle } from '@server/services/publish/publishBundle';
+import { buildPublishFileSourceResolver } from '@server/services/publish/resolvePublishFileSource';
 import { getPublishedPage } from '@server/services/publish/managePublishedPages';
 import { toBundlePublisher, withStatusMap, declaredStatuses } from '@server/publish/v1PublishedPageRoute';
 import { toPublishedPageResource } from '@server/publish/publishedPageResource';
@@ -23,6 +24,7 @@ export default nextRouteForContract(finalizePublishedPageContract, {
         user: toBundlePublisher(req.user),
         logger: req.logger,
         draftId: req.validatedParams.draft_id,
+        resolveFileSource: buildPublishFileSourceResolver(req),
       });
       return getPublishedPage({ user: req.user, publicId: published.publicId });
     },

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import { PUBLISH_LIMITS } from '@bike4mind/common';
+import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 
 const m = vi.hoisted(() => ({
   findOne: vi.fn(),
@@ -60,6 +62,7 @@ const baseUpload = {
   files: [html],
 };
 
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const codeOf = (err: unknown) => (err as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode;
 const failure = async (p: Promise<unknown>) =>
   p.then(
@@ -148,6 +151,82 @@ describe('createBundleUpload', () => {
     m.upload.mockRejectedValue(new Error('s3 down'));
     await expect(createBundleUpload(baseUpload)).rejects.toThrow('s3 down');
     expect(m.refund).toHaveBeenCalledTimes(1);
+  });
+
+  describe('incremental republish', () => {
+    const page = {
+      ownerId: 'owner1',
+      sha256Index: sha('v1'),
+      manifest: [
+        { path: 'index.html', size: 2, mimeType: 'text/html', sha256: sha('v1') },
+        { path: 'app.js', size: 5, mimeType: 'application/javascript', sha256: sha('app') },
+      ],
+    };
+    const js = { path: 'app.js', size: 7, mimeType: 'application/javascript' };
+    const draftOf = () => JSON.parse((m.upload.mock.calls[0][0] as Buffer).toString());
+
+    it('mints a target only for the changed file and carries keep and base on the draft', async () => {
+      m.findOne.mockReturnValue(page);
+      const keep = [{ path: 'index.html', sha256: sha('v1') }];
+      const out = await createBundleUpload({ ...baseUpload, files: [js], keep, baseSha256Index: sha('v1') });
+      expect(out.uploadUrls.map(u => u.path)).toEqual(['app.js']);
+      expect(draftOf()).toMatchObject({ keep, baseSha256Index: sha('v1'), files: [js] });
+      expect(m.quota.mock.calls[0][0].incoming).toMatchObject({ bytes: 9, fileCount: 2 });
+    });
+
+    it('answers 409 base_version_mismatch on a stale base before the action is consumed', async () => {
+      m.findOne.mockReturnValue(page);
+      const err = await failure(createBundleUpload({ ...baseUpload, baseSha256Index: sha('old') }));
+      expect(err?.statusCode).toBe(409);
+      expect(codeOf(err)).toBe('base_version_mismatch');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.quota).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when keep names a page that does not exist', async () => {
+      const keep = [{ path: 'index.html', sha256: sha('v1') }];
+      const err = await failure(createBundleUpload({ ...baseUpload, files: [js], keep, baseSha256Index: sha('v1') }));
+      expect(err?.statusCode).toBe(409);
+      expect(codeOf(err)).toBe('base_version_mismatch');
+    });
+
+    it('answers 422 keep_mismatch for a path or sha not in the current version', async () => {
+      m.findOne.mockReturnValue(page);
+      const keep = [{ path: 'app.js', sha256: sha('other') }];
+      const err = await failure(createBundleUpload({ ...baseUpload, keep, baseSha256Index: sha('v1') }));
+      expect(err?.statusCode).toBe(422);
+      expect(codeOf(err)).toBe('keep_mismatch');
+    });
+
+    it('resolves file sources for size and MIME and mints no target for them', async () => {
+      const resolve = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read: vi.fn() });
+      const out = await createBundleUpload({
+        ...baseUpload,
+        fileSources: { resolve, entries: [{ path: 'logo.png', fileId: 'f1' }] },
+      });
+      expect(resolve).toHaveBeenCalledWith('f1');
+      expect(out.uploadUrls.map(u => u.path)).toEqual(['index.html']);
+      expect(draftOf().fileSources).toEqual([{ path: 'logo.png', fileId: 'f1' }]);
+    });
+
+    it('refuses an unreadable file source and a disallowed MIME', async () => {
+      const entries = [{ path: 'logo.png', fileId: 'f1' }];
+      const gone = vi
+        .fn()
+        .mockRejectedValue(new NotFoundError('File not found', { errorCode: 'file_source_not_found' }));
+      expect(
+        codeOf(await failure(createBundleUpload({ ...baseUpload, fileSources: { resolve: gone, entries } })))
+      ).toBe('file_source_not_found');
+      const exe = vi.fn().mockResolvedValue({ mimeType: 'application/x-msdownload', size: 1, read: vi.fn() });
+      expect(codeOf(await failure(createBundleUpload({ ...baseUpload, fileSources: { resolve: exe, entries } })))).toBe(
+        'disallowed_mime_type'
+      );
+    });
+
+    it('omits the comment policy from the draft when the request does', async () => {
+      await createBundleUpload(baseUpload);
+      expect(draftOf()).not.toHaveProperty('commentPolicy');
+    });
   });
 });
 
@@ -265,6 +344,154 @@ describe('finalizeBundle', () => {
     const err = await failure(run());
     expect(err?.statusCode).toBe(400);
     expect(codeOf(err)).toBe('EMBED_REQUIRES_OPEN_PUBLIC');
+  });
+
+  describe('incremental republish', () => {
+    const v1 = page;
+    const prev = (over: Record<string, unknown> = {}) => ({
+      publicId: 'pub1',
+      ownerId: 'owner1',
+      publishedAt: new Date(),
+      size: { totalBytes: 1, fileCount: 2 },
+      sha256Index: sha(v1),
+      manifest: [
+        { path: 'index.html', size: v1.length, mimeType: 'text/html', sha256: sha(v1) },
+        { path: 'style.css', size: 3, mimeType: 'text/css', sha256: sha('a{}') },
+      ],
+      ...over,
+    });
+    // Draft bytes under drafts/, canonical bytes under user/owner1/art/.
+    const setStorage = (man: Record<string, unknown>, objects: Record<string, string>) =>
+      m.download.mockImplementation((key: string) => {
+        if (key.endsWith('_manifest.json')) return Promise.resolve(Buffer.from(JSON.stringify(man)));
+        return key in objects ? Promise.resolve(Buffer.from(objects[key])) : Promise.reject(new Error('NoSuchKey'));
+      });
+    const keepAll = { keep: [{ path: 'index.html', sha256: sha(v1) }], baseSha256Index: sha(v1) };
+    const savedSet = () => (m.findOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> }).$set;
+
+    it('writes the changed file from the draft and the kept file from the canonical prefix', async () => {
+      m.findOne.mockReturnValue(prev());
+      setStorage(manifest({ files: [{ path: 'style.css', size: 4, mimeType: 'text/css' }], ...keepAll }), {
+        [`drafts/${DRAFT_ID}/style.css`]: 'b{};',
+        'user/owner1/art/index.html': v1,
+      });
+      await run();
+      const written = m.upload.mock.calls.map(c => [String(c[1]), String(c[0])]);
+      expect(written).toEqual(
+        expect.arrayContaining([
+          ['user/owner1/art/style.css', 'b{};'],
+          ['user/owner1/art/index.html', v1],
+        ])
+      );
+      expect(savedSet()).toMatchObject({
+        sha256Index: sha(v1),
+        manifest: expect.arrayContaining([
+          { path: 'style.css', size: 4, mimeType: 'text/css', sha256: sha('b{};') },
+          { path: 'index.html', size: v1.length, mimeType: 'text/html', sha256: sha(v1) },
+        ]),
+      });
+    });
+
+    it('answers 422 keep_mismatch when the canonical bytes no longer hash to the kept sha', async () => {
+      m.findOne.mockReturnValue(prev());
+      setStorage(
+        manifest({
+          files: [{ path: 'index.html', size: 1, mimeType: 'text/html' }],
+          keep: [{ path: 'style.css', sha256: sha('a{}') }],
+          baseSha256Index: sha(v1),
+        }),
+        { [`drafts/${DRAFT_ID}/index.html`]: v1, 'user/owner1/art/style.css': 'changed' }
+      );
+      const err = await failure(run());
+      expect(err?.statusCode).toBe(422);
+      expect(codeOf(err)).toBe('keep_mismatch');
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(m.upload).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 base_version_mismatch when the page moved on, before any write', async () => {
+      m.findOne.mockReturnValue(prev({ sha256Index: sha('v2') }));
+      setStorage(manifest({ baseSha256Index: sha(v1) }), { [`drafts/${DRAFT_ID}/index.html`]: v1 });
+      const err = await failure(run());
+      expect(err?.statusCode).toBe(409);
+      expect(codeOf(err)).toBe('base_version_mismatch');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('skips the artifact render for a kept index.html', async () => {
+      m.findOne.mockReturnValue(prev());
+      setStorage(manifest({ files: [], source: { kind: 'bundle', artifactType: 'html' }, ...keepAll }), {
+        'user/owner1/art/index.html': v1,
+      });
+      await run();
+      expect(savedSet().sha256Index).toBe(sha(v1));
+    });
+
+    it('copies a file source from its read(), never a URL, and hashes those bytes', async () => {
+      const read = vi.fn().mockResolvedValue(Buffer.from('PNG!'));
+      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read });
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      await run({ resolveFileSource });
+      expect(resolveFileSource).toHaveBeenCalledWith('f1');
+      expect(m.upload.mock.calls.some(c => String(c[1]) === 'user/owner1/art/logo.png')).toBe(true);
+      expect(savedSet().manifest).toContainEqual({
+        path: 'logo.png',
+        size: 4,
+        mimeType: 'image/png',
+        sha256: sha('PNG!'),
+      });
+    });
+
+    it('refuses a file source whose access was revoked after the upload', async () => {
+      const resolveFileSource = vi
+        .fn()
+        .mockRejectedValue(new NotFoundError('File not found', { errorCode: 'file_source_not_found' }));
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      const err = await failure(run({ resolveFileSource }));
+      expect(err?.statusCode).toBe(404);
+      expect(codeOf(err)).toBe('file_source_not_found');
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a draft with file sources when no resolver is given', async () => {
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      expect((await failure(run()))?.statusCode).toBe(400);
+    });
+
+    it('keeps the comment policy on a republish that omits it, and writes none on a first publish', async () => {
+      setDraft(manifest());
+      m.findOne.mockReturnValue(prev());
+      await run();
+      expect(savedSet()).not.toHaveProperty('commentPolicy');
+
+      m.findOneAndUpdate.mockClear();
+      m.findOne.mockReturnValue(null);
+      await run();
+      expect(savedSet().commentPolicy).toBe('none');
+
+      m.findOneAndUpdate.mockClear();
+      setDraft(manifest({ commentPolicy: 'open' }));
+      m.findOne.mockReturnValue(prev());
+      await run();
+      expect(savedSet().commentPolicy).toBe('open');
+    });
+
+    it('maps a ConflictError from the resolver straight through', async () => {
+      const resolveFileSource = vi
+        .fn()
+        .mockRejectedValue(new ConflictError('scanning', { errorCode: 'file_source_not_ready' }));
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      expect(codeOf(await failure(run({ resolveFileSource })))).toBe('file_source_not_ready');
+    });
   });
 
   it('does not map foreign errors', () => {

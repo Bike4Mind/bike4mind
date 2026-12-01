@@ -54,6 +54,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { decodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
+import type { PublishFileSourceResolver } from '@server/services/publish/resolvePublishFileSource';
 
 /**
  * Business logic of the bundle publish flow: `createBundleUpload` issues a draft and its upload
@@ -90,6 +91,8 @@ export const PUBLISH_BUNDLE_ERROR_CODES = {
   validationFailed: 'validation_failed', // 422, additionalInfo.violations
   slugOwnedByOther: SLUG_OWNED_BY_OTHER, // 403 on a republish by a non-owner, 409 on a lost race
   invalidVisibilityOverride: 'invalid_override', // 400
+  baseVersionMismatch: 'base_version_mismatch', // 409: the page is not at the version the republish was built on
+  keepMismatch: 'keep_mismatch', // 422: a kept path is not in the current version with that sha
 } as const;
 
 // Codes from this file that the legacy bodies never carried as `code`.
@@ -143,6 +146,47 @@ function slugOwnedByOther(message: string, make: typeof ForbiddenError | typeof 
   return new make(message, { errorCode: PUBLISH_BUNDLE_ERROR_CODES.slugOwnedByOther });
 }
 
+function baseVersionMismatch(): ConflictError {
+  return new ConflictError('The page has changed since the version this republish was built on', {
+    errorCode: PUBLISH_BUNDLE_ERROR_CODES.baseVersionMismatch,
+  });
+}
+
+function keepMismatch(path: string): UnprocessableEntityError {
+  return new UnprocessableEntityError(`Kept file ${path} is not in the current version with that sha256`, {
+    errorCode: PUBLISH_BUNDLE_ERROR_CODES.keepMismatch,
+  });
+}
+
+// No traversal, no absolute/backslash paths, no control chars, and not the reserved server-written
+// draft manifest (an attacker could otherwise request a presigned PUT to overwrite drafts/{id}/_manifest.json).
+function assertBundlePath(path: string) {
+  if (
+    !path ||
+    path.includes('..') ||
+    path.startsWith('/') ||
+    path.includes('\\') ||
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x1f]/.test(path) ||
+    path === '_manifest.json'
+  ) {
+    throw new BadRequestError(`Invalid file path: ${path}`, { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidFilePath });
+  }
+}
+
+function assertFileFits(path: string, size: number, mimeType: string) {
+  if (size > PUBLISH_LIMITS.maxFileBytes) {
+    throw new BadRequestError(`File ${path} exceeds per-file limit`, {
+      errorCode: PUBLISH_BUNDLE_ERROR_CODES.fileTooLarge,
+    });
+  }
+  if (!isAllowedMime(mimeType)) {
+    throw new BadRequestError(`Disallowed MIME type for ${path}: ${mimeType}`, {
+      errorCode: PUBLISH_BUNDLE_ERROR_CODES.disallowedMimeType,
+    });
+  }
+}
+
 function isAllowedMime(mimeType: string): boolean {
   return ALLOWED_MIME_EXACT.includes(mimeType) || ALLOWED_MIME_PREFIXES.some(p => mimeType.startsWith(p));
 }
@@ -179,54 +223,35 @@ function assertVisibility(tier: UploadUrlRequest['tier'], visibility: string | u
 export interface CreateBundleUploadInput extends UploadUrlRequest {
   user: BundlePublisher;
   logger: PublishLogger;
+  /** Paths of the current version carried over unchanged. Requires `baseSha256Index`. */
+  keep?: Array<{ path: string; sha256: string }>;
+  /** The current version's `sha256Index` the republish was built on; a mismatch is a 409. */
+  baseSha256Index?: string;
+  /** Stored files copied in server-side at finalize, checked through `resolve` here and again there. */
+  fileSources?: { resolve: PublishFileSourceResolver; entries: Array<{ path: string; fileId: string }> };
 }
 
-/** Validates the bundle declaration, writes the draft manifest, and mints one upload target per file. */
+/**
+ * Validates the bundle declaration, writes the draft manifest, and mints one upload target per
+ * uploaded file. `keep` and `fileSources` entries get no upload target; finalize fills them in.
+ */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
-  const { user, logger, ...body } = input;
+  const { user, logger, keep = [], baseSha256Index, fileSources, ...body } = input;
+  const sources = fileSources?.entries ?? [];
+  const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
 
-  if (body.files.length > PUBLISH_LIMITS.maxFiles) {
+  if (allPaths.length > PUBLISH_LIMITS.maxFiles) {
     throw new BadRequestError(`Too many files (max ${PUBLISH_LIMITS.maxFiles})`, {
       errorCode: PUBLISH_BUNDLE_ERROR_CODES.tooManyFiles,
     });
   }
+  allPaths.forEach(assertBundlePath);
   let totalBytes = 0;
   for (const f of body.files) {
-    // Path hygiene: no traversal, no absolute/backslash paths, no control chars,
-    // and not the reserved server-written draft manifest (an attacker could
-    // otherwise request a presigned PUT to overwrite drafts/{id}/_manifest.json).
-    if (
-      !f.path ||
-      f.path.includes('..') ||
-      f.path.startsWith('/') ||
-      f.path.includes('\\') ||
-      // eslint-disable-next-line no-control-regex
-      /[\x00-\x1f]/.test(f.path) ||
-      f.path === '_manifest.json'
-    ) {
-      throw new BadRequestError(`Invalid file path: ${f.path}`, {
-        errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidFilePath,
-      });
-    }
-    if (f.size > PUBLISH_LIMITS.maxFileBytes) {
-      throw new BadRequestError(`File ${f.path} exceeds per-file limit`, {
-        errorCode: PUBLISH_BUNDLE_ERROR_CODES.fileTooLarge,
-      });
-    }
+    assertFileFits(f.path, f.size, f.mimeType);
     totalBytes += f.size;
-    if (!isAllowedMime(f.mimeType)) {
-      throw new BadRequestError(`Disallowed MIME type for ${f.path}: ${f.mimeType}`, {
-        errorCode: PUBLISH_BUNDLE_ERROR_CODES.disallowedMimeType,
-      });
-    }
   }
-  if (totalBytes > PUBLISH_LIMITS.maxBundleBytes) {
-    throw new BadRequestError('Bundle exceeds total size limit', {
-      errorCode: PUBLISH_BUNDLE_ERROR_CODES.bundleTooLarge,
-    });
-  }
-  const rootIndex = body.files.filter(f => f.path === 'index.html');
-  if (rootIndex.length !== 1) {
+  if (allPaths.filter(p => p === 'index.html').length !== 1) {
     throw new BadRequestError('Bundle must contain exactly one index.html at the root', {
       errorCode: PUBLISH_BUNDLE_ERROR_CODES.missingIndexHtml,
     });
@@ -242,14 +267,37 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     slug: body.slug,
     deletedAt: null,
   })
-    .select('ownerId sha256Index versions')
+    .select('ownerId sha256Index versions manifest')
     .lean<{
       ownerId: string;
       sha256Index?: string;
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
+      manifest?: ArtifactFile[];
     } | null>();
   if (existing && !mayRepublishSlug(existing.ownerId, user)) {
     throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
+  }
+
+  // Early answer for a stale base; finalize checks again against the record it overwrites.
+  if ((baseSha256Index !== undefined || keep.length > 0) && existing?.sha256Index !== baseSha256Index) {
+    throw baseVersionMismatch();
+  }
+  for (const k of keep) {
+    const current = existing?.manifest?.find(f => f.path === k.path);
+    if (!current || current.sha256 !== k.sha256) throw keepMismatch(k.path);
+    totalBytes += current.size;
+  }
+  if (fileSources) {
+    for (const src of sources) {
+      const resolved = await fileSources.resolve(src.fileId);
+      assertFileFits(src.path, resolved.size, resolved.mimeType);
+      totalBytes += resolved.size;
+    }
+  }
+  if (totalBytes > PUBLISH_LIMITS.maxBundleBytes) {
+    throw new BadRequestError('Bundle exceeds total size limit', {
+      errorCode: PUBLISH_BUNDLE_ERROR_CODES.bundleTooLarge,
+    });
   }
 
   // Cumulative per-owner storage quota (bytes only; no page-count cap), checked before issuing
@@ -264,7 +312,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     isAdmin: user.isAdmin,
     incoming: {
       bytes: totalBytes,
-      fileCount: body.files.length,
+      fileCount: allPaths.length,
       archivedBytes: archivedVersionBytes(existing?.versions, existing?.sha256Index),
     },
     replacing: { tier: body.tier, scopeId: body.scopeId, slug: body.slug },
@@ -302,11 +350,15 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     tags: draftTags.length ? draftTags : undefined,
     visibility: viz.visibility,
     gatedToGroupId: body.gatedToGroupId,
-    commentPolicy: body.commentPolicy ?? 'none',
+    // Absent means "keep the current policy" on a republish; finalize writes 'none' on a first publish.
+    commentPolicy: body.commentPolicy,
     // Finalize applies the host/open-public rules once the final visibility is settled.
     embedOrigins: body.embedOrigins,
     source: body.source ?? { kind: 'bundle' as const },
     files: body.files,
+    keep: keep.length ? keep : undefined,
+    baseSha256Index,
+    fileSources: sources.length ? sources : undefined,
   };
 
   const storage = getPublishedArtifactsStorage();
@@ -333,7 +385,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   ).catch(refundAndRethrow);
 
   logger.info(
-    `[PUBLISH] upload-url draft=${draftId} ${body.tier}/${body.scopeId}/${body.slug} files=${body.files.length} user=${user.id}`
+    `[PUBLISH] upload-url draft=${draftId} ${body.tier}/${body.scopeId}/${body.slug} files=${allPaths.length} user=${user.id}`
   );
 
   return { draftId, uploadUrls };
@@ -367,6 +419,10 @@ const DraftManifestSchema = z.object({
     reactSiblings: z.array(z.string()).optional(),
   }),
   files: z.array(z.object({ path: z.string(), size: z.number(), mimeType: z.string() })),
+  // Optional so drafts written before incremental republish still parse.
+  keep: z.array(z.object({ path: z.string(), sha256: z.string() })).optional(),
+  baseSha256Index: z.string().optional(),
+  fileSources: z.array(z.object({ path: z.string(), fileId: z.string() })).optional(),
 });
 type DraftManifest = z.infer<typeof DraftManifestSchema>;
 
@@ -376,11 +432,13 @@ export interface FinalizeBundleInput {
   user: BundlePublisher;
   logger: PublishLogger;
   draftId: string;
+  /** Needed to finalize a draft with `fileSources`; the v1 finalize route passes it. */
+  resolveFileSource?: PublishFileSourceResolver;
 }
 
 /** Promotes a draft to its canonical key, upserts the PublishedArtifact record, and returns the page identity. */
 export async function finalizeBundle(input: FinalizeBundleInput): Promise<PublishResult> {
-  const { user, logger, draftId } = input;
+  const { user, logger, draftId, resolveFileSource } = input;
   if (!UUID_V4.test(draftId)) {
     throw new BadRequestError('Invalid draftId format', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId });
   }
@@ -414,7 +472,55 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
   if (manifest.visibility === 'public') await assertPublicationPublicLink(manifest);
 
-  // 3. Verify every file exists + collect metadata
+  // 3. Previous version (overwrite-in-place forensics). Read before the files so a stale base fails first.
+  const previous = await PublishedArtifact.findOne({
+    tier: manifest.tier,
+    scopeId: manifest.scopeId,
+    slug: manifest.slug,
+    deletedAt: null,
+  })
+    .select(
+      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest'
+    )
+    .lean<{
+      publicId: string;
+      publishedAt: Date;
+      ownerId: string;
+      lastPublishedBy?: string;
+      size: { totalBytes: number; fileCount: number };
+      sha256Index?: string;
+      indexObjectPath?: string | null;
+      versions?: Array<{ sha256Index: string; indexBytes?: number }>;
+      accessGate?: unknown;
+      visibility?: string;
+      shareTokens?: PublishedArtifactShareToken[];
+      source?: { artifactId?: string };
+      v1ArtifactId?: string;
+      manifest?: ArtifactFile[];
+    } | null>();
+
+  if (previous && !mayRepublishSlug(previous.ownerId, user)) {
+    throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
+  }
+  if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)
+    await assertPublicationPublicLink(manifest);
+
+  // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
+  // survive in version history (served later via ?v={sha}). Read here because what it archives
+  // counts toward the quota below, and a kept index.html is carried over from it. Best-effort: nothing to archive on a first promote / missing prior.
+  const canonicalPrefix = buildPublishS3KeyPrefix(manifest.tier, manifest.scopeId, manifest.slug);
+  const priorIndex = previous?.sha256Index
+    ? await downloadPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage).catch(() => null)
+    : null;
+
+  if (
+    (manifest.baseSha256Index !== undefined || manifest.keep?.length) &&
+    previous?.sha256Index !== manifest.baseSha256Index
+  ) {
+    throw baseVersionMismatch();
+  }
+
+  // 4. Collect every file: uploaded to the draft, copied from a stored file, or kept from the current version
   const filesWithMeta: ArtifactFile[] = [];
   const violations: ValidationViolation[] = [];
   const bufferCache = new Map<string, Buffer>();
@@ -445,19 +551,63 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       });
     }
   }
+  if (manifest.fileSources?.length && !resolveFileSource) {
+    throw new BadRequestError('This draft copies stored files; finalize it through /api/v1/published-pages', {
+      errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId,
+    });
+  }
+  for (const src of manifest.fileSources ?? []) {
+    // Re-resolved, not trusted from the draft: access or moderation may have changed since upload.
+    const resolved = await resolveFileSource!(src.fileId);
+    const buf = await resolved.read().catch(() => null);
+    if (!buf) {
+      violations.push({ type: 'invalid_asset_url', message: `Stored file unreadable: ${src.path}`, file: src.path });
+      continue;
+    }
+    if (buf.length > PUBLISH_LIMITS.maxFileBytes) {
+      violations.push({
+        type: 'size_exceeded',
+        message: `File ${src.path} (${buf.length}B) exceeds per-file limit`,
+        file: src.path,
+      });
+      continue;
+    }
+    filesWithMeta.push({
+      path: src.path,
+      size: buf.length,
+      mimeType: resolved.mimeType,
+      sha256: createHash('sha256').update(buf).digest('hex'),
+    });
+    bufferCache.set(src.path, buf);
+  }
+  // Kept files are re-read from the canonical prefix and re-hashed, so the promote below rewrites
+  // exactly the bytes the caller named. The base check alone cannot prove that: it pins index.html only.
+  for (const k of manifest.keep ?? []) {
+    const current = previous?.manifest?.find(f => f.path === k.path);
+    const buf = !current
+      ? null
+      : k.path === 'index.html'
+        ? priorIndex
+        : await storage.download(`${canonicalPrefix}${k.path}`).catch(() => null);
+    if (!current || !buf || createHash('sha256').update(buf).digest('hex') !== k.sha256) throw keepMismatch(k.path);
+    filesWithMeta.push({ path: k.path, size: buf.length, mimeType: current.mimeType, sha256: k.sha256 });
+    bufferCache.set(k.path, buf);
+  }
   if (violations.length > 0) throw validationFailed(violations);
 
-  // 4. Locate index.html (required)
+  // 5. Locate index.html (required)
   const indexEntry = filesWithMeta.find(f => f.path === 'index.html');
   if (!indexEntry) {
     throw validationFailed([{ type: 'missing_index', message: 'Bundle must contain an index.html at root' }]);
   }
 
-  // 4a. React artifacts upload raw JSX as index.html; transpile it into a self-contained inert
+  // 5a. React artifacts upload raw JSX as index.html; transpile it into a self-contained inert
   // HTML bundle here so the size caps, validateBundle, and promote below all operate on the FINAL
   // served bytes. Rejectable input (unsupported dep / bad JSX / unresolvable import) becomes a
   // clean 422 violation rather than a broken published page.
-  if (manifest.source.artifactType === 'react') {
+  // A kept or copied index.html is already the final page, so only an uploaded one is rendered.
+  const indexUploaded = manifest.files.some(f => f.path === 'index.html');
+  if (indexUploaded && manifest.source.artifactType === 'react') {
     try {
       const uploaded = bufferCache.get('index.html')!.toString('utf-8');
       const siblings = manifest.source.reactSiblings;
@@ -476,7 +626,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       }
       throw err;
     }
-  } else if (manifest.source.artifactType) {
+  } else if (indexUploaded && manifest.source.artifactType) {
     // Non-react artifact types signal "render this raw content server-side": wrap the uploaded
     // source into the canonical published page (bytes pinned in renderArtifactHtml.test.ts).
     const rendered = renderArtifactIndexHtml(
@@ -490,7 +640,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     indexEntry.sha256 = createHash('sha256').update(buf).digest('hex');
   }
 
-  // 4b. Size caps (post-transpile, so a React bundle's FINAL size is what's enforced)
+  // 5b. Size caps (post-transpile, so a React bundle's FINAL size is what's enforced)
   const totalBytes = filesWithMeta.reduce((sum, f) => sum + f.size, 0);
   if (indexEntry.size > PUBLISH_LIMITS.maxFileBytes) {
     throw validationFailed([
@@ -505,54 +655,14 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     throw validationFailed([{ type: 'size_exceeded', message: `Bundle total ${totalBytes}B exceeds cap` }]);
   }
 
-  // 4c. Validate the (possibly transpiled) index.html
+  // 5c. Validate the (possibly transpiled) index.html
   const validation = validateBundle({
     indexHtml: bufferCache.get('index.html')!.toString('utf-8'),
     manifest: filesWithMeta.map(f => ({ path: f.path, mimeType: f.mimeType })),
   });
   if (!validation.valid) throw validationFailed(validation.violations);
 
-  // 5. Previous version (overwrite-in-place forensics)
-  const previous = await PublishedArtifact.findOne({
-    tier: manifest.tier,
-    scopeId: manifest.scopeId,
-    slug: manifest.slug,
-    deletedAt: null,
-  })
-    .select(
-      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId'
-    )
-    .lean<{
-      publicId: string;
-      publishedAt: Date;
-      ownerId: string;
-      lastPublishedBy?: string;
-      size: { totalBytes: number; fileCount: number };
-      sha256Index?: string;
-      indexObjectPath?: string | null;
-      versions?: Array<{ sha256Index: string; indexBytes?: number }>;
-      accessGate?: unknown;
-      visibility?: string;
-      shareTokens?: PublishedArtifactShareToken[];
-      source?: { artifactId?: string };
-      v1ArtifactId?: string;
-    } | null>();
-
-  if (previous && !mayRepublishSlug(previous.ownerId, user)) {
-    throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
-  }
-  if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)
-    await assertPublicationPublicLink(manifest);
-
-  // 5a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
-  // survive in version history (served later via ?v={sha}). Read here because what it archives
-  // counts toward the quota below. Best-effort: nothing to archive on a first promote / missing prior.
-  const canonicalPrefix = buildPublishS3KeyPrefix(manifest.tier, manifest.scopeId, manifest.slug);
-  const priorIndex = previous?.sha256Index
-    ? await downloadPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage).catch(() => null)
-    : null;
-
-  // 5b. Version history (deduped by content sha, `previous` null -> [new] only) and 5c, the cumulative
+  // 5d. Version history (deduped by content sha, `previous` null -> [new] only) and 5e, the cumulative
   // per-owner quota re-check (defense in depth - the draft may have been issued before other publishes
   // consumed the allowance). One call: the quota counts the archived versions as they stand after this publish.
   const now = new Date();
@@ -587,7 +697,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     throw new BadRequestError(embed.error, { errorCode: embed.code });
   }
 
-  // 6. Promote draft -> canonical prefix, archiving the prior index.html read at 5a first. Best-effort.
+  // 6. Promote draft -> canonical prefix, archiving the prior index.html read at 3a first. Best-effort.
   let archivedPrevious = false;
   if (previous?.sha256Index && priorIndex) {
     try {
@@ -606,7 +716,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
   bufferCache.clear();
 
-  // 7. Upsert record (versionsToPush from 5b)
+  // 7. Upsert record (versionsToPush from 5d)
   const publicId = previous?.publicId ?? uuidPublicId();
   const publishTags = normalizePublishTags(manifest.tags ?? []);
   const ownerId = previous ? previous.ownerId : user.id;
@@ -621,7 +731,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       ...(publishTags.length ? { tags: publishTags } : {}),
       visibility: manifest.visibility,
       gatedToGroupId: manifest.gatedToGroupId,
-      commentPolicy: manifest.commentPolicy ?? 'none',
+      // An omitted policy keeps the current one on a republish.
+      ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),
       // Like accessGate, the embed allowlist is managed post-publish via PATCH. Only write a
       // NON-EMPTY validated list so a plain re-publish can only ADD grants, never clobber to [].
       ...(embed.value.length > 0 ? { embedOrigins: embed.value } : {}),
