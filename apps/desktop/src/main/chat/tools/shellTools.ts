@@ -35,6 +35,17 @@ import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissi
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
+import {
+  networkReason,
+  rememberSandboxPlan,
+  requestsUnsandboxed,
+  SANDBOX_DESCRIPTION,
+  sandboxFailureNote,
+  sandboxOffered,
+  takeSandboxPlan,
+  UNSANDBOXED_PROPERTIES,
+  UNSANDBOXED_REASON_INPUT,
+} from './sandboxRouting';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -495,9 +506,24 @@ export async function shellApproval(
   }
 
   const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  const offered = sandboxOffered(context, startDirectory);
+  const planKey = { sessionId: context.sessionId, tool, cwd, command };
   if (!scan) {
-    return { ...unreadApproval(tool, command, detail, key, ungranted, [startDirectory, ...context.roots]), ...summary };
+    const sandboxed = offered && !requestsUnsandboxed(input);
+    rememberSandboxPlan(planKey, sandboxed);
+    return {
+      ...unreadApproval(tool, command, detail, key, ungranted, [startDirectory, ...context.roots]),
+      ...summary,
+      ...(offered ? { sandboxed } : {}),
+    };
   }
+  // A command that plainly needs the network runs outside the sandbox, decided as it always was.
+  const network = offered ? networkReason(scan) : null;
+  const escape = offered && network === null && requestsUnsandboxed(input);
+  const sandboxed = offered && network === null && !escape;
+  rememberSandboxPlan(planKey, sandboxed);
+  const escapeReason =
+    typeof input[UNSANDBOXED_REASON_INPUT] === 'string' ? (input[UNSANDBOXED_REASON_INPUT] as string).trim() : '';
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -553,6 +579,15 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
+    ...(escape
+      ? [
+          shellReason(
+            'sandbox-escape',
+            `Asks to run outside the macOS sandbox, with network access and writes anywhere you can write${escapeReason ? `: ${escapeReason}` : '.'}`,
+            { auto: true }
+          ),
+        ]
+      : []),
     ...(scriptCheckFailed
       ? [
           shellReason(
@@ -638,15 +673,16 @@ export async function shellApproval(
           shellReason(
             'unfollowable',
             'Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.',
-            { auto: unfollowable, full: unfollowable }
+            // The sandbox bounds where it can act whatever it runs.
+            { auto: unfollowable && !sandboxed, full: unfollowable && !sandboxed }
           ),
         ]
       : []),
     ...(gitUnlisted.length > 0
       ? [
           shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
-            auto: true,
-            full: true,
+            auto: !sandboxed,
+            full: !sandboxed,
           }),
         ]
       : []),
@@ -759,7 +795,12 @@ export async function shellApproval(
   // Only worth keeping when it reads a run-time word, and only in the folder it was allowed in.
   const shape = shapeText?.includes(SHAPE_PLACEHOLDER) ? `${cwd}\x00${shapeText}` : undefined;
   // An exact "always" for the run lapses when the script is written again.
-  const runKey = script ? `${key}\x00${script.generation}` : scriptCheckFailed ? `${key}\x00unchecked` : key;
+  const baseKey = escape ? `${key}\x00unsandboxed` : key;
+  const runKey = script
+    ? `${baseKey}\x00${script.generation}`
+    : scriptCheckFailed
+      ? `${baseKey}\x00unchecked`
+      : baseKey;
   if (script && context.sessionId) expectShellRun(runKey, context.sessionId, script.hooks);
   return {
     detail: [detail, ...reasons].join('\n\n'),
@@ -782,7 +823,9 @@ export async function shellApproval(
     ...(unchecked ? { unchecked: true as const } : {}),
     ...(scan.potentialOutbound !== false ? { outbound: true as const } : {}),
     // An answer given before signing came into play must not carry over to a call that signs.
-    ...(scriptCheckFailed || signingRisk ? { allowOnce: true as const } : {}),
+    // Leaving the sandbox is consented to each time, never remembered.
+    ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
+    ...(offered ? { sandboxed } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     always: {
       namespace: tool,
@@ -948,7 +991,9 @@ export const bashExecute: ToolDefinition = {
       '',
       'The command runs as the user, with their full environment: their PATH, git credentials,',
       'gh login and keychain all work, and it can read and write anywhere they can. Only the',
-      'working directory must be inside a shared folder.',
+      'working directory must be inside a shared folder - unless the sandbox is on:',
+      '',
+      SANDBOX_DESCRIPTION,
       '',
       'Use `gh` for GitHub work: PRs, issues, checks and releases. Whenever you mention a PR, issue or',
       'commit, include its URL, and return the PR URL when you open one.',
@@ -991,6 +1036,7 @@ export const bashExecute: ToolDefinition = {
           description: `Timeout in milliseconds. Default ${DEFAULT_TIMEOUT_MS}, maximum ${MAX_TIMEOUT_MS}.`,
         },
         description: { type: 'string', description: SHELL_DESCRIPTION_HINT },
+        ...UNSANDBOXED_PROPERTIES,
       },
       required: ['command'],
       additionalProperties: false,
@@ -1015,7 +1061,17 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd);
+    const sandboxed = takeSandboxPlan(
+      {
+        sessionId: context.sessionId,
+        tool: 'bash_execute',
+        cwd: typeof input.cwd === 'string' ? input.cwd : '',
+        command,
+      },
+      sandboxOffered(context, cwd),
+      requestsUnsandboxed(input)
+    );
+    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, { sandboxed });
     const startedAt = new Date().toISOString();
     let moved = false;
     try {
@@ -1030,7 +1086,9 @@ export const bashExecute: ToolDefinition = {
         context.report?.moved();
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
-      return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
+      const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
+      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.

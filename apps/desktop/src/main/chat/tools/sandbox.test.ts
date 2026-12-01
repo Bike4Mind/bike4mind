@@ -1,11 +1,11 @@
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildProfile, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
+import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
 
 describe('buildProfile', () => {
   it('denies writes everywhere before allowing them under each granted root', () => {
@@ -170,5 +170,134 @@ describe('protectionFor on Windows', () => {
 
   it('does not map a path in the distro itself', () => {
     expect(protectionFor(['\\\\wsl.localhost\\Ubuntu\\Users\\me\\.ssh\\id_rsa'], 'read')).toBeUndefined();
+  });
+});
+
+describe('network and launching in the profile', () => {
+  it('keeps the network on this computer and denies starting programs outside the sandbox', () => {
+    const profile = buildProfile(['/Users/someone/code'], []);
+    const denyNetwork = profile.indexOf('(deny network*)');
+
+    expect(denyNetwork).toBeGreaterThan(-1);
+    expect(profile.indexOf('(allow network* (remote ip "localhost:*"))')).toBeGreaterThan(denyNetwork);
+    expect(profile.indexOf('(deny network-outbound (remote ip "localhost:22"))')).toBeGreaterThan(
+      profile.indexOf('(allow network* (remote ip "localhost:*"))')
+    );
+    expect(profile).toContain('(deny lsopen)');
+    expect(profile).toContain('(deny appleevent-send)');
+    expect(profile).toContain('(deny process-exec (literal "/bin/launchctl"))');
+  });
+
+  it('allows the git folders a worktree writes but never their hooks or config', () => {
+    const profile = buildProfile(['/Users/someone/wt'], [], {
+      writable: ['/Users/someone/main/.git'],
+      protected: ['/Users/someone/main/.git/hooks', '/Users/someone/main/.git/config'],
+    });
+    const allowGit = profile.indexOf('(allow file-write* (subpath "/Users/someone/main/.git"))');
+
+    expect(allowGit).toBeGreaterThan(profile.indexOf('(deny file-write*)'));
+    expect(profile.indexOf('(deny file-write* (subpath "/Users/someone/main/.git/hooks"))')).toBeGreaterThan(allowGit);
+    expect(profile.indexOf('(deny file-write* (subpath "/Users/someone/main/.git/config"))')).toBeGreaterThan(allowGit);
+  });
+});
+
+describe('gitDirectories', () => {
+  let main: string;
+  let worktree: string;
+  beforeAll(() => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-sandbox-git-')));
+    main = join(base, 'main');
+    worktree = join(base, 'wt');
+    mkdirSync(main);
+    execFileSync('git', ['init', '-q', main]);
+    execFileSync('git', [
+      '-C',
+      main,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'x',
+    ]);
+    execFileSync('git', ['-C', main, 'worktree', 'add', '-q', worktree]);
+  });
+
+  it("makes a linked worktree's own and shared git folders writable, and guards hooks and config", async () => {
+    const git = await gitDirectories([worktree]);
+
+    expect(git.writable.map(path => realpathSync(path)).sort()).toEqual(
+      [join(main, '.git'), join(main, '.git', 'worktrees', 'wt')].sort()
+    );
+    expect(git.protected).toContain(join(main, '.git', 'hooks'));
+    expect(git.protected).toContain(join(main, '.git', 'config'));
+  });
+
+  it('adds nothing writable for a repository inside the root, but still guards its hooks', async () => {
+    const git = await gitDirectories([main]);
+    expect(git.writable).toEqual([]);
+    expect(git.protected).toContain(join(main, '.git', 'hooks'));
+  });
+
+  describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+    async function run(command: string, roots: string[], cwd: string): Promise<{ ok: boolean; output: string }> {
+      const sandboxed = await sandboxCommand(command, roots, []);
+      try {
+        const { stdout, stderr } = await promisify(execFile)(sandboxed.executable, sandboxed.args, { cwd });
+        return { ok: true, output: `${stdout}${stderr}` };
+      } catch (error) {
+        const failed = error as { stdout?: string; stderr?: string };
+        return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
+      } finally {
+        await sandboxed.cleanup();
+      }
+    }
+
+    it('commits in a linked worktree', async () => {
+      const result = await run(
+        'echo change > file.txt && git add file.txt && git -c user.name=t -c user.email=t@t commit -q -m change && git log --oneline -1',
+        [worktree],
+        worktree
+      );
+      expect(result).toMatchObject({ ok: true });
+      expect(result.output).toContain('change');
+    });
+
+    it('cannot write a hook or the config of the repository it works in', async () => {
+      expect((await run(`echo x > ${join(main, '.git', 'hooks', 'pre-commit')}`, [worktree], worktree)).ok).toBe(false);
+      expect((await run('git config core.fsmonitor ./x', [main], main)).ok).toBe(false);
+    });
+
+    it('cannot write outside the roots', async () => {
+      // The package folder: every temp folder is writable from the sandbox.
+      const outside = realpathSync(mkdtempSync(join(process.cwd(), '.b4m-sandbox-outside-')));
+      try {
+        expect((await run(`echo x > ${join(outside, 'f')}`, [worktree], worktree)).ok).toBe(false);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('reaches loopback but no other computer', async () => {
+      const loopback = await run(
+        `node -e "const s=require('net').createServer(c=>c.end('pong')).listen(0,'127.0.0.1',()=>require('net').connect(s.address().port,'localhost').on('data',d=>{console.log(String(d));s.close()}))"`,
+        [worktree],
+        worktree
+      );
+      expect(loopback).toMatchObject({ ok: true, output: 'pong\n' });
+      const outside = await run(
+        `node -e "require('dns').lookup('example.com',e=>{console.log(e?e.code:'resolved');process.exit(e?1:0)})"`,
+        [worktree],
+        worktree
+      );
+      expect(outside.ok).toBe(false);
+    });
+
+    it('cannot open an app', async () => {
+      expect((await run('/usr/bin/open -g -a TextEdit', [worktree], worktree)).ok).toBe(false);
+    });
   });
 });

@@ -35,6 +35,8 @@ import { ModelServersSettings, modelServersSummary, useModelServers } from './Mo
 import { WorktreesSettings } from './WorktreesSettings';
 import { AutoFixAttemptsSettings, autoFixAttemptsSummary, useAutoFixAttempts } from './AutoFixAttemptsSettings';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
+import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
+import type { ShellSandboxSetting } from '@shared/chat';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
 import { SettingsRow, entryAttentionChip, settingHighlightSx, type ConfigEntry } from './ConfigEntry';
@@ -642,6 +644,39 @@ function permissionsEntry(
   };
 }
 
+function shellSandboxEntry(
+  setting: ShellSandboxSetting | null,
+  onChange: (enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'shell-sandbox',
+    icon: null,
+    label: 'Run commands in a sandbox',
+    summary: shellSandboxSummary(setting),
+    description:
+      'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers or read credential folders, and Approve for me runs them without asking. A command that needs more asks you first.',
+    control: (
+      <Box>
+        <Switch
+          size="sm"
+          checked={setting?.enabled ?? false}
+          disabled={!setting?.available}
+          onChange={event => onChange(event.target.checked)}
+          slotProps={{
+            input: { 'aria-label': 'Run commands in a sandbox', 'data-testid': 'settings-shell-sandbox-switch' },
+          }}
+        />
+        {error ? (
+          <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
+            {error}
+          </Typography>
+        ) : null}
+      </Box>
+    ),
+  };
+}
+
 function claudeImportEntry(
   state: ClaudeImportState | null,
   setState: (state: ClaudeImportState) => void,
@@ -789,6 +824,7 @@ function useSettingsEntries(
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
+  const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
@@ -845,6 +881,7 @@ function useSettingsEntries(
     modelServersEntry(modelServers, setModelServers, modelServersError),
     connectionsEntry(hosts),
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
+    shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
     localHistoryEntry(),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),

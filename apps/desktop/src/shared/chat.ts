@@ -1478,6 +1478,12 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
 
+/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+export interface ShellSandboxSetting {
+  enabled: boolean;
+  available: boolean;
+}
+
 /**
  * What a Code session is grounded in, once the user has chosen it.
  *

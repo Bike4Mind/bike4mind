@@ -791,6 +791,9 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
     runtime.turnExtensions.record(extensions)
   );
+  ipcMain.handle(IPC_CHANNELS.chatGetShellSandbox, () => runtime.shellSandbox.setting());
+  // Anything but `true` is saved as off.
+  ipcMain.handle(IPC_CHANNELS.chatSetShellSandbox, (_event, enabled: unknown) => runtime.shellSandbox.record(enabled));
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({

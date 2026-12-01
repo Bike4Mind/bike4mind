@@ -1,7 +1,7 @@
 import { accessSync, constants } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -88,6 +88,8 @@ export interface SandboxedCommand {
   env?: Readonly<Record<string, string>>;
   /** Set when the command runs in this WSL distro through wsl.exe. */
   wslDistro?: string;
+  /** Set when the command runs under the Seatbelt profile (sandbox.ts). */
+  sandboxed?: true;
   /** Removes the generated profile. Always call it, including on failure. */
   cleanup(): Promise<void>;
 }
@@ -193,25 +195,50 @@ function expandHome(value: string): string {
  * precede the per-root allowances, and the guard denials have to come after ALL of them -
  * otherwise granting the home folder would re-open ~/.ssh for writing.
  *
- * Network is left allowed. Filtering it would need a proxy this client does not run, and
- * denying it outright breaks the ordinary reasons to run a command at all (git, npm, curl).
- * The approval gate, not the sandbox, is what the user is relying on to see egress coming.
+ * Network stays on this computer: loopback (tests, dev servers, local model servers) and Unix
+ * sockets under the writable folders. Name lookups go through a socket outside them, so an
+ * outside host fails fast as "could not resolve". A command that needs the network is routed
+ * around the sandbox before it starts (sandboxRouting.ts), through the approval gate.
+ *
+ * Starting a program outside the sandbox is denied too: LaunchServices (`open`), Apple events
+ * (`osascript`) and launchd jobs would each run it unconfined.
  */
-export function buildProfile(writableRoots: readonly string[], alwaysDenied: readonly string[]): string {
+export function buildProfile(
+  writableRoots: readonly string[],
+  alwaysDenied: readonly string[],
+  git: GitDirectories = { writable: [], protected: [] }
+): string {
+  const writable = [...writableRoots, tmpdir(), ...git.writable].flatMap(withRealPath);
   const lines = [
     '(version 1)',
     '(allow default)',
     '',
     '(deny file-write*)',
-    ...[...writableRoots, tmpdir()]
-      .flatMap(withRealPath)
-      .map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
+    ...writable.map(root => `(allow file-write* (subpath "${escapeProfilePath(root)}"))`),
     '(allow file-write* (subpath "/tmp"))',
     '(allow file-write* (subpath "/private/tmp"))',
     ...WRITABLE_DEVICES.map(device => `(allow file-write* (literal "${device}"))`),
     '(allow file-write* (subpath "/dev/fd"))',
     '',
+    '(deny network*)',
+    '(allow network* (local ip "localhost:*"))',
+    '(allow network* (remote ip "localhost:*"))',
+    ...LOOPBACK_DENIED_PORTS.map(port => `(deny network-outbound (remote ip "localhost:${port}"))`),
+    ...[...writable, '/private/tmp'].flatMap(root => [
+      `(allow network* (local unix-socket (subpath "${escapeProfilePath(root)}")))`,
+      `(allow network-outbound (remote unix-socket (subpath "${escapeProfilePath(root)}")))`,
+    ]),
+    '',
+    '(deny lsopen)',
+    '(deny appleevent-send)',
+    // Without the lookup an Apple event fails at once rather than after its two-minute timeout.
+    '(deny mach-lookup (global-name "com.apple.coreservices.appleevents"))',
+    '(deny process-exec (literal "/bin/launchctl"))',
+    '',
   ];
+  for (const path of git.protected.flatMap(withRealPath)) {
+    lines.push(`(deny file-write* (subpath "${escapeProfilePath(path)}"))`);
+  }
 
   lines.push(
     `(deny file-write* (regex ${CLAUDE_SETTINGS_PROFILE}))`,
@@ -252,13 +279,73 @@ export async function sandboxCommand(
 ): Promise<SandboxedCommand> {
   const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-sandbox-'));
   const profilePath = join(directory, 'profile.sb');
-  await writeFile(profilePath, buildProfile(writableRoots, alwaysDenied), { encoding: 'utf8', mode: 0o600 });
+  const git = await gitDirectories(writableRoots);
+  await writeFile(profilePath, buildProfile(writableRoots, alwaysDenied, git), { encoding: 'utf8', mode: 0o600 });
 
   return {
     executable: SANDBOX_EXEC,
     // The command reaches bash as a single argv entry, never through a shell of our own, so
     // nothing here can be re-split or re-expanded on the way.
     args: ['-f', profilePath, '/bin/bash', '-c', command],
+    sandboxed: true,
     cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
+}
+
+/** Loopback ports that hand out a shell or the screen: Remote Login and Screen Sharing. */
+const LOOPBACK_DENIED_PORTS = [22, 5900];
+
+export interface GitDirectories {
+  /** Git folders outside the roots that the roots' repositories write to: a worktree's own and the shared one. */
+  writable: string[];
+  /** What would make git run a program: each repository's hooks and config, never writable from the sandbox. */
+  protected: string[];
+}
+
+/**
+ * The git folders of the repositories at `roots`. A linked worktree keeps its index and HEAD under the main
+ * checkout's `.git/worktrees/<name>`, and its refs and objects in the main `.git`, so without these a commit in
+ * a worktree session fails. Read from the `.git` file and `commondir` rather than by running git, which is
+ * per command and would let a repository's config run a program before the sandbox exists.
+ */
+export async function gitDirectories(roots: readonly string[]): Promise<GitDirectories> {
+  const writable = new Set<string>();
+  const guarded = new Set<string>();
+  for (const root of roots) {
+    const located = await gitDirectoryOf(root);
+    if (!located) continue;
+    for (const folder of new Set([located.gitDirectory, located.commonDirectory])) {
+      if (!roots.some(granted => isInside(granted, folder))) writable.add(folder);
+      guarded.add(join(folder, 'config'));
+      guarded.add(join(folder, 'config.worktree'));
+    }
+    guarded.add(join(located.commonDirectory, 'hooks'));
+  }
+  return { writable: [...writable], protected: [...guarded] };
+}
+
+async function gitDirectoryOf(root: string): Promise<{ gitDirectory: string; commonDirectory: string } | null> {
+  const dotGit = join(root, '.git');
+  let pointer: string;
+  try {
+    if ((await stat(dotGit)).isDirectory()) return { gitDirectory: dotGit, commonDirectory: dotGit };
+    pointer = await readFile(dotGit, 'utf8');
+  } catch {
+    return null;
+  }
+  const named = /^gitdir:\s*(.+?)\s*$/m.exec(pointer)?.[1];
+  if (!named) return null;
+  const gitDirectory = resolve(root, named);
+  let common = gitDirectory;
+  try {
+    common = resolve(gitDirectory, (await readFile(join(gitDirectory, 'commondir'), 'utf8')).trim());
+  } catch {
+    // A separate git dir (`git init --separate-git-dir`) has no commondir: it is its own common folder.
+  }
+  return { gitDirectory, commonDirectory: common };
+}
+
+function isInside(parent: string, child: string): boolean {
+  const offset = relative(parent, child);
+  return offset === '' || (!offset.startsWith('..') && !isAbsolute(offset));
 }
