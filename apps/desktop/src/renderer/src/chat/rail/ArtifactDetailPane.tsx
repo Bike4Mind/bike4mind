@@ -160,7 +160,7 @@ function VersionsList({
               })}
             >
               <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                {`v${entry.version}${isCurrent ? ' (current)' : ''}${entry.versionTag ? ` - ${entry.versionTag}` : ''}`}
+                {`v${entry.version}${isCurrent ? ' (current)' : ''}${entry.versionTag && entry.versionTag !== `v${entry.version}` ? ` - ${entry.versionTag}` : ''}`}
               </Typography>
               <Typography level="body-xs" textColor="text.tertiary" noWrap>
                 {relativeDate(entry.createdAt)}

@@ -80,8 +80,10 @@ function FilterRow({
         borderRadius: 'sm',
         cursor: 'pointer',
         color: selected ? 'text.primary' : 'text.secondary',
-        bgcolor: selected ? 'neutral.softBg' : undefined,
-        '&:hover': { bgcolor: selected ? 'neutral.softBg' : 'neutral.plainHoverBg', color: 'text.primary' },
+        fontWeight: selected ? 'md' : undefined,
+        // softBg matches the sidebar's level1 surface in the light theme, so the active row needs the darker step.
+        bgcolor: selected ? 'neutral.softActiveBg' : undefined,
+        '&:hover': { bgcolor: selected ? 'neutral.softActiveBg' : 'neutral.plainHoverBg', color: 'text.primary' },
         [theme.focus.selector]: theme.focus.default,
       })}
     >
