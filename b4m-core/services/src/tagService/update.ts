@@ -1,5 +1,6 @@
 import type { LakeSourceShredDb } from '../dataLakeService/lakeMembership';
 import {
+  IDataLakeAccessGrantRepository,
   IDataLakeRepository,
   IFabFileRepository,
   ITagRepository,
@@ -14,6 +15,9 @@ import {
   extractStaticRegistryPrefixedTags,
 } from '../dataLakeService/authorizeLakeWrite';
 import { couldMatchTagPrefixArmLoosely, loadPrefixArmCandidateLakes } from '../dataLakeService/prefixArmMembership';
+import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
+import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
+import { prefixArmJoinRefusal } from '../dataLakeService/prefixArmJoinGate';
 import { recomputeLakeStats } from '../dataLakeService/recomputeLakeStats';
 import { foldTagName, isDataLakeTagName, normalizeTagName } from './tagName';
 import type { LakeConfigAuditAdapters } from '../dataLakeService/recordLakeConfigChange';
@@ -64,7 +68,12 @@ interface TagUpdateAdapters extends LakeMembershipAuditAdapters {
       // Only for the static-registry admin check below - this door had no actor beyond a raw
       // userId string until that check needed isAdmin.
       users: { findById: (id: string) => Promise<Pick<IUserDocument, 'isAdmin'> | null> };
+      // Grant-aware manage gate on a rename INTO a lake's prefix. Absent, a creator whose ownership
+      // moved still passes on createdByUserId.
+      dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes'>;
     };
+  /** The caller's org-admin set, for the org rungs of that manage gate. */
+  administeredOrgIds?: string[];
   /**
    * See tagService/remove: forwarded to recomputeLakeStats so an audit failure on the
    * draft -> active flip reaches the structured logger rather than `console.warn`. Optional for the
@@ -78,9 +87,8 @@ interface TagUpdateAdapters extends LakeMembershipAuditAdapters {
   auditPrincipal?: LakeAuditPrincipal;
   /**
    * Called only when the rename matches a candidate lake's `fileTagPrefix` on either side (a
-   * possible join or leave) - mirrors the same callback on `fabFileService/toggleTags`. No
-   * manage-rights gate is needed here (see the doc above: this call only ever touches files
-   * `userId` owns), but API-key SCOPE is a separate axis - a `files:write`-only key should not be
+   * possible join or leave) - mirrors the same callback on `fabFileService/toggleTags`. API-key
+   * SCOPE is a separate axis from the manage gate on joins below - a `files:write`-only key should not be
    * able to walk a file into or out of a lake any more than `files/tags/toggle.ts` lets it via a
    * meta-tag. Optional so every other caller of this service (which has nothing to do with lakes)
    * is unaffected.
@@ -102,10 +110,10 @@ interface TagUpdateAdapters extends LakeMembershipAuditAdapters {
  *
  * Either name in a rename can also be a lake's `fileTagPrefix` content tag - membership since
  * #1263 - so renaming a file's every-file-they-own tag out of (or into) a prefix can change which
- * lakes it belongs to. No manage-rights gate is needed for a DYNAMIC lake, same reasoning as
- * tagService/remove: this call only ever touches files `userId` owns, and prefix-arm membership
- * requires the file's owner to BE the lake's creator, so any dynamic lake this could affect was
- * created by this same `userId`. That reasoning does NOT extend to a STATIC REGISTRY lake (e.g.
+ * lakes it belongs to. Prefix-arm membership requires the file's owner to BE the lake's creator,
+ * so any dynamic lake this could affect was created by this same `userId`; renaming INTO such a
+ * lake's prefix is still a join and needs current manage rights (ownership may have moved), while
+ * renaming out of one is left alone, same as tagService/remove. A STATIC REGISTRY lake (e.g.
  * `opti:`) - it has no creator to anchor on, so renaming a tag INTO its prefix is gated below the
  * same as every other write door. Renaming AWAY from one is left alone (self-cleanup of a legacy
  * tag predating this gate). What the rename does NOT do on its own is recompute the affected
@@ -175,6 +183,29 @@ export const update = async (userId: string, params: TagUpdateParams, adapters: 
   const auditedLakes = [...affectedLakes, ...affectedRegistryLakes];
 
   if (affectedLakes.length > 0) assertWriteScope?.();
+
+  // Renaming INTO a lake's prefix joins every file carrying the old name, so it needs the same
+  // manage and cold-add rights as any other prefix-arm join. Gated before the rewrite below.
+  const joinedLakes =
+    newName === undefined
+      ? []
+      : affectedLakes.filter(
+          lake =>
+            couldMatchTagPrefixArmLoosely(newName, lake.fileTagPrefix) &&
+            !couldMatchTagPrefixArmLoosely(tag.name, lake.fileTagPrefix)
+        );
+  if (joinedLakes.length > 0 && newName !== undefined) {
+    const user = await db.users.findById(userId);
+    const actor = { userId, isAdmin: !!user?.isAdmin, administeredOrgIds: adapters.administeredOrgIds ?? [] };
+    const grants = makeLakeGrantResolver({ db });
+    await grants.prime(joinedLakes);
+    for (const lake of joinedLakes) {
+      const lakeGrants = grants.get(lake.id);
+      if (!canManageLake(lake, actor, lakeGrants) || !canColdAddFileToLake(lake, actor, lakeGrants, userId)) {
+        throw prefixArmJoinRefusal(newName);
+      }
+    }
+  }
 
   // Claimed one file at a time, BEFORE the bulk rewrite below, so each recorded transition is one
   // this request's own write produced - `updateTagsByUserId` reports an aggregate count, from which

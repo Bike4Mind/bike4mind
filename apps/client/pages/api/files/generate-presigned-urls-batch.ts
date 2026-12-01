@@ -208,6 +208,22 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES }).post(async (req:
     [...(datalakeTag ? [{ name: datalakeTag, strength: DATALAKE_TAG_STRENGTH }] : []), ...(fileItem.tags || [])].filter(
       (tag, i, all) => all.findIndex(other => dedupeKey(other.name) === dedupeKey(tag.name)) === i
     );
+  // Same reason as the static-registry check: the prefix-arm join gate in prepareFabFile does not
+  // run on this door. Checked per file, before anything is created.
+  const prefixArmGate = {
+    db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
+    candidateLakes: clientMetaTags.some(name => name.includes(':'))
+      ? await dataLakeService.loadPrefixArmCandidateLakes([userId], { db: { dataLakes: dataLakeRepository } })
+      : [],
+  };
+  for (const fileItem of data.files) {
+    await dataLakeService.gateNewFilePrefixArmJoins(
+      ctx,
+      userId,
+      mergeFileTags(fileItem).map(tag => tag.name),
+      prefixArmGate
+    );
+  }
   // Same owner rule as fabFileService.createFabFile, over the authorized lakes THIS file joins
   // (client tags differ per file). Folded like the dedupe above.
   const ownerOrganizationIdFor = (tags: ReadonlyArray<{ name: string }>) => {

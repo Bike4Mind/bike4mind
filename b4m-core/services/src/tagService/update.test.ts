@@ -564,6 +564,38 @@ describe('tagService - update', () => {
       });
     });
 
+    it('refuses renaming INTO the prefix of a lake whose ownership moved away', async () => {
+      (mockTagRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(tagDoc({ name: 'archived' }));
+      (mockDataLakeRepo.find as Mock).mockResolvedValueOnce([lake()]);
+      const listActiveByLakes = vi
+        .fn()
+        .mockResolvedValue([{ dataLakeId: 'lake1', principalType: 'user', principalId: 'new-owner', role: 'owner' }]);
+
+      await expect(
+        update(
+          userId,
+          { id: existingTagId, name: 'lk:invoices' },
+          { ...adapters, db: { ...adapters.db, dataLakeAccessGrants: { listActiveByLakes } } }
+        )
+      ).rejects.toThrow('You do not have permission to add files to this data lake via tag "lk:invoices"');
+      expect(mockFabFileRepo.updateTagsByUserId).not.toHaveBeenCalled();
+    });
+
+    it('still lets a rename leave the prefix of a lake whose ownership moved away', async () => {
+      (mockTagRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(tagDoc({ name: 'lk:invoices' }));
+      (mockDataLakeRepo.find as Mock).mockResolvedValueOnce([lake()]);
+      const listActiveByLakes = vi
+        .fn()
+        .mockResolvedValue([{ dataLakeId: 'lake1', principalType: 'user', principalId: 'new-owner', role: 'owner' }]);
+
+      await update(
+        userId,
+        { id: existingTagId, name: 'archived' },
+        { ...adapters, db: { ...adapters.db, dataLakeAccessGrants: { listActiveByLakes } } }
+      );
+      expect(listActiveByLakes).not.toHaveBeenCalled();
+    });
+
     it('does not recompute when neither the old nor the new name matches any prefix', async () => {
       (mockTagRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(tagDoc({ name: 'foo' }));
       (mockDataLakeRepo.find as Mock).mockResolvedValueOnce([lake()]);

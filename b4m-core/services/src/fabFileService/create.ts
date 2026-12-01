@@ -26,10 +26,7 @@ import { GENERATED_AUDIO_OFFLOAD_PREFIX, type GeneratedAssetLineageEntry } from 
 import { z } from 'zod';
 import { assertCanWriteDataLakeTags, assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
-import { assertLakeWritable } from '../dataLakeService/assertLakeAccess';
-import { loadActiveLakeGrants } from '../dataLakeService/authorizeLakeManage';
-import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
-import { findPrefixArmChanges } from '../dataLakeService/prefixArmMembership';
+import { gateNewFilePrefixArmJoins } from '../dataLakeService/prefixArmJoinGate';
 import { pickOwnerOrganizationId } from './resolveOwnerOrganization';
 import { signedUrlExpiresAt } from './get';
 import { storageReadOverrides, type StorageReadOverrides } from '@bike4mind/utils/contentDisposition';
@@ -97,7 +94,7 @@ export interface CreateFabFileAdapters {
     // adequate for the upload fan-in (the actor is always the file's own owner, applying its own or
     // hardcoded tags) but NOT for the proposal-approval door, where the reviewer may be a curator or
     // a grant-transferred owner. See proposalAdmissionDeps.ts.
-    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake'>;
+    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
     // Optional: absent means the admission contract (#1680) resolves its enforcement lever from the
     // platform value only, so a caller that has no scoped store still gets the platform decision.
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
@@ -244,32 +241,19 @@ export const prepareFabFile = async (
   // No-ops (no `dataLakes` round trip) when `params.tags` carries no `datalake:*` meta-tag.
   let tags = params.tags === undefined ? undefined : await reconcileDataLakeFallbackTags(params.tags, { db, logger });
 
-  // A content tag under a lake's fileTagPrefix makes the new file a member with no meta-tag, so it
-  // needs the same manage and cold-add checks as a prefix-arm join in toggleTags/reconcileLakeTags.
-  if (tags?.some(t => t.name.includes(':'))) {
-    const { joins } = await findPrefixArmChanges(
-      { fileOwnerUserId: userId, currentTagNames: [], resultingTagNames: tags.map(t => t.name) },
-      { db }
+  // A content tag under a lake's fileTagPrefix makes the new file a member with no meta-tag.
+  if (tags) {
+    const refused = await gateNewFilePrefixArmJoins(
+      actor,
+      userId,
+      tags.map(t => t.name),
+      { db, dropRefused: dropRefusedPrefixArmJoins }
     );
-    const refusedSignalTags = new Set<string>();
-    for (const { lake, signalTags } of joins) {
-      const grants = await loadActiveLakeGrants(lake, { db });
-      if (canManageLake(lake, actor, grants) && canColdAddFileToLake(lake, actor, grants, userId)) {
-        assertLakeWritable(lake);
-        continue;
-      }
-      if (!dropRefusedPrefixArmJoins) {
-        throw new BadRequestError(
-          `You do not have permission to add files to this data lake via tag "${signalTags[0]}"`
-        );
-      }
-      for (const name of signalTags) refusedSignalTags.add(name);
-    }
-    if (refusedSignalTags.size > 0) {
+    if (refused.size > 0) {
       logger?.warn?.(
-        `createFabFile: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refusedSignalTags].join(', ')}`
+        `createFabFile: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refused].join(', ')}`
       );
-      tags = tags.filter(t => !refusedSignalTags.has(t.name));
+      tags = tags.filter(t => !refused.has(t.name));
     }
   }
 

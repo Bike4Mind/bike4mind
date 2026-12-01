@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   findUser: vi.fn(),
   findOrganization: vi.fn(),
   assertCanWriteDataLakeTags: vi.fn(),
+  gateNewFilePrefixArmJoins: vi.fn(async () => new Set<string>()),
   reconcileDataLakeFallbackTags: vi.fn(),
   consumeFileUploadBudget: vi.fn(async (_req: unknown, _fileCount: number) => undefined),
   pendingBytes: new Map<string | undefined, number>(),
@@ -46,6 +47,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
       ...actual.dataLakeService,
       assertCanWriteDataLakeTags: h.assertCanWriteDataLakeTags,
       assertCanWriteStaticRegistryTags: vi.fn(),
+      gateNewFilePrefixArmJoins: h.gateNewFilePrefixArmJoins,
       reconcileDataLakeFallbackTags: h.reconcileDataLakeFallbackTags,
     },
   };
@@ -93,6 +95,18 @@ describe('createPresignedUpload - owning organization', () => {
     await createPresignedUpload(req, upload([{ name: 'datalake:team', strength: 1 }]) as never);
 
     expect(created().organizationId).toBe('org-1');
+  });
+
+  it('refuses a prefix-arm join before creating the file or spending the upload budget', async () => {
+    h.assertCanWriteDataLakeTags.mockResolvedValue([]);
+    h.gateNewFilePrefixArmJoins.mockRejectedValueOnce(new Error('via tag "lk:x"'));
+
+    await expect(createPresignedUpload(req, upload([{ name: 'lk:x', strength: 1 }]) as never)).rejects.toThrow(
+      'via tag "lk:x"'
+    );
+    expect(h.gateNewFilePrefixArmJoins).toHaveBeenCalledWith(expect.anything(), 'u1', ['lk:x'], expect.anything());
+    expect(h.createFabFile).not.toHaveBeenCalled();
+    expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
   });
 
   it('leaves an upload outside any org lake personal', async () => {

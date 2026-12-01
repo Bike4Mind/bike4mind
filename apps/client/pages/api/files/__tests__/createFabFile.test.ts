@@ -52,7 +52,7 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: { findOverrides: h.findOverrides },
   dataLakeRepository: { findByDatalakeTag: h.findByDatalakeTag, find: h.lakeFind },
   dataLakeBatchRepository: { findById: h.batchFindById },
-  dataLakeAccessGrantRepository: { listByLake: h.listByLake },
+  dataLakeAccessGrantRepository: { listByLake: h.listByLake, listActiveByLakes: vi.fn().mockResolvedValue([]) },
   fabFileRepository: { update: vi.fn() },
   userRepository: { findById: h.userFindById },
   FabFile: { create: h.fabFileCreate },

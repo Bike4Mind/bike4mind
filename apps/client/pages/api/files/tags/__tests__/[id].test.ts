@@ -39,6 +39,7 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: { __repo: 'fabFiles' },
   fileTagRepository: { __repo: 'fileTags' },
   dataLakeRepository: { __repo: 'dataLakes' },
+  dataLakeAccessGrantRepository: { __repo: 'dataLakeAccessGrants' },
   userRepository: { __repo: 'users' },
   // The config-audit repos this route now wires (see lakeConfigAuditDb). Stubbed rather than
   // omitted because this mock REPLACES the whole module: an unlisted export is an import-time
@@ -46,6 +47,9 @@ vi.mock('@bike4mind/database', () => ({
   lakeConfigChangeEventRepository: { __repo: 'lakeConfigChangeEvents' },
   lakeMembershipChangeEventRepository: { __repo: 'lakeMembershipChangeEvents' },
   adminSettingsRepository: { __repo: 'adminSettings' },
+}));
+vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
+  toAccessContext: vi.fn(async () => ({ userId: 'user-1', administeredOrgIds: [] })),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   assertDataLakeWriteScope: h.assertDataLakeWriteScope,

@@ -513,7 +513,7 @@ describe('createFabFile - lake-tag gate at create time', () => {
         logger?: { warn: Mock };
       };
       adapters.db.dataLakes.find = vi.fn().mockResolvedValue([prefixLake]);
-      adapters.db.dataLakeAccessGrants = { listByLake: vi.fn().mockResolvedValue(grants) };
+      adapters.db.dataLakeAccessGrants = { listByLake: vi.fn(), listActiveByLakes: vi.fn().mockResolvedValue(grants) };
       return adapters;
     };
     const params = {
@@ -522,7 +522,7 @@ describe('createFabFile - lake-tag gate at create time', () => {
       mimeType: 'text/plain',
       tags: [{ name: 'lk:invoices', strength: 1 }],
     };
-    const movedAway = [{ principalType: 'user', principalId: 'new-owner', role: 'owner' }];
+    const movedAway = [{ dataLakeId: 'lake1', principalType: 'user', principalId: 'new-owner', role: 'owner' }];
 
     it('allows the lake owner to create a file under its prefix', async () => {
       const adapters = withPrefixLake();
