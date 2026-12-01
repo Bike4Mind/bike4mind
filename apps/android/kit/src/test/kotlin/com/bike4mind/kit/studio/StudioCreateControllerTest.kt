@@ -1,0 +1,173 @@
+package com.bike4mind.kit.studio
+
+import com.bike4mind.kit.media.MediaError
+import java.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class StudioCreateControllerTest {
+    private val wide = GenerationModel(
+        "veo-4",
+        "Veo 4",
+        ModelCapabilities.Video(aspectRatios = listOf("16:9", "9:16"), resolutions = listOf("720p", "1080p"), defaultAspectRatio = "16:9", defaultResolution = "720p"),
+    )
+    private val narrow = GenerationModel("kling-3", "Kling 3", ModelCapabilities.Video(aspectRatios = listOf("16:9", "9:16"), defaultAspectRatio = "16:9"))
+    private val api = FakeStudioApi().apply {
+        models[GenerationKind.IMAGE] = listOf(GenerationModel("flux-3-image", "FLUX 3", ModelCapabilities.Image()))
+        models[GenerationKind.VIDEO] = listOf(wide, narrow)
+    }
+
+    private class Setup(val controller: StudioCreateController, val tracker: GenerationTracker)
+
+    private fun TestScope.setup(): Setup {
+        val tracker = GenerationTracker(api, MemoryGenerationStore(), backgroundScope, now = { testScheduler.currentTime })
+        val catalog = StudioModelCatalog(api::models, { "u1" })
+        val controller = StudioCreateController(api, catalog, tracker, backgroundScope, now = { 42 })
+        controller.loadModels()
+        runCurrent()
+        return Setup(controller, tracker)
+    }
+
+    @Test
+    fun aSubmitTracksEveryJobAndClearsThePrompt() = runTest {
+        val (controller, tracker) = setup().let { it.controller to it.tracker }
+        api.jobIds = listOf("j1", "j2")
+        controller.setPrompt("  a fox  ")
+        assertTrue(controller.state.value.canSubmit)
+
+        controller.submit()
+        runCurrent()
+
+        assertEquals(GenerationRequest(GenerationKind.IMAGE, "a fox", "flux-3-image"), api.generated.single())
+        assertEquals(setOf("j1", "j2"), tracker.generations.value.map { it.id }.toSet())
+        assertEquals("", controller.state.value.prompt)
+        assertFalse(controller.state.value.submitting)
+    }
+
+    @Test
+    fun aBlankOrMissingModelCannotSubmit() = runTest {
+        val controller = setup().controller
+        controller.setPrompt("   ")
+        assertFalse(controller.state.value.canSubmit)
+
+        controller.setPrompt("x".repeat(StudioCreateState.MAXIMUM_PROMPT_LENGTH + 1))
+        assertFalse(controller.state.value.canSubmit)
+
+        controller.selectKind(GenerationKind.MUSIC)
+        controller.setPrompt("a waltz")
+        runCurrent()
+        assertNull(controller.state.value.selectedModel, "music has no fallback model")
+        assertFalse(controller.state.value.canSubmit)
+    }
+
+    @Test
+    fun aRefusalKeepsThePromptAndSaysWhy() = runTest {
+        val controller = setup().controller
+        controller.setPrompt("a fox")
+
+        api.generateFailure = StudioRequestException(402, "insufficient_credits", "Not enough credits")
+        controller.submit()
+        runCurrent()
+        assertEquals(StudioSubmitError.Refused(GenerationFailure.InsufficientCredits), controller.state.value.error)
+        assertEquals("a fox", controller.state.value.prompt)
+
+        api.generateFailure = StudioRequestException(422, "unsupported_size", "This model does not take 4096x4096.")
+        controller.submit()
+        runCurrent()
+        assertEquals(StudioSubmitError.Rejected("unsupported_size", "This model does not take 4096x4096."), controller.state.value.error)
+
+        api.generateFailure = IOException("offline")
+        controller.submit()
+        runCurrent()
+        assertEquals(StudioSubmitError.Load(MediaError.Offline), controller.state.value.error)
+    }
+
+    @Test
+    fun aFailedImageListFallsBackToAKnownModel() = runTest {
+        api.modelsFailure = IOException("offline")
+        val controller = setup().controller
+
+        assertEquals("gpt-image-2", controller.state.value.selectedModel?.id)
+    }
+
+    @Test
+    fun aModelSwitchNamesTheSettingsItReset() = runTest {
+        val controller = setup().controller
+        controller.selectKind(GenerationKind.VIDEO)
+        runCurrent()
+        val controls = controller.state.value.controls
+        controller.setParam(controls.first { it.key == ParamKey.RESOLUTION }, ParamValue.Text("1080p"))
+        controller.setParam(controls.first { it.key == ParamKey.ASPECT_RATIO }, ParamValue.Text("9:16"))
+
+        controller.selectModel(narrow)
+
+        assertEquals(GenerationParams(mapOf(ParamKey.ASPECT_RATIO to ParamValue.Text("9:16"))), controller.state.value.params)
+        assertEquals(ParamsNote.Reset("Kling 3", listOf(ParamKey.RESOLUTION)), controller.state.value.note)
+    }
+
+    @Test
+    fun settingsAreKeptPerKind() = runTest {
+        val controller = setup().controller
+        controller.selectKind(GenerationKind.VIDEO)
+        runCurrent()
+        controller.setParam(controller.state.value.controls.first { it.key == ParamKey.ASPECT_RATIO }, ParamValue.Text("9:16"))
+
+        controller.selectKind(GenerationKind.IMAGE)
+        controller.selectKind(GenerationKind.VIDEO)
+
+        assertEquals(ParamValue.Text("9:16"), controller.state.value.params[ParamKey.ASPECT_RATIO])
+    }
+
+    @Test
+    fun useTheseSettingsRestoresKindModelValuesAndAnEmptyPrompt() = runTest {
+        val controller = setup().controller
+        val handle = GenerationHandle(
+            GenerationKind.VIDEO,
+            "j1",
+            "waves",
+            0,
+            "kling-3",
+            GenerationParams(mapOf(ParamKey.ASPECT_RATIO to ParamValue.Text("9:16"))),
+        )
+
+        controller.useSettings(handle)
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals(GenerationKind.VIDEO, state.kind)
+        assertEquals("kling-3", state.selectedModel?.id)
+        assertEquals(handle.params, state.params)
+        assertEquals("waves", state.prompt)
+        assertNull(state.note)
+    }
+
+    @Test
+    fun useTheseSettingsFromARemovedModelSaysSo() = runTest {
+        val controller = setup().controller
+        controller.setPrompt("my own words")
+        val handle = GenerationHandle(
+            GenerationKind.VIDEO,
+            "j1",
+            "waves",
+            0,
+            "gone-model",
+            GenerationParams(mapOf(ParamKey.RESOLUTION to ParamValue.Text("4k"))),
+        )
+
+        controller.useSettings(handle)
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals("veo-4", state.selectedModel?.id)
+        assertEquals(ParamsNote.Restored("Veo 4", originalMissing = true, someDropped = true), state.note)
+        assertEquals("my own words", state.prompt, "a typed prompt is kept")
+    }
+}
