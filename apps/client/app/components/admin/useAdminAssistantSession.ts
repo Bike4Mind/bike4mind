@@ -1,61 +1,51 @@
-import { useEffect, useRef, useState } from 'react';
-import { isAxiosError } from 'axios';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ADMIN_ASSISTANT_SURFACE } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 
-const ADMIN_SESSION_KEY = 'admin-assistant-session-id';
+export const ADMIN_ASSISTANT_SESSION_QUERY_KEY = ['admin-assistant', 'current-session'] as const;
 
-function isGone(err: unknown): boolean {
-  if (!isAxiosError(err)) return false;
-  const status = err.response?.status;
-  return status === 404 || status === 403;
+async function createAdminAssistantSession(): Promise<string> {
+  // The server makes it temporary (resolveSessionRetentionMode); the client cannot ask otherwise.
+  const { data } = await api.post<{ id: string }>('/api/sessions/create', {
+    name: 'Admin Assistant',
+    surface: ADMIN_ASSISTANT_SURFACE,
+  });
+  return data.id;
 }
 
-async function findSavedSession(): Promise<string | null> {
-  const savedId = localStorage.getItem(ADMIN_SESSION_KEY);
-  if (!savedId) return null;
-  try {
-    const { data } = await api.get<{ surface?: string }>(`/api/sessions/${savedId}`);
-    // Sessions saved before the admin assistant existed carry no surface, so they get none of its tools.
-    if (data?.surface === ADMIN_ASSISTANT_SURFACE) return savedId;
-  } catch (err) {
-    // Only a missing or forbidden session is replaced; a transient failure keeps the saved one.
-    if (!isGone(err)) {
-      console.warn('Could not verify the saved Admin Assistant session, reusing it:', err);
-      return savedId;
-    }
-  }
-  localStorage.removeItem(ADMIN_SESSION_KEY);
-  return null;
+/** The admin's current conversation, kept server-side so it follows them across pages and devices. */
+async function fetchOrCreateCurrentSession(): Promise<string> {
+  const { data } = await api.get<{ sessionId: string | null }>('/api/admin/assistant/session');
+  return data.sessionId ?? createAdminAssistantSession();
 }
 
-/** The id of the admin-assistant chat session, reused across visits and created on first use. */
-export function useAdminAssistantSession(enabled: boolean): string | null {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const initialized = useRef(false);
+export type AdminAssistantSession = {
+  sessionId: string | null;
+  /** Starts a fresh conversation, which becomes the current one on every device. */
+  startNewConversation: () => void;
+  isStartingNewConversation: boolean;
+};
 
-  useEffect(() => {
-    if (initialized.current || !enabled) return;
-    initialized.current = true;
+export function useAdminAssistantSession(enabled: boolean): AdminAssistantSession {
+  const queryClient = useQueryClient();
+  const current = useQuery({
+    queryKey: ADMIN_ASSISTANT_SESSION_QUERY_KEY,
+    queryFn: fetchOrCreateCurrentSession,
+    enabled,
+    // The fetch can create a session, so it runs once per page load rather than on every focus.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+  const newConversation = useMutation({
+    mutationFn: createAdminAssistantSession,
+    onSuccess: sessionId => queryClient.setQueryData(ADMIN_ASSISTANT_SESSION_QUERY_KEY, sessionId),
+    onError: err => console.error('Failed to start a new Admin Assistant conversation:', err),
+  });
 
-    (async () => {
-      const savedId = await findSavedSession();
-      if (savedId) {
-        setSessionId(savedId);
-        return;
-      }
-      try {
-        const { data } = await api.post<{ id: string }>('/api/sessions/create', {
-          name: 'Admin Assistant',
-          surface: ADMIN_ASSISTANT_SURFACE,
-        });
-        localStorage.setItem(ADMIN_SESSION_KEY, data.id);
-        setSessionId(data.id);
-      } catch (err) {
-        console.error('Failed to create Admin Assistant session:', err);
-      }
-    })();
-  }, [enabled]);
-
-  return sessionId;
+  return {
+    sessionId: current.data ?? null,
+    startNewConversation: () => newConversation.mutate(),
+    isStartingNewConversation: newConversation.isPending,
+  };
 }
