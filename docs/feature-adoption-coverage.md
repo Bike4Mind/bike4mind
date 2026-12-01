@@ -65,13 +65,56 @@ operation receipts for both periods, 50 per page, newest first. A user outside
 the selected audience is a 404, so the drill-down never shows someone the
 aggregate excluded. Receipts and the attempt counts read the same rows and agree.
 
+## Launch, eligibility and maturity
+
+`feature_releases` is an admin-maintained history per feature: `launch`,
+`rollout`, `change` or `withdrawn`, each with an effective UTC day, the clients it
+applies to (none means all) and the plans (`everyone`, `paid`, `admins` or
+`unknown`). An entry holds until the next one; entries on one day apply in the
+order they were recorded. `POST /api/admin/analytics/feature-releases` records an
+entry and `DELETE /api/admin/analytics/feature-releases/<id>` removes a mistaken
+one. Both need `settings:manage` and a reason, and both are audited.
+
+For each period, the adoption response reports:
+
+- the eligibility in force at the start of the period, or unknown when no entry
+  precedes it;
+- whether an entry took effect inside the period;
+- the eligible population.
+
+The eligible population is the number of distinct users in the selected audience
+with rolled-up activity (`analytics_user_days`) in the period. A day the rollup
+has not processed yet is missing from it. It is counted only
+when one known state covered the whole period and opened the feature to every
+client and plan, and the query is not narrowed to one client. Ledger client
+attribution and plan history are not reliable enough to count anything narrower.
+The active-user read is capped at 20,000 users in each period. When either period
+is over, every population is unavailable and `populationOverBudget` is set.
+The Comparison column reads Not available when the feature is withdrawn as of
+the last day of the current period (`latestEligibility`).
+
+Comparison maturity is one of:
+
+- `unknown`: no launch has been recorded.
+- `immature`: the previous period starts before launch.
+- `eligibility_changed`: an entry took effect inside the compared span.
+- `mature`: none of the above.
+
+A withdrawn feature shows as not available, not as unused.
+
+A release-aware comparison is the same equal-window view, ending `days - 1` days
+after an entry's effective day, so the two periods sit either side of it. It is
+offered only once that window is complete, and it is described as an
+observation, not as an effect of the release.
+
 ## Interpretation and limitations
 
 - Ledger writes are best-effort. Historical completeness and instrumentation
   start dates are unknown. Every count is an observation, not a population total.
   Previous windows without records are unavailable, not evidence of zero users.
-- Launch date, rollout/client/plan eligibility, eligible population and comparison
-  maturity are unknown. The view cannot distinguish unavailable from unused.
+- Launch, eligibility and maturity are only as good as the recorded release
+  history; without it they are unknown, and the view cannot tell unavailable
+  from unused.
 - The ledger has no consistent failure rows, so attempt and outcome figures come
   only from operation telemetry, never from the ledger.
 - Chat ledger rows are written with `source: web` regardless of caller, so the
@@ -87,12 +130,9 @@ aggregate excluded. Receipts and the attempt counts read the same rows and agree
 
 ## Remaining acceptance scope / instrumentation follow-ups
 
-1. Maintain authoritative release/launch, client/plan rollout and eligibility
-   history and population snapshots; then mark comparisons immature as needed.
-2. Add release-aware equal-window, mature-cohort comparisons as observations,
-   with no causal attribution claim.
-3. Record eligible exposure/discovery events with matching attribution and exact
+1. Record eligible exposure/discovery events with matching attribution and exact
    denominators before showing eligible -> exposed -> attempted -> successful
    -> returned funnels.
-4. Extend attempt recording to `POST /api/v1/image-jobs`, CLI completions and
+2. Extend attempt recording to `POST /api/v1/image-jobs`, CLI completions and
    further registry features as they gain admission points.
+3. Plan-aware eligible populations once plan history per user is reliable.

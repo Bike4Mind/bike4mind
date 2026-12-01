@@ -2,8 +2,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import {
+  AnalyticsUserDay,
   FeatureOperation,
   FeatureOperationCoverage,
+  FeatureRelease,
   Quest,
   UsageEvent,
   generationJobRepository,
@@ -18,6 +20,7 @@ import {
   settleFeatureOperationFromJobs,
   settleFeatureOperationFromQuest,
 } from '@bike4mind/server-utils/analytics/featureOperations';
+import { loadActiveUsers, POPULATION_USER_LIMIT } from './featureReleases';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import {
   ADOPTION_CLIENTS,
@@ -75,6 +78,8 @@ beforeEach(async () => {
   await UsageEvent.deleteMany({});
   await FeatureOperation.deleteMany({});
   await FeatureOperationCoverage.deleteMany({});
+  await FeatureRelease.deleteMany({});
+  await AnalyticsUserDay.deleteMany({});
   await Quest.collection.deleteMany({});
   await mongoose.connection.collection('users').deleteMany({});
   await mongoose.connection.collection('users').insertMany([
@@ -432,5 +437,157 @@ describe('feature operation telemetry', () => {
     );
     findById.mockRestore();
     expect(await FeatureOperation.findOne().lean()).toMatchObject({ operationId: 'image-quest', outcome: 'succeeded' });
+  });
+});
+
+const release = (effectiveDay: string, extra: Record<string, unknown> = {}) =>
+  FeatureRelease.collection.insertOne({
+    feature: 'chat',
+    kind: 'launch',
+    effectiveDay,
+    clients: [],
+    plans: 'everyone',
+    note: 'note',
+    createdBy: 'admin',
+    createdAt: new Date(),
+    ...extra,
+  });
+const activeDay = (userId: string, day: string) =>
+  AnalyticsUserDay.collection.insertOne({ day, userId, requests: 1, ownerType: 'User', active: true });
+
+describe('feature release history', () => {
+  it('shows unknown launch, eligibility and population when nothing is recorded', async () => {
+    await activeDay(String(ids.external), '2026-06-10');
+    const result = featureAdoptionResponseSchema.parse(await getFeatureAdoption(query, now));
+    expect(result.features[0].release).toEqual({
+      launchedOn: null,
+      maturity: 'unknown',
+      latestEligibility: null,
+      current: { eligibility: null, changedWithin: false, eligiblePopulation: null },
+      previous: { eligibility: null, changedWithin: false, eligiblePopulation: null },
+      history: [],
+    });
+    expect(result.populationOverBudget).toBe(false);
+  });
+
+  it('counts the eligible population by audience for a mature, open feature', async () => {
+    await release('2026-05-01');
+    await activeDay(String(ids.external), '2026-06-03');
+    await activeDay(String(ids.external), '2026-06-10');
+    await activeDay(String(ids.external), '2026-06-11');
+    await activeDay(String(ids.internal), '2026-06-10');
+    await activeDay(String(ids.banned), '2026-06-10');
+    await activeDay(String(ids.external), '2026-06-15');
+    const chat = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(chat).toMatchObject({
+      launchedOn: '2026-05-01',
+      maturity: 'mature',
+      current: {
+        eligibility: { available: true, clients: [], plans: 'everyone' },
+        changedWithin: false,
+        eligiblePopulation: 1,
+      },
+      previous: { eligiblePopulation: 1 },
+    });
+    expect((await getFeatureAdoption({ ...query, accounts: 'all' }, now)).features[0].release.current).toMatchObject({
+      eligiblePopulation: 2,
+    });
+    // One client selected: ledger client attribution cannot narrow the population reliably.
+    expect(
+      (await getFeatureAdoption({ ...query, client: 'web' }, now)).features[0].release.current.eligiblePopulation
+    ).toBeNull();
+  });
+
+  it('marks a comparison immature when the previous period starts before launch', async () => {
+    await release('2026-06-05');
+    const chat = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(chat.maturity).toBe('immature');
+    expect(chat.previous).toMatchObject({ eligibility: null, changedWithin: true, eligiblePopulation: null });
+    expect(chat.current.eligibility).toMatchObject({ available: true });
+  });
+
+  it('flags a rollout change inside the periods and keeps an unavailable feature distinct from an unused one', async () => {
+    await release('2026-04-01', { clients: ['desktop'], plans: 'paid' });
+    await release('2026-06-10', { kind: 'rollout', clients: [], plans: 'everyone' });
+    await activeDay(String(ids.external), '2026-06-12');
+    const chat = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(chat.maturity).toBe('eligibility_changed');
+    expect(chat.previous).toMatchObject({
+      eligibility: { available: true, clients: ['desktop'], plans: 'paid' },
+      eligiblePopulation: null,
+    });
+    expect(chat.current).toMatchObject({ changedWithin: true, eligiblePopulation: null });
+    expect(chat.history.map(entry => entry.kind)).toEqual(['launch', 'rollout']);
+
+    await FeatureRelease.deleteMany({});
+    await release('2026-04-01');
+    await release('2026-05-20', { kind: 'withdrawn' });
+    const withdrawn = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(withdrawn.current.eligibility).toEqual({ available: false, clients: [], plans: 'everyone' });
+    expect(withdrawn.current.eligiblePopulation).toBeNull();
+    expect(withdrawn.latestEligibility).toMatchObject({ available: false });
+
+    await FeatureRelease.deleteMany({});
+    await release('2026-04-01');
+    await release('2026-06-13', { kind: 'withdrawn' });
+    const midPeriod = (await getFeatureAdoption(query, now)).features[0].release;
+    expect(midPeriod.current).toMatchObject({ eligibility: { available: true }, changedWithin: true });
+    expect(midPeriod.latestEligibility).toMatchObject({ available: false });
+  });
+
+  it('bounds the population read and reports an over-budget population as unavailable', async () => {
+    const spy = vi.spyOn(AnalyticsUserDay, 'aggregate');
+    await release('2026-05-01');
+    await getFeatureAdoption(query, now);
+    const stages = spy.mock.calls.at(-1)?.[0] as Array<Record<string, unknown>>;
+    expect(stages.at(-1)).toMatchObject({
+      $facet: {
+        current: [{ $match: { '_id.previous': false } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+        previous: [{ $match: { '_id.previous': true } }, { $limit: POPULATION_USER_LIMIT + 1 }],
+      },
+    });
+    spy.mockRestore();
+    expect(await loadActiveUsers(window, 1000)).toEqual([]);
+    await activeDay('previous-user', '2026-06-03');
+    await AnalyticsUserDay.collection.insertMany(
+      Array.from({ length: POPULATION_USER_LIMIT }, (_, i) => ({
+        day: '2026-06-10',
+        userId: `current-${i}`,
+        requests: 1,
+        ownerType: 'User',
+        active: true,
+      }))
+    );
+    expect(await loadActiveUsers(window, 30_000)).toHaveLength(POPULATION_USER_LIMIT + 1);
+    await activeDay('one-too-many', '2026-06-11');
+    expect(await loadActiveUsers(window, 30_000)).toBeNull();
+    const result = summarizeAdoption(
+      query,
+      window,
+      [],
+      new Map(),
+      { staffRegex: null, testDomains: [] },
+      [],
+      new Map(),
+      new Map([
+        [
+          'chat',
+          [
+            {
+              id: 'r1',
+              kind: 'launch',
+              effectiveDay: '2026-05-01',
+              clients: [],
+              plans: 'everyone',
+              note: '',
+              createdAt: now.toISOString(),
+            },
+          ],
+        ],
+      ]),
+      null
+    );
+    expect(result.populationOverBudget).toBe(true);
+    expect(result.features[0].release.current.eligiblePopulation).toBeNull();
   });
 });

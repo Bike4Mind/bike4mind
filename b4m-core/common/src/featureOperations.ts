@@ -64,6 +64,13 @@ export const FEATURE_OPERATION_OUTCOMES = ['succeeded', 'failed', 'stopped'] as 
 export type FeatureOperationOutcome = (typeof FEATURE_OPERATION_OUTCOMES)[number];
 
 export type FeatureOperationClient = Exclude<CompletionSource, 'system'>;
+export const FEATURE_OPERATION_CLIENTS = [
+  'web',
+  'cli',
+  'desktop',
+  'api',
+  'agent',
+] as const satisfies readonly FeatureOperationClient[];
 
 export interface IFeatureOperation {
   feature: FeatureOperationFeature;
@@ -96,4 +103,29 @@ export function questFeatureOutcome(quest: {
   if (quest.status === 'done') return { outcome: 'succeeded' };
   if (quest.status === 'stopped') return { outcome: 'stopped' };
   return undefined;
+}
+
+/**
+ * Release history entries an admin records per feature. Each entry sets the feature's availability and eligibility
+ * from its effective UTC day until the next entry; `withdrawn` makes it unavailable.
+ */
+export const FEATURE_RELEASE_KINDS = ['launch', 'rollout', 'change', 'withdrawn'] as const;
+export type FeatureReleaseKind = (typeof FEATURE_RELEASE_KINDS)[number];
+
+/** `unknown` when the plan restriction is not recorded; only `everyone` lets an eligible population be counted. */
+export const FEATURE_RELEASE_PLANS = ['everyone', 'paid', 'admins', 'unknown'] as const;
+export type FeatureReleasePlans = (typeof FEATURE_RELEASE_PLANS)[number];
+
+export const FEATURE_RELEASE_NOTE_MAX = 500;
+
+export interface IFeatureRelease {
+  feature: FeatureOperationFeature;
+  kind: FeatureReleaseKind;
+  /** YYYY-MM-DD (UTC); the entry applies from the start of this day. */
+  effectiveDay: string;
+  /** Clients the feature is available on; empty means every client. */
+  clients: FeatureOperationClient[];
+  plans: FeatureReleasePlans;
+  note: string;
+  createdBy: string;
 }
