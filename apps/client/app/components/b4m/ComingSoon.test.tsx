@@ -33,7 +33,7 @@ const TestWrapper = ({ children }: { children: ReactNode }) => (
 describe('ComingSoon', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: '' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: '' } });
     createSubscriberMock.mockResolvedValue({ message: 'ok' });
   });
 

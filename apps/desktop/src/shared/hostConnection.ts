@@ -87,17 +87,30 @@ export type HostConnectionsApi = {
  * `installBusy`: another install to the same machine held its lock for too long.
  * `installFailed`: a step on the machine failed; `stderrTail` says which. `artifactUnavailable`:
  * this Desktop has no usable copy of the host program to install.
+ *
+ * This computer's install (main/host/local) adds three of its own: `runtimeMissing`, this
+ * Desktop has no Node runtime for its local host (reinstalling Bike4Mind fixes it);
+ * `hashMismatch`, a copied file does not match the manifest shipped with this Desktop, so nothing
+ * was activated; `diskFull`, the disk ran out of space during the install. On this computer
+ * `installBusy` means another Bike4Mind is installing at the same time.
  */
 export type HostInstallFailureKind =
-  HostConnectFailure['kind'] | 'probeFailed' | 'installBusy' | 'installFailed' | 'artifactUnavailable';
+  | HostConnectFailure['kind']
+  | 'probeFailed'
+  | 'installBusy'
+  | 'installFailed'
+  | 'artifactUnavailable'
+  | 'runtimeMissing'
+  | 'hashMismatch'
+  | 'diskFull';
 export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string; stderrTail: string };
 
 /**
  * One step of an install or update, in order: `preparing` (finding this Desktop's copy of the
  * host program; building it, in a source run), `probing` the machine, `uploading`, `verifying`
  * the uploaded build, `activating` it, `restarting` (stopping the old daemon and reconnecting,
- * only when one ran), then `done` or `failed`. An update that stops for confirmation reports no
- * last phase: its result (`confirmationRequired`) says so.
+ * only when one ran), then `done`, `failed`, or `confirmationRequired` for an update that stopped
+ * because work is running (nothing changed; the user decides whether to stop that work).
  */
 export type HostInstallProgress =
   | { phase: 'preparing' }
@@ -107,9 +120,21 @@ export type HostInstallProgress =
   | { phase: 'activating' }
   | { phase: 'restarting' }
   | { phase: 'done'; version: string }
-  | { phase: 'failed'; failure: HostInstallFailure };
+  | { phase: 'failed'; failure: HostInstallFailure }
+  | { phase: 'confirmationRequired' };
 
-export type HostInstallProgressEvent = { hostId: string; progress: HostInstallProgress };
+/**
+ * One step of an install or update. `attempt` numbers the installs and updates main runs, rising for
+ * each host, so a late step of an earlier attempt can be told from a newer one. `startedBy` is
+ * `app` for one nobody clicked: the install or update main runs on its own before connecting.
+ */
+export type HostInstallProgressEvent = {
+  hostId: string;
+  attempt: number;
+  startedBy: 'user' | 'app';
+  kind: 'install' | 'update';
+  progress: HostInstallProgress;
+};
 
 /** A session whose work an update would interrupt: a turn running or waiting on the user, or background commands. */
 export type HostBusySession = { sessionId: string; status: ChatSessionStatus; backgroundJobs: number };
@@ -151,5 +176,13 @@ export type HostInstallApi = {
   install(hostId: string): Promise<HostInstallResult>;
   /** Installs this Desktop's version over another one; see HostUpdateOptions for running work. */
   update(hostId: string, options: HostUpdateOptions): Promise<HostInstallResult>;
-  onInstallProgress(listener: (event: HostInstallProgressEvent) => void): () => void;
+  /**
+   * Install and update steps as they happen. Also sends, once, main's snapshot of where each host's
+   * operation stands now (`onSnapshot`): the latest step of each one that has not finished, a
+   * failure included, and nothing for a host with none. A step sent after the snapshot comes after it.
+   */
+  onInstallProgress(
+    listener: (event: HostInstallProgressEvent) => void,
+    onSnapshot: (unfinished: HostInstallProgressEvent[]) => void
+  ): () => void;
 };

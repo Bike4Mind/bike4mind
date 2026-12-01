@@ -14,7 +14,7 @@ import {
   type LeanDocument,
   type PersonalScope,
 } from './subjectMatcher';
-import type { DataHolder, DataHolderRegistry, UserReference } from './types';
+import { isShadowedCollectionAlias, type DataHolder, type DataHolderRegistry, type UserReference } from './types';
 
 /**
  * Walks the data-holder registry and yields, model by model, the records a data subject export
@@ -133,6 +133,7 @@ export class SubjectRecordExport {
   async *records(model: string): AsyncGenerator<ExportedRecord> {
     const holder = this.registry[model];
     if (!holder) throw new Error(`"${model}" is not in the data holder registry`);
+    if (isShadowedCollectionAlias(holder, this.registry)) return;
     const source =
       holder.kind === 'subject'
         ? this.subjectRecords(model, holder.references)

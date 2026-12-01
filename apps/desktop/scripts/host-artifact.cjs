@@ -6,7 +6,9 @@
 // before-pack.cjs runs buildHostArtifact as electron-builder's beforePack hook, so the host is built
 // with the exact version electron-builder stamps into the app, and the manifest names the Node
 // runtime packed beside it (node-runtime.cjs). An unpackaged Desktop runs `build` on demand, with
-// no runtime and so no `node` entry.
+// no runtime and so no `node` entry, unless its local host daemon is on: then it passes
+// `--node-runtime`, which prepares the pinned runtime for this machine (cached, checked against
+// node-runtime.json) where a source run looks for it, and names it in the manifest.
 
 const { Buffer } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
@@ -157,11 +159,15 @@ function packHostArtifact({ sourceDir, version, outDir, node }) {
 function buildHost(version) {
   const vitePackage = require.resolve('vite/package.json', { paths: [APP_DIR] });
   const viteBin = join(dirname(vitePackage), require(vitePackage).bin.vite);
-  const result = spawnSync(process.execPath, [viteBin, 'build', '--config', 'vite.host.config.ts', '--logLevel', 'warn'], {
-    cwd: APP_DIR,
-    env: { ...process.env, B4M_HOST_VERSION: requireVersion(version) },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
+  const result = spawnSync(
+    process.execPath,
+    [viteBin, 'build', '--config', 'vite.host.config.ts', '--logLevel', 'warn'],
+    {
+      cwd: APP_DIR,
+      env: { ...process.env, B4M_HOST_VERSION: requireVersion(version) },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    }
+  );
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Building the host program failed (vite exited ${result.status})`);
 }
@@ -172,22 +178,53 @@ function buildHostArtifact(version, { node, build = buildHost, pack = packHostAr
   return pack({ sourceDir: HOST_BUILD_DIR, version, outDir: ARTIFACT_DIR, node });
 }
 
-if (require.main === module) {
-  try {
-    const [command, flag, version] = process.argv.slice(2);
-    if (command !== 'build' || flag !== '--version' || version === undefined) {
-      throw new Error('Usage: host-artifact.cjs build --version <version>');
-    }
-    const manifest = buildHostArtifact(version);
-    console.log(`Host program ${manifest.version} packed into ${ARTIFACT_DIR}`);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
+const USAGE = 'Usage: host-artifact.cjs build --version <version> [--node-runtime]';
+/** The exit code `build --node-runtime` uses when the runtime cannot be prepared (hostArtifact.ts reads it). */
+const RUNTIME_MISSING_EXIT = 3;
+
+class RuntimeMissingError extends Error {}
+
+/** The pinned runtime for this machine, where a source run's local host looks for it. */
+function prepareSourceNodeRuntime() {
+  const { prepareNodeRuntime } = require('./node-runtime.cjs');
+  return prepareNodeRuntime({ electronPlatformName: process.platform }, { archName: process.arch });
+}
+
+/** `build --version <v>`, as before, or with `--node-runtime` also the runtime and its `node` entry. */
+async function runCli(argv, { build = buildHostArtifact, prepare = prepareSourceNodeRuntime } = {}) {
+  const [command, flag, version, ...rest] = argv;
+  const withRuntime = rest.length === 1 && rest[0] === '--node-runtime';
+  if (command !== 'build' || flag !== '--version' || version === undefined || (rest.length > 0 && !withRuntime)) {
+    throw new Error(USAGE);
   }
+  if (!withRuntime) return build(version);
+  let node;
+  try {
+    node = await prepare();
+  } catch (error) {
+    throw new RuntimeMissingError(
+      `No Node runtime for the local host (${error instanceof Error ? error.message : String(error)}). ` +
+        `Once online, run: node scripts/host-artifact.cjs build --version ${version} --node-runtime`
+    );
+  }
+  return build(version, { node });
+}
+
+if (require.main === module) {
+  runCli(process.argv.slice(2)).then(
+    manifest => console.log(`Host program ${manifest.version} packed into ${ARTIFACT_DIR}`),
+    error => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = error instanceof RuntimeMissingError ? RUNTIME_MISSING_EXIT : 1;
+    }
+  );
 }
 
 module.exports = {
+  RUNTIME_MISSING_EXIT,
+  RuntimeMissingError,
   buildHostArtifact,
+  runCli,
   packHostArtifact,
   requireVersion,
   ARTIFACT_DIR,

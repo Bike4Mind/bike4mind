@@ -12,6 +12,8 @@ export interface IDlqFailure {
   transientFailure?: boolean;
   failedAt: Date;
   consumerVersion: string;
+  /** The git commit the consumer was deployed from, or 'unknown'. Absent on rows recorded before it was stamped. */
+  consumerCommit?: string;
 }
 
 const DlqFailureSchema = new mongoose.Schema<IDlqFailure>({
@@ -24,6 +26,7 @@ const DlqFailureSchema = new mongoose.Schema<IDlqFailure>({
   transientFailure: { type: Boolean },
   failedAt: { type: Date, required: true },
   consumerVersion: { type: String, required: true },
+  consumerCommit: { type: String },
 });
 
 DlqFailureSchema.index({ queueLabel: 1, messageId: 1 }, { unique: true });

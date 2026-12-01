@@ -11,6 +11,7 @@ import {
   SubjectMatcher,
   orderParentsFirst,
   parentKeyPaths,
+  referenceFilter,
   type DataSubject,
   type LeanDocument,
 } from './subjectMatcher';
@@ -204,7 +205,7 @@ export class SubjectErasureExecutor {
       const clauses = references.flatMap((reference): Plain[] => {
         const values = valuesAt(document, reference.path).filter(this.matcher.isSubject(reference));
         if (values.length === 0) return [];
-        const clause = { ...reference.where, [reference.path]: { $in: values } };
+        const clause = referenceFilter(reference, values);
         // A personal row moved into an organization since the read is no longer the person's to delete.
         if (reference.scope !== 'personal') return [clause];
         const personal = personalFilter(this.subject.userId, workspaces, reference.path);

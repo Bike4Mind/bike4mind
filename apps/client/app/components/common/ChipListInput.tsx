@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Box, Chip, FormControl, FormLabel, IconButton, Input, Typography } from '@mui/joy';
 import type { ColorPaletteProp } from '@mui/joy/styles';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { CHIP_DECORATOR_BUTTON_SX } from './chipDecoratorButtonSx';
 
 interface ChipListInputProps {
   label?: string;
@@ -100,6 +101,7 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
                     aria-label={`Remove ${entry}`}
                     onClick={() => onChange(values.filter(value => value !== entry))}
                     data-testid={`${testId}-remove-${entry}`}
+                    sx={CHIP_DECORATOR_BUTTON_SX}
                   >
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>

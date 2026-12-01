@@ -457,7 +457,12 @@ const SessionSidenavItem: FC<{
 
   return (
     <>
-      <Box position="relative" sx={boxStyles}>
+      <Box
+        position="relative"
+        sx={boxStyles}
+        // The open notebook's row, by id, so a tutorial can ring it however many favorites sit above it.
+        data-current-notebook={isSelected && location !== 'header' ? 'true' : undefined}
+      >
         {isEditing ? (
           <SessionRenameInput
             data-testid="sidenav-item-rename-input"
