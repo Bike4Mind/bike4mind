@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
 import type { TutorialStepProps } from '../types';
 
@@ -79,8 +79,7 @@ const setup = () => {
   config.availability = undefined;
   config.modelInfo = defaultModels();
 };
-setup();
-afterEach(setup);
+beforeEach(setup);
 
 describe('ToolToggleStep', () => {
   it('waits for the toggle, without completing on its own', () => {
@@ -133,14 +132,14 @@ describe('ToolToggleStep', () => {
   it('puts the tool back on a reload or tab close, which run no effect cleanup', () => {
     renderStep();
     act(() => llm.setState({ tools: ['web_search', 'deep_research'] }));
-    window.dispatchEvent(new Event('pagehide'));
+    act(() => window.dispatchEvent(new Event('pagehide')));
     expect(llm.getState().tools).toEqual(['web_search']);
   });
 
   it('leaves a tool that was already on', () => {
     llm.reset({ tools: ['deep_research'] });
     const { unmount } = renderStep();
-    window.dispatchEvent(new Event('pagehide'));
+    act(() => window.dispatchEvent(new Event('pagehide')));
     unmount();
     expect(llm.getState().tools).toEqual(['deep_research']);
   });
