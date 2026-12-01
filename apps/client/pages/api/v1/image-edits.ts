@@ -5,6 +5,7 @@
  * Auth mode, the `ai:generate` scope and body validation all come from `editImageContract`.
  */
 
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { getImageEdit } from '@bike4mind/server-utils/imageGenerations/imageEdit';
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
@@ -78,6 +79,7 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
     },
     run,
   });
+  await recordRequestFeatureAttempt(req, { feature: 'image_edit', operationId: quest.id, outcomeSource: 'quest' });
 
   await armGenerationCallback(quest.id, callback, req.logger);
 

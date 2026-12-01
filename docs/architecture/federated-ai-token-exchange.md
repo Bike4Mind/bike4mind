@@ -61,16 +61,24 @@ API-key responses include `X-RateLimit-Limit-Minute`, `X-RateLimit-Remaining-Min
 include `Retry-After` in seconds; reset headers are Unix epoch seconds. Pause for
 `Retry-After` rather than re-exchanging a key.
 
-### Paid-only API key switch
+### API key access switch and the unpaid-accounts opt-out
 
-Under `apiKeyAccess = paid`, a key from the exchange is admitted for an owner without
-paid standing, both at mint and on every use, unless the OAuth client sets
-`unpaidAccountsAllowed: false`. Unset means allowed. The marker is the key's own
-`oauthExchangeClientId`, projected from trusted key metadata; the exchange passes the
-client it just verified by secret. Mint and rotate of personal keys never carry it, so
-personal keys and CLI login stay paid-only. `disabled` still refuses everything. The
-client lookup runs only after the paid-standing check fails, ignores `isActive`, is
-cached for 30 seconds, and a lookup failure is a retryable 5xx rather than a refusal.
+An OAuth client can set `unpaidAccountsAllowed: false`. Its exchange keys then require
+paid standing (or purchased credits), both at mint and on every use. This holds under
+`all` and under `paid`. Unset means allowed. Admins, developer-tagged users and
+admin-provisioned keys bypass it. `disabled` refuses everything.
+
+The marker is the key's own `oauthExchangeClientId`, projected from trusted key
+metadata. The exchange passes the client it just verified by secret. Mint and rotate of
+personal keys never carry it, so personal keys and CLI login never see the opt-out.
+
+The check order differs by mode, on purpose. Under `all`, the client lookup runs
+first. The paid-standing check runs only when the client has opted out. Keys from
+admitting clients, and keys with no client, do no subscription read. Under `paid`, the
+client lookup runs only after the paid-standing check fails.
+
+The lookup ignores `isActive` and is cached for 30 seconds. A missing client counts as
+opted out. A lookup failure is a retryable 5xx rather than a refusal.
 
 ### Operator rollout
 

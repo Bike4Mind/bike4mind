@@ -289,8 +289,15 @@ export const CreateSessionRequestSchema = z.object({
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
-/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention, nothing more. */
-export const ListSessionQuestsQuerySchema = PaginationQuerySchema;
+/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention plus the listing order. */
+export const ListSessionQuestsQuerySchema = PaginationQuerySchema.extend({
+  order: z
+    .enum(['asc', 'desc'])
+    .default('asc')
+    .describe(
+      'Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for.'
+    ),
+});
 
 export type ListSessionQuestsQuery = z.infer<typeof ListSessionQuestsQuerySchema>;
 
@@ -299,7 +306,18 @@ export const SessionQuestPendingActionSchema = z.object({
   tool: z.string().describe('The tool awaiting approval.'),
   params: z.record(z.string(), z.unknown()).describe('The arguments the tool would run with.'),
   ts: z.number().describe('When the approval was requested, in Unix milliseconds. It lapses after 15 minutes.'),
+  customConnector: z
+    .object({
+      displayName: z.string().describe('The connection the call goes to, as named in the product.'),
+      urlHost: z.string().describe('The host the connection sends the call to.'),
+    })
+    .optional()
+    .describe(
+      'Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval.'
+    ),
 });
+
+export type SessionQuestPendingAction = z.infer<typeof SessionQuestPendingActionSchema>;
 
 /**
  * One turn of a session's conversation. A deliberately small projection of the stored quest: the

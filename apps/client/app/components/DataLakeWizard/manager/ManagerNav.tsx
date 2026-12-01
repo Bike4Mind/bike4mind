@@ -365,8 +365,10 @@ export default function ManagerNav({
     <Box
       data-testid="datalake-manager-nav"
       sx={{
-        width: 280,
-        minWidth: 280,
+        width: { xs: '100%', md: 280 },
+        minWidth: { xs: '100%', md: 280 },
+        maxHeight: { xs: '45%', md: 'none' },
+        flexShrink: 0,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -766,7 +768,7 @@ export default function ManagerNav({
 
       {/* Sticky bottom bar, same chrome as the in-chat tree footer. */}
       <Box sx={{ display: 'flex', gap: '8px', p: '12px', borderTop: '1px solid', borderColor }}>
-        <Tooltip title="Browse data lakes other people have published, from across the app." size="sm">
+        <Tooltip title="Browse public data lakes from across the app." size="sm">
           {/* Navigates to the catalog; deliberately stateless - it never reads as pressed, because
               it is not a mode you are holding. Leaving is the nav's Back row. */}
           <Button

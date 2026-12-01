@@ -211,7 +211,7 @@ const editModeRequiresMask = (model: string): boolean =>
  * a job cannot synthesize the full-image mask the in-process path paints.
  */
 export function resolveEditJobModel(selection: GenerateImageToolCall | undefined, hasMask: boolean): string {
-  const generationModel = selection?.model || ImageModels.GPT_IMAGE_1_5;
+  const generationModel = resolveLegacyImageModel(selection?.model || ImageModels.GPT_IMAGE_1_5);
   const selected = resolveLegacyImageModel(selection?.editModel);
   const fallback = isBflImageModel(generationModel)
     ? ImageModels.FLUX_PRO_FILL

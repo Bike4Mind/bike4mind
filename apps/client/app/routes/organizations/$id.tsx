@@ -22,6 +22,8 @@ import OrgGitHubConnectionTab from '@client/app/components/organizations/OrgGitH
 import OrgCustomMcpPolicySection from '@client/app/components/organizations/OrgCustomMcpPolicySection';
 import OrgModelPolicySection from '@client/app/components/organizations/OrgModelPolicySection';
 import OrgDomainsTab from '@client/app/components/organizations/OrgDomainsTab';
+import OrgSpacesTab from '@client/app/components/organizations/OrgSpacesTab';
+import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import OrgApiKeysSection from '@client/app/components/organizations/OrgApiKeysSection';
 import OrgMemberApiKeysSection from '@client/app/components/organizations/OrgMemberApiKeysSection';
 import OrganizationAuditSection from '@client/app/components/organizations/OrganizationAuditSection';
@@ -69,6 +71,7 @@ import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import LocalLibraryOutlinedIcon from '@mui/icons-material/LocalLibraryOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import WorkspacesOutlinedIcon from '@mui/icons-material/WorkspacesOutlined';
 import {
   canManageOrgApiKeys,
   canManageOrgConnectors,
@@ -79,6 +82,7 @@ import {
   canViewOrgAnalysis,
   canViewOrgBilling,
   canViewOrgAudit,
+  canViewOrgSpaces,
   canViewOrgUsage,
   IntegrationSections,
   isOrgTabLocked,
@@ -143,6 +147,12 @@ const RAIL_GROUPS: ReadonlyArray<{ key: 'team' | 'insights' | 'integrations' | '
         visible: a => a.canManageDomains,
         testId: 'org-tab-domains',
       },
+      {
+        tab: OrganizationTabs.Spaces,
+        icon: <WorkspacesOutlinedIcon />,
+        visible: a => !!a.canViewSpaces,
+        testId: 'org-tab-spaces',
+      },
       // A manager gets it as a locked entry: plan, credits and seats read-only, changes owner-only.
       { tab: OrganizationTabs.Billing, icon: <CreditCardOutlinedIcon />, visible: a => a.canViewBilling },
       { tab: OrganizationTabs.ApiKeys, icon: <KeyOutlinedIcon />, visible: a => a.canManageApiKeys },
@@ -167,6 +177,7 @@ const OrganizationPage: FC = () => {
   const { currentUser } = useUser();
   const isMobile = useIsMobile();
   const sectionId = useId();
+  const { enabled: spacesEnabled } = useSpacesEnabled();
 
   // A pre-merge ?tab=github|webhooks|connectors reads as the Integrations section it moved to, on the
   // first paint, and the effect below rewrites the URL to the current shape.
@@ -219,10 +230,11 @@ const OrganizationPage: FC = () => {
       canManageConnectors: canManageOrgConnectors(currentUser, organization),
       canManageApiKeys: canManageOrgApiKeys(currentUser, organization),
       canManageDomains: canManageOrgDomains(currentUser, organization),
+      canViewSpaces: spacesEnabled && canViewOrgSpaces(currentUser, organization),
       canViewAudit: canViewOrgAudit(currentUser, organization),
       seesLockedTabs: !!currentUser && !!organization && isOrgOwnerOrCurrentAdmin(currentUser, organization),
     }),
-    [currentUser, organization]
+    [currentUser, organization, spacesEnabled]
   );
 
   const canManageModelPolicy =
@@ -601,6 +613,12 @@ const OrganizationPage: FC = () => {
               <TabPanel value={OrganizationTabs.Domains} {...panelAccessibility(OrganizationTabs.Domains)}>
                 {header(OrganizationTabs.Domains)}
                 <OrgDomainsTab key={organization.id} organizationId={organization.id} />
+              </TabPanel>
+            )}
+            {access.canViewSpaces && (
+              <TabPanel value={OrganizationTabs.Spaces} {...panelAccessibility(OrganizationTabs.Spaces)}>
+                {header(OrganizationTabs.Spaces)}
+                <OrgSpacesTab key={organization.id} organizationId={organization.id} />
               </TabPanel>
             )}
             {access.canManageApiKeys && (

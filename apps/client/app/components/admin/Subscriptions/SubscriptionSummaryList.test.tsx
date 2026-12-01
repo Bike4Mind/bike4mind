@@ -29,7 +29,7 @@ const individual = {
   planName: 'Pro',
   effectiveCreditsPerCycle: 12000,
   canceledAt: null,
-  periodEndsAt: '2026-12-31T00:00:00.000Z',
+  periodEndsAt: '2026-12-31T12:00:00.000Z',
 };
 const canceledTeam = {
   organization: { id: 'org-1', name: 'Acme' },
@@ -80,7 +80,7 @@ describe('SubscriptionSummaryList', () => {
       source: 'stripe',
       planName: 'Pro',
       canceledAt: '2026-10-01T00:00:00.000Z',
-      periodEndsAt: '2026-11-15T00:00:00.000Z',
+      periodEndsAt: '2026-11-15T12:00:00.000Z',
       cancelAtPeriodEnd: true,
     };
     mockResult({ data: { individualSubscriptions: [canceling], teamSubscriptions: [] } });

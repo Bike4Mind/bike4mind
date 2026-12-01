@@ -58,5 +58,13 @@ jobs:
       - name: Build
         run: make build
 
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Lint
         run: make lint

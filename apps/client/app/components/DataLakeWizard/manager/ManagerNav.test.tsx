@@ -441,3 +441,21 @@ describe('ManagerNav lake tree counts', () => {
     expect(screen.queryByTestId('datalake-manager-error')).toBeNull();
   });
 });
+
+describe('ManagerNav responsive width', () => {
+  it('fills the row on phones and holds 280px from the md breakpoint', () => {
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: 'lake-1', name: 'Lake' })]} />
+      </TestWrapper>
+    );
+    const nav = screen.getByTestId('datalake-manager-nav');
+    const rules = Array.from(document.styleSheets).flatMap(sheet =>
+      Array.from(sheet.cssRules).map(rule => rule.cssText)
+    );
+    const forNav = rules.filter(text => nav.className.split(' ').some(cls => cls && text.includes(`.${cls}`)));
+    const css = forNav.join('\n');
+    expect(css).toMatch(/width:\s*100%/);
+    expect(css).toMatch(/@media[^{]*min-width[^{]*\{[^}]*width:\s*280px/);
+  });
+});

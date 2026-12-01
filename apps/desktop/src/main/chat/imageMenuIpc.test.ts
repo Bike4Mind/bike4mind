@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, sep } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AddAttachmentsResult, ChatImageActionResult, ChatImageRef } from '@shared/chat';
+import type { ChatImageActionResult, ChatImageRef } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { AttachmentStore } from './AttachmentStore';
-import { markdownImage, registerImageMenuIpc } from './imageMenuIpc';
+import { attachStoredImage, markdownImage, registerImageMenuIpc } from './imageMenuIpc';
 import { MediaStore } from './media/MediaStore';
 
 const SESSION = 'session-1';
@@ -40,8 +40,7 @@ async function setup(directoryName = '') {
   const event = { sender: {} };
   const act = (image: unknown, action: unknown) =>
     handlers.get(IPC_CHANNELS.chatImageAction)!(event, image, action) as Promise<ChatImageActionResult>;
-  const attach = (sessionId: unknown, image: unknown) =>
-    handlers.get(IPC_CHANNELS.chatAttachImage)!(event, sessionId, image) as Promise<AddAttachmentsResult>;
+  const attach = (sessionId: unknown, image: unknown) => attachStoredImage(sessionId, image, deps);
 
   const screenshot = await media.save(SESSION, PNG, 'image/png');
   const added = await attachments.add(SESSION, [

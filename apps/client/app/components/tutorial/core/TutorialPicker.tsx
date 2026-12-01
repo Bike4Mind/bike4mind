@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Box,
   Button,
@@ -13,6 +14,9 @@ import {
 import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common';
 import { ABOVE_COACH_CARD } from '../CoachMark';
 import { groupByTrack, statusOf, type PickerStatus } from './pickerModel';
+import { useTutorialPicker } from './tutorialPickerStore';
+
+type PickerAction = 'start' | 'restart' | 'resume';
 
 const STATUS_CHIP: Record<PickerStatus, { label: string; color: 'neutral' | 'primary' | 'success' }> = {
   not_started: { label: 'Not started', color: 'neutral' },
@@ -44,6 +48,27 @@ export function TutorialPicker({
   onResume,
 }: TutorialPickerProps) {
   const groups = groupByTrack(modules);
+  const launching = useTutorialPicker(s => s.launching);
+  // The button that began the launch shows it is working; the rest wait, so a second launch cannot start.
+  const [clicked, setClicked] = useState<string | null>(null);
+  const [wasLaunching, setWasLaunching] = useState(launching);
+  if (launching !== wasLaunching) {
+    setWasLaunching(launching);
+    if (!launching) setClicked(null);
+  }
+  const actionProps = (moduleId: string, action: PickerAction, run: (moduleId: string) => void) => {
+    const key = `${action}:${moduleId}`;
+    const busy = launching && clicked === key;
+    return {
+      loading: busy,
+      'aria-busy': busy || undefined,
+      disabled: launching && clicked !== key,
+      onClick: () => {
+        setClicked(key);
+        run(moduleId);
+      },
+    };
+  };
   return (
     // Above the coach card, since the card's Steps button opens the picker mid-walk.
     <Modal open={open} onClose={onClose} sx={{ zIndex: ABOVE_COACH_CARD }}>
@@ -124,14 +149,14 @@ export function TutorialPicker({
                               size="sm"
                               variant="plain"
                               color="neutral"
-                              onClick={() => onStart(tutorial.id)}
+                              {...actionProps(tutorial.id, 'restart', onStart)}
                               data-testid={`tutorial-picker-restart-${tutorial.id}`}
                             >
                               Start over
                             </Button>
                             <Button
                               size="sm"
-                              onClick={() => onResume(tutorial.id)}
+                              {...actionProps(tutorial.id, 'resume', onResume)}
                               data-testid={`tutorial-picker-resume-${tutorial.id}`}
                             >
                               Resume
@@ -142,7 +167,7 @@ export function TutorialPicker({
                           <Button
                             size="sm"
                             variant={status === 'finished' ? 'soft' : 'solid'}
-                            onClick={() => onStart(tutorial.id)}
+                            {...actionProps(tutorial.id, 'start', onStart)}
                             data-testid={`tutorial-picker-start-${tutorial.id}`}
                           >
                             {status === 'finished' ? 'Replay' : 'Start'}

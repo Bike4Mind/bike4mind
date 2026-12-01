@@ -218,8 +218,6 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
 
   constructor(options?: Partial<BedrockOptions>) {
     this._usEast1Models = [
-      ChatModels.CLAUDE_3_5_SONNET_BEDROCK,
-      ChatModels.CLAUDE_3_HAIKU_BEDROCK,
       ChatModels.LLAMA3_INSTRUCT_8B_V1,
       ChatModels.LLAMA3_INSTRUCT_70B_V1,
       ChatModels.TITAN_TEXT_G1_EXPRESS,

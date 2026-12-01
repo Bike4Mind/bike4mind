@@ -1372,7 +1372,14 @@ describe('mergeCatalog: the apiSurface group', () => {
   });
 
   it('falls back to the conservative default when no row states the flags', () => {
-    const { models } = mergeCatalogWithDrops([], [discoveryRow(null)], ANTHROPIC_KEY);
+    // The seed tables name Fable 5.2, so this needs an id they do not.
+    const fable53 = { ...fable52, id: 'claude-fable-5-3', name: 'Claude Fable 5.3' };
+    const unseeded = row({
+      modelId: fable53.id,
+      ownedGroups: ['identity', 'limits', 'dispatch', 'lifecycle', 'reasoning'],
+      patch: fable53,
+    }) as IModelCatalogRow;
+    const { models } = mergeCatalogWithDrops([], [unseeded], ANTHROPIC_KEY);
 
     expect(models[0]).not.toHaveProperty('forcedToolChoice');
     expect(resolveApiSurface(models[0])).toMatchObject({

@@ -248,19 +248,88 @@ describe('catalog signal initial delivery ordering', () => {
     );
   });
 
-  it('does not register or deliver when the connection ends during the initial read', async () => {
-    let resolve: ((value: Array<typeof row>) => void) | undefined;
-    rows = new Promise(resolveRows => {
-      resolve = resolveRows;
+  it.each([false, true])(
+    'does not deliver after the connection ends during the initial read (signal order: %s)',
+    async flag => {
+      let resolve: ((value: Array<typeof row>) => void) | undefined;
+      rows = new Promise(resolveRows => {
+        resolve = resolveRows;
+      });
+      const pending = invoke({ initialDataAfterSubscribe: flag });
+      await vi.waitFor(() => expect(trace).toContain('find'));
+      connectionRow = null;
+      resolve?.([row]);
+      await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(sendToConnection).not.toHaveBeenCalled();
+      expect(mockRemoveConnectionSubscribers).toHaveBeenCalledWith('conn-1');
+    }
+  );
+
+  it('checks a queued initial send before it enters the transport', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 51 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    let release!: () => void;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
     });
-    const pending = invoke();
-    await vi.waitFor(() => expect(trace).toContain('find'));
-    connectionRow = null;
-    resolve?.([row]);
+    vi.mocked(sendToConnection).mockImplementation(async () => {
+      await held;
+    });
+    const pending = invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    try {
+      await vi.waitFor(() => expect(sendToConnection).toHaveBeenCalledTimes(50));
+      connectionRow = null;
+    } finally {
+      release();
+    }
     await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(sendToConnection).toHaveBeenCalledTimes(50);
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
-    expect(sendToConnection).not.toHaveBeenCalled();
-    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledWith('conn-1');
+    // One failed check ends the delivery: the rows still queued are not each checked and backed out.
+    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledTimes(1);
+    expect(mockCloseConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { rowCount: 0, batchChecks: 0 },
+    { rowCount: 50, batchChecks: 0 },
+    { rowCount: 51, batchChecks: 1 },
+    { rowCount: 200, batchChecks: 3 },
+  ])(
+    'checks the connection per batch of initial rows, not per row: $rowCount rows',
+    async ({ rowCount, batchChecks }) => {
+      rows = Promise.resolve(
+        Array.from({ length: rowCount }, (_, index) => {
+          const id = index.toString(16).padStart(24, '0');
+          return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+        })
+      );
+      await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+      expect(sendToConnection).toHaveBeenCalledTimes(rowCount);
+      // On entry, after the initial read, then before and after the registration write.
+      expect(mockConnectionFindOne).toHaveBeenCalledTimes(4 + batchChecks);
+      expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('delivers every initial row when one send fails', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 120 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    vi.mocked(sendToConnection).mockImplementationOnce(async () => {
+      throw new Error('transport unavailable');
+    });
+    await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    expect(sendToConnection).toHaveBeenCalledTimes(120);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
   });
 
   it('removes a registration that raced revocation before sending the initial signal', async () => {
@@ -704,10 +773,9 @@ describe('dataSubscribeRequest - connection ended mid-subscribe', () => {
   });
 
   it('backs out the entry it wrote and closes the socket when the row was ended after the write', async () => {
-    // First read (registration check) sees the live row; the re-read after the write does not.
-    mockConnectionFindOne
-      .mockImplementationOnce(() => ({ lean: async () => ({ userId: 'caller-1' }) }))
-      .mockImplementationOnce(() => ({ lean: async () => null }));
+    mockUpsertSubscriber.mockImplementationOnce(async () => {
+      connectionRow = null;
+    });
 
     await expect(func(inviteEvent() as any, {} as any, noopLogger as any)).rejects.toBeInstanceOf(UnauthorizedError);
 
@@ -717,9 +785,9 @@ describe('dataSubscribeRequest - connection ended mid-subscribe', () => {
   });
 
   const endAfterWrite = () =>
-    mockConnectionFindOne
-      .mockImplementationOnce(() => ({ lean: async () => ({ userId: 'caller-1' }) }))
-      .mockImplementationOnce(() => ({ lean: async () => null }));
+    mockUpsertSubscriber.mockImplementationOnce(async () => {
+      connectionRow = null;
+    });
 
   it('still refuses with UnauthorizedError when the close fails', async () => {
     endAfterWrite();

@@ -69,6 +69,9 @@ two live opt-in arguments. Unknown keys, credentials, and model overrides are re
 - `deferred-zero` uses the existing deferred loader with start-set threshold 0
   only when the exact model supports it. The OpenAI sweep skips it as an effective
   duplicate; it does not pretend this evaluates Anthropic deferred loading.
+- `deferred-default` is the same, but with the setting's default start-set
+  threshold, so the built-in tools stay loaded in the cached head. This is the
+  shape the `EnableDeferredToolLoading` rollout would send.
 - `ttl-only` changes only TTL policy to 1h when the model advertises support;
   otherwise it is skipped, without creating another session or request.
 - `compaction-only` explicitly invokes ChatService compaction and then checks

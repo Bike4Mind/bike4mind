@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   adminAudience: vi.fn(),
   orgFindById: vi.fn(),
   spaceFindLive: vi.fn(),
+  canDecide: vi.fn(),
 }));
 
 vi.mock('@client/server/middlewares/baseApi', () => ({
@@ -27,6 +28,8 @@ vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({
   adminAudienceIdsFor: h.adminAudience,
 }));
 
+vi.mock('@server/skillMarket/proposals', () => ({ canDecideProposals: h.canDecide }));
+
 import handler from '@pages/api/skills/market/me';
 
 const call = async (user: object) => {
@@ -38,11 +41,13 @@ const call = async (user: object) => {
     spaces: unknown[];
     isReviewer: boolean;
     isAdmin: boolean;
+    canDecideProposals: boolean;
   };
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.canDecide.mockResolvedValue(false);
   h.orgFindById.mockImplementation(async (id: string) => ({ id, name: `Org ${id}` }));
   h.spaceFindLive.mockImplementation(async (id: string) => (id === 'gone' ? null : { id, name: `Space ${id}` }));
 });
@@ -56,6 +61,7 @@ describe('GET /api/skills/market/me', () => {
       spaces: [{ id: 's1', name: 'Space s1' }],
       isReviewer: false,
       isAdmin: false,
+      canDecideProposals: false,
     });
   });
 
@@ -65,5 +71,13 @@ describe('GET /api/skills/market/me', () => {
     expect((await call({ id: 'u1' })).isReviewer).toBe(true);
     h.adminAudience.mockResolvedValue({ orgIds: [], spaceIds: [] });
     expect((await call({ id: 'root', isAdmin: true })).isReviewer).toBe(true);
+  });
+
+  it('reports whether the caller can decide proposals on any listing', async () => {
+    h.audience.mockResolvedValue({ orgIds: [], spaceIds: [] });
+    h.adminAudience.mockResolvedValue({ orgIds: [], spaceIds: ['s1'] });
+    h.canDecide.mockResolvedValue(true);
+    expect((await call({ id: 'u1' })).canDecideProposals).toBe(true);
+    expect(h.canDecide).toHaveBeenCalledWith({ id: 'u1' }, { orgIds: [], spaceIds: ['s1'] });
   });
 });

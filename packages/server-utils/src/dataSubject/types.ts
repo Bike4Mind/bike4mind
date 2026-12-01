@@ -1,3 +1,5 @@
+import type { mongoose } from '@bike4mind/database';
+
 /**
  * The data-holder registry classifies every registered Mongoose model by how it holds a person's
  * data, so access/portability exports and erasure can walk one list instead of a hand-maintained
@@ -36,10 +38,11 @@
  * - A `deleteDocument` or `retain` match on a scalar path (`userId`, `metadata.actorId`) marks the
  *   document as the person's own record: the whole document minus `secretPaths`, plus its
  *   `viaParent` children. A `retain` with `exportScope: 'reference'` is the exception: the person is
- *   only the actor on a record about someone else.
- * - Any other match exports only the matched paths and the document id. That is every `anonymize`
- *   (the document belongs to someone else and only records this person: a referrer's export carries
- *   the `referredByUserId` of each account they referred, not those accounts), with its `alsoRedact`
+ *   only the actor on a record about someone else. An `anonymize` with `exportScope: 'document'`
+ *   also exports the whole record when it belongs to the person and survives erasure as a redacted copy.
+ * - Any other match exports only the matched paths and the document id. An ordinary `anonymize`
+ *   marks a record that belongs to someone else: a referrer's export carries
+ *   the `referredByUserId` of each account they referred, with its `alsoRedact`
  *   fields because they repeat this person's identity; every `exportScope: 'reference'` match, with
  *   its `identifies` fields for the same reason; and every match through an array (an array of
  *   ids such as `userIds`, or a key inside an array of subdocuments such as `versions.createdBy`),
@@ -93,6 +96,20 @@ export type RetentionPeriod =
   /** Kept while a condition holds rather than for a fixed time (a suppression entry, while the objection stands). */
   | { expiresBy: 'condition'; until: string };
 
+type NonNullCondition = Readonly<{ notNull: true }>;
+export type ReferenceCondition = string | boolean | null | mongoose.mongo.ObjectId | NonNullCondition;
+
+export function isNonNullCondition(value: unknown): value is NonNullCondition {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'notNull' in value &&
+    Object.hasOwn(value, 'notNull') &&
+    value.notNull === true &&
+    Object.keys(value).length === 1
+  );
+}
+
 export type UserReference = ErasureAction & {
   path: string;
   /**
@@ -104,9 +121,9 @@ export type UserReference = ErasureAction & {
   matchBy: 'userId' | 'email';
   /**
    * Extra equality filter, e.g. `{ ownerType: 'User' }` when `ownerId` may also hold an organization id.
-   * `null` matches a path that is null or absent, as in a Mongo filter.
+   * `null` matches a path that is null or absent. `{ notNull: true }` matches a present, non-null scalar.
    */
-  where?: Readonly<Record<string, string | null>>;
+  where?: Readonly<Record<string, ReferenceCondition>>;
   /**
    * `personal` limits the reference to the person's own content, not their organization's. It is not
    * a literal filter: personal rows store `organizationId` as null, absent or `''`, or name one of
@@ -125,9 +142,10 @@ export type UserReference = ErasureAction & {
   /**
    * `reference` marks a `retain` whose person is only the actor on a record about someone else (the
    * admin who wrote a note or an audit entry): their export carries the matched paths, not the
-   * record, as for an `anonymize`.
+   * record, as for an `anonymize`. `document` marks an anonymized row as the person's own record
+   * before erasure, even though a redacted copy stays afterward.
    */
-  exportScope?: 'reference';
+  exportScope?: 'reference' | 'document';
   /**
    * The account purge (completeAccountDeletion.ts) writes this reference only after the user row is
    * deleted: `hardDeleteUser` follows it to the Stripe customers it cancels, and its delete guard to
@@ -150,6 +168,11 @@ export type DataHolder =
   | {
       kind: 'holder';
       references: readonly [UserReference, ...UserReference[]];
+      /**
+       * A second model for the same MongoDB collection. When the canonical holder is installed,
+       * only it participates in subject walks. These references cover deployments without it.
+       */
+      collectionAliasOf?: string;
       /** Never exported: credentials, token hashes, encrypted secrets, signed URLs, server-only diagnostics. */
       secretPaths?: readonly string[];
       /** Exported functions the erasure executor must call before walking this holder's references. */
@@ -212,6 +235,14 @@ export type DataHolder =
   | { kind: 'noUserData'; note: string; unrelatedPaths?: readonly string[] };
 
 export type DataHolderRegistry = Readonly<Record<string, DataHolder>>;
+
+export function isShadowedCollectionAlias(holder: DataHolder, registry: DataHolderRegistry): boolean {
+  return (
+    holder.kind === 'holder' &&
+    holder.collectionAliasOf !== undefined &&
+    Object.hasOwn(registry, holder.collectionAliasOf)
+  );
+}
 
 /** Kinds a premium overlay may classify its own models as; the rest describe core's own models. */
 export const CONTRIBUTED_DATA_HOLDER_KINDS = ['holder', 'viaParent', 'pseudonymous', 'noUserData'] as const;

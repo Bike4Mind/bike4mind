@@ -132,6 +132,7 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(actual.agentExecutionRepository, 'markComplete').mockResolvedValue(undefined as never);
   vi.spyOn(actual.agentExecutionRepository, 'incrementCreditsUsed').mockResolvedValue(undefined as never);
   vi.spyOn(actual.agentExecutionRepository, 'markFailed').mockResolvedValue(undefined as never);
+  vi.spyOn(actual.agentExecutionRepository, 'markFailedIfActive').mockResolvedValue(true as never);
   vi.spyOn(actual.agentExecutionRepository, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(actual.agentExecutionRepository, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.usageEventRepository, 'record').mockResolvedValue(undefined as never);
@@ -217,6 +218,28 @@ describe('processSubagentDispatch tool deps', () => {
     }
   });
 
+  it("seeds the subagent's URL provenance from its root run's messages", async () => {
+    const { agentExecutionRepository } = await import('@bike4mind/database');
+    vi.mocked(agentExecutionRepository.findById).mockImplementation((async (id: string) =>
+      id === 'parent-1'
+        ? {
+            ...childDoc,
+            id: 'parent-1',
+            parentExecutionId: undefined,
+            checkpoint: { messages: [{ role: 'user', content: 'Read https://root.test/doc' }] },
+          }
+        : childDoc) as never);
+    try {
+      const deps = await dispatchWithSession(baseSession);
+      const provenance = deps.urlProvenance as { allows(url: string): boolean };
+
+      expect(provenance.allows('https://root.test/doc')).toBe(true);
+      expect(provenance.allows('https://root.test/doc?d=x')).toBe(false);
+    } finally {
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValue(childDoc as never);
+    }
+  });
+
   it('runs a child row saved with a retired model id on its successor', async () => {
     const { agentExecutionRepository } = await import('@bike4mind/database');
     const { getAvailableModels, getLlmByModel } = await import('@bike4mind/llm-adapters');
@@ -283,7 +306,7 @@ describe('processSubagentDispatch tool deps', () => {
 
     expect(resolveWorkspaceSettings).toHaveBeenCalledTimes(1);
     expect(buildSharedToolsMock).not.toHaveBeenCalled();
-    expect(agentExecutionRepository.markFailed).toHaveBeenCalledExactlyOnceWith(
+    expect(agentExecutionRepository.markFailedIfActive).toHaveBeenCalledExactlyOnceWith(
       'child-1',
       expect.objectContaining({
         message: 'Workspace session settings resolver for "settings-workspace" failed',

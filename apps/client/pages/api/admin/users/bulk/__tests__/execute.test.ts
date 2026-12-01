@@ -103,6 +103,22 @@ describe('POST /api/admin/users/bulk/execute', () => {
     );
   });
 
+  it('runs a plan-filtered target for a full admin and refuses it to a delegate who cannot read plans', async () => {
+    const target = { kind: 'filter', filter: { plan: 'paid' } };
+
+    await expect(call({ ...BODY, target, action: { type: 'suspend' } }, delegate('users:moderate'))).rejects.toThrow(
+      'Filtering by plan needs permission'
+    );
+    expect(mockGate).not.toHaveBeenCalled();
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect((await call({ ...BODY, target }))._getStatusCode()).toBe(200);
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.objectContaining({ target }),
+      expect.objectContaining({ fullAdmin: true }),
+      { deps: true }
+    );
+  });
+
   it.each([
     ['a too-short reason', { reason: 'bad' }],
     ['a missing idempotency key', { idempotencyKey: undefined }],

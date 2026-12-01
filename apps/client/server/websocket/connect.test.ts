@@ -122,7 +122,7 @@ describe('websocket connect - token gates', () => {
 
     await connect();
 
-    expect(mockAssertSessionActive).toHaveBeenCalledWith('sid-9');
+    expect(mockAssertSessionActive).toHaveBeenCalledWith('sid-9', 'user-1');
     expect(mockConnectionCreate).toHaveBeenCalledWith(
       expect.objectContaining({ sid: 'sid-9', tokenVersion: 3, authExpiresAt: GATEWAY_CAP_EXPIRY })
     );

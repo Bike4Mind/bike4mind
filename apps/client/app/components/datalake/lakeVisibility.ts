@@ -63,7 +63,7 @@ export const canConnectLakeConnector = (lake: {
   isCreator?: boolean;
 }): boolean => (lake.organizationId ? !!lake.canManage : !!lake.isCreator);
 
-export const DRAFT_LAKE_TOOLTIP = 'Draft - not grounding answers until published';
+export const DRAFT_LAKE_TOOLTIP = 'Draft - not grounding answers until live';
 
 /**
  * Only 'active' lakes ground answers. A missing status means a pre-status-field user lake (draft),

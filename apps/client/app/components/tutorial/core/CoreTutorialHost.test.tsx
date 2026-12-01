@@ -9,15 +9,22 @@ const runData = vi.hoisted(() => ({
   modules: [] as TutorialRunModule[],
   progress: {} as Record<string, TutorialProgressEntry>,
   failed: false,
-  session: 's1',
+  session: 's1' as string | null,
+  path: '/notebooks/s1',
 }));
 const launcher = vi.hoisted(() => ({ start: vi.fn(), resume: vi.fn() }));
 const toast = vi.hoisted(() => vi.fn());
+const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
 vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => enabled.current }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ currentSessionId: runData.session }) }));
-vi.mock('@client/app/hooks/data/sessions', () => ({ useGetSessionQuests: () => ({ data: undefined }) }));
+vi.mock('@client/app/hooks/data/sessions', () => ({
+  useGetSessionQuests: (sessionId: string | null) => {
+    questsFor(sessionId);
+    return { data: undefined };
+  },
+}));
 vi.mock('@client/app/hooks/tutorials/useTutorialRun', () => ({
   useTutorialRunModules: () => ({
     data: runData.modules,
@@ -27,19 +34,26 @@ vi.mock('@client/app/hooks/tutorials/useTutorialRun', () => ({
   }),
   useTutorialProgress: () => ({ data: runData.progress, isError: false, isPending: false }),
 }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) =>
+    select({ pathname: runData.path }),
+}));
 vi.mock('../agentMode', () => ({ useTutorialAutoRouteOff: () => undefined }));
 vi.mock('../TutorialRunner', () => ({
   OFF_NOTICE: 'off',
+  LANDED_EARLIER_NOTICE: 'landed earlier',
   TutorialRunner: () => <div data-testid="runner-stub" />,
 }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('./TutorialPicker', () => ({ TutorialPicker: () => null }));
 vi.mock('./useCoreTutorialLauncher', () => ({ useCoreTutorialLauncher: () => launcher }));
 
+import { PROJECTS_STEPS } from '@bike4mind/server-utils/tutorials/modules/projects/steps';
 import { CORE_TUTORIALS_API_BASE } from '../hostBase';
 import { resetTutorialStores, tutorialStoreFor } from '../useTutorialStore';
 import { CoreTutorialHost } from './CoreTutorialHost';
+import { readTabWalk, writeTabWalk } from './pickUp';
 import { useTutorialPicker } from './tutorialPickerStore';
 
 const firstSteps: TutorialRunModule = {
@@ -84,6 +98,8 @@ afterEach(() => {
   runData.progress = {};
   runData.failed = false;
   runData.session = 's1';
+  runData.path = '/notebooks/s1';
+  sessionStorage.clear();
   vi.clearAllMocks();
   useTutorialPicker.setState({ open: false, requestedTrack: null, walkOnScreen: false, walkPrompt: null });
 });
@@ -212,6 +228,164 @@ describe('CoreTutorialHost', () => {
       walkAt('a');
       expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
       expect(useTutorialPicker.getState().walkPrompt).toBeNull();
+    });
+  });
+  describe('a reload on a page outside any notebook', () => {
+    const projects: TutorialRunModule = {
+      ...firstSteps,
+      id: 'projects',
+      track: 'work',
+      steps: PROJECTS_STEPS,
+    } as unknown as TutorialRunModule;
+
+    /** The tab showed the walk on s1 before the reload; now no notebook is open and the page is `path`. */
+    const reloadAt = (stepId: string, path: string, { tabShowedIt = true, status = 'in_progress' } = {}) => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId, status } as TutorialProgressEntry };
+      runData.session = null;
+      runData.path = path;
+      if (tabShowedIt) writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+      return renderHost();
+    };
+
+    // Every step of the Projects tour. A dialog step (no anchor) comes back at the step that opens its dialog.
+    it.each([
+      ['projects-open', '/projects', 'projects-open'],
+      ['projects-create', '/projects', 'projects-create'],
+      ['projects-name', '/projects', 'projects-create'],
+      ['projects-files-tab', '/projects/p1', 'projects-files-tab'],
+      ['projects-pick-file', '/projects/p1', 'projects-files-tab'],
+      ['projects-notebooks-tab', '/projects/p1', 'projects-notebooks-tab'],
+      ['projects-pick-notebook', '/projects/p1', 'projects-notebooks-tab'],
+      ['projects-open-notebook', '/projects/p1', 'projects-open-notebook'],
+      ['projects-ask', '/projects/p1', 'projects-ask'],
+      ['projects-done', '/projects/p1', 'projects-done'],
+    ])('picks the walk up on %s at %s, with the card on %s', (saved, path, shown) => {
+      reloadAt(saved, path);
+      expect(screen.getByTestId('runner-stub')).toBeInTheDocument();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toMatchObject({
+        moduleId: 'projects',
+        sessionId: 's1',
+        stepId: shown,
+      });
+      expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
+      if (shown === saved) expect(toast).not.toHaveBeenCalled();
+      else expect(toast).toHaveBeenCalledWith('landed earlier');
+    });
+
+    it('does not pick a walk up in a fresh tab, which showed none', () => {
+      reloadAt('projects-files-tab', '/projects/p1', { tabShowedIt: false });
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(screen.queryByTestId('runner-stub')).not.toBeInTheDocument();
+    });
+
+    it('leaves a walk the user left', () => {
+      reloadAt('projects-files-tab', '/projects/p1', { status: 'left' });
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toBeNull();
+    });
+
+    it('waits for a notebook route to open its session, and picks up that notebook walk alone', () => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId: 'projects-ask' } };
+      runData.session = null;
+      runData.path = '/notebooks/s1';
+      writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+      const { rerender } = renderHost();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(screen.queryByTestId('runner-stub')).not.toBeInTheDocument();
+
+      runData.session = 's1';
+      rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <CoreTutorialHost />
+        </QueryClientProvider>
+      );
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('projects-ask');
+      expect(screen.getByTestId('runner-stub')).toBeInTheDocument();
+    });
+
+    it('does not pick up another module that shares the tab walk session', () => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId: 'projects-files-tab' } };
+      runData.session = null;
+      runData.path = '/projects/p1';
+      writeTabWalk({ moduleId: 'first-steps', sessionId: 's1' });
+      renderHost();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toBeNull();
+    });
+
+    it('keeps the tab walk when a reload on another notebook finds nothing to pick up', () => {
+      enabled.current = true;
+      runData.modules = [projects];
+      runData.progress = { projects: { ...inProgressOnS1, stepId: 'projects-files-tab' } };
+      runData.session = 's2';
+      runData.path = '/notebooks/s2';
+      writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+      renderHost();
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toEqual({ moduleId: 'projects', sessionId: 's1' });
+    });
+
+    it('keeps the tab walk while the lists are not in yet, so a second reload still finds it', () => {
+      runData.failed = true;
+      reloadAt('projects-files-tab', '/projects/p1');
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toEqual({ moduleId: 'projects', sessionId: 's1' });
+    });
+
+    it('does not pick the walk up again once the user leaves it', () => {
+      const { rerender } = reloadAt('projects-files-tab', '/projects/p1');
+      act(() => tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().end());
+      runData.path = '/projects';
+      rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <CoreTutorialHost />
+        </QueryClientProvider>
+      );
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
+      expect(readTabWalk()).toBeNull();
+    });
+  });
+
+  describe('which page shows the running walk', () => {
+    const walkOnS1At = (session: string | null, path: string) => {
+      enabled.current = true;
+      runData.modules = [firstSteps];
+      runData.session = session;
+      runData.path = path;
+      tutorialStoreFor(CORE_TUTORIALS_API_BASE)
+        .getState()
+        .begin({ moduleId: 'first-steps', sessionId: 's1', stepId: 'a', version: 1 });
+      renderHost();
+    };
+
+    it('shows it outside any notebook when none is open', () => {
+      walkOnS1At(null, '/projects');
+      expect(screen.getByTestId('runner-stub')).toBeInTheDocument();
+      // The walk's own quests, so a message of the user's own still ends it there.
+      expect(questsFor).toHaveBeenLastCalledWith('s1');
+    });
+
+    it('hides it on the new-notebook page', () => {
+      walkOnS1At(null, '/new');
+      expect(screen.queryByTestId('runner-stub')).not.toBeInTheDocument();
+    });
+
+    it('hides it outside a notebook while another notebook is the open one', () => {
+      walkOnS1At('s2', '/projects');
+      expect(screen.queryByTestId('runner-stub')).not.toBeInTheDocument();
+    });
+
+    it('remembers the walk for this tab while it runs, and forgets it once it ends', () => {
+      walkOnS1At('s1', '/notebooks/s1');
+      expect(readTabWalk()).toEqual({ moduleId: 'first-steps', sessionId: 's1' });
+      act(() => tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().end());
+      expect(readTabWalk()).toBeNull();
     });
   });
 });

@@ -49,10 +49,21 @@ describe('final DLQ failure recording', () => {
       errorMessage: 'request timed out',
       category: 'timeout',
       consumerVersion: expect.any(String),
+      consumerCommit: 'unknown',
       failedAt: expect.any(Date),
     });
     expect(JSON.stringify(h.record.mock.calls)).not.toContain('userContent');
     expect(h.send).toHaveBeenCalledOnce();
+  });
+
+  it('records the commit stamped on the consumer at deploy', async () => {
+    vi.stubEnv('B4M_DEPLOY_COMMIT', 'c'.repeat(40));
+    try {
+      await recordFinalDlqFailures(event('3'), new Error('failed'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(h.record.mock.calls[0][0].consumerCommit).toBe('c'.repeat(40));
   });
 
   it('does not write without a valid redrive policy or receive count', async () => {

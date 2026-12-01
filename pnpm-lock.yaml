@@ -2403,6 +2403,9 @@ importers:
       '@aws-sdk/client-wafv2':
         specifier: ^3.1150.0
         version: 3.1151.0
+      '@babel/standalone':
+        specifier: ^8.0.4
+        version: 8.0.4
       '@bike4mind/agents':
         specifier: workspace:*
         version: link:../../b4m-core/agents
@@ -2515,6 +2518,9 @@ importers:
       '@types/aws-lambda':
         specifier: ^8.10.162
         version: 8.10.162
+      '@types/babel__standalone':
+        specifier: ^7.1.9
+        version: 7.1.9
       '@types/express':
         specifier: ^4.17.17
         version: 4.17.23

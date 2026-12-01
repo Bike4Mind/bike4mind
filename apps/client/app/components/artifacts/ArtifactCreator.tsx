@@ -35,6 +35,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { toast } from 'sonner';
 import { type BaseArtifact } from '@bike4mind/common';
 import { type ArtifactMutationResponse } from './types';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 interface ArtifactType {
   type: string;
@@ -556,6 +557,7 @@ export const ArtifactCreator: React.FC<ArtifactCreatorProps> = ({
                               className="artifact-creator-remove-tag-button"
                               size="sm"
                               onClick={() => removeTag(tag)}
+                              sx={CHIP_DECORATOR_BUTTON_SX}
                             >
                               <RemoveIcon />
                             </IconButton>

@@ -1,8 +1,6 @@
 import {
   FeedbackModel,
   buildFeedbackRollupPipeline,
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
   toFeedbackRollupResponse,
   type FeedbackRollupFacet,
 } from '@bike4mind/database';
@@ -59,7 +57,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const to = parseFeedbackRollupBound(query.to);
 
     const { pipeline, facetStages } = buildFeedbackRollupPipeline({ userId }, from, to);
-    const [facet] = (await executeFacetCompatible(FeedbackModel, convertPipelineForDocumentDB(pipeline), facetStages, {
+    const [facet] = (await FeedbackModel.aggregate([...pipeline, { $facet: facetStages }], {
       maxTimeMS: FEEDBACK_ROLLUP_MAX_TIME_MS,
     })) as FeedbackRollupFacet[];
 

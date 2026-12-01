@@ -33,6 +33,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,8 +51,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.media.MediaImageLoader
+import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
 import com.bike4mind.kit.media.MediaError
+import com.bike4mind.kit.media.MediaExportController
 import com.bike4mind.kit.media.MediaGalleryState
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaKind
@@ -64,25 +67,51 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
     val controller = graph.mediaGallery(viewModelScope).also { it.load() }
 
     /**
-     * The file open full screen. Here rather than in the composition so it survives rotation; each open gets a
-     * fresh controller, cancelled on close, so a reopened file checks its URL again and never reopens on an old error.
+     * The files open full screen, the last on top: a lineage chip opens another file over the current one, and back
+     * returns to it. Here rather than in the composition so it survives rotation; each open gets fresh controllers,
+     * cancelled on close, so a reopened file checks its URL again and never reopens on an old error.
      */
-    val openDetail = MutableStateFlow<MediaDetailController?>(null)
-    private var detailJob: Job? = null
+    val openDetail = MutableStateFlow<List<MediaDetailSession>>(emptyList())
 
+    /** From the grid: replaces anything open. */
     fun open(item: MediaItem) {
-        close()
-        val job = SupervisorJob(viewModelScope.coroutineContext[Job])
-        detailJob = job
-        openDetail.value = graph.mediaDetail(item, CoroutineScope(viewModelScope.coroutineContext + job)).also { it.prepare() }
+        closeAll()
+        push(item)
     }
 
+    /** From a lineage chip: opens over the current file. */
+    fun push(item: MediaItem) {
+        val job = SupervisorJob(viewModelScope.coroutineContext[Job])
+        val scope = CoroutineScope(viewModelScope.coroutineContext + job)
+        val session = MediaDetailSession(
+            detail = graph.mediaDetail(item, scope).also { it.prepare() },
+            export = graph.mediaExport(scope),
+            lineage = graph.lineage(item.id, scope).also { it.load() },
+            job = job,
+        )
+        openDetail.value = openDetail.value + session
+    }
+
+    /** Back from the file on top. */
     fun close() {
-        detailJob?.cancel()
-        detailJob = null
-        openDetail.value = null
+        val top = openDetail.value.lastOrNull() ?: return
+        top.job.cancel()
+        openDetail.value = openDetail.value.dropLast(1)
+    }
+
+    private fun closeAll() {
+        openDetail.value.forEach { it.job.cancel() }
+        openDetail.value = emptyList()
     }
 }
+
+/** One open file's controllers, sharing [job]. */
+class MediaDetailSession(
+    val detail: MediaDetailController,
+    val export: MediaExportController,
+    val lineage: LineageController,
+    val job: Job,
+)
 
 /**
  * The Studio gallery (code name: media): a grid of the user's generated images, video and audio, filterable by
@@ -100,9 +129,12 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     // Hoisted above the detail branch so closing a file returns to the same scroll position.
     val gridState = rememberLazyGridState()
 
-    openDetail?.let { detail ->
+    openDetail.lastOrNull()?.let { session ->
         BackHandler(onBack = model::close)
-        MediaDetailScreen(graph = graph, controller = detail, onBack = model::close)
+        // Keyed so a file opened over another starts with fresh screen state.
+        key(session) {
+            MediaDetailScreen(graph = graph, session = session, onBack = model::close, onOpen = model::push)
+        }
         return
     }
 
