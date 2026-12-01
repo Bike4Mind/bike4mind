@@ -12,6 +12,8 @@ import {
   hasDefaultBundle,
   findOversized,
   missingTracedFiles,
+  parseInitImport,
+  serverInitImportProblem,
   LAMBDA_UNZIPPED_LIMIT_BYTES,
 } from '../check-opennext-build.mjs';
 
@@ -162,6 +164,49 @@ describe('missingTracedFiles', () => {
       'server/never-built.js',
     ]);
     expect(missingTracedFiles({ files, standaloneNextDir, bundleNextDir })).toEqual(dropped);
+  });
+});
+
+describe('parseInitImport', () => {
+  it('reads the file infra/nextServerInit.ts loads during Lambda init', () => {
+    const source = fs.readFileSync(path.join(repoRoot, 'infra/nextServerInit.ts'), 'utf8');
+    expect(parseInitImport(source)).toBe('index.mjs');
+  });
+
+  it('throws when there is not exactly one init import', () => {
+    expect(() => parseInitImport("export const X = 'outer:await import(BUNDLE);';")).toThrow(/found 0/);
+    expect(() => parseInitImport('outer:await import("./a.mjs");\nouter:await import("./b.mjs");')).toThrow(/found 2/);
+  });
+});
+
+describe('serverInitImportProblem', () => {
+  const bundleWith = (...files) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opennext-handler-'));
+    dirs.push(dir);
+    for (const file of files) fs.writeFileSync(path.join(dir, file), '');
+    return dir;
+  };
+
+  it('passes when the handler is index.handler and the bundle has index.mjs', () => {
+    expect(serverInitImportProblem({ handler: 'index.handler' }, bundleWith('index.mjs'), 'index.mjs')).toBeUndefined();
+  });
+
+  it('fails on another handler and names infra/nextServerInit.ts', () => {
+    const problem = serverInitImportProblem({ handler: 'server.handler' }, bundleWith('server.mjs'), 'index.mjs');
+    expect(problem).toMatch(/handler is "server\.handler".*needs "index\.handler"/);
+    expect(problem).toContain('infra/nextServerInit.ts');
+  });
+
+  it('fails when the imported file is missing from the bundle', () => {
+    expect(serverInitImportProblem({ handler: 'index.handler' }, bundleWith(), 'index.mjs')).toMatch(
+      /index\.mjs, which infra\/nextServerInit\.ts imports during Lambda init, is missing/
+    );
+  });
+
+  it('fails when SST would resolve the handler to a different file than the init import', () => {
+    expect(
+      serverInitImportProblem({ handler: 'index.handler' }, bundleWith('index.js', 'index.mjs'), 'index.mjs')
+    ).toMatch(/SST's wrapper will import \.\/index\.js/);
   });
 });
 
