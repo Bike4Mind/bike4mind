@@ -191,6 +191,15 @@ describe('DLQ triage collection', () => {
       expect(h.delivered).toHaveBeenCalledWith('dlq-fix-expiry:fixture:message-0');
     });
 
+    it('caps the notice size but tells the owner how many are expiring', async () => {
+      triageWith(() => evidence('verified', 'within-24-hours'));
+      const result = await collectDlqTriage('app-test-dlq-fixture-messages', 'https://example.test');
+      expect(result!.noticeKeys!.length).toBeGreaterThan(0);
+      expect(result!.noticeKeys!.length).toBeLessThan(10);
+      expect(result!.section).toContain('Owner Accounts: 10 dead letters have a verified fix running');
+      expect(result!.section).toContain(`Showing ${result!.noticeKeys!.length} of 10`);
+    });
+
     it.each([
       ['an unverified fix', 'unverified', 'within-24-hours'],
       ['no fix', 'unavailable', 'within-24-hours'],

@@ -50,11 +50,20 @@ export function buildDlqTriageSection(
 
 export type DlqFixExpiry = { messageId: string; evidence: DlqTriageEvidence };
 
-/** Tells the registered owner that dead letters with a verified, running fix are about to expire. */
-export function buildDlqFixExpirySection(queueLabel: string, expiring: DlqFixExpiry[], appUrl?: string): string {
+/**
+ * Tells the registered owner that dead letters with a verified, running fix are about to expire.
+ * `total` counts every such sampled dead letter, so a size-capped notice still says how many are at stake.
+ */
+export function buildDlqFixExpirySection(
+  queueLabel: string,
+  expiring: DlqFixExpiry[],
+  appUrl?: string,
+  total = expiring.length
+): string {
   const owner = expiring.find(item => item.evidence.owner)?.evidence.owner ?? 'unregistered';
+  const shown = total > expiring.length ? ` Showing ${expiring.length} of ${total}; the rest are in the console.` : '';
   return [
-    `Owner ${escape(owner)}: ${expiring.length} dead letter${expiring.length === 1 ? ' has' : 's have'} a verified fix running on ${escape(queueLabel)} and ${expiring.length === 1 ? 'expires' : 'expire'} within 24 hours. Decide whether to replay before they expire; nothing is replayed automatically.`,
+    `Owner ${escape(owner)}: ${total} dead letter${total === 1 ? ' has' : 's have'} a verified fix running on ${escape(queueLabel)} and ${total === 1 ? 'expires' : 'expire'} within 24 hours. Decide whether to replay before they expire; nothing is replayed automatically.${shown}`,
     ...expiring.map(({ messageId, evidence }) => {
       const pr = evidence.fixPr ? ` Fix: ${escape(evidence.fixPr.repository)}#${evidence.fixPr.pullNumber}.` : '';
       const expires = evidence.expiry.estimatedExpiresAt

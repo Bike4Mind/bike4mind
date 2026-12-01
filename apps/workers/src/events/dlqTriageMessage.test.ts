@@ -88,5 +88,17 @@ describe('DLQ triage grouping and fix expiry notice', () => {
     expect(text).toContain('nothing is replayed automatically');
     expect(text).toContain('Dead letter 12345678: Fix: o/r#7. Estimated expiry 2026-12-02T00:00:00.000Z.');
     expect(text).toContain('dlqMessage=123456789-secret');
+    expect(text).not.toContain('Showing');
+  });
+
+  it('reports the full count when the notice lists only some of them', () => {
+    const evidence = {
+      ...facts('abcdef0123456789'),
+      fixVerification: 'verified',
+      expiry: { status: 'within-24-hours', estimatedExpiresAt: null, explanation: 'x' },
+    } as never;
+    const text = buildDlqFixExpirySection('fixture', [{ messageId: 'aaaaaaaa-1', evidence }], undefined, 10);
+    expect(text).toContain('Owner Accounts: 10 dead letters have a verified fix running on fixture and expire');
+    expect(text).toContain('Showing 1 of 10; the rest are in the console.');
   });
 });

@@ -117,10 +117,10 @@ async function collect(alarmName: string, appUrl: string | undefined, deadline: 
     // The owner notice goes first: a verified fix about to expire needs a decision before any recommendation.
     for (const item of expiring) {
       if (Date.now() >= deadline) break;
-      if (buildDlqFixExpirySection(label, [...notices, item], appUrl).length > 900) break;
+      if (buildDlqFixExpirySection(label, [...notices, item], appUrl, expiring.length).length > 900) break;
       if (await dlqTriageDeliveryRepository.claim(fixExpiryKey(label, item.messageId))) notices.push(item);
     }
-    const noticeSection = notices.length ? buildDlqFixExpirySection(label, notices, appUrl) : '';
+    const noticeSection = notices.length ? buildDlqFixExpirySection(label, notices, appUrl, expiring.length) : '';
     for (const suggestion of suggestions.values()) {
       if (Date.now() >= deadline) break;
       if (noticeSection.length + buildDlqTriageSection(label, [...claimed, suggestion], appUrl).length > 1_800) break;
