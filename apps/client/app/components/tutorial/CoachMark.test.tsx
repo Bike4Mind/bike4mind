@@ -559,6 +559,21 @@ describe('CoachMark', () => {
       await waitFor(() => expect(cardEl).toHaveStyle({ bottom: `${900 - 795 + 12}px` }));
     });
 
+    it('ignores a dialog kept mounted while closed, docking in its corner', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      // Joy portals a modal's root straight into the body and marks it hidden while closed.
+      const closedRoot = document.body.appendChild(document.createElement('div'));
+      closedRoot.className = 'MuiModal-root MuiModal-hidden';
+      render(addNotebooks(1500), { container: closedRoot });
+      render(<CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      expect(cardEl).toHaveStyle({ left: '24px', bottom: '24px' });
+      closedRoot.remove();
+    });
+
     it('docks in its corner once the dialog closes', async () => {
       sizeWindow(1500, 900);
       boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));

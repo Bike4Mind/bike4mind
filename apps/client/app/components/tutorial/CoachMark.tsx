@@ -351,7 +351,9 @@ function useDialogObstacles(enabled: boolean) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const top = topModalDialog();
-        const dialog = top && !top.classList.contains('MuiDrawer-content') ? top : null;
+        // A modal kept mounted while closed can lose aria-hidden; its buttons are not there to keep clear of.
+        const closed = !!bodyChildOf(top)?.matches(CLOSED_MODAL_ROOT);
+        const dialog = top && !top.classList.contains('MuiDrawer-content') && !closed ? top : null;
         const clips = new Map<HTMLElement, Rect | null>();
         const rectsOf = (selector: string) =>
           dialog
