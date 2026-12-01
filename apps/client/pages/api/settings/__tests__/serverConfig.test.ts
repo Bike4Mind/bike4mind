@@ -16,15 +16,15 @@ vi.mock('sst', () => ({
 }));
 vi.mock('@server/utils/deploymentMediaOrigins', () => ({ resolveWhatsNewUpstreamOrigin: () => '' }));
 
-vi.mock('@bike4mind/database', () => ({
-  apiKeyRepository: { name: 'apiKeys' },
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: { name: 'apiKeys' } }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { name: 'adminSettings' },
 }));
 
 const resolveToolAvailability = vi.fn().mockResolvedValue({ weather_info: true });
 const getEffectiveLLMApiKeys = vi.fn();
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a) },
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a),
 }));
 vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   resolveToolAvailability: (...a: unknown[]) => resolveToolAvailability(...a),
@@ -32,7 +32,7 @@ vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   isLocalEmbedderAvailable: vi.fn(),
 }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
 
 // The resolution rule itself is pinned in packages/server-utils/src/embeddings/effectiveEmbeddingModel.test.ts; what
 // belongs here is only how this route adapts it for the wire.

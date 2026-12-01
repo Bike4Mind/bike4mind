@@ -1,4 +1,4 @@
-import { BaseStorage } from '@bike4mind/utils';
+import type { BaseStorage } from '@bike4mind/utils';
 import type { ILatticeModelRepository } from '../../../latticeService/latticeModelService';
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 import { type ICompletionBackend, type ICompletionOptionTools } from '@bike4mind/llm-adapters';

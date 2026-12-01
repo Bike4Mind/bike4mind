@@ -63,6 +63,8 @@ export default defineConfig({
     'src/decisionProviders/index.ts',
     // Batch-first embedding provider interface, registry and adapters. Same isolation as videoProviders.
     'src/embeddingProviders/index.ts',
+    // Credential resolution alone, without the embedding adapters and their SDKs.
+    'src/embeddingProviders/credentials.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

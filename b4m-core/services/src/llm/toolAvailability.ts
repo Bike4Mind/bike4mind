@@ -16,7 +16,7 @@
  */
 import { ApiKeyType, hasKeylessCloudEmbedder, isPlaceholderApiKey, type B4MLLMTools } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import {
   getEffectiveApiKey,
   getEffectiveLLMApiKeys,

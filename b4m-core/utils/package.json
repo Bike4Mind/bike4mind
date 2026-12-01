@@ -280,6 +280,16 @@
         "default": "./dist/embeddingProviders/index.cjs"
       }
     },
+    "./embeddingCredentials": {
+      "import": {
+        "types": "./dist/embeddingProviders/credentials.d.mts",
+        "default": "./dist/embeddingProviders/credentials.mjs"
+      },
+      "require": {
+        "types": "./dist/embeddingProviders/credentials.d.cts",
+        "default": "./dist/embeddingProviders/credentials.cjs"
+      }
+    },
     "./imageProviders": {
       "import": {
         "types": "./dist/imageProviders/index.d.mts",

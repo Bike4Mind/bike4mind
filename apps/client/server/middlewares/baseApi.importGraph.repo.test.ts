@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Every API route loads baseApi.ts, so its import graph is the floor of every cold start. Walks value
- * imports and top-level require()/import() calls from it and from two common routes through local
+ * imports and top-level require()/import() calls from it and from three common routes through local
  * files, the client aliases, @bike4mind/server-utils, @bike4mind/database and the b4m-core packages
  * (source), and pins what must stay out.
  */
@@ -18,6 +18,8 @@ const ENTRIES = [
   'apps/client/server/middlewares/baseApi.ts',
   'apps/client/pages/api/identify.ts',
   'apps/client/pages/api/sessions/index.ts',
+  // Fetched on every signed-in app load.
+  'apps/client/pages/api/settings/serverConfig.ts',
 ];
 
 // A route that imports models one file at a time compiles a couple dozen; a barrel compiles hundreds.
