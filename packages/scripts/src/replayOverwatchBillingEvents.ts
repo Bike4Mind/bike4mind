@@ -20,10 +20,12 @@ import { TERMINAL_SUBSCRIPTION_STATUSES, type ISubscription } from '@bike4mind/s
 
 // Replays billing analytics events dropped in a window: rebuilds the Overwatch billing events the
 // window's Stripe events produced, and sends the ones Overwatch never recorded straight to its
-// analytics queue. The ingest route cannot take them: it refuses a timestamp older than 24h. Every event is built through the builders the live
-// trigger sites use (billingEventTriggers.ts, signupEvents.ts buildBillingEvents), so its eventId
-// is the live one and the consumer's eventId dedupe makes a rerun, or an event that did arrive, a
-// no-op. CLI: ./replay-overwatch-billing-events.ts.
+// analytics queue. The ingest route cannot take them: it refuses a timestamp older than 24h.
+// Events are built through the builders the live trigger sites use (billingEventTriggers.ts,
+// signupEvents.ts buildBillingEvents), so the eventId is the live one and the consumer's eventId
+// dedupe makes a rerun, or an event that did arrive, a no-op. The timestamp is the Stripe event
+// time; user-derived fields (copy set from acquisition, etc.) are read as of the replay.
+// CLI: ./replay-overwatch-billing-events.ts.
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_WINDOW_MS = 24 * HOUR_MS;
@@ -85,6 +87,8 @@ export type ReplayDeps = {
   subscriptionUser(row: ISubscription): Promise<PurchaseCreditUser | null>;
   subscriptionCheckoutVisitId(subscriptionId: string): Promise<string | undefined>;
   creditPurchaseVisitId(paymentIntentId: string): Promise<string | undefined>;
+  /** Whether grantCreditPurchase's ledger row for this payment intent exists. */
+  creditGranted(paymentIntentId: string): Promise<boolean>;
   /** The eventIds among these that Overwatch has recorded (OverwatchSeenEvent). */
   isSeen(eventIds: string[]): Promise<ReadonlySet<string>>;
   /** Enqueue events on the Overwatch analytics queue, one message per event. */
@@ -196,6 +200,12 @@ async function rebuild(
       if (metadata.stage && metadata.stage !== deps.stage) return { type, outcome: NOT_EMITTED };
       const userId = subscriptionPurchaseUserId(metadata, subscription);
       if (!userId) return { type, outcome: NOT_EMITTED };
+      if (!(await deps.findSubscriptionRow(subscriptionId))) {
+        return {
+          type,
+          outcome: { kind: 'uncertain', reason: 'no subscription row; the live handler emits only after writing it' },
+        };
+      }
       const payer = await deps.findUserById(userId);
       const visitId =
         invoice.billing_reason === 'subscription_create'
@@ -217,6 +227,15 @@ async function rebuild(
       if (intent.metadata?.environment !== deps.stage) return { type, outcome: NOT_EMITTED };
       const buyer = await deps.creditBuyer(customerIdOf(intent), intent.metadata?.userId);
       if (!buyer) return { type, outcome: NOT_EMITTED };
+      if (!(await deps.creditGranted(intent.id))) {
+        return {
+          type,
+          outcome: {
+            kind: 'uncertain',
+            reason: 'no credit grant recorded for this payment intent; the live handler emits only after the grant',
+          },
+        };
+      }
       const visitId = await deps.creditPurchaseVisitId(intent.id);
       return { type, outcome: built(purchaseBillingEvent(creditPackPurchase({ intent, buyer, visitId }))) };
     }

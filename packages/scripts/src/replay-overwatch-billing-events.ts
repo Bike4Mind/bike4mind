@@ -26,7 +26,7 @@
 
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { OverwatchSeenEvent, userRepository } from '@bike4mind/database';
+import { OverwatchSeenEvent, creditTransactionRepository, userRepository } from '@bike4mind/database';
 import {
   creditBuyerForEvents,
   purchaseVisitId,
@@ -126,6 +126,8 @@ async function main() {
     subscriptionUser: subscriptionEventUser,
     subscriptionCheckoutVisitId,
     creditPurchaseVisitId: purchaseVisitId,
+    creditGranted: async paymentIntentId =>
+      !!(await creditTransactionRepository.findByPaymentIntentId(paymentIntentId)),
     isSeen: async eventIds => {
       const rows = await OverwatchSeenEvent.find({ eventId: { $in: eventIds } }, { eventId: 1 }).lean();
       return new Set(rows.map(row => row.eventId));

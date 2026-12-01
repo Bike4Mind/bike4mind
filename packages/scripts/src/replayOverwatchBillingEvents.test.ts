@@ -103,6 +103,7 @@ function deps(events: Stripe.Event[], seen: string[] = [], subscriptionRow: Subs
     subscriptionUser: vi.fn(async () => payer),
     subscriptionCheckoutVisitId: vi.fn(async () => undefined),
     creditPurchaseVisitId: vi.fn(async () => undefined),
+    creditGranted: vi.fn(async () => true),
     isSeen: vi.fn(async (eventIds: string[]) => new Set(eventIds.filter(id => seen.includes(id)))),
     send,
   };
@@ -276,6 +277,27 @@ describe('replayOverwatchBillingEvents', () => {
       now: NOW,
     });
     expect(report.rows['purchase (subscription)']).toMatchObject({ rebuilt: 0, notEmitted: 1 });
+  });
+});
+
+describe('purchase without its live write', () => {
+  it.each([
+    ['purchase (credits)', creditPaid],
+    ['purchase (subscription)', invoicePaid],
+  ] as const)('reports %s as uncertain, and sends nothing, when the write is missing', async (type, event) => {
+    const { deps: d, send } = deps([event]);
+    vi.mocked(d.creditGranted).mockResolvedValue(false);
+    vi.mocked(d.findSubscriptionRow).mockResolvedValue(null);
+    const report = await replayOverwatchBillingEvents({
+      window: WINDOW,
+      execute: true,
+      runId: 'run_1',
+      deps: d,
+      now: NOW,
+    });
+    expect(report.rows[type]).toMatchObject({ rebuilt: 0, uncertain: 1, notEmitted: 0 });
+    expect(report.uncertain).toEqual([expect.objectContaining({ type, stripeEventId: event.id })]);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
