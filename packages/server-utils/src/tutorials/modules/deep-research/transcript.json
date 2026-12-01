@@ -117,21 +117,24 @@
           "title": "Solar power basics",
           "description": "How solar output depends on sunshine, space and upkeep.",
           "status": "complete",
-          "timestamp": "2026-01-01T00:00:12Z"
+          "timestamp": "2026-01-01T00:00:12Z",
+          "type": "web_url"
         },
         {
           "url": "https://example.org/wind-basics",
           "title": "Wind power basics",
           "description": "How site wind speed, noise and distance shape a wind project.",
           "status": "complete",
-          "timestamp": "2026-01-01T00:00:25Z"
+          "timestamp": "2026-01-01T00:00:25Z",
+          "type": "web_url"
         },
         {
           "url": "https://example.org/hybrid-grids",
           "title": "Mixing solar and wind",
           "description": "Why combined systems give steadier supply.",
           "status": "complete",
-          "timestamp": "2026-01-01T00:00:40Z"
+          "timestamp": "2026-01-01T00:00:40Z",
+          "type": "web_url"
         }
       ]
     }
