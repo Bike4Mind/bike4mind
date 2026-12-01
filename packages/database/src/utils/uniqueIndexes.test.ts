@@ -3,6 +3,12 @@ import mongoose, { Schema } from 'mongoose';
 import { createMongoServer } from '../__test__/createMongoServer';
 import { createModelCollections, createModelIndexes } from '../modelStorageSync';
 import { LakeConnectorClaim, lakeConnectorClaimRepository } from '../models/infra/integrations/LakeConnectorClaimModel';
+import { ArenaVote, arenaVoteRepository } from '../models/social/ArenaVoteModel';
+import {
+  OrgAdminNotificationPrefModel,
+  orgAdminNotificationPrefRepository,
+} from '../models/infra/admin/OrgAdminNotificationPrefModel';
+import { AdminSettings, adminSettingsRepository } from '../models/infra/ops/AdminSettingsModel';
 import { assertUniqueIndexes, UniqueIndexMissingError } from './uniqueIndexes';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
@@ -98,6 +104,33 @@ describe('assertUniqueIndexes', () => {
     const Guard = freshModel();
     await Guard.createIndexes();
     await expect(assertUniqueIndexes(Guard, [{ status: 1 }])).rejects.toThrow('declares no unique index');
+  });
+});
+
+// Runs before the tryAcquire test below, whose migrator sync builds these models' indexes too.
+describe('claim paths with autoIndex off and no unique index built', () => {
+  const organizationId = new mongoose.Types.ObjectId().toString();
+  const userId = new mongoose.Types.ObjectId().toString();
+
+  it('arenaVoteRepository.serve writes nothing', async () => {
+    await expect(
+      arenaVoteRepository.serve({ userId, pairId: 'pair-1', swapped: false, isGold: false })
+    ).rejects.toThrow(UniqueIndexMissingError);
+    expect(await ArenaVote.countDocuments()).toBe(0);
+  });
+
+  it('orgAdminNotificationPrefRepository.upsertForUser writes nothing', async () => {
+    await expect(
+      orgAdminNotificationPrefRepository.upsertForUser(organizationId, userId, { budget_threshold: true })
+    ).rejects.toThrow(UniqueIndexMissingError);
+    expect(await OrgAdminNotificationPrefModel.countDocuments()).toBe(0);
+  });
+
+  it('adminSettingsRepository.claimOnce writes nothing', async () => {
+    await expect(adminSettingsRepository.claimOnce('guard-test-claim', 'claim-1')).rejects.toThrow(
+      UniqueIndexMissingError
+    );
+    expect(await AdminSettings.countDocuments()).toBe(0);
   });
 });
 
