@@ -10,8 +10,8 @@ vi.mock('@client/app/hooks/data/user', () => ({
   useGetUser: (id: string) => useGetUserMock(id),
 }));
 
-const ChipParent = ({ children }: { children?: React.ReactNode }) => (
-  <span data-testid="share-modal-recipient-chip">{children}</span>
+const Parent = ({ children }: { children?: React.ReactNode }) => (
+  <span data-testid="username-text-parent">{children}</span>
 );
 
 describe('getUserDisplayLabel', () => {
@@ -42,9 +42,9 @@ describe('UsernameText', () => {
   it('labels a share recipient from the public profile when email is withheld', () => {
     useGetUserMock.mockReturnValue({ data: { id: 'u2', username: 'recipient-b', name: 'Bee' }, isFetching: false });
 
-    render(<UsernameText id="u2" parent={ChipParent} useEmail fallbackLabel="Unknown user" />);
+    render(<UsernameText id="u2" parent={Parent} useEmail fallbackLabel="Unknown user" />);
 
-    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('recipient-b');
+    expect(screen.getByTestId('username-text-parent')).toHaveTextContent('recipient-b');
   });
 
   it('shows the email when the viewer may see it', () => {
@@ -53,24 +53,24 @@ describe('UsernameText', () => {
       isFetching: false,
     });
 
-    render(<UsernameText id="u2" parent={ChipParent} useEmail fallbackLabel="Unknown user" />);
+    render(<UsernameText id="u2" parent={Parent} useEmail fallbackLabel="Unknown user" />);
 
-    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('b@example.com');
+    expect(screen.getByTestId('username-text-parent')).toHaveTextContent('b@example.com');
   });
 
   it('shows the fallback label when the user cannot be loaded', () => {
     useGetUserMock.mockReturnValue({ data: undefined, isFetching: false });
 
-    render(<UsernameText id="gone" parent={ChipParent} useEmail fallbackLabel="Unknown user" />);
+    render(<UsernameText id="gone" parent={Parent} useEmail fallbackLabel="Unknown user" />);
 
-    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('Unknown user');
+    expect(screen.getByTestId('username-text-parent')).toHaveTextContent('Unknown user');
   });
 
   it('renders nothing without a fallback label, as before', () => {
     useGetUserMock.mockReturnValue({ data: undefined, isFetching: false });
 
-    render(<UsernameText id="gone" parent={ChipParent} />);
+    render(<UsernameText id="gone" parent={Parent} />);
 
-    expect(screen.getByTestId('share-modal-recipient-chip')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('username-text-parent')).toBeEmptyDOMElement();
   });
 });

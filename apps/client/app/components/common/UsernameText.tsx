@@ -2,7 +2,7 @@ import { useGetUser } from '@client/app/hooks/data/user';
 import { CircularProgress } from '@mui/joy';
 import React, { FC, useEffect, useState } from 'react';
 
-type UserIdentityFields = {
+export type UserIdentityFields = {
   email?: string | null;
   username?: string | null;
   name?: string | null;

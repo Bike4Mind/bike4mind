@@ -52,7 +52,7 @@ import GroupIcon from '@mui/icons-material/Group';
 import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
-import UsernameText, { getUserDisplayLabel } from './UsernameText';
+import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
 import { FormEvent, useEffect, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
@@ -534,7 +534,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const handleUserDelete = async (userId: string) => {
     // The chip's UsernameText has already fetched this user into the cache.
     const recipientLabel = getUserDisplayLabel(
-      queryClient.getQueryData<Parameters<typeof getUserDisplayLabel>[0]>(userQueryKey(userId)),
+      queryClient.getQueryData<UserIdentityFields>(userQueryKey(userId)),
       true
     );
     confirm({
