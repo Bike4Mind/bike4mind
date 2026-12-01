@@ -20,6 +20,7 @@
  * Self-host: the worker runs `runQuestTimeoutSweep` on the same cadence (apps/workers/src/selfhost/questTimeoutSweep.ts).
  */
 
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { connectDB, questRepository } from '@bike4mind/database';
 import { QUESTS_NAMESPACE, QUEST_METRICS, type QuestMetricName } from '@bike4mind/infra';
 import { Logger } from '@bike4mind/observability';
@@ -127,6 +128,7 @@ export async function runQuestTimeoutSweep({ emitMetrics = true } = {}) {
         // every settle site (infra/logMonitor.ts); `via` names this one.
         logger.error(STUCK_QUEST_RECOVERED_LOG, { questId: quest.id, via: 'sweep' });
         await dispatchQuestCallback(quest.id, logger);
+        await settleFeatureOperationFromQuest(quest.id, logger);
       }
     } catch (err) {
       logger.error('[QuestTimeoutSweep] Failed to recover quest', { questId: quest.id, err });
