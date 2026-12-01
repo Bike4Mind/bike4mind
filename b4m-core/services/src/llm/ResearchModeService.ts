@@ -1,13 +1,21 @@
 import {
   ResearchModeParamsSchema,
+  ResearchModeConfigurationSchema,
   ModelInfo,
   createReasoningWithholder,
   estimateStreamedOutputTokens,
   reasoningChannelOf,
   withholdsReasoning,
+  type IMessage,
   type ThinkingVisibility,
 } from '@bike4mind/common';
-import { type ICompletionOptions, getLlmByModel, resolveOutputMaxTokens } from '@bike4mind/llm-adapters';
+import {
+  type ApiKeyTable,
+  type CompletionInfo,
+  type ICompletionOptions,
+  getLlmByModel,
+  resolveOutputMaxTokens,
+} from '@bike4mind/llm-adapters';
 import { sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
 import { Logger } from '@bike4mind/observability';
 import { DEFAULT_OUTPUT_MAX_TOKENS } from '@bike4mind/utils';
@@ -88,7 +96,7 @@ async function drainCompletion(completion: Promise<unknown>): Promise<void> {
 
 export class ResearchModeService {
   constructor(
-    private apiKeyTable: any,
+    private apiKeyTable: ApiKeyTable,
     private modelInfos: ModelInfo[],
     private logger: Logger,
     // Internal id of the end user this research run is on behalf of, forwarded
@@ -100,9 +108,13 @@ export class ResearchModeService {
 
   async processResearchMode(
     researchMode: z.infer<typeof ResearchModeParamsSchema>,
-    messages: any[],
+    messages: IMessage[],
     baseOptions: ICompletionOptions,
-    onStream: (configId: string, streamedTexts: (string | null | undefined)[], completionInfo?: any) => Promise<void>,
+    onStream: (
+      configId: string,
+      streamedTexts: (string | null | undefined)[],
+      completionInfo?: CompletionInfo
+    ) => Promise<void>,
     abortSignal?: AbortSignal,
     thinkingVisibility: ThinkingVisibility = 'raw'
   ): Promise<ResearchModeResult[]> {
@@ -140,10 +152,14 @@ export class ResearchModeService {
   }
 
   private async processConfiguration(
-    config: any,
-    messages: any[],
+    config: z.infer<typeof ResearchModeConfigurationSchema>,
+    messages: IMessage[],
     baseOptions: ICompletionOptions,
-    onStream: (configId: string, streamedTexts: (string | null | undefined)[], completionInfo?: any) => Promise<void>,
+    onStream: (
+      configId: string,
+      streamedTexts: (string | null | undefined)[],
+      completionInfo?: CompletionInfo
+    ) => Promise<void>,
     abortSignal?: AbortSignal,
     thinkingVisibility: ThinkingVisibility = 'raw'
   ): Promise<ResearchModeResult> {
@@ -158,7 +174,7 @@ export class ResearchModeService {
     let streamedChars = 0;
     // Set once the run model is known, so a failure after that is still priced at the model that ran.
     let runModelField: { runModel?: string } = {};
-    let completionInfo: any = undefined;
+    let completionInfo: CompletionInfo | undefined;
     // Per configuration, so a timeout stops this provider stream without cancelling the quest or siblings.
     const configAbort = new AbortController();
     const onQuestAbort = () => configAbort.abort();
@@ -230,7 +246,7 @@ export class ResearchModeService {
         // their own provider's shape, and the configurations run in parallel.
         [...messages],
         options,
-        async (rawTexts: (string | null | undefined)[], rawInfo?: any) => {
+        async (rawTexts: (string | null | undefined)[], rawInfo?: CompletionInfo) => {
           for (const text of rawTexts) streamedChars += text?.length ?? 0;
           // The configuration already failed; the aborted stream is only drained for its usage.
           if (timedOut) {
@@ -280,7 +296,7 @@ export class ResearchModeService {
         success: true,
         response: finalResponse,
         streamedChars,
-        completionInfo,
+        completionInfo: reportedUsage(completionInfo),
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';

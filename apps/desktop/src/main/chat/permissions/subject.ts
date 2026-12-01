@@ -140,3 +140,18 @@ export function describeRule(rule: CompiledRule): string {
     : rule.source.label;
   return `${rule.text} in ${where}`;
 }
+
+/** Command, process or arithmetic substitution: its output becomes words no saved rule text shows. */
+const SUBSTITUTION = /\$\(|`|[<>]\(/;
+
+/**
+ * The rules "Allow in this project" saves, from `everySessionRules` for the same call: only when every
+ * rule is a prefix, so a one-off command with a SHA or an id in it is never saved where it would never
+ * match again, and never when a part takes words from a substitution, since a rule saved for every
+ * session of a project should read as exactly what it lets run.
+ */
+export function projectRules(rules: readonly string[], subject: PermissionSubject): string[] {
+  if (rules.length === 0 || !rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule))) return [];
+  if (subject.shell?.commands.some(command => SUBSTITUTION.test(command.text))) return [];
+  return [...rules];
+}

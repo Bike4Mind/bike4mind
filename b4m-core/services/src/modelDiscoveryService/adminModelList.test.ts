@@ -148,6 +148,14 @@ describe('buildAdminModelRows', () => {
       lifecycle: { status: 'active' },
       profileOnlyFoundation: false,
     });
+    expect(row).not.toHaveProperty('offPeakMultiplier');
+  });
+
+  it('marks the price of a model whose build bills it by time of day as the peak rate', async () => {
+    const offPeak = { multiplier: 0.5, peakWindows: [{ start: '01:00', end: '04:00' }] };
+    const row = await rowFor('gpt-x', { adapterModels: [adapter({ id: 'gpt-x' as ModelInfo['id'], offPeak })] });
+
+    expect(row).toMatchObject({ price: { source: 'build', pricing: tier(1e-6, 4e-6) }, offPeakMultiplier: 0.5 });
   });
 
   it('hides a model whose backend has no key in this environment, with a key-settings fix', async () => {

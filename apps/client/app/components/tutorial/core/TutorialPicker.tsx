@@ -13,6 +13,7 @@ import {
 } from '@mui/joy';
 import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common';
 import { ABOVE_COACH_CARD } from '../CoachMark';
+import { coachAbove } from '../coachCover';
 import { groupByTrack, statusOf, type PickerStatus } from './pickerModel';
 import { useTutorialPicker } from './tutorialPickerStore';
 
@@ -71,7 +72,7 @@ export function TutorialPicker({
   };
   return (
     // Above the coach card, since the card's Steps button opens the picker mid-walk.
-    <Modal open={open} onClose={onClose} sx={{ zIndex: ABOVE_COACH_CARD }}>
+    <Modal open={open} onClose={onClose} sx={{ zIndex: ABOVE_COACH_CARD }} {...coachAbove}>
       <ModalDialog
         data-testid="tutorial-picker"
         aria-labelledby="tutorial-picker-title"
