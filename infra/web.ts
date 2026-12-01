@@ -511,8 +511,9 @@ export const web = new sst.aws.Nextjs(
       {
         // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
         // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
-        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
-        // linked above and carry their own invoke grant.
+        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+        // remoteMcpHandler, the two import-complete functions) are linked above and carry their
+        // own invoke grant.
         actions: ['lambda:InvokeFunction'],
         resources: [
           attackSimulationFunction.arn,

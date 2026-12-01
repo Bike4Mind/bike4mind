@@ -49,7 +49,8 @@ export const PRUNED_TRACE_PATTERNS = [
   // Publish-time React transpilation runs in the reactArtifactTranspiler Lambda
   // (infra/reactArtifactTranspiler.ts); the server reaches @babel/standalone only through the lazy
   // in-process fallback in packages/server-utils/src/services/publish/reactBundleRunner.ts, which a
-  // hosted runtime never takes. next.config.mjs keeps it external so it is traced as a package here. About 4.4 MB.
+  // hosted runtime never takes. next.config.mjs keeps it external so it is traced as a package
+  // here. About 4.3 MB.
   /\/node_modules\/@babel\/standalone(?:-[0-9a-f]+)?(?:\/|$)/,
   // isolated-vm IS loaded here (the REPL sandbox routes), but node-gyp-build picks exactly one
   // prebuild for the running platform and ABI. next.config.mjs includes every linux glibc
