@@ -175,6 +175,24 @@ describe('DataLakeResearchConfigRepository', () => {
     expect(await repo.listByLake('lake-2')).toHaveLength(1);
   });
 
+  it('lists distinct trusted sites per lake, newest config first, capped per lake', async () => {
+    await repo.createConfig(input({ trustedDomains: ['old.org', 'shared.org'] }));
+    await tick();
+    await repo.createConfig(input({ trustedDomains: ['new.org', 'shared.org', 'third.org'] }));
+    await repo.createConfig(input({ dataLakeId: 'lake-2', trustedDomains: ['other.org'] }));
+    await repo.createConfig(input({ dataLakeId: 'lake-3', trustedDomains: [] }));
+    // A config stored before the site tiers existed has no trustedDomains field at all.
+    await DataLakeResearchConfigModel.collection.insertOne({ dataLakeId: 'lake-4', name: 'legacy', query: 'q' });
+
+    expect(await repo.listTrustedDomainsByLakes([LAKE, 'lake-2', 'lake-3', 'lake-4', 'lake-5'], 3)).toEqual({
+      [LAKE]: ['new.org', 'shared.org', 'third.org'],
+      'lake-2': ['other.org'],
+      'lake-3': [],
+      'lake-4': [],
+    });
+    expect(await repo.listTrustedDomainsByLakes([], 3)).toEqual({});
+  });
+
   describe('scheduling', () => {
     const NOW = new Date('2026-03-10T09:05:00.000Z');
     const LEASE = new Date('2026-03-10T09:20:00.000Z');

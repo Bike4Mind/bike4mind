@@ -6,6 +6,8 @@ import {
   adminSettingsRepository,
   dataLakeRepository,
   dataLakeAccessGrantRepository,
+  dataLakeResearchConfigRepository,
+  lakeFollowRepository,
   userRepository,
   lakeAccessEventRepository,
 } from '@bike4mind/database';
@@ -40,6 +42,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
           users: userRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           settings: adminSettingsRepository,
+          lakeFollows: lakeFollowRepository,
+          researchConfigs: dataLakeResearchConfigRepository,
         },
       }
     );

@@ -5,6 +5,8 @@ import type {
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
   IDataLakeRepository,
+  IDataLakeResearchConfigRepository,
+  ILakeFollowRepository,
   PublicDataLakeSummary,
 } from '@bike4mind/common';
 import { canManageLake, isEffectiveOwner, type LakeGrant } from './manageRule';
@@ -43,7 +45,28 @@ interface BrowsePublicDataLakesAdapters {
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listActiveByLakes' | 'listByPrincipal'>;
     /** Optional: the read-grant cutover flag - governs reader/org-grant inclusion in discovery. */
     settings?: Pick<IAdminSettingsRepository, 'getSettingsValue'>;
+    /** Optional: follower counts and the caller's follows, read only while EnableLakeFollow is on. */
+    lakeFollows?: Pick<ILakeFollowRepository, 'countByLakes' | 'listLakeIdsForUser'>;
+    /** Optional: the cards' trusted sites. Unwired, `trustedSites` is omitted. */
+    researchConfigs?: Pick<IDataLakeResearchConfigRepository, 'listTrustedDomainsByLakes'>;
   };
+}
+
+export const DISCOVER_TRUSTED_SITES_PER_LAKE = 3;
+
+/** Follow fields for one page: one count query and one read of the caller's follows, never per lake. */
+async function resolvePageFollowState(
+  db: BrowsePublicDataLakesAdapters['db'],
+  userId: string,
+  lakeIds: string[]
+): Promise<{ counts: Record<string, number>; followed: Set<string> } | null> {
+  if (!db.lakeFollows || !db.settings || lakeIds.length === 0) return null;
+  if ((await db.settings.getSettingsValue('EnableLakeFollow')) !== true) return null;
+  const [counts, followedIds] = await Promise.all([
+    db.lakeFollows.countByLakes(lakeIds),
+    db.lakeFollows.listLakeIdsForUser(userId),
+  ]);
+  return { counts, followed: new Set(followedIds) };
 }
 
 /**
@@ -54,8 +77,9 @@ interface BrowsePublicDataLakesAdapters {
  * grounds) enriched with the preview
  * metadata the catalog renders: owner display name, file count, total size, plus per-caller
  * `isOwn`/`canManage` so the UI can gate management affordances. This is a read-only discovery
- * surface - it grants nothing; access is already ambient once a lake is public (a public
- * lake's knowledge is retrievable by everyone), so there is no "subscribe" step.
+ * surface - it grants nothing. While EnableLakeFollow is on, a card also carries its follower
+ * count and whether the caller follows it, since following is what puts a public lake into the
+ * caller's list and unscoped retrieval.
  *
  * Owner display is name-or-username only. It intentionally never falls back to the owner's
  * email: browsing is cross-org and app-wide, so surfacing an address would leak PII to
@@ -117,6 +141,14 @@ export const browsePublicDataLakes = async (
     }
   }
 
+  const pageLakeIds = lakes.map(l => l.id);
+  const [followState, trustedByLake] = await Promise.all([
+    resolvePageFollowState(db, actor.userId, pageLakeIds),
+    db.researchConfigs && pageLakeIds.length > 0
+      ? db.researchConfigs.listTrustedDomainsByLakes(pageLakeIds, DISCOVER_TRUSTED_SITES_PER_LAKE)
+      : Promise.resolve(null),
+  ]);
+
   const data: PublicDataLakeSummary[] = lakes.map((lake: IDataLakeDocument) => {
     const grants = grantsByLake.get(lake.id);
     // isEffectiveOwner, not canManageLake: isOwn has no admin/curator/org-admin bypass.
@@ -133,6 +165,12 @@ export const browsePublicDataLakes = async (
       totalSizeBytes: lake.totalSizeBytes ?? 0,
       isOwn,
       canManage: canManageLake(lake, actor, grants),
+      // lastSyncAt is stamped when file membership changes; updatedAt also moves on config edits.
+      lastUpdatedAt: lake.lastSyncAt ?? lake.updatedAt ?? lake.createdAt,
+      ...(trustedByLake ? { trustedSites: trustedByLake[lake.id] ?? [] } : {}),
+      ...(followState
+        ? { followerCount: followState.counts[lake.id] ?? 0, isFollowed: followState.followed.has(lake.id) }
+        : {}),
     };
   });
 
