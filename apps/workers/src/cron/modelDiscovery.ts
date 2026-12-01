@@ -57,6 +57,9 @@ export async function handler(event: ModelDiscoveryEvent = {}, context?: Context
     await connectDB(Config.MONGODB_URI.replace('%STAGE%', stage), logger);
     connected = true;
 
+    // Before the run, so budgetFrom() subtracts its time instead of it eating the snapshot's headroom.
+    await warnExpiringModels(logger);
+
     const result = await runScheduledDiscovery(logger, HOST, {
       trigger: event.trigger === 'manual' ? 'manual' : 'cron',
       budgetMs: budgetFrom(context),
@@ -65,8 +68,6 @@ export async function handler(event: ModelDiscoveryEvent = {}, context?: Context
     // A skipped run did nothing and wrote no run document; emitting its zeros
     // would make a lease contention look like a discovery that found nothing.
     if (result.outcome !== 'skipped') await emitDiscoveryMetrics(result, stage, HOST);
-
-    await warnExpiringModels(logger);
 
     logger.info('[model-discovery] run complete', {
       outcome: result.outcome,

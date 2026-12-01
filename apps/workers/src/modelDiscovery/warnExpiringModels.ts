@@ -1,7 +1,7 @@
 import { getAvailableModels, logExpiringModels } from '@bike4mind/llm-adapters';
 import type { ILogger } from '@bike4mind/observability';
 
-/** Reads the adapter tables and sunset map only (no user, no catalog rows). Never throws: callers are a cron run and a worker boot. */
+/** Reads the model list without a user's keys (plus catalog rows once connectDB has wired them). Never throws: callers are a cron run and a worker boot. */
 export async function warnExpiringModels(logger: ILogger): Promise<void> {
   try {
     logExpiringModels(await getAvailableModels(null));

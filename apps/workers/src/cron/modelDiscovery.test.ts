@@ -163,7 +163,7 @@ describe('hosted cron handler', () => {
     expect(fromCron.resolveDispatch).toBe(fromWorker.resolveDispatch);
   });
 
-  it('logs expiring models from the static tables after the run', async () => {
+  it('logs expiring models without user keys', async () => {
     const models = [{ id: 'model-a' }];
     getAvailableModels.mockResolvedValueOnce(models);
     await handler({});
