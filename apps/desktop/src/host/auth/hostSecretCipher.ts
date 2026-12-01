@@ -418,6 +418,20 @@ export function describeSecretProtection(protection: SecretProtection): string {
   }
 }
 
+/** A one-line log summary: kind, backend, and the reason when unavailable. Names no key and no secret. */
+export function summarizeSecretProtection(protection: SecretProtection): string {
+  switch (protection.kind) {
+    case 'os-key':
+      return `os-key (${protection.backend})`;
+    case 'file-permissions':
+      return protection.osKeyStore
+        ? `file-permissions (${protection.osKeyStore.backend} ${protection.osKeyStore.state})`
+        : 'file-permissions';
+    case 'unavailable':
+      return `unavailable (${protection.backend ?? 'no store'}: ${protection.reason})`;
+  }
+}
+
 /** A short, user-presentable sentence; names no key. */
 export function describeCredentialReset(reset: CredentialReset): string {
   return `the sign-ins stored on this host were reset, because ${backendName(reset.backend)} no longer has the key that sealed them`;
