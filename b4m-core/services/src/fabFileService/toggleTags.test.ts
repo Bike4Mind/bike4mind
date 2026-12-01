@@ -731,7 +731,7 @@ describe('toggleTags - prefix-arm-only membership (no meta-tag on the file)', ()
     adapters.db.users.findById = vi.fn().mockResolvedValue({ id: 'editor', isAdmin: false });
 
     await expect(toggleTags('editor', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
-      'You do not have permission to add files to this data lake'
+      'You do not have permission to add files to this data lake via tag "lk:invoices"'
     );
     expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
     expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();

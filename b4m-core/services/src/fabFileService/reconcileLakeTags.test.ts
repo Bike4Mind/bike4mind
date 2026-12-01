@@ -556,7 +556,7 @@ describe('reconcileLakeTags', () => {
           [tag('lk:invoices', 1)],
           adapters as never
         )
-      ).rejects.toThrow('You do not have permission to add files to this data lake');
+      ).rejects.toThrow('You do not have permission to add files to this data lake via tag "lk:invoices"');
       expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
     });
 
