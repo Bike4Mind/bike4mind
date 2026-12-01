@@ -38,7 +38,8 @@ export const whenCatalogSeeded = (): Promise<boolean> => catalogSeedSettled ?? P
  * fails on them, and the index is never created again. ModelCatalog and
  * ModelDiscoveryState are both new collections, so every deployment gets exactly
  * that cold start. ModelPrice is deliberately absent - its collection and index
- * predate this.
+ * predate this. On Lambda autoIndex is off and init() builds nothing: the
+ * DatabaseMigrator has already built these indexes for the deploy.
  *
  * DataLakeModel is here for a different reason: its new
  * { createdByUserId, fileTagPrefix } unique index lands on an EXISTING,
@@ -122,8 +123,8 @@ async function seedCatalogs(): Promise<boolean> {
  * Tests use the unwrapped connectDB via packages/database/src/utils/mongo so
  * in-memory suites are not seeded and no global provider leaks across tests.
  */
-export const connectDB: typeof baseConnectDB = async (url, logger) => {
-  const result = await baseConnectDB(url, logger);
+export const connectDB: typeof baseConnectDB = async (url, logger, overrides) => {
+  const result = await baseConnectDB(url, logger, overrides);
   // Every call: a no-op once loaded, and it retries a failed KMS unwrap. The static keys are set
   // synchronously before the provider is touched, so the connection does not wait on KMS; a failure
   // is logged, not thrown (v1/v2 reads keep working), and retried on the next connect.

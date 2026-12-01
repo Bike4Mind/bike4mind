@@ -21,6 +21,7 @@ export * from '@bike4mind/db-core';
 // app-layer connect also bootstraps the model price catalog exactly once.
 export { connectDB, whenCatalogSeeded } from './priceCatalogBootstrap';
 export { ensureKeyringLoaded, loadKeyringInBackground } from './security/loadKeyringFromResource';
+export * from './modelStorageSync';
 export * from './modelListRevision';
 export * from './utils/ability';
 export * from './utils/organizationSharingPolicy';

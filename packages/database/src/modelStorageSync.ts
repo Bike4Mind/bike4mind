@@ -1,0 +1,112 @@
+import type { Model, Mongoose, mongo } from 'mongoose';
+import type { ILogger } from '@bike4mind/observability';
+import { isConnectionLostError } from '@bike4mind/db-core';
+
+type SyncLogger = Pick<ILogger, 'info' | 'warn'>;
+type SchemaIndex = [Record<string, unknown>, Record<string, unknown>];
+
+export interface IndexBuildFailure {
+  model: string;
+  collection: string;
+  index: string;
+  code?: number;
+  message: string;
+}
+
+export interface ModelIndexSyncResult {
+  created: string[];
+  failed: IndexBuildFailure[];
+}
+
+const indexName = ([keys, options]: SchemaIndex): string =>
+  typeof options.name === 'string'
+    ? options.name
+    : Object.entries(keys)
+        .map(([field, direction]) => `${field}_${String(direction)}`)
+        .join('_');
+
+const NAMESPACE_NOT_FOUND = 26;
+
+const indexNames = async (model: Pick<Model<unknown>, 'listIndexes'>): Promise<Set<string>> => {
+  const indexes: { name: string }[] = await model.listIndexes().catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === NAMESPACE_NOT_FOUND) return [];
+    throw error;
+  });
+  return new Set(indexes.map(({ name }) => name).filter(name => name !== '_id_'));
+};
+
+const failure = (model: string, collection: string, index: string, error: unknown): IndexBuildFailure => {
+  const { code } = (error ?? {}) as { code?: unknown };
+  return {
+    model,
+    collection,
+    index,
+    ...(typeof code === 'number' && { code }),
+    message: error instanceof Error ? error.message : String(error),
+  };
+};
+
+/**
+ * Creates the collection of every model registered on `odm` that does not exist yet, with its schema's
+ * collection options. Returns the created collection names.
+ */
+export async function createModelCollections(odm: Mongoose, logger: SyncLogger): Promise<string[]> {
+  const { db } = odm.connection;
+  if (!db) throw new Error('createModelCollections needs an open connection');
+  const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name));
+  const created: string[] = [];
+  for (const name of odm.modelNames()) {
+    const model = odm.model(name);
+    const collection = model.collection.collectionName;
+    if (existing.has(collection)) continue;
+    await model.createCollection();
+    existing.add(collection);
+    created.push(collection);
+  }
+  logger.info('Model collections synced', { models: odm.modelNames().length, created });
+  return created;
+}
+
+/**
+ * Builds the schema indexes the database lacks for every model registered on `odm`; never drops one.
+ * An index the server rejects (an invalid spec, options that conflict with an existing index, duplicate
+ * keys) is logged and skipped, as mongoose's on-connect build skipped it silently. A lost connection throws.
+ */
+export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Promise<ModelIndexSyncResult> {
+  const created: string[] = [];
+  const failed: IndexBuildFailure[] = [];
+  const record = (entry: IndexBuildFailure) => {
+    failed.push(entry);
+    logger.warn('Index build failed', entry);
+  };
+
+  for (const name of odm.modelNames()) {
+    const model = odm.model(name);
+    const collection = model.collection.collectionName;
+    try {
+      const toCreate: SchemaIndex[] = (await model.diffIndexes({ indexOptionsToCreate: true })).toCreate;
+      if (toCreate.length === 0) continue;
+      // diffIndexes also lists some indexes the server already holds in an equivalent form (a compound
+      // text index, `unique: false`), so `created` is what listIndexes gained, not what was requested.
+      const before = await indexNames(model);
+      for (const index of toCreate) {
+        try {
+          // Builds only `toCreate`, the way mongoose's own syncIndexes calls it; the typings omit the option.
+          await model.createIndexes({ toCreate: [index] } as mongo.CreateIndexesOptions);
+        } catch (error) {
+          if (isConnectionLostError(error)) throw error;
+          record(failure(name, collection, indexName(index), error));
+        }
+      }
+      for (const added of await indexNames(model)) {
+        if (!before.has(added)) created.push(`${collection}.${added}`);
+      }
+    } catch (error) {
+      if (isConnectionLostError(error)) throw error;
+      record(failure(name, collection, '*', error));
+    }
+  }
+
+  logger.info('Model indexes synced', { models: odm.modelNames().length, created, failed: failed.length });
+  return { created, failed };
+}

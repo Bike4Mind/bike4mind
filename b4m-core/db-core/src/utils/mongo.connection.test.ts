@@ -123,6 +123,30 @@ describe('connectDB connection lifecycle', () => {
     expect(connect.mock.calls[0][1]).toMatchObject({ maxIdleTimeMS: Number(idleTime), minPoolSize: 1 });
   });
 
+  it.each(['AWS_LAMBDA_FUNCTION_NAME', 'VERCEL'])(
+    'skips on-connect collection and index builds under %s',
+    async runtime => {
+      vi.stubEnv(runtime, 'test-function');
+      const { connectDB } = await import('./mongo');
+      await connectDB(atlasUrl);
+      expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: false, autoCreate: false });
+    }
+  );
+
+  it('keeps on-connect index builds for a long-running process', async () => {
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl);
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true });
+    expect(connect.mock.calls[0][1]).not.toHaveProperty('autoCreate');
+  });
+
+  it('lets a Lambda caller turn the on-connect builds back on', async () => {
+    vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', 'test-function');
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl, undefined, { autoIndex: true, autoCreate: true });
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true, autoCreate: true });
+  });
+
   it('merges caller pool overrides last', async () => {
     vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', 'test-function');
     const { connectDB } = await import('./mongo');

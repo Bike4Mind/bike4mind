@@ -76,6 +76,13 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(priceRowsInForce).toHaveBeenCalledTimes(1);
   });
 
+  it('passes connect option overrides through to db-core', async () => {
+    const connectDB = await freshConnectDB();
+    await connectDB('mongodb://x', undefined, { autoIndex: false, autoCreate: false });
+
+    expect(baseConnectDB).toHaveBeenCalledWith('mongodb://x', undefined, { autoIndex: false, autoCreate: false });
+  });
+
   it('seeds the catalog before prices, so a model row exists before a price row references it', async () => {
     const order: string[] = [];
     seedModelCatalog.mockImplementation(async () => {
