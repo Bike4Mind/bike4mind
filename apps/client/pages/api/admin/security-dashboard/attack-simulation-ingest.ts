@@ -24,6 +24,7 @@ const logger = new Logger({ metadata: { service: 'attack-simulation-ingest' } })
 const sqsClient = new SQSClient({});
 
 // Published findings use the critical/high/medium/low scale every other scan source publishes.
+// Must stay in sync with ACTIVE_DEFENSE_SEVERITY in app/components/admin/SecurityDashboard/issueFiling.ts.
 const SEVERITY_TO_TRIAGE: Record<SecurityFindingSeverity, 'critical' | 'high' | 'medium' | 'low'> = {
   P0: 'critical',
   P1: 'high',
