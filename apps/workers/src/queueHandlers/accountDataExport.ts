@@ -532,6 +532,8 @@ async function writeAgentsAndProjects(archive: Archiver, userId: string) {
   return { agents: agents.length, projects: projects.length };
 }
 
+type AppRoleRow = { key: string; label: string | null; assignedAt: ReturnType<typeof iso> };
+
 async function writeAppRoles(archive: Archiver, userId: string) {
   const assignments = await oauthClientRoleAssignmentRepository.listByUser(userId);
   const clients = await oauthClientRepository.findByClientIds([...new Set(assignments.map(a => a.clientId))]);
@@ -554,8 +556,6 @@ async function writeAppRoles(archive: Archiver, userId: string) {
   await appendEntry(archive, json({ apps }), 'app-roles.json');
   return { roles: assignments.length };
 }
-
-type AppRoleRow = { key: string; label: string | null; assignedAt: ReturnType<typeof iso> };
 
 const RECORDS_README = `
 records/           Admin data subject export only: every stored record that names this person, one
@@ -604,7 +604,8 @@ artifacts/         One JSON file per artifact you own, with its latest content. 
                    of time before that artifact was written.
 agents.json        Agents you created.
 projects.json      Projects you own.
-app-roles.json     The roles you hold in apps that sign in with this account, by app name and role label.
+app-roles.json     The roles you hold in apps that sign in with this account, by app name and role
+                   label.
 collections/       Metadata-only rows for additional account-owned records. Each row contains
                    only its id and timestamps; manifest.json lists its count and representation,
                    and an "omitted" value of time_limit means the export ran out of time before

@@ -363,8 +363,8 @@ describe('SubjectRecordExport over the real registry', () => {
     const row = (removedUserIds: string[]) => ({
       action: 'oauth_client.role_removed',
       actor: { kind: 'user', scope: 'platform', userId: admin, email: 'a@example.com', name: 'A', wasAdmin: true },
-      target: { kind: 'oauth_client', id: 'role-app' },
-      details: { roleKey: 'editor', removedUserIds },
+      target: { kind: 'oauthClient', id: 'role-app' },
+      details: { clientId: 'role-app', role: 'editor', label: 'Editor', removedUserIds },
     });
     await mongoose.model('AdminAuditLog').collection.insertMany([row([other, subject]), row([other])]);
 
