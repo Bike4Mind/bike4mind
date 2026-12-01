@@ -215,8 +215,8 @@ export const finalizePublishedPageContract = defineEndpoint({
     409: {
       description:
         'The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` ' +
-        '(`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned ' +
-        '(`file_source_not_ready`).',
+        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a ' +
+        '`file_id` is still being scanned (`file_source_not_ready`).',
       schema: ApiErrorSchema,
     },
     422: {

@@ -44057,7 +44057,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
+      /** @description The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

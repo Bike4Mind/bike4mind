@@ -18,7 +18,7 @@ export interface PublishFileSource {
   read: () => Promise<Buffer>;
 }
 
-/** Called by publishBundle at upload time (size and MIME) and again at finalize (bytes). */
+/** Called by publishBundle at upload time (size and MIME) and again at finalize (MIME, size, then bytes). */
 export type PublishFileSourceResolver = (fileId: string) => Promise<PublishFileSource>;
 
 export const PUBLISH_FILE_SOURCE_ERROR_CODES = {

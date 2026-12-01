@@ -63,6 +63,8 @@ const baseUpload = {
 };
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+// Shaped like S3 GetObject's missing-object error, which isNoSuchKeyError recognizes.
+const noSuchKey = () => Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey' });
 const codeOf = (err: unknown) => (err as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode;
 const failure = async (p: Promise<unknown>) =>
   p.then(
@@ -279,7 +281,7 @@ describe('finalizeBundle', () => {
   });
 
   it('rejects a missing draft (404)', async () => {
-    m.download.mockRejectedValue(new Error('NoSuchKey'));
+    m.download.mockRejectedValue(noSuchKey());
     const err = await failure(run());
     expect(err?.statusCode).toBe(404);
     expect(codeOf(err)).toBe('draft_not_found');
@@ -311,7 +313,7 @@ describe('finalizeBundle', () => {
     m.download.mockImplementation((key: string) =>
       key.endsWith('_manifest.json')
         ? Promise.resolve(Buffer.from(JSON.stringify(manifest())))
-        : Promise.reject(new Error('NoSuchKey'))
+        : Promise.reject(noSuchKey())
     );
     const err = await failure(run());
     expect(err?.statusCode).toBe(422);
@@ -366,7 +368,7 @@ describe('finalizeBundle', () => {
     const setStorage = (man: Record<string, unknown>, objects: Record<string, string>) =>
       m.download.mockImplementation((key: string) => {
         if (key.endsWith('_manifest.json')) return Promise.resolve(Buffer.from(JSON.stringify(man)));
-        return key in objects ? Promise.resolve(Buffer.from(objects[key])) : Promise.reject(new Error('NoSuchKey'));
+        return key in objects ? Promise.resolve(Buffer.from(objects[key])) : Promise.reject(noSuchKey());
       });
     const keepAll = { keep: [{ path: 'index.html', sha256: sha(v1) }], baseSha256Index: sha(v1) };
     const savedSet = () => (m.findOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> }).$set;
@@ -471,6 +473,43 @@ describe('finalizeBundle', () => {
       expect(codeOf(await failure(run()))).toBe('keep_mismatch');
     });
 
+    describe('a kept index.html whose first read failed', () => {
+      const indexKey = 'user/owner1/art/index.html';
+      const keptIndex = (indexReads: Array<() => Promise<Buffer>>) => {
+        m.findOne.mockReturnValue(prev());
+        m.download.mockImplementation((key: string) => {
+          if (key.endsWith('_manifest.json'))
+            return Promise.resolve(
+              Buffer.from(
+                JSON.stringify(manifest({ files: [{ path: 'style.css', size: 4, mimeType: 'text/css' }], ...keepAll }))
+              )
+            );
+          if (key === `drafts/${DRAFT_ID}/style.css`) return Promise.resolve(Buffer.from('b{};'));
+          if (key === indexKey) return (indexReads.shift() ?? (() => Promise.reject(noSuchKey())))();
+          return Promise.reject(noSuchKey());
+        });
+      };
+      const indexDownloads = () => m.download.mock.calls.filter(c => c[0] === indexKey).length;
+
+      it('re-reads it and promotes the kept bytes after a transient failure', async () => {
+        const throttled = Object.assign(new Error('SlowDown'), { name: 'SlowDown' });
+        keptIndex([() => Promise.reject(throttled), () => Promise.resolve(Buffer.from(v1))]);
+        await run();
+        expect(indexDownloads()).toBe(2);
+        expect(m.upload.mock.calls.map(c => [String(c[1]), String(c[0])])).toContainEqual([indexKey, v1]);
+        expect(savedSet()).toMatchObject({ sha256Index: sha(v1) });
+      });
+
+      it('answers keep_mismatch when the re-read finds the object gone', async () => {
+        keptIndex([]);
+        const err = await failure(run());
+        expect(err?.statusCode).toBe(422);
+        expect(codeOf(err)).toBe('keep_mismatch');
+        expect(indexDownloads()).toBe(2);
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+    });
+
     it('answers base_version_mismatch, not slug_owned_by_other, when a based republish loses the write race', async () => {
       m.findOne.mockReturnValue(prev());
       m.findOneAndUpdate.mockReturnValue(null);
@@ -510,6 +549,9 @@ describe('finalizeBundle', () => {
       });
       const err = await failure(run({ resolveFileSource }));
       expect(err?.statusCode).toBe(422);
+      expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({
+        violations: [{ type: 'size_exceeded', file: 'logo.png' }],
+      });
       expect(read).not.toHaveBeenCalled();
     });
 
