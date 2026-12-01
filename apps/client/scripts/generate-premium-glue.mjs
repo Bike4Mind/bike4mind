@@ -98,8 +98,9 @@ function pointsAtLink(pkgName, dir) {
 }
 
 // Overlay discovery here must stay in sync with scripts/link-premium-overlays.mjs, which
-// declares the packages this finds as apps/client dependencies so pnpm links them.
-function discoverPremiumPackages() {
+// declares the packages this finds as apps/client dependencies so pnpm links them. Returns
+// packages without b4mContributions too (contributions undefined); only the model check reads those.
+function discoverOverlayPackages() {
   if (!existsSync(PREMIUM_DIR)) return [];
 
   const packages = [];
@@ -113,7 +114,7 @@ function discoverPremiumPackages() {
     if (!existsSync(pkgPath)) continue;
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-      if (!pkg.b4mContributions) continue;
+      if (typeof pkg.name !== 'string') continue;
       const candidate = { name: pkg.name, dir: entry.name, contributions: pkg.b4mContributions };
       const index = byName.get(pkg.name);
       if (index === undefined) {
@@ -1586,9 +1587,10 @@ function generateDataSubjectRegistry(packages) {
   writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${declaration} = [\n${items}\n];\n`);
 }
 
-const MONGOOSE_MODEL_CALL = /\bmongoose\s*\.\s*model\s*(?:<[^()]*?>)?\s*\(\s*['"`]/;
-const BARE_MODEL_CALL = /(?<![.\w])model\s*(?:<[^()]*?>)?\s*\(\s*['"`]/;
-const MODEL_IMPORT = /import\s*\{[^}]*\bmodel\b[^}]*\}\s*from\s*['"]mongoose['"]/;
+// model(name, schema) bare or on any receiver (mongoose, a connection), with optional generics and a literal or
+// identifier name. A one-argument call only looks a model up, so it does not count.
+const MODEL_CALL = /(?<![\w$])model\s*(?:<[^()]*?>)?\s*\(\s*(?:(['"`])[^'"`]*\1|[A-Za-z_$][\w$.]*)\s*,/;
+const MONGOOSE_FILE = /\bmongoose\b|\bSchema\b|\bconnection\b/;
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx)$/;
 const NOT_SHIPPED = /(?:\.d\.ts|\.(?:test|spec)\.[^/]*)$/;
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', '.turbo', '__tests__', '__fixtures__']);
@@ -1602,7 +1604,7 @@ function registersMongooseModels(dir) {
     }
     if (!entry.isFile() || !SOURCE_FILE.test(entry.name) || NOT_SHIPPED.test(entry.name)) continue;
     const source = readFileSync(path, 'utf8');
-    if (MONGOOSE_MODEL_CALL.test(source) || (MODEL_IMPORT.test(source) && BARE_MODEL_CALL.test(source))) return true;
+    if (MODEL_CALL.test(source) && MONGOOSE_FILE.test(source)) return true;
   }
   return false;
 }
@@ -1611,7 +1613,7 @@ function registersMongooseModels(dir) {
 // export and erasure classify models, only for the models the data-subject registry imports.
 function findModelsOutsideRegistry(packages) {
   return packages.filter(
-    p => !p.contributions.dataSubjectRegistryExport && registersMongooseModels(join(PREMIUM_DIR, p.dir))
+    p => !p.contributions?.dataSubjectRegistryExport && registersMongooseModels(join(PREMIUM_DIR, p.dir))
   );
 }
 
@@ -2307,7 +2309,8 @@ function generateCoreMigrations() {
 
 // --- Main ---
 
-const packages = discoverPremiumPackages();
+const overlays = discoverOverlayPackages();
+const packages = overlays.filter(p => p.contributions);
 console.log(
   `[codegen] found ${packages.length} premium package(s): ${packages.map(p => p.name).join(', ') || '(none)'}`
 );
@@ -2338,10 +2341,10 @@ if (linkedPackages.length < packages.length && process.env.CI === 'true') {
   process.exit(1);
 }
 
-const modelsOutsideRegistry = findModelsOutsideRegistry(linkedPackages);
+const modelsOutsideRegistry = findModelsOutsideRegistry(overlays.filter(p => isLinkedIntoClient(p.name)));
 for (const pkg of modelsOutsideRegistry) {
   console.warn(
-    `[codegen] WARNING: "${pkg.name}" registers mongoose models but declares no ` +
+    `[codegen] WARNING: linked overlay "${pkg.name}" registers mongoose models but declares no ` +
       `b4mContributions.dataSubjectRegistryExport, so the DatabaseMigrator creates none of their collections or ` +
       `indexes and data subject export and erasure skip them. Declare the export.`
   );
