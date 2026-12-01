@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
+  setFreeTierDailyCreditHeaders,
   createSessionTurnContract,
   formatSSEError,
   formatZodError,
@@ -256,7 +257,13 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       await assertSpendNotFrozen(spendFreezeSubjectForRequest(caller, billingOrganizationId ?? null), {
         db: { spendFreezes: spendFreezeRepository },
       });
-      await checkFreeTierDailySpendCap({ user, billingOrganizationId, usageEventRepository, logger });
+      const dailyAllowance = await checkFreeTierDailySpendCap({
+        user,
+        billingOrganizationId,
+        usageEventRepository,
+        logger,
+      });
+      setFreeTierDailyCreditHeaders(res, dailyAllowance);
       // Held until the quest settles: this request runs the work, unlike the queued web send.
       quota = await admitRequestCompletion(caller, { holdSlot: true });
       const fileInputsAllowed = fileInputsAllowedFor(caller);

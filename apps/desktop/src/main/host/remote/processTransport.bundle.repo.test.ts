@@ -10,6 +10,7 @@ import {
 } from '@shared/hostProtocol';
 import {
   buildHostBundle,
+  E2E_USER_EMAIL,
   E2E_USER_ID,
   seedSignedInVault,
   startFakeApi,
@@ -98,7 +99,7 @@ describePosix('the process transport against the built b4m-host', () => {
   it('runs a turn, and resumes it from the cursor after the child is killed', async () => {
     const first = await open();
     const hello = await initialize(first.transport);
-    expect(hello.account).toEqual({ userId: E2E_USER_ID, environmentUrl: apiUrl });
+    expect(hello.account).toEqual({ userId: E2E_USER_ID, email: E2E_USER_EMAIL, environmentUrl: apiUrl });
 
     const created = (await first.transport.request('session/create')) as { ok: boolean; session?: { id: string } };
     expect(created.ok).toBe(true);

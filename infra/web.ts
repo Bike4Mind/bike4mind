@@ -202,6 +202,7 @@ import { callableFunctionDataForWeb } from './callableFunctionData';
 import { previewSleepForWeb } from './previewSleep';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
 
 // Every queue this stage creates, by SST's physical-name prefix. SST keeps `${app}-${stage}-`
 // in front of a queue name only while app + stage + logical name + 2 fit in 71 characters (SQS's
@@ -385,14 +386,19 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   }),
 });
 
+// Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
+// cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
+// every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
+// Keep this a string literal: scripts/check-opennext-build.mjs reads it out of this file.
+const openNextVersion = '4.1.8';
+
 export const web = new sst.aws.Nextjs(
   'frontend',
   {
     path: 'apps/client',
-    // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
-    // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
-    // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
-    openNextVersion: '4.1.8',
+    openNextVersion,
+    // With this set sst no longer builds the command from openNextVersion itself.
+    buildCommand: openNextBuildCommand(openNextVersion),
 
     vpc: lambdaVpc,
     router: router ? { instance: router } : undefined,

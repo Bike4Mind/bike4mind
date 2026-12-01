@@ -38,6 +38,7 @@ import {
   type ChatSessionMode,
   type ChatSessionStatus,
   type ChatSessionSummary,
+  type OrchestratorLabel,
 } from '@shared/chat';
 import { useHasComposerDraft } from './composerDrafts';
 import { useLocalHistory } from './localHistory';
@@ -78,7 +79,7 @@ import {
   SubSessionsIcon,
 } from './icons';
 import { foldedParents, toggleFolded, useFoldedParents, useNestedSessions } from './nestedSessions';
-import { orchestratorIds } from './orchestratorIds';
+import { orchestratorLabels, toggledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { matchSessionShortcut } from './rail/shortcuts';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionNameDialog, type SectionNameRequest } from './SectionNameDialog';
@@ -87,7 +88,11 @@ import { SessionBadge } from './SessionBadge';
 import { WORKING_COLOR_VAR } from './sessionStatus';
 import { PREPARING_WORKTREE } from './chipState';
 import { SESSION_DRAG_TYPE } from './sessionDrag';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { summaryHostId } from '../host/sessionDirectory';
+import { HostBadge, HostListPlaceholder, HostProjectFrame, HostStaleNote } from './HostBadge';
+import { HostNewMenu } from './HostNewMenu';
+import type { HostListingState } from './useChat';
 import { useHostSessionCapabilities } from '../host/sessionCapabilities';
 import {
   clampSidebarWidth,
@@ -365,6 +370,7 @@ interface RowActions {
   remove: (sessionId: string) => void;
   togglePin: (session: ChatSessionSummary) => void;
   toggleArchived: (session: ChatSessionSummary) => void;
+  setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   rename: (session: ChatSessionSummary, title: string) => void;
   download: (session: ChatSessionSummary) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
@@ -388,8 +394,10 @@ interface RowProps extends NestProps {
   actions: RowActions;
   /** Set on a search result found by issue or PR number: what it matched, e.g. `PR #1234`. */
   refChip?: string;
-  /** Marks the session as an orchestrator (orchestratorIds), apart from one that only nests sub-sessions. */
+  /** Marks the session as an orchestrator (orchestratorLabels), apart from one that only nests sub-sessions. */
   orchestrator?: boolean;
+  /** What the automatic rule alone says, so the menu clears an override rather than setting a redundant one. */
+  orchestratorAutomatic?: boolean;
 }
 
 /** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
@@ -587,6 +595,7 @@ const SessionRow = memo(function SessionRow({
   hintTitle,
   refChip,
   orchestrator = false,
+  orchestratorAutomatic = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move'>('main');
@@ -712,15 +721,33 @@ const SessionRow = memo(function SessionRow({
                       <MenuShortcut letter="M" />
                     </MenuItem>
                     {desktopChat && (
-                      <MenuItem
-                        onClick={() => actions.download(session)}
-                        data-testid="chat-download-session-btn"
-                        data-shortcut="L"
-                        aria-keyshortcuts="L"
-                      >
-                        <Box sx={{ flex: 1 }}>Download</Box>
-                        <MenuShortcut letter="L" />
-                      </MenuItem>
+                      <>
+                        <MenuItem
+                          onClick={() => actions.download(session)}
+                          data-testid="chat-download-session-btn"
+                          data-shortcut="L"
+                          aria-keyshortcuts="L"
+                        >
+                          <Box sx={{ flex: 1 }}>Download</Box>
+                          <MenuShortcut letter="L" />
+                        </MenuItem>
+                        <MenuItem
+                          onClick={() =>
+                            actions.setOrchestratorLabel(
+                              session,
+                              toggledOrchestratorLabel(orchestrator, orchestratorAutomatic)
+                            )
+                          }
+                          data-testid="chat-session-orchestrator-label-btn"
+                          data-shortcut="O"
+                          aria-keyshortcuts="O"
+                        >
+                          <Box sx={{ flex: 1 }}>
+                            {orchestrator ? "Don't show as orchestrator" : 'Show as orchestrator'}
+                          </Box>
+                          <MenuShortcut letter="O" />
+                        </MenuItem>
+                      </>
                     )}
                     {!session.pinned && !session.archived && (
                       <>
@@ -937,6 +964,7 @@ function ProjectHeader({
           {group.name}
         </Typography>
       </Tooltip>
+      {group.hostId !== LOCAL_HOST_ID && <HostBadge hostId={group.hostId} />}
       <IconButton
         size="sm"
         variant="plain"
@@ -1159,9 +1187,13 @@ export function SessionList({
   onOpenMissionControl,
   onCreateInProject,
   onCreateInSection,
+  onNewSessionOnHost,
+  onAddProject,
+  hostListings,
   onDelete,
   onTogglePin,
   onToggleArchived,
+  onSetOrchestratorLabel,
   onRename,
   onDownload,
   renameError,
@@ -1193,11 +1225,19 @@ export function SessionList({
   onOpenMissionControl?: () => void;
   /** New session in the project at `directory` on `hostId`; see ProjectGroup. */
   onCreateInProject: (hostId: string, directory: string) => void;
+  /** Starts a Code session on a connected remote host; with it, the sidebar offers "New on a host". */
+  onNewSessionOnHost?: (hostId: string) => void;
+  /** Opens a draft in a folder the user chose on `hostId`. */
+  onAddProject?: (hostId: string, directory: string) => void;
+  /** Each host's listing state; a host still loading its first list shows placeholders rather than "no sessions". */
+  hostListings?: ReadonlyMap<string, HostListingState>;
   /** New session that starts inside the user section with this id. */
   onCreateInSection: (sectionId: string) => void;
   onDelete: (sessionId: string) => void;
   onTogglePin: (session: ChatSessionSummary) => void;
   onToggleArchived: (session: ChatSessionSummary) => void;
+  /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
+  onSetOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   onRename: (session: ChatSessionSummary, title: string) => void;
   onDownload: (session: ChatSessionSummary) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
@@ -1290,7 +1330,7 @@ export function SessionList({
     () => (nested ? parentHints(sessions, sections.children) : new Map<string, string>()),
     [nested, sessions, sections.children]
   );
-  const orchestrators = useMemo(() => orchestratorIds(sessions), [sessions]);
+  const orchestrators = useMemo(() => orchestratorLabels(sessions), [sessions]);
 
   const descendants = useMemo(() => {
     const cache = new Map<string, ChatSessionSummary[]>();
@@ -1323,7 +1363,20 @@ export function SessionList({
   // A fold gives way to a search, which would otherwise hide its own matches; the pill is inert
   // meanwhile, since a toggle could not show.
   const isFolded = useCallback((sessionId: string) => foldedIds.has(sessionId) && !searching, [foldedIds, searching]);
+  // A remote host that has not listed yet and has no cached rows: there is nothing to draw, so
+  // say it is loading instead of letting the list read as empty.
+  const placeholderHosts = useMemo(() => {
+    if (!hostListings || mode !== 'code') return [];
+    const listed = new Set(sessions.map(summaryHostId));
+    return [...hostListings]
+      .filter(
+        ([hostId, state]) =>
+          hostId !== LOCAL_HOST_ID && !listed.has(hostId) && (state === 'loading' || state === 'pending')
+      )
+      .map(([hostId]) => hostId);
+  }, [hostListings, mode, sessions]);
   const empty =
+    placeholderHosts.length === 0 &&
     refHits.length === 0 &&
     sections.pinned.length === 0 &&
     sections.custom.length === 0 &&
@@ -1359,6 +1412,7 @@ export function SessionList({
     onDelete,
     onTogglePin,
     onToggleArchived,
+    onSetOrchestratorLabel,
     onRename,
     onDownload,
     sectionActions,
@@ -1371,6 +1425,7 @@ export function SessionList({
     onDelete,
     onTogglePin,
     onToggleArchived,
+    onSetOrchestratorLabel,
     onRename,
     onDownload,
     sectionActions,
@@ -1391,6 +1446,7 @@ export function SessionList({
       remove: sessionId => target.current.onDelete(sessionId),
       togglePin: session => target.current.onTogglePin(session),
       toggleArchived: session => target.current.onToggleArchived(session),
+      setOrchestratorLabel: (session, label) => target.current.onSetOrchestratorLabel(session, label),
       rename: (session, title) => target.current.onRename(session, title),
       download: session => target.current.onDownload(session),
       message: session => setMessageTarget(session),
@@ -1497,7 +1553,8 @@ export function SessionList({
         subFolded={folded}
         subFoldable={!searching}
         hintTitle={hints.get(session.id)}
-        orchestrator={orchestrators.has(session.id)}
+        orchestrator={orchestrators.shown.has(session.id)}
+        orchestratorAutomatic={orchestrators.automatic.has(session.id)}
       />,
       ...(folded
         ? []
@@ -1520,7 +1577,8 @@ export function SessionList({
       subFoldable={false}
       hintTitle={hints.get(session.id)}
       refChip={refLabel(match.ref)}
-      orchestrator={orchestrators.has(session.id)}
+      orchestrator={orchestrators.shown.has(session.id)}
+      orchestratorAutomatic={orchestrators.automatic.has(session.id)}
     />
   );
 
@@ -1693,6 +1751,9 @@ export function SessionList({
         {/* One label and one behaviour in both modes: it makes a session and opens nothing.
             A Code session starts unbound and its chip row is where a project is chosen. */}
         <NavItem icon={<PlusIcon />} label="New" onClick={onCreate} testId="chat-new-session-btn" />
+        {onNewSessionOnHost && onAddProject && (
+          <HostNewMenu onNewSessionOnHost={onNewSessionOnHost} onAddProject={onAddProject} />
+        )}
         {/* Not scoped to the open session: the list is the server's, so it spans machines and
             outlives the local session files. */}
         <NavItem icon={<ArtifactIcon />} label="Artifacts" onClick={onOpenArtifacts} testId="chat-artifacts-btn" />
@@ -1854,24 +1915,40 @@ export function SessionList({
 
             {sections.custom.map(customGroup)}
 
-            {sections.projects.map(group => (
-              <Box key={group.key} data-testid="project-group">
-                <ProjectHeader
-                  group={group}
-                  onCreateInProject={target => onCreateInProject(target.hostId, target.directory)}
-                />
-                <CappedSessionRows
-                  groupKey={`project:${group.key}`}
-                  testIdPrefix="sidebar-project"
-                  sessions={group.sessions}
-                  uncapped={searching}
-                  activeId={activeId}
-                  statuses={statuses}
-                  revealId={revealId}
-                  row={row}
-                  descendants={descendants}
-                />
-              </Box>
+            {sections.projects.map(group => {
+              const rows = (
+                <>
+                  <ProjectHeader
+                    group={group}
+                    onCreateInProject={target => onCreateInProject(target.hostId, target.directory)}
+                  />
+                  {group.hostId !== LOCAL_HOST_ID && <HostStaleNote hostId={group.hostId} />}
+                  <CappedSessionRows
+                    groupKey={`project:${group.key}`}
+                    testIdPrefix="sidebar-project"
+                    sessions={group.sessions}
+                    uncapped={searching}
+                    activeId={activeId}
+                    statuses={statuses}
+                    revealId={revealId}
+                    row={row}
+                    descendants={descendants}
+                  />
+                </>
+              );
+              return (
+                <Box key={group.key} data-testid="project-group">
+                  {group.hostId === LOCAL_HOST_ID ? (
+                    rows
+                  ) : (
+                    <HostProjectFrame hostId={group.hostId}>{rows}</HostProjectFrame>
+                  )}
+                </Box>
+              );
+            })}
+
+            {placeholderHosts.map(hostId => (
+              <HostListPlaceholder key={hostId} hostId={hostId} />
             ))}
 
             {sections.loose.length > 0 && (

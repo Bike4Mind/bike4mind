@@ -1,5 +1,6 @@
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
+import { FREE_TIER_DAILY_CREDIT_HEADERS } from '../../freeTierDailyCreditHeaders';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
 import { SessionTurnRequestSchema, SessionTurnStreamEventSchema } from '../../schemas/sessionTurns';
 import {
@@ -68,6 +69,7 @@ export const createSessionTurnContract = defineEndpoint({
     200: {
       description: 'SSE stream of turn events (see the SessionTurnStreamEvent shape).',
       contentType: 'text/event-stream',
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
       schema: SessionTurnStreamEventSchema,
       example: { type: 'delta', quest_id: EXAMPLE_RESOURCE_ID, slot: 0, text: 'The report covers' },
     },
@@ -98,7 +100,7 @@ export const createSessionTurnContract = defineEndpoint({
       description:
         'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
       schema: ApiErrorSchema,
-      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+      headers: { 'Retry-After': 'Seconds to wait before retrying.', ...FREE_TIER_DAILY_CREDIT_HEADERS },
     },
     500: { description: 'Internal error before the stream opened.', schema: ApiErrorSchema },
     503: { description: 'The database is unreachable. Retry later.', schema: ApiErrorSchema },

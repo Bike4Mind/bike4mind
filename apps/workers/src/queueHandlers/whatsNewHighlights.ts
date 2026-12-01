@@ -22,6 +22,7 @@ import { getSettingsByNames } from '@bike4mind/utils';
 import {
   getAvailableModels,
   getLlmByModel,
+  resolveDeprecatedModelId,
   federatedSharedKeyProviders,
   withProviderCredentialPlan,
   parseProviderCredentialMode,
@@ -41,7 +42,7 @@ const SETTING_NAME = 'whatsNewHighlightsConfig';
 // LLM configuration
 const MAX_RESPONSE_SIZE = 100000; // 100KB limit for highlights (longer than modals)
 const LLM_TIMEOUT_MS = 120000; // 2 minutes timeout for LLM generation
-const DEFAULT_LLM_MODEL = ChatModels.GPT4o_MINI;
+const DEFAULT_LLM_MODEL = ChatModels.GPT6_LUNA;
 
 /** Posts a headline + detail notice in place of the highlights. No-ops without Slack ids or a bot token. */
 async function postHighlightsNotice(
@@ -206,7 +207,7 @@ async function processHighlightsGeneration(
 
   // 3. GET LLM CONFIGURATION
   const config = await getHighlightsConfig();
-  let llmModel = config?.llmModel || DEFAULT_LLM_MODEL;
+  let llmModel = resolveDeprecatedModelId(config?.llmModel || DEFAULT_LLM_MODEL);
 
   // Validate model is a servable ChatModels value, fallback to default if not
   if (!CHAT_MODELS.includes(llmModel)) {

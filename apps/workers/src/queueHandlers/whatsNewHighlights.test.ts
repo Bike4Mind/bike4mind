@@ -156,7 +156,7 @@ describe('whatsNewHighlights queue handler', () => {
     vi.mocked(slackDevWorkspaceRepository.findBySlackTeamIdWithToken).mockResolvedValue({
       slackBotToken: 'enc-token',
     } as never);
-    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI, backend: 'openai' }] as never);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT6_LUNA, backend: 'openai' }] as never);
     complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
       await onChunk(['## Highlights\n', '- Faster uploads']);
     });
@@ -177,7 +177,7 @@ describe('whatsNewHighlights queue handler', () => {
     await dispatch(eventFor(basePayload), context);
 
     expect(complete).toHaveBeenCalledOnce();
-    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT4o_MINI);
+    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT6_LUNA);
     const prompt = complete.mock.calls[0][1][0].content;
     expect(prompt).toContain('Faster uploads');
     expect(prompt).toContain('v2026.10.01');
@@ -221,7 +221,7 @@ describe('whatsNewHighlights queue handler', () => {
 
     await dispatch(eventFor(basePayload), context);
 
-    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT4o_MINI);
+    expect(complete.mock.calls[0][0]).toBe(ChatModels.GPT6_LUNA);
   });
 
   it('records no_modals and posts a release-notes warning without calling the LLM when none were published', async () => {
@@ -412,7 +412,7 @@ describe('whatsNewHighlights queue handler', () => {
 
   it('captures cumulative usage snapshots without retaining provider-owned mutable arrays', async () => {
     mockNotes([note]);
-    const turnUsage = [{ model: ChatModels.GPT4o_MINI, inputTokens: 17, outputTokens: 4 }];
+    const turnUsage = [{ model: ChatModels.GPT6_LUNA, inputTokens: 17, outputTokens: 4 }];
     complete.mockImplementation(async (_model, _messages, _options, onChunk) => {
       await onChunk(['first'], { inputTokens: 17, cacheReadInputTokens: 0, turnUsage });
       turnUsage[0].inputTokens = 999;
@@ -430,7 +430,7 @@ describe('whatsNewHighlights queue handler', () => {
           cacheReadInputTokens: 0,
           cacheCreationInputTokens: 2,
           cacheWrite1hInputTokens: 1,
-          turnUsage: [{ model: ChatModels.GPT4o_MINI, inputTokens: 17, outputTokens: 4 }],
+          turnUsage: [{ model: ChatModels.GPT6_LUNA, inputTokens: 17, outputTokens: 4 }],
         },
       })
     );
@@ -438,7 +438,7 @@ describe('whatsNewHighlights queue handler', () => {
 
   it('retains refusal usage without a replacement inference', async () => {
     mockNotes([note]);
-    const error = new SafetyRefusalError(ChatModels.GPT4o_MINI, {
+    const error = new SafetyRefusalError(ChatModels.GPT6_LUNA, {
       inputTokens: 9,
       outputTokens: 0,
       cacheReadInputTokens: 0,
@@ -489,7 +489,7 @@ describe('whatsNewHighlights queue handler', () => {
     ['anthropic', 'bedrock-anthropic'],
   ])('rejects unsupported transport %s/%s before constructing the backend', async (backend, adapterFamily) => {
     mockNotes([note]);
-    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT4o_MINI, backend, adapterFamily }] as never);
+    vi.mocked(getAvailableModels).mockResolvedValue([{ id: ChatModels.GPT6_LUNA, backend, adapterFamily }] as never);
     await expect(dispatch(eventFor(basePayload), context)).rejects.toThrow(
       'does not support cancellable single-attempt'
     );

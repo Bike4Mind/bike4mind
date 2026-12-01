@@ -60,6 +60,16 @@ export const normalizeDomainEntry = (value: string): string => {
   }
 };
 
+/**
+ * Suffix match on LABEL boundaries, not on raw string suffix. `evil-example.com`.endsWith(
+ * 'example.com') is true and must not match: a deny list that a lookalike domain slips past is
+ * worse than no deny list, because it is trusted.
+ */
+export function hostMatchesDomain(hostname: string, domain: string): boolean {
+  if (!domain) return false;
+  return hostname === domain || hostname.endsWith(`.${domain}`);
+}
+
 export const normalizeDomainList = (values: readonly unknown[] | undefined): string[] =>
   boundedStringList(
     boundedStringList(values, RESEARCH_DOMAIN_LIST_MAX).map(normalizeDomainEntry),

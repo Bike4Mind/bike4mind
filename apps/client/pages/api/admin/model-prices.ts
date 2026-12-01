@@ -16,6 +16,7 @@ import {
   ModelPriceTier,
   PRICE_ROW_BILLED_MODEL_TYPES,
   billableRealtimeVoiceTier,
+  hasZeroTierBesideHigher,
   type ModelPriceUnit,
 } from '@bike4mind/common';
 import { REALTIME_VOICE_PRICING, resolveCatalogRecords, staticAdapterModels } from '@bike4mind/llm-adapters';
@@ -222,6 +223,10 @@ async function knownModelType(modelId: string): Promise<string | undefined> {
   return typeof record.type === 'string' ? record.type : 'unknown';
 }
 
+const ZERO_TIER_MESSAGE =
+  'a tier keyed 0 beside higher tiers bills each range at the next tier up: tier keys are inclusive upper bounds, ' +
+  'so key each rate at the token count where its range ends';
+
 const NON_TEXT_PRICE_MESSAGE = "Prices for non-text models come from this build's model tables";
 
 /** A first price is per token, for a text model an adapter literal or catalog row knows. */
@@ -339,6 +344,9 @@ const handler = adminApi({
           'so one threshold has exactly one spelling in the map'
       );
     }
+    if (hasZeroTierBesideHigher(Object.keys(pricing))) {
+      throw new BadRequestError(ZERO_TIER_MESSAGE);
+    }
 
     // A typoed modelId must not mint a phantom in-force row: a reprice needs a seed entry or a row
     // for the same id and unit, and a first price needs a text model the build or the catalog knows.
@@ -384,13 +392,20 @@ const handler = adminApi({
     // violations and the confirm token can cover exactly what was enumerated.
     // Tier maps are keyed numerically on both sides (see byNumericThreshold).
     // Tolerates a row that predates the pricing map rather than 500ing on it.
-    const inForceTiers = byNumericThreshold(newest?.pricing);
+    // A row keyed as lower bounds shares keys with the corrected ladder but not ranges, so it is no baseline.
+    const inForceLegacy = hasZeroTierBesideHigher(Object.keys(newest?.pricing ?? {}));
+    const inForceTiers = inForceLegacy ? new Map<number, TierRates>() : byNumericThreshold(newest?.pricing);
+    // Legacy key i holds the rate meant for range i, so a submitted tier is banded against the legacy tier at its position.
+    const legacyByPosition = inForceLegacy
+      ? [...byNumericThreshold(newest?.pricing).entries()].sort((x, y) => x[0] - y[0]).map(([, tier]) => tier)
+      : [];
+    const submittedOrder = [...byNumericThreshold(pricing).keys()].sort((x, y) => x - y);
     const seedTiers = byNumericThreshold(seedEntry?.pricing);
     const submittedTiers = byNumericThreshold(pricing);
     const findings: Finding[] = [];
 
     const baselineLadder = inForceTiers.size > 0 ? inForceTiers : seedTiers;
-    if (baselineLadder.size > 0) {
+    if (baselineLadder.size > 0 && !inForceLegacy) {
       const added = [...submittedTiers.keys()].filter(t => !baselineLadder.has(t)).sort((a, b) => a - b);
       const dropped = [...baselineLadder.keys()].filter(t => !submittedTiers.has(t)).sort((a, b) => a - b);
       if (added.length > 0 || dropped.length > 0) {
@@ -412,7 +427,10 @@ const handler = adminApi({
       for (const field of Object.keys(tier).sort()) {
         const value = tier[field];
         if (typeof value !== 'number') continue;
-        const baseline = inForceTiers.get(threshold)?.[field] ?? seedTiers.get(threshold)?.[field];
+        const baseline =
+          legacyByPosition[submittedOrder.indexOf(threshold)]?.[field] ??
+          inForceTiers.get(threshold)?.[field] ??
+          seedTiers.get(threshold)?.[field];
         const reasons: string[] = [];
         const keys: string[] = [];
 

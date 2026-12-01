@@ -262,6 +262,15 @@ export function researchSchedulePausedChange(configName: string, paused: boolean
   );
 }
 
+/** One site moved between the Always use, Ask me first and Never use lists (or off every list). */
+export function researchSiteMovedChange(
+  configName: string,
+  domain: string,
+  listLabel: string
+): ILakeConfigLiteralChange {
+  return literalChange('researchConfig', undefined, `moved ${domain} to ${listLabel}: ${configName}`);
+}
+
 /** A research config's cadence changing, naming both values (for example weekly to off). */
 export function researchScheduleCadenceChange(
   configName: string,

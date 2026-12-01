@@ -24,23 +24,23 @@ describe('isModelProviderConfigured', () => {
   });
 
   it('treats a Bedrock-only id as configured on hosted, where the IAM role is always present', async () => {
-    expect(await isModelProviderConfigured(ChatModels.CLAUDE_4_SONNET_BEDROCK, null)).toBe(true);
+    expect(await isModelProviderConfigured(ChatModels.CLAUDE_5_5_SONNET_BEDROCK, null)).toBe(true);
   });
 
   it('treats a Bedrock-only id as unconfigured on self-host without BEDROCK_AWS_* credentials', async () => {
     selfHost();
-    expect(await isModelProviderConfigured(ChatModels.CLAUDE_4_SONNET_BEDROCK, null)).toBe(false);
+    expect(await isModelProviderConfigured(ChatModels.CLAUDE_5_5_SONNET_BEDROCK, null)).toBe(false);
   });
 
   it('treats a Bedrock-only id as configured on self-host with BEDROCK_AWS_* credentials', async () => {
     selfHost();
     vi.stubEnv('BEDROCK_AWS_ACCESS_KEY_ID', 'id');
     vi.stubEnv('BEDROCK_AWS_SECRET_ACCESS_KEY', 'secret');
-    expect(await isModelProviderConfigured(ChatModels.CLAUDE_4_SONNET_BEDROCK, null)).toBe(true);
+    expect(await isModelProviderConfigured(ChatModels.CLAUDE_5_5_SONNET_BEDROCK, null)).toBe(true);
   });
 
   describe('an id served by both Anthropic and Bedrock', () => {
-    const shared = ChatModels.CLAUDE_4_SONNET;
+    const shared = ChatModels.CLAUDE_5_5_SONNET;
 
     beforeEach(() => {
       vi.spyOn(UndifferentiatedBedrockBackend.prototype, 'getModelInfo').mockResolvedValue([

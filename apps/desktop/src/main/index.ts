@@ -10,8 +10,7 @@ import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { onAuthStateChanged, registerAuth } from './auth';
-import { registerChat } from './chat';
-import { localHostControl } from './host/localHostControl';
+import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
 import { registerHostConnections } from './host/registerHostConnections';
 import { registerSshHosts } from './host/remote/registerSshHosts';
 import { electronSystemSignals } from './host/systemSignals';
@@ -223,35 +222,32 @@ void app.whenReady().then(async () => {
     respondToApproval,
     store: sessions,
     host,
-  } = registerChat(auth, {
-    sessionClosed: sessionId => terminals.killSession(sessionId),
-    releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
-    observeStream: event => {
-      fleet.observe(event);
-      watch.observeStream(event);
-    },
-    observeSessionStatus: event => {
-      needsYou.observe(event);
-      watch.observeStatus(event);
-    },
-    cancelModelPull: key => models.stop(key),
-    pinnedProjectors: () => models.pinnedProjectors(),
-    catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
-      models.catalogSampling(name, modelBlob, parameters, hasAdapter),
-  });
+  } = registerChat(
+    auth,
+    { version: currentVersion(), onAuthStateChanged },
+    {
+      sessionClosed: sessionId => terminals.killSession(sessionId),
+      releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
+      observeStream: event => {
+        fleet.observe(event);
+        watch.observeStream(event);
+      },
+      observeSessionStatus: event => {
+        needsYou.observe(event);
+        watch.observeStatus(event);
+      },
+      cancelModelPull: key => models.stop(key),
+      pinnedProjectors: () => models.pinnedProjectors(),
+      catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
+        models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+    }
+  );
   const hostConnections = registerHostConnections(host, {
-    control: localHostControl({
-      auth,
-      onAuthStateChanged,
-      dataDirectory: app.getPath('userData'),
-      homeDirectory: app.getPath('home'),
-      version: currentVersion(),
-      log: message => host.logger.warn(message),
-    }),
     auth,
     onAuthStateChanged,
     version: currentVersion(),
     signals: electronSystemSignals(),
+    attachments: { shrink: shrinkImage, pickFiles: pickAttachmentFiles },
   });
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),
