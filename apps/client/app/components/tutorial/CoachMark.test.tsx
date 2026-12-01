@@ -2,10 +2,11 @@ import React, { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { a11yAttr } from './a11y';
-import { Modal, ModalDialog } from '@mui/joy';
+import { Drawer, Modal, ModalDialog } from '@mui/joy';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import {
+  ABOVE_COACH_CARD,
   CoachMark,
   LATEST_ANSWER_SELECTOR,
   dockCard,
@@ -14,7 +15,7 @@ import {
   placeCard,
   type Rect,
 } from './CoachMark';
-import { coachCover, coachTopBar } from './coachCover';
+import { coachAbove, coachCover, coachTopBar } from './coachCover';
 
 const viewport = { width: 1728, height: 936 };
 const card = { width: 340, height: 170 };
@@ -982,12 +983,15 @@ describe('CoachMark over a step dialog', () => {
     stacked = false,
     keepMounted = false,
     coach = true,
+    over,
     onMount = () => undefined,
   }: {
     open: boolean;
     stacked?: boolean;
     keepMounted?: boolean;
     coach?: boolean;
+    /** A drawer opened over the step dialog: the tutorial's own step list or the nav, which cover the card, or another. */
+    over?: 'steps' | 'nav' | 'plain';
     onMount?: () => void;
   }) {
     return (
@@ -1007,6 +1011,17 @@ describe('CoachMark over a step dialog', () => {
             <button type="button">OK</button>
           </ModalDialog>
         </Modal>
+        <Drawer open={over === 'steps'} slotProps={{ root: { sx: { zIndex: ABOVE_COACH_CARD }, ...coachAbove } }}>
+          <div data-testid="steps-drawer">Steps</div>
+        </Drawer>
+        <Drawer open={over === 'nav'}>
+          <nav data-testid="nav-drawer" {...coachCover(over === 'nav')}>
+            Nav
+          </nav>
+        </Drawer>
+        <Drawer open={over === 'plain'}>
+          <div data-testid="plain-drawer">Details</div>
+        </Drawer>
       </CssVarsProvider>
     );
   }
@@ -1086,5 +1101,68 @@ describe('CoachMark over a step dialog', () => {
     rerender(<Page open coach={false} />);
     expect(screen.queryByTestId('tutorial-coach-card')).toBeNull();
     expect(modalRoot.childElementCount).toBe(withCard - 1);
+  });
+
+  it.each([
+    ['the step list drawn above the card', 'steps'],
+    ['a nav drawer marked to cover the card', 'nav'],
+  ] as const)('stays home under %s, and returns to the step dialog after it closes', async (_, over) => {
+    const dialogHolds = (el: HTMLElement) => screen.getByTestId('import-dialog').parentElement!.contains(el);
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+
+    rerender(<Page open over={over} />);
+    await screen.findByTestId(over === 'steps' ? 'steps-drawer' : 'nav-drawer');
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+
+    rerender(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+  });
+
+  it('sends Shift+Tab from the card back into the step dialog, where focus stays', async () => {
+    render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    const hideButton = screen.getByTestId('tutorial-coach-hide');
+    act(() => hideButton.focus());
+    expect(hideButton).toHaveFocus();
+
+    fireEvent.keyDown(hideButton, { key: 'Tab', shiftKey: true });
+    const choose = screen.getByRole('button', { name: 'Choose file' });
+    expect(choose).toHaveFocus();
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(choose).toHaveFocus();
+  });
+
+  it('moves into a drawer opened over the step dialog, and back into the dialog after the drawer closes', async () => {
+    const holds = (testid: string) =>
+      screen
+        .getByTestId(testid)
+        .closest('.MuiDrawer-root, .MuiModal-root')!
+        .contains(screen.getByTestId('tutorial-coach-card'));
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+
+    rerender(<Page open over="plain" />);
+    await waitFor(() => expect(holds('plain-drawer')).toBe(true));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    // The closed drawer stays in the page, and Joy leaves its root without aria-hidden.
+    rerender(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
+  });
+
+  it('comes home, not into a closed drawer, when the dialog closes after drawers mounted under it', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} />);
+    await waitFor(() => expect(screen.queryByTestId('import-dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
   });
 });

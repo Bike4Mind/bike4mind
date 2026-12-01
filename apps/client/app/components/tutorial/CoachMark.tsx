@@ -14,7 +14,7 @@ import { keyframes } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
-import { COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { COACH_ABOVE_SELECTOR, COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
 import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
@@ -253,9 +253,26 @@ function bodyChildOf(node: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+// Overlays meant to cover the card. Under one the card stays home, so it is covered or hidden as before.
+const COVERS_CARD = [COACH_COVER_SELECTOR, COACH_ABOVE_SELECTOR];
+const coversCard = (root: Element) =>
+  COVERS_CARD.some(selector => root.matches(selector) || root.querySelector(selector) !== null);
+// Joy keeps a Drawer, and a Modal kept mounted, in the page while closed, and such a root can lose aria-hidden.
+const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
+
+/** The root of the topmost open modal dialog the card can move into: not closed, hidden, or covering the card. */
+function modalRootForCard(): HTMLElement | null {
+  // Must stay in sync with dialogFocus.topModalDialog's dialog query.
+  const roots = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'))
+    .filter(dialog => !dialog.closest('[aria-hidden="true"], [data-testid="tutorial-coach-card"]'))
+    .map(bodyChildOf)
+    .filter((root): root is HTMLElement => !!root && !root.matches(CLOSED_MODAL_ROOT) && !coversCard(root));
+  return roots[roots.length - 1] ?? null;
+}
+
 /**
  * `covered`: an overlay marked with `coachCover` is open over the page, and the anchor is not inside it.
- * `modalRoot`: the root of the modal dialog the user is working in, or null with none open.
+ * `modalRoot`: see modalRootForCard.
  */
 function useOverlays(element: HTMLElement | null) {
   const [covered, setCovered] = useState(false);
@@ -264,7 +281,7 @@ function useOverlays(element: HTMLElement | null) {
     const sync = () => {
       const covers = Array.from(document.querySelectorAll(COACH_COVER_SELECTOR));
       setCovered(covers.length > 0 && !covers.some(cover => !!element && cover.contains(element)));
-      setModalRoot(bodyChildOf(topModalDialog()));
+      setModalRoot(modalRootForCard());
     };
     sync();
     const observer = new MutationObserver(sync);
