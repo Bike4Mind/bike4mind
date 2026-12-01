@@ -25,6 +25,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  isFeatureEnabled: vi.fn(async () => false),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
@@ -34,7 +35,12 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessCo
 vi.mock('@server/dataLakes/resolveLakeListRetrievalScope', () => ({ resolveLakeListRetrievalScope: mockResolveScope }));
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg: vi.fn() }));
 vi.mock('@bike4mind/services', () => ({
-  dataLakeService: { listAllDataLakes: mockListAll, listDataLakes: mockList },
+  dataLakeService: {
+    listAllDataLakes: mockListAll,
+    listDataLakes: mockList,
+    resolveEnforceReadGrantsResult: vi.fn(async () => ({ enforced: false, readSucceeded: true })),
+    grantedLakeReachFor: vi.fn(async () => ({ grantedLakeIds: [], orgGrantedLakes: {} })),
+  },
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@server/dataLakes/lakeConfigAuditPrincipal', () => ({ lakeConfigAuditPrincipal: vi.fn() }));
@@ -46,6 +52,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   adminSettingsRepository: {},
   fallbackLakeSettingsRepository: {},
+  lakeFollowRepository: { listLakeIdsForUser: vi.fn(async () => []) },
   orgGitHubLakeConnectionRepository: {},
 }));
 

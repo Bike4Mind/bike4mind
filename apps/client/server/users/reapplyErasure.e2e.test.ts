@@ -18,6 +18,7 @@ import {
   OrganizationGeneratedObject,
   OrganizationRetentionEstimate,
   OrganizationAuditEventModel,
+  LakeFollow,
   erasureRecordRepository,
   realtimeConnectionRepository,
 } from '@bike4mind/database';
@@ -202,6 +203,7 @@ async function seedAccount() {
       },
       { upsert: true }
     );
+    await raw(LakeFollow).insertOne({ userId: String(userId), dataLakeId: 'lake-1', source: 'user' });
     await raw(Organization).insertOne({ _id: orgId, name: 'Personal', userId: String(userId), personal: true });
     await raw(Session).insertOne({
       _id: new mongoose.Types.ObjectId(),
@@ -218,6 +220,7 @@ const restoreAccount = async (id: string, insertRows: () => Promise<void>) => {
   await raw(User).deleteMany({ _id: new mongoose.Types.ObjectId(id) });
   await raw(Organization).deleteMany({ userId: id });
   await raw(Session).deleteMany({ userId: id });
+  await raw(LakeFollow).deleteMany({ userId: id });
   await insertRows();
 };
 const rowCounts = async () => ({
@@ -302,6 +305,8 @@ describe('reapplyErasure after a simulated restore', () => {
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrgAlertNotificationModel.countDocuments({ subjectUserId: bystander.id })).toBe(1);
     expect(await Inbox.collection.countDocuments({ receiverId: bystander.id, organizationAlert: true })).toBe(1);
+    expect(await LakeFollow.countDocuments({ userId: id })).toBe(0);
+    expect(await LakeFollow.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: id })).toBe(0);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: bystander.id })).toBe(1);
     expect((await OrganizationGeneratedObject.findOne({ key: mediaKey }).lean())?.userId).toBe('deleted-account');

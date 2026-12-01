@@ -2,6 +2,7 @@ import {
   Organization,
   User,
   erasureRecordRepository,
+  lakeFollowRepository,
   realtimeConnectionRepository,
   userRepository,
   withTransaction,
@@ -90,6 +91,7 @@ export async function reapplyErasure(
   try {
     await realtimeConnectionRepository.endConnections({ userId });
   } finally {
+    await lakeFollowRepository.deleteAllForUser(userId);
     await purgeDeletedUserData(userId, { deletedBy: 'erasure-reapply', logger, integrationGrants: null });
   }
   return { ownedOrganizationIds: owned.map(o => String(o._id)) };

@@ -104,6 +104,7 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManageSettings: true,
   canManageMemory: true,
   retrievable: true,
+  accessReason: true,
 } as const satisfies Record<keyof RetrievabilityLabeledDataLake, true>;
 
 /** GET /api/data-lakes: the actor-aware list projection, optionally retrievability-labeled. */

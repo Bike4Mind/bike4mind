@@ -447,7 +447,12 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * invariant that keeps the prompt text out of every actor-less projection (see
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
+/** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
+export type LakeAccessReason = 'owner' | 'manager' | 'organization' | 'shared' | 'tag' | 'followed' | 'public';
+
 export interface ManageableDataLakeConfig extends DataLakeConfig {
+  /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
+  accessReason?: LakeAccessReason;
   /**
    * Per-lake system prompt (see IDataLake.systemPrompt). EDITOR-ONLY: a user who can merely
    * read the lake must never receive the wording, only its effect on answers. Present only

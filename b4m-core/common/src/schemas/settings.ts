@@ -373,6 +373,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeDrivePoll',
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
+  'EnableLakeFollow',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -3536,6 +3537,17 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 96,
     dependsOn: 'EnableDataLakeGitHub',
+  }),
+  EnableLakeFollow: makeBooleanSetting({
+    key: 'EnableLakeFollow',
+    name: 'Data Lakes: Follow public lakes',
+    defaultValue: false,
+    description:
+      "When on, a public lake appears in a user's lake list and ambient chat retrieval only if they own it, were given access, hold its tag, or follow it. Off by default: every public lake is listed and searched for everyone.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
   }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
