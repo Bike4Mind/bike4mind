@@ -10,6 +10,7 @@ const mockCapCheck = vi.hoisted(() => vi.fn());
 const mockFindActiveFreeze = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 const mockRecordFirstChatValue = vi.hoisted(() => vi.fn(async () => false));
 const mockLiveActivityEnd = vi.hoisted(() => vi.fn(async () => undefined));
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn(async () => undefined));
 const mockResolveCallableFunctions = vi.hoisted(() => vi.fn(async (_user: unknown) => true));
 
 // This exercises only the db-adapter assembly in getStaticOptions: the surface
@@ -24,6 +25,9 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+}));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
     get() {
@@ -407,6 +411,7 @@ describe('processQuest', () => {
       mockProcess.mockClear();
       mockCapCheck.mockClear();
       mockLiveActivityEnd.mockClear();
+      mockSettleFeatureOperation.mockClear();
 
       await expect(run()).resolves.toBeUndefined();
 
@@ -419,6 +424,7 @@ describe('processQuest', () => {
       expect(mockCapCheck).not.toHaveBeenCalled();
       expect(mockProcess).not.toHaveBeenCalled();
       expect(mockLiveActivityEnd.mock.calls).toEqual([['failed']]);
+      expect(mockSettleFeatureOperation).toHaveBeenCalledWith('quest-1', expect.anything());
       settle.mockRestore();
     }, 120_000);
 

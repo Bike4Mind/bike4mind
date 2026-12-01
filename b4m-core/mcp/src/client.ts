@@ -46,6 +46,8 @@ export class MCPClient {
   // Disconnect invalidates pending continuations even if connectToServer is called again.
   private connectionVersion = 0;
   public tools: Tool[] = [];
+  /** What each tool's server says about it (MCP tool annotations), by tool name; see McpToolHints. */
+  public toolHints: ReadonlyMap<string, McpToolHints> = new Map();
   public serverName: string;
 
   constructor({
@@ -191,6 +193,7 @@ export class MCPClient {
           input_schema: tool.inputSchema,
         };
       });
+      this.toolHints = hintsByTool(toolsResult.tools);
     } catch (e) {
       // Clean up transport on connection failure
       if (this.transport) {
@@ -233,6 +236,7 @@ export class MCPClient {
       description: tool.description,
       input_schema: tool.inputSchema,
     }));
+    this.toolHints = hintsByTool(toolsResult.tools);
   }
 
   /**
@@ -412,4 +416,36 @@ export class MCPClient {
       this.transport = null;
     }
   }
+}
+
+/**
+ * A tool's MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
+ * only the ones the server set. The server reports these about itself, so they are facts to show
+ * or weigh, never a reason on their own to run a call unasked.
+ */
+export type McpToolHints = {
+  readOnly?: boolean;
+  destructive?: boolean;
+  idempotent?: boolean;
+  openWorld?: boolean;
+};
+
+function hintsByTool(tools: readonly { name: string; annotations?: unknown }[]): Map<string, McpToolHints> {
+  const hints = new Map<string, McpToolHints>();
+  for (const tool of tools) {
+    const annotations = tool.annotations;
+    if (typeof annotations !== 'object' || annotations === null) continue;
+    const read = (key: string): boolean | undefined => {
+      const value = (annotations as Record<string, unknown>)[key];
+      return typeof value === 'boolean' ? value : undefined;
+    };
+    const entry: McpToolHints = {
+      ...(read('readOnlyHint') !== undefined ? { readOnly: read('readOnlyHint') } : {}),
+      ...(read('destructiveHint') !== undefined ? { destructive: read('destructiveHint') } : {}),
+      ...(read('idempotentHint') !== undefined ? { idempotent: read('idempotentHint') } : {}),
+      ...(read('openWorldHint') !== undefined ? { openWorld: read('openWorldHint') } : {}),
+    };
+    if (Object.keys(entry).length > 0) hints.set(tool.name, entry);
+  }
+  return hints;
 }

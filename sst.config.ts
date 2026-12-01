@@ -76,6 +76,9 @@ export default $config({
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
     const { consoleRedactionBanner } = await import('./infra/consoleRedactionBanner');
     const CONSOLE_REDACTION_BANNER = consoleRedactionBanner($cli.paths.root);
+    const { resolveDeployCommit } = await import('./infra/deployCommit');
+    const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
+    const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);
     $transform(sst.aws.Function, args => {
       args.nodejs = $output(args.nodejs).apply(nodejs => {
         const esbuild = { ...(nodejs?.esbuild ?? {}) };
@@ -93,6 +96,11 @@ export default $config({
       // dev and every other non-production stage deliberately get 1 week, so this is a
       // `production` check rather than PRODUCTION_STAGES.
       args.logging = $output(args.logging).apply(logging => resolveDefaultLogging(logging, $app.stage));
+      // Dead-letter failure records store this so a fix can be checked against the running code.
+      args.environment = $output(args.environment).apply(environment => ({
+        ...environment,
+        [DEPLOY_COMMIT_ENV]: DEPLOY_COMMIT,
+      }));
     });
 
     // Fail fast when an ACM certificate cannot validate (today only the Router's; usually a DNS

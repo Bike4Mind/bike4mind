@@ -3,7 +3,7 @@ import * as Babel from '@babel/standalone';
 import { describe, it, expect } from 'vitest';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '../react-artifact-sandbox';
-import { OPTIONAL_DEP_CDN } from '@client/app/utils/reactArtifactDeps';
+import { OPTIONAL_DEP_CDN } from '@bike4mind/server-utils/app/utils/reactArtifactDeps';
 
 /**
  * Multi-file rendering, driven through the real served scripts in a vm with the real Babel and a

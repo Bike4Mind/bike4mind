@@ -16,9 +16,12 @@
  *  random in the range so tabs holding the same token do not all reauth in the same second. */
 export const REAUTH_LEAD_MIN_MS = 30_000;
 export const REAUTH_LEAD_MAX_MS = 180_000;
-/** A same-session token that outlives the held credential by less than this is held back while
- *  the tab can still be asked for a better one. Above the lead window, so a connection is not due
- *  again as soon as it is confirmed. */
+/** A same-session token that outlives the held credential by less than this share of its own
+ *  lifetime is held back while the tab can still be asked for a better one: a reauth should buy
+ *  most of a token's life, not the tail of one issued a while ago. */
+export const REAUTH_MIN_GAIN_SHARE = 0.5;
+/** The least that share may come to, and the whole margin for a token that does not say when it
+ *  was issued. Above the lead window, so a connection is not due again as soon as it is confirmed. */
 export const REAUTH_MIN_GAIN_MS = 5 * 60_000;
 /** Spread for a connection whose credential has already lapsed when the new token arrives. */
 export const REAUTH_OVERDUE_JITTER_MS = 5_000;
@@ -64,6 +67,9 @@ const retryDelayMs = (failures: number) =>
 
 const randomLeadMs = () => REAUTH_LEAD_MIN_MS + Math.random() * (REAUTH_LEAD_MAX_MS - REAUTH_LEAD_MIN_MS);
 
+const minGainMs = (expMs: number, iatMs: number | null) =>
+  iatMs === null ? REAUTH_MIN_GAIN_MS : Math.max(REAUTH_MIN_GAIN_MS, (expMs - iatMs) * REAUTH_MIN_GAIN_SHARE);
+
 /**
  * `requestToken` asks the tab to renew its access token and settles when the attempt is over; the
  * token itself comes back through `tokenChanged`. It is called once per credential a connection
@@ -108,7 +114,7 @@ export function createReauthScheduler(
     const held = readClaims(connectionToken);
     const latest = readClaims(latestToken);
     if (held.sid === null || held.sid !== latest.sid || held.expMs === null || latest.expMs === null) return true;
-    if (latest.expMs - held.expMs >= REAUTH_MIN_GAIN_MS) return true;
+    if (latest.expMs - held.expMs >= minGainMs(latest.expMs, latest.iatMs)) return true;
     if (latest.expMs <= held.expMs) return false;
     // Little to gain. Once the credential has lapsed, any token that is still good is sent.
     const now = Date.now();

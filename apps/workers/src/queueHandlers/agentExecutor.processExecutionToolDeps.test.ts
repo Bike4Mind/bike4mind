@@ -299,7 +299,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'persistConfidenceGate').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'persistResolvedEnabledTools').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
-  vi.spyOn(repo, 'markFailedIfActive').mockResolvedValue(true as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockResolvedValue(undefined as never);

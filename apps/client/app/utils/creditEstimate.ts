@@ -91,6 +91,28 @@ export function preflightAnswerCredits(
   return usdToCredits(getTextModelCost(model, inputTokens, outputTokens));
 }
 
+/**
+ * The two numbers every credit message about the selected model derives from: the admission hold
+ * a send must cover before it starts, and what a typical answer then bills. The welcome card counts
+ * answers with both (estimateAnswerCount); the affordable-model banner gates on the hold.
+ */
+export interface ModelCreditEstimate {
+  admissionCredits: number | null;
+  answer: ModelAnswerCost | null;
+}
+
+export function modelCreditEstimate(
+  model: ModelInfo,
+  inputTokens: number,
+  maxTokens: number,
+  thinking?: PreflightThinking
+): ModelCreditEstimate {
+  return {
+    admissionCredits: preflightAnswerCredits(model, inputTokens, maxTokens, thinking),
+    answer: modelAnswerCost(model),
+  };
+}
+
 export interface AffordableModelOffer {
   current: ModelAnswerCost;
   affordable: ModelInfo;
@@ -110,7 +132,7 @@ export function findAffordableModelOffer(
   if (!(credits > 0)) return null;
   const selected = models.find(model => model.id === selectedModelId);
   if (!selected || selected.type !== 'text') return null;
-  const selectedCredits = preflightAnswerCredits(selected, inputTokens, selectedMaxTokens, thinking);
+  const selectedCredits = modelCreditEstimate(selected, inputTokens, selectedMaxTokens, thinking).admissionCredits;
   if (selectedCredits === null || selectedCredits <= credits) return null;
 
   const affordable = models
@@ -149,9 +171,16 @@ export function modelAnswerCost(model: ModelInfo): ModelAnswerCost | null {
   return creditsPerAnswer ? { modelName: model.name, creditsPerAnswer } : null;
 }
 
-/** Answers `credits` buys, rounded DOWN to two significant figures so the estimate never oversells. */
-export function estimateAnswerCount(credits: number, creditsPerAnswer: number): number {
-  const raw = Math.floor(credits / creditsPerAnswer);
+/**
+ * Answers `credits` buys, rounded DOWN to two significant figures so the estimate never oversells.
+ * Each answer only starts while the balance still covers `admissionCredits` (the server's hold, which
+ * settles down to the typical cost), so a balance below the hold buys none.
+ */
+export function estimateAnswerCount(credits: number, creditsPerAnswer: number, admissionCredits = 0): number {
+  const raw = Math.max(
+    0,
+    Math.min(Math.floor(credits / creditsPerAnswer), 1 + Math.floor((credits - admissionCredits) / creditsPerAnswer))
+  );
   if (raw < 100) return raw;
   const step = 10 ** (Math.floor(Math.log10(raw)) - 1);
   return Math.floor(raw / step) * step;
@@ -160,9 +189,13 @@ export function estimateAnswerCount(credits: number, creditsPerAnswer: number): 
 const formatCount = (n: number) => n.toLocaleString('en-US');
 
 /** One-sentence estimate for a credit amount on one model, or null when there is nothing honest to say. */
-export function formatAnswersEstimate(credits: number, cost: ModelAnswerCost | null): string | null {
+export function formatAnswersEstimate(
+  credits: number,
+  cost: ModelAnswerCost | null,
+  admissionCredits = 0
+): string | null {
   if (!cost || !(credits > 0)) return null;
-  const answers = estimateAnswerCount(credits, cost.creditsPerAnswer);
+  const answers = estimateAnswerCount(credits, cost.creditsPerAnswer, admissionCredits);
   if (answers < 1) return null;
   return (
     `Estimate: about ${formatCount(answers)} ${answers === 1 ? 'answer' : 'answers'} on ${cost.modelName}. ` +

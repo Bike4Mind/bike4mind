@@ -3,7 +3,6 @@ import { ForbiddenError, NotFoundError, ReauthConnectionAction, UnauthorizedErro
 import { Connection, realtimeConnectionRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { closeConnection } from '@bike4mind/server-utils/websocket/closeConnection';
-import { assertRealtimeSessionActive } from '@server/websocket/realtimeSession';
 import { sendToConnection, withWebSocketContext } from '@bike4mind/server-utils/websocket/utils';
 import { verifyWsAccessTokenClaims } from '@server/websocket/verifyWsAccessToken';
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
@@ -34,7 +33,6 @@ async function resolveReauth(connectionId: string, accessToken: string) {
   let claims: Awaited<ReturnType<typeof verifyWsAccessTokenClaims>>;
   try {
     claims = await verifyWsAccessTokenClaims(accessToken);
-    await assertRealtimeSessionActive(claims.sid);
   } catch (error) {
     if (!isAuthRefusal(error)) throw error;
     throw new ReauthRefused(error.message);

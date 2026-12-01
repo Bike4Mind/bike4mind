@@ -61,6 +61,8 @@ describe('leak-shapes job in ci.yml', () => {
 
   it('is not also run from the deployable-gated repo-guards job', () => {
     expect(readSteps(jobBody(ci, 'repo-guards')).some(step => step.includes('check-no-leak-shapes.sh'))).toBe(false);
+    const guards = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'repo-guards.sh'), 'utf8');
+    expect(guards).not.toContain('check-no-leak-shapes.sh');
   });
 });
 

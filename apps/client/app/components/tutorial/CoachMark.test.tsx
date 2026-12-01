@@ -1,9 +1,21 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { a11yAttr } from './a11y';
-import { CoachMark, dockCard, dockPhoneCard, placeCard, type Rect } from './CoachMark';
-import { coachCover, coachTopBar } from './coachCover';
+import { Drawer, Modal, ModalDialog } from '@mui/joy';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import {
+  ABOVE_COACH_CARD,
+  CoachMark,
+  LATEST_ANSWER_SELECTOR,
+  dockCard,
+  dockPhoneCard,
+  phoneCardTop,
+  placeCard,
+  type Rect,
+} from './CoachMark';
+import { coachAbove, coachCover, coachTopBar } from './coachCover';
 
 const viewport = { width: 1728, height: 936 };
 const card = { width: 340, height: 170 };
@@ -70,6 +82,46 @@ describe('placeCard', () => {
     const placed = placeCard({ target: tall, obstacles: [], card, viewport });
     expect(placed).toEqual({ side: 'below', left: 16, top: viewport.height - 16 - card.height });
     expect(onScreen(cardAt(placed))).toBe(true);
+  });
+
+  describe('beside a tall answer', () => {
+    // Measured on a 1440x740 window: the composer and the answer above it, which runs past the screen's top.
+    const laptop = { width: 1440, height: 740 };
+    const tallCard = { width: 340, height: 221 };
+    const composer = rect(418, 617, 1368, 724);
+    const answer = rect(436, -141, 1346, 509);
+    const at = ({ left, top }: { left: number; top: number }) =>
+      rect(left, top, left + tallCard.width, top + tallCard.height);
+
+    it('sits beside the composer rather than over the answer above it', () => {
+      const placed = placeCard({
+        target: composer,
+        obstacles: [answer],
+        card: tallCard,
+        viewport: laptop,
+        prefer: 'above',
+      });
+      expect(placed).toEqual({ side: 'left', left: 418 - 12 - 340, top: 740 - 16 - 221 });
+      expect(overlaps(at(placed), answer)).toBe(false);
+      expect(overlaps(at(placed), composer)).toBe(false);
+    });
+
+    it('slides sideways off an answer it cannot rise past, when neither side of the target has room', () => {
+      const wide = rect(200, 600, 1240, 700);
+      const narrowAnswer = rect(300, -200, 1000, 560);
+      const placed = placeCard({ target: wide, obstacles: [narrowAnswer], card: tallCard, viewport: laptop });
+      expect(placed).toEqual({ side: 'above', left: 1000 + 12, top: 600 - 12 - 221 });
+      expect(overlaps(at(placed), narrowAnswer)).toBe(false);
+      expect(overlaps(at(placed), wide)).toBe(false);
+    });
+
+    it('keeps off a ring inside the answer, covering as little of the answer as it can', () => {
+      const expand = rect(1200, 300, 1240, 340);
+      const placed = placeCard({ target: expand, obstacles: [answer], card: tallCard, viewport: laptop });
+      expect(overlaps(at(placed), expand)).toBe(false);
+      const { left, top } = placed;
+      expect(left >= 16 && top >= 16 && left + 340 <= 1424 && top + 221 <= 724).toBe(true);
+    });
   });
 });
 
@@ -147,6 +199,34 @@ describe('dockPhoneCard', () => {
     expect(dockPhoneCard({ ...input, target: rect(16, 0, 374, 844), current: 'top' })).toBe('top');
     expect(dockPhoneCard({ ...input, target: rect(16, 0, 374, 844), current: 'bottom' })).toBe('bottom');
     expect(dockPhoneCard({ ...input, target: rect(16, -400, 374, 700) })).toBe('bottom');
+  });
+
+  describe('over a short conversation', () => {
+    // Measured on a 480x900 phone: the ringed files button over the composer, and an answer that fits on screen.
+    const wide = { width: 480, height: 900 };
+    const phoneCard = { width: 448, height: 200 };
+    const files = rect(0, 749, 56, 801);
+    const answer = rect(16, 238, 464, 458);
+    const input = { target: files, card: phoneCard, viewport: wide, topInset: 56 };
+
+    it('docks just above the target when each clear edge would cover the answer', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [answer] })).toBe('beside');
+      expect(phoneCardTop('beside', input)).toBe(749 - 12 - 200);
+    });
+
+    it('docks just below a target in the top half', () => {
+      expect(phoneCardTop('beside', { ...input, target: rect(16, 100, 200, 140) })).toBe(140 + 12);
+    });
+
+    it('keeps to the top edge when beside the target would cover the answer too', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [rect(16, 238, 464, 640)] })).toBe('top');
+    });
+
+    it('holds beside the target while it fits there, and leaves once the card grows too tall to', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [], current: 'beside' })).toBe('beside');
+      const grown = { ...input, card: { width: 448, height: 700 }, obstacles: [], current: 'beside' as const };
+      expect(dockPhoneCard(grown)).toBe('top');
+    });
   });
 });
 
@@ -426,6 +506,70 @@ describe('CoachMark', () => {
     const cardEl = screen.getByTestId('tutorial-coach-card');
     await waitFor(() => expect(cardEl).toHaveStyle({ top: '16px', left: '16px' }));
     expect(cardEl).toHaveStyle({ width: 'calc(100vw - 32px)' });
+  });
+
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const LatestAnswer = ({ scroller }: { scroller?: React.Ref<HTMLDivElement> }) => (
+    <div ref={scroller} data-testid="chat-scroller" style={{ overflowY: 'auto' }}>
+      <div data-testid="virtuoso-item-list">
+        <div>
+          <div data-testid="ai-response-root-container">The answer</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  it('finds the newest answer with the selector it keeps clear of', () => {
+    render(<LatestAnswer />);
+    expect(document.querySelector(LATEST_ANSWER_SELECTOR)).toBe(screen.getByTestId('ai-response-root-container'));
+  });
+
+  it('keeps off the newest answer on a desktop, sitting beside its anchor instead', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 740 });
+    boxes.set('send', rect(1300, 660, 1340, 700));
+    boxes.set('ai-response-root-container', rect(436, -141, 1346, 509));
+    boxes.set('tutorial-coach-card', rect(0, 0, 340, 150));
+    stubRects();
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey="s" body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ left: `${1294 - 12 - 340}px`, top: '574px' })
+    );
+  });
+
+  it('scrolls the start of an answer out from under a top-docked phone card, once per step', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('send', rect(330, 780, 374, 820));
+    boxes.set('ai-response-root-container', rect(16, 100, 374, 700));
+    boxes.set('tutorial-coach-card', rect(16, 16, 374, 216));
+    stubRects();
+    const scrollBy = vi.fn();
+    const scroller = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 700 });
+      el.scrollBy = scrollBy;
+    };
+    const step = (stepKey: string) => (
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer scroller={scroller} />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey={stepKey} body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(step('s'));
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ top: 100 - 216 - 12 }));
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: '16px' });
+    rerender(step('s'));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(scrollBy).toHaveBeenCalledTimes(1);
   });
 
   it('docks below the top bar on a phone, leaving its menu button pressable', async () => {
@@ -821,5 +965,226 @@ describe('CoachMark', () => {
     } finally {
       target.remove();
     }
+  });
+});
+
+describe('CoachMark over a step dialog', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const title = 'Open the import dialog';
+  const hiddenAncestor = (el: HTMLElement) => el.closest('[aria-hidden="true"]');
+
+  function MountProbe({ onMount }: { onMount: () => void }) {
+    useEffect(onMount, [onMount]);
+    return null;
+  }
+
+  function Page({
+    open,
+    stacked = false,
+    keepMounted = false,
+    coach = true,
+    over,
+    onMount = () => undefined,
+  }: {
+    open: boolean;
+    stacked?: boolean;
+    keepMounted?: boolean;
+    coach?: boolean;
+    /** A drawer opened over the step dialog: the tutorial's own step list or the nav, which cover the card, or another. */
+    over?: 'steps' | 'nav' | 'plain';
+    onMount?: () => void;
+  }) {
+    return (
+      <CssVarsProvider theme={appTheme}>
+        {coach && (
+          <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined}>
+            <MountProbe onMount={onMount} />
+          </CoachMark>
+        )}
+        <Modal open={open} keepMounted={keepMounted}>
+          <ModalDialog aria-label="Import" data-testid="import-dialog">
+            <button type="button">Choose file</button>
+          </ModalDialog>
+        </Modal>
+        <Modal open={stacked}>
+          <ModalDialog aria-label="Confirm" data-testid="confirm-dialog">
+            <button type="button">OK</button>
+          </ModalDialog>
+        </Modal>
+        <Drawer open={over === 'steps'} slotProps={{ root: { sx: { zIndex: ABOVE_COACH_CARD }, ...coachAbove } }}>
+          <div data-testid="steps-drawer">Steps</div>
+        </Drawer>
+        <Drawer open={over === 'nav'}>
+          <nav data-testid="nav-drawer" {...coachCover(over === 'nav')}>
+            Nav
+          </nav>
+        </Drawer>
+        <Drawer open={over === 'plain'}>
+          <div data-testid="plain-drawer">Details</div>
+        </Drawer>
+      </CssVarsProvider>
+    );
+  }
+
+  it('moves the card into an open dialog so assistive tech reads it, and back home after, without remounting the step', async () => {
+    const onMount = vi.fn();
+    const { rerender } = render(<Page open={false} onMount={onMount} />);
+    const home = screen.getByTestId('tutorial-coach-home');
+    expect(home).toContainElement(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open onMount={onMount} />);
+    // The modal hides the page the card renders in, so only a card that moved is still read.
+    await waitFor(() => expect(hiddenAncestor(home)).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    expect(screen.getByRole('dialog', { name: title })).toBe(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open={false} onMount={onMount} />);
+    await waitFor(() => expect(home).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pill readable while the card is tucked away over an open dialog', async () => {
+    render(<Page open />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-hide'));
+    const pill = await screen.findByTestId('tutorial-coach-pill');
+    await waitFor(() => expect(hiddenAncestor(pill)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Show tutorial card' })).toBe(pill);
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull();
+  });
+
+  it('follows the topmost of two stacked dialogs, and returns to the one under it when that closes', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+
+    rerender(<Page open stacked />);
+    await waitFor(() =>
+      expect(screen.getByTestId('confirm-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    rerender(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('comes home when a dialog kept mounted closes, which only flips aria-hidden', async () => {
+    const { rerender } = render(<Page open keepMounted />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} keepMounted />);
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('import-dialog')).toBeInTheDocument();
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('leaves nothing behind in the dialog when the card unmounts there', async () => {
+    const { rerender } = render(<Page open />);
+    const modalRoot = screen.getByTestId('import-dialog').parentElement as HTMLElement;
+    await waitFor(() => expect(modalRoot).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    const withCard = modalRoot.childElementCount;
+
+    rerender(<Page open coach={false} />);
+    expect(screen.queryByTestId('tutorial-coach-card')).toBeNull();
+    expect(modalRoot.childElementCount).toBe(withCard - 1);
+  });
+
+  it.each([
+    ['the step list drawn above the card', 'steps'],
+    ['a nav drawer marked to cover the card', 'nav'],
+  ] as const)('stays home under %s, and returns to the step dialog after it closes', async (_, over) => {
+    const dialogHolds = (el: HTMLElement) => screen.getByTestId('import-dialog').parentElement!.contains(el);
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+
+    rerender(<Page open over={over} />);
+    await screen.findByTestId(over === 'steps' ? 'steps-drawer' : 'nav-drawer');
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+
+    rerender(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+  });
+
+  it("lets a click on the card bubble to the step dialog's React parents only while the card sits in it", async () => {
+    const onClick = vi.fn();
+    const Wrapped = ({ open }: { open: boolean }) => (
+      <CssVarsProvider theme={appTheme}>
+        <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined} />
+        <div onClick={onClick}>
+          <Modal open={open}>
+            <ModalDialog aria-label="Import" data-testid="import-dialog" />
+          </Modal>
+        </div>
+      </CssVarsProvider>
+    );
+    const { rerender } = render(<Wrapped open={false} />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).not.toHaveBeenCalled();
+
+    rerender(<Wrapped open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends Shift+Tab from the card back into the step dialog, where focus stays', async () => {
+    render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    const hideButton = screen.getByTestId('tutorial-coach-hide');
+    act(() => hideButton.focus());
+    expect(hideButton).toHaveFocus();
+
+    fireEvent.keyDown(hideButton, { key: 'Tab', shiftKey: true });
+    const choose = screen.getByRole('button', { name: 'Choose file' });
+    expect(choose).toHaveFocus();
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(choose).toHaveFocus();
+  });
+
+  it('moves into a drawer opened over the step dialog, and back into the dialog after the drawer closes', async () => {
+    const holds = (testid: string) =>
+      screen
+        .getByTestId(testid)
+        .closest('.MuiDrawer-root, .MuiModal-root')!
+        .contains(screen.getByTestId('tutorial-coach-card'));
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+
+    rerender(<Page open over="plain" />);
+    await waitFor(() => expect(holds('plain-drawer')).toBe(true));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    // The closed drawer stays in the page, and Joy leaves its root without aria-hidden.
+    rerender(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
+  });
+
+  it('comes home, not into a closed drawer, when the dialog closes after drawers mounted under it', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} />);
+    await waitFor(() => expect(screen.queryByTestId('import-dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
   });
 });

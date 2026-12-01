@@ -25,6 +25,7 @@ export * from './modelStorageSync';
 export * from './utils/uniqueIndexes';
 export * from './modelListRevision';
 export * from './utils/ability';
+export { migrateLowercaseFields } from './utils/lowercaseField';
 export * from './utils/organizationSharingPolicy';
 // Propagate db-core's default export (BaseRepository constructor) through the root barrel.
 // export * does not re-export defaults; this explicit line is required.
