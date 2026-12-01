@@ -32,6 +32,9 @@ export function writeTabWalk(walk: TabWalk | null): void {
 export const isNotebookPath = (pathname: string): boolean =>
   pathname === '/new' || /^\/notebooks\/[^/]+\/?$/.test(pathname);
 
+/** Steps that only explain a screen, so a dialog step among them has nothing of its own to come back to. */
+const POINT_TYPES: ReadonlySet<string> = new Set(['point', 'guided-point']);
+
 /**
  * The step a picked-up walk shows for its saved position (the first step when none is saved yet). A point step with
  * no anchor points into a dialog the step before it opened, which a reload has closed, so the walk goes back to the
@@ -44,7 +47,7 @@ export function pickUpStep(
   const saved = !savedStepId ? 0 : steps.findIndex(s => s.id === savedStepId);
   if (saved < 0 || !steps[saved]) return undefined;
   let at = saved;
-  while (at > 0 && steps[at].type === 'point' && !steps[at].anchor) at--;
+  while (at > 0 && POINT_TYPES.has(steps[at].type) && !steps[at].anchor) at--;
   if (steps[at].turn !== undefined) at = saved;
   return { step: steps[at], earlier: at !== saved };
 }

@@ -167,7 +167,7 @@ export function readAttachCue(fileId: string | null, fileName: string): AttachCu
 }
 
 /** Follows the attach flow as the user opens it, searches, and selects. */
-function useAttachCue(fileId: string | null, fileName: string): AttachCue {
+export function useAttachCue(fileId: string | null, fileName: string): AttachCue {
   const [cue, setCue] = useState<AttachCue>(() => readAttachCue(fileId, fileName));
   useEffect(() => {
     const sync = () => {
