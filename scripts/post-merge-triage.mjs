@@ -7,7 +7,7 @@ const WORKFLOWS = new Map([
   ['.github/workflows/e2e-manual.yml', { name: 'E2E Tests (Manual)', event: 'schedule' }],
 ]);
 // Gate jobs that only fail because another job did; tracking them too would file duplicates of one incident.
-const AGGREGATES = new Map([['.github/workflows/ci.yml', new Set(['Run Tests', 'CI Complete'])]]);
+export const AGGREGATES = new Map([['.github/workflows/ci.yml', new Set(['Run Tests', 'CI Complete'])]]);
 // Exactly one priority label per filed issue, the repo's triage convention.
 const PRIORITY = { 'confirmed-regression': 'P1', intermittent: 'P2', setup: 'P2', uncertain: 'P2' };
 const SETUP = /^(Set up job|Checkout code|Checkout|Setup Node\.js|Setup pnpm|Install dependencies|Install root dependencies|Install Playwright Chromium|Configure AWS credentials|Wait for deployment to be healthy)$/;

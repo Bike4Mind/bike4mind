@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { validateRun, fingerprint, marker, planFailure, evidenceBody, triage, actionableFailures } from '../post-merge-triage.mjs';
+import { validateRun, fingerprint, marker, planFailure, evidenceBody, triage, actionableFailures, AGGREGATES } from '../post-merge-triage.mjs';
 
 const head = 'a'.repeat(40);
 const parent = 'b'.repeat(40);
@@ -264,6 +264,13 @@ describe('mocked API orchestration', () => {
 });
 
 describe('workflow contract', () => {
+  it('names only gate jobs that exist in their workflow', () => {
+    for (const [path, names] of AGGREGATES) {
+      const workflow = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+      const jobNames = new Set([...workflow.matchAll(/^ {4}name: (.+)$/gm)].map(m => m[1].trim().replace(/^(['"])(.*)\1$/, '$2')));
+      for (const name of names) expect(jobNames, `${path}: ${name}`).toContain(name);
+    }
+  });
   it('isolates dry-run permissions and gates every write job and token behind exact opt-ins', () => {
     const workflow = readFileSync(new URL('../../.github/workflows/post-merge-triage.yml', import.meta.url), 'utf8');
     const plan = workflow.split('  plan:')[1].split('  triage:')[0];
