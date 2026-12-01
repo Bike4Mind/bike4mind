@@ -298,7 +298,8 @@ function useOverlays(element: HTMLElement | null) {
 }
 
 // What the card keeps off in an open dialog it does not point into: first its footer of action buttons, then
-// any control the step may be asking for (a list row's checkbox, a search box).
+// any control the step may be asking for (a list row's checkbox, a search box). Deliberately not dialogFocus's
+// FOCUSABLE, which answers a tab-order question: a disabled Add button still takes up space the card must miss.
 const DIALOG_ACTIONS_SELECTOR = '.MuiDialogActions-root';
 const DIALOG_CONTROLS_SELECTOR =
   'button, input:not([type="hidden"]), textarea, select, a[href], [role="checkbox"], [role="button"]';
@@ -315,13 +316,18 @@ const hasArea = (rect: Rect) => rect.right > rect.left && rect.bottom > rect.top
 /**
  * The part of `element` its scrolling boxes inside `dialog` show, so a row scrolled out of a list is no obstacle.
  * `clips` caches each ancestor's clip (null when it clips nothing) for one measure, since rows share ancestors.
+ * `outOfView` and `scrollParent` walk ancestors for related questions and take deliberately different overflow
+ * values: `outOfView` leaves out `hidden`, since a clipped anchor is still where the page put it, and
+ * `scrollParent` wants a box that actually scrolls.
  */
 function shownRect(element: HTMLElement, dialog: HTMLElement, clips: Map<HTMLElement, Rect | null>): Rect {
   let shown = toRect(element.getBoundingClientRect());
   for (let box = element.parentElement; box && box !== dialog.parentElement; box = box.parentElement) {
     let clip = clips.get(box);
     if (clip === undefined) {
-      clip = /(auto|scroll|hidden)/.test(getComputedStyle(box).overflowY) ? toRect(box.getBoundingClientRect()) : null;
+      clip = /(auto|scroll|overlay|hidden)/.test(getComputedStyle(box).overflowY)
+        ? toRect(box.getBoundingClientRect())
+        : null;
       clips.set(box, clip);
     }
     if (clip) shown = intersect(shown, clip);
@@ -866,8 +872,11 @@ export function CoachMark({
   // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
   // user press there, rather than in its corner over the dialog's footer.
   const dialog = useDialogObstacles(!panel && !rect);
+  // By content, not against NO_DIALOG: a dialog that has closed leaves fresh empty arrays behind, and the card
+  // belongs back in its corner then, exactly as before one was ever open.
+  const noDialog = !dialog.actions.length && !dialog.controls.length;
   const docked =
-    rect || dialog === NO_DIALOG
+    rect || noDialog
       ? { side: dockSide, bottom: rect ? 0 : dockCard({ side: dockSide, card, viewport, obstacles: avoided }) }
       : dockOverDialog({
           side: dockSide,
