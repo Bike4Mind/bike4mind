@@ -114,6 +114,7 @@ import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/inde
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { createFfmpegRunner } from './ffmpegRunner';
 import { usageKeySourceFields } from './providerKeySource';
+import { settleFeatureOperationFromJob } from '../analytics/featureOperations';
 
 // Must outlive the worker timeout (5 min, infra/queues.ts generationJobQueue) so two workers never overlap on
 // one job, and stay under the queue visibility timeout (6 min).
@@ -856,7 +857,10 @@ export const getGenerationJobEngine = (): GenerationJobEngine => {
     ],
     enqueue: enqueueGenerationJob,
     notify,
-    onTerminalHandled: announceCompletion,
+    onTerminalHandled: async job => {
+      await settleFeatureOperationFromJob(job, logger);
+      await announceCompletion(job);
+    },
     now: () => new Date(),
     logger,
     leaseMs: LEASE_MS,

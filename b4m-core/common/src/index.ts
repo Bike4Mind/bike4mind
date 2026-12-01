@@ -54,6 +54,7 @@ export * from './soundPricing';
 export * from './elevenLabsPlanUsage';
 export * from './musicGeneration';
 export * from './studioFeatureFlags';
+export * from './featureOperations';
 export * from './studioComposition';
 export * from './schemas';
 export * from './modelHub';

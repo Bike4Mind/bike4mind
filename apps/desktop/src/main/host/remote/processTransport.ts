@@ -126,6 +126,8 @@ export function createProcessTransport(
         env: spec.env,
         cwd: spec.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
+        // Spelled out: the command and its argv run as given, never through a shell.
+        shell: false,
         windowsHide: true,
       });
     } catch (error) {

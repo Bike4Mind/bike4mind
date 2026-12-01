@@ -150,6 +150,13 @@ export class AdminPage extends BasePage {
 
   // --- Sort ---
 
+  /** The th holding a column's sort button; matching by sort button avoids header tooltip text colliding with names. */
+  sortHeader(columnId: 'user' | 'signedUp' | 'lastActive' | 'credits') {
+    return this.page
+      .getByRole('columnheader')
+      .filter({ has: this.page.getByTestId(`admin-table-sort-${columnId}-btn`) });
+  }
+
   /** Click a sortable column header; each click flips the direction. */
   async sortByColumn(columnId: 'user' | 'signedUp' | 'lastActive' | 'credits') {
     // The floating AI chat can re-open and overlay the table header, intercepting pointer events.

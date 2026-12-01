@@ -5,6 +5,7 @@ import XCTest
 private let artifactRow = """
   {"id":"a1","type":"mermaid","title":"Signup flow","description":null,"version":2,"version_tag":null,
    "status":"draft","tags":[],"session_id":"s1","project_id":null,"visibility":"private",
+   "published":false,"published_url":null,
    "created_at":"2026-10-01T12:00:00.000Z","updated_at":"2026-10-02T09:30:00.000Z","content":null}
   """
 

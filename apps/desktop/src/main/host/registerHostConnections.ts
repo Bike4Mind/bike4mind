@@ -11,7 +11,13 @@ import { createInProcessTransport, type HostServer, type HostServerLogger } from
 import type { ShrinkImage } from '../chat/attachments';
 import { appWindows } from '../windows';
 import { AttachmentUploader } from './AttachmentUploader';
-import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint, type SystemSignals } from './ConnectionManager';
+import {
+  ConnectionManager,
+  LOCAL_HOST_ID,
+  type HostClientEndpoint,
+  type HostConnector,
+  type SystemSignals,
+} from './ConnectionManager';
 
 export type LocalHost = {
   /** This machine's host as composeHost built it, control included. */
@@ -30,6 +36,11 @@ export type HostConnectionsOptions = {
     /** The native file picker, parented to the asking window; the paths it chose, or none. */
     pickFiles(sender: WebContents): Promise<string[]>;
   };
+  /**
+   * Serves the local host from the local daemon (main/host/local) instead of the in-process
+   * server; omitted while the local daemon flag is off.
+   */
+  localConnector?: HostConnector;
 };
 
 const LOCAL_HOST_LABEL = 'This computer';
@@ -77,7 +88,7 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
   manager.onStateChanged(broadcast);
   manager.register(
     LOCAL_HOST_ID,
-    {
+    options.localConnector ?? {
       connect: async () =>
         createInProcessTransport(server, error =>
           logger.warn(

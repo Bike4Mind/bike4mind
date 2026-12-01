@@ -84,7 +84,7 @@ class ArtifactsRepositoryTest {
     private companion object {
         fun row(id: String, type: String, title: String, content: String = "null") =
             """{"id":"$id","type":"$type","title":"$title","description":null,"version":3,"version_tag":null,"status":"active","tags":[],""" +
-                """"session_id":null,"project_id":null,"visibility":"private","created_at":"2026-11-19T10:00:00.000Z",""" +
+                """"session_id":null,"project_id":null,"visibility":"private","published":false,"published_url":null,"created_at":"2026-11-19T10:00:00.000Z",""" +
                 """"updated_at":"2026-11-20T10:00:00.000Z","content":$content}"""
 
         val LIST = """{"data":[${row("a1", "html", "Landing page")},${row("a2", "hologram", " ")}],"next_cursor":"next-1"}"""

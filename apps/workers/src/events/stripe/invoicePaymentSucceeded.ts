@@ -1,6 +1,6 @@
 import { userRepository } from '@bike4mind/database';
-import { StripeSubscriptionMetadataSchema } from '@bike4mind/server-utils/lib/subscriptions/schema';
-import { SubscriptionMetadata, SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
+import { readStripeSubscriptionMetadata } from '@bike4mind/server-utils/lib/subscriptions/schema';
+import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
 import {
   handleUserSubscriptionInvoice,
   handleOrganizationSubscriptionInvoice,
@@ -12,10 +12,11 @@ import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { withEventContext } from '@workers/utils/eventContext';
 import { postNewPaidSubscriptionToSlack } from '@bike4mind/server-utils/integrations/slack/subscriptionLifecycle';
 import { emitPurchaseEvents } from '@bike4mind/server-utils/analytics/signupEvents';
+import { subscriptionCheckoutVisitId } from '@bike4mind/server-utils/analytics/billingEventDetails';
 import {
-  subscriptionCheckoutVisitId,
-  subscriptionPeriodEnd,
-} from '@bike4mind/server-utils/analytics/billingEventDetails';
+  subscriptionInvoicePurchase,
+  subscriptionPurchaseUserId,
+} from '@bike4mind/server-utils/analytics/billingEventTriggers';
 import { recordSubscriptionPaymentReward } from '@bike4mind/server-utils/referrals/subscriptionReward';
 import { unlockSignupGrantFromSubscription } from '@bike4mind/server-utils/credits/subscriptionUnlock';
 
@@ -26,24 +27,11 @@ export const handler = withEventContext(async (event, logger) => {
   const invoice = await stripe.invoices.retrieve(invoiceId, { expand: ['payments'] });
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
 
-  // Try to validate with Zod first for security
-  let metadata: SubscriptionMetadata;
-  const parseResult = StripeSubscriptionMetadataSchema.safeParse(subscription.metadata);
-
-  if (parseResult.success) {
-    metadata = parseResult.data as SubscriptionMetadata;
-  } else {
-    // Legacy subscription without proper metadata structure; treat as User for backward compatibility.
-    logger.warn(
-      `Legacy subscription metadata detected for ${subscription.id}. Validation errors:`,
-      parseResult.error.issues
-    );
-    metadata = {
-      userId: subscription.metadata.userId as string,
-      stage: subscription.metadata.stage as string,
-      ownerType: undefined,
-      organizationId: subscription.metadata.organizationId as string,
-    };
+  // Validated with Zod first for security; a legacy subscription without proper metadata is
+  // treated as a user's for backward compatibility.
+  const { metadata, legacyIssues } = readStripeSubscriptionMetadata(subscription);
+  if (legacyIssues) {
+    logger.warn(`Legacy subscription metadata detected for ${subscription.id}. Validation errors:`, legacyIssues);
   }
 
   // Stage guard (symmetric with customerSubscriptionUpdated): a misrouted
@@ -93,10 +81,11 @@ export const handler = withEventContext(async (event, logger) => {
   // That user's signup touches cannot attribute the organization's payments.
   // Legacy subscriptions without ownerType were handled as User above. Check the raw value too:
   // the compatibility parse can erase an invalid Organization ownerType.
-  if (metadata.userId && (metadata.ownerType === SubscriptionOwnerType.User || !subscription.metadata.ownerType)) {
+  const creditedUserId = subscriptionPurchaseUserId(metadata, subscription);
+  if (creditedUserId) {
     let payer: Awaited<ReturnType<typeof userRepository.findById>> = null;
     try {
-      payer = await userRepository.findById(metadata.userId);
+      payer = await userRepository.findById(creditedUserId);
     } catch (error) {
       logger.warn(`Purchase not reported to Overwatch: payer lookup failed for invoice ${invoiceId}`, {
         error,
@@ -112,7 +101,7 @@ export const handler = withEventContext(async (event, logger) => {
         });
       } else {
         try {
-          await unlockSignupGrantFromSubscription(metadata.userId, logger);
+          await unlockSignupGrantFromSubscription(creditedUserId, logger);
         } catch (error) {
           logger.error(`Signup grant not released for invoice ${invoiceId}`, { error });
         }
@@ -122,16 +111,7 @@ export const handler = withEventContext(async (event, logger) => {
     // A renewal or a seat change happened in none, so it is not looked up (one Stripe read).
     const visitId =
       invoice.billing_reason === 'subscription_create' ? await subscriptionCheckoutVisitId(subscription.id) : undefined;
-    await emitPurchaseEvents({
-      user: payer,
-      paymentId: invoiceId,
-      kind: 'subscription',
-      amountMinor: invoice.amount_paid,
-      currency: invoice.currency,
-      billingReason: invoice.billing_reason,
-      visitId,
-      periodEnd: subscriptionPeriodEnd(invoice),
-    });
-    await recordSubscriptionPaymentReward({ invoice, subscription, payerId: metadata.userId });
+    await emitPurchaseEvents(subscriptionInvoicePurchase({ invoice, payer, visitId }));
+    await recordSubscriptionPaymentReward({ invoice, subscription, payerId: creditedUserId });
   }
 });

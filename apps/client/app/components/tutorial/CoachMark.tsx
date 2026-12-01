@@ -14,6 +14,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -23,8 +24,6 @@ const EDGE = 16;
 const DOCK = EDGE * 1.5;
 const GAP = 12;
 const RING_PAD = 6;
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 // How long after a step starts the card keeps re-revealing an anchor the page moves out of view (a reply
 // laid out late, a list re-measuring), and how still the layout must be before it looks again.
 const SETTLE_MS = 2000;
@@ -606,7 +605,8 @@ export function CoachMark({
     // A panel is modal, so focus has to enter it even when it offers no primary button. preventScroll
     // keeps a long card (a panel, or one capped at half a phone screen) opening at its top rather than at
     // a button low down in it. A hidden card cannot take focus, so it takes it when the drawer over it closes.
-    if (veiled) return;
+    // Nor does it take focus from a dialog the user is working in; Tab reaches the card from there.
+    if (veiled || topModalDialog()?.contains(document.activeElement)) return;
     const primary = cardRef.current?.querySelector<HTMLElement>('[data-tutorial-primary]');
     const target = primary ?? (panel ? cardRef.current : null);
     target?.focus({ preventScroll: true });
@@ -633,6 +633,14 @@ export function CoachMark({
     },
     []
   );
+
+  // Read from the page, not from `hidden`: the pill focuses itself on mount, before this effect could re-run.
+  useEffect(() => {
+    if (panel || veiled) return;
+    return bridgeDialogFocus(
+      () => document.querySelector<HTMLElement>('[data-testid="tutorial-coach-pill"]') ?? cardRef.current
+    );
+  }, [panel, veiled]);
 
   const onLeaveRef = useRef(onLeave);
   // eslint-disable-next-line react-hooks/refs -- the panel's key handler must call the latest onLeave

@@ -29882,6 +29882,17 @@
                     "public"
                   ]
                 },
+                "published": {
+                  "type": "boolean",
+                  "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+                },
+                "published_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+                },
                 "created_at": {
                   "type": "string",
                   "description": "ISO 8601 timestamp."
@@ -29910,6 +29921,8 @@
                 "session_id",
                 "project_id",
                 "visibility",
+                "published",
+                "published_url",
                 "created_at",
                 "updated_at",
                 "content"
@@ -30030,6 +30043,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30058,6 +30082,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30228,6 +30254,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30256,6 +30293,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30358,6 +30397,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30386,6 +30436,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30614,6 +30666,17 @@
               "public"
             ]
           },
+          "published": {
+            "type": "boolean",
+            "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+          },
+          "published_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+          },
           "created_at": {
             "type": "string",
             "description": "ISO 8601 timestamp."
@@ -30642,6 +30705,8 @@
           "session_id",
           "project_id",
           "visibility",
+          "published",
+          "published_url",
           "created_at",
           "updated_at",
           "content"
@@ -30778,6 +30843,17 @@
                     "public"
                   ]
                 },
+                "published": {
+                  "type": "boolean",
+                  "description": "Whether you have a published page for this artifact. Only your own pages count, never another owner's."
+                },
+                "published_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The absolute URL of your published page for this artifact, or `null` when `published` is false."
+                },
                 "created_at": {
                   "type": "string",
                   "description": "ISO 8601 timestamp."
@@ -30806,6 +30882,8 @@
                 "session_id",
                 "project_id",
                 "visibility",
+                "published",
+                "published_url",
                 "created_at",
                 "updated_at",
                 "content"
