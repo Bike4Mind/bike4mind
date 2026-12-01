@@ -59,8 +59,19 @@ describe('the local host spawn guard', () => {
     } finally {
       await daemon.close();
     }
-    expect(calls.map(call => call.args[1])).toEqual(expect.arrayContaining(['version', 'stop']));
     for (const call of calls) expectPinned(call, fixture.root);
+    const version = (name: string) => join(fixture.root, 'versions', name);
+    expect(calls.map(call => [call.command, ...call.args])).toEqual([
+      [join(version('1.0.0.tmp'), 'runtime', 'node'), join(version('1.0.0.tmp'), 'b4m-host.cjs'), 'version'],
+      [join(version('1.1.0.tmp'), 'runtime', 'node'), join(version('1.1.0.tmp'), 'b4m-host.cjs'), 'version'],
+      [
+        join(version('1.1.0'), 'runtime', 'node'),
+        join(version('1.1.0'), 'b4m-host.cjs'),
+        'stop',
+        '--data-dir',
+        fixture.root,
+      ],
+    ]);
   });
 
   it('connects through the active version runtime, without a shell', async () => {
@@ -73,11 +84,20 @@ describe('the local host spawn guard', () => {
       throw Object.assign(new Error('not started'), { code: 'ENOENT' });
     }) as unknown as SpawnRuntime;
 
-    await expect(ensureLocalDaemon(fixture.root, { spawnProcess })).rejects.toThrow();
+    // A runtime that cannot start waits for the user (nodeMissing) rather than retrying as ssh would.
+    await expect(ensureLocalDaemon(fixture.root, { spawnProcess })).rejects.toMatchObject({
+      failure: { kind: 'nodeMissing', detail: expect.stringMatching(/reinstall Bike4Mind/) },
+    });
     expect(calls).toHaveLength(1);
     expectPinned(calls[0], fixture.root);
-    expect(calls[0].command).toBe(join(fixture.root, 'versions', '1.2.0', 'runtime', 'node'));
-    expect(calls[0].args.slice(1)).toEqual(['connect', '--data-dir', fixture.root]);
+    const active = join(fixture.root, 'versions', '1.2.0');
+    expect([calls[0].command, ...calls[0].args]).toEqual([
+      join(active, 'runtime', 'node'),
+      join(active, 'b4m-host.cjs'),
+      'connect',
+      '--data-dir',
+      fixture.root,
+    ]);
     expect(calls[0].options.env?.NODE_OPTIONS).toBeUndefined();
   });
 

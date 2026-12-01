@@ -1,9 +1,14 @@
+import { LOCAL_DAEMON_PLATFORMS } from './localHostPaths';
+
 /**
  * Whether this computer's host runs in the local `b4m-host` daemon (main/host/local) rather than
- * in Desktop's own process. Off means today's in-process host, untouched. Each platform's cutover
- * turns its own default on; until then a developer turns it on with
- * `B4M_DESKTOP_LOCAL_DAEMON=1` (and off again with `0`). Windows has no daemon yet, so the
+ * in Desktop's own process. Off means today's in-process host, untouched. A developer turns it on
+ * with `B4M_DESKTOP_LOCAL_DAEMON=1` (and off again with `0`); Windows has no daemon yet, so the
  * override cannot turn it on there.
+ *
+ * Temporary: each platform's cutover removes the flag for that platform, along with the off
+ * branch. Nothing may grow a dependency on the off branch, and this module is the only reader of
+ * the variable.
  */
 
 export const LOCAL_DAEMON_ENV = 'B4M_DESKTOP_LOCAL_DAEMON';
@@ -14,14 +19,11 @@ export const LOCAL_DAEMON_DEFAULTS: Readonly<Partial<Record<NodeJS.Platform, boo
   linux: false,
 };
 
-/** Platforms the daemon runs on (host/headless/cli.ts refuses the rest). */
-const DAEMON_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin', 'linux']);
-
 export function localDaemonEnabled(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
-  if (!DAEMON_PLATFORMS.has(platform)) return false;
+  if (!LOCAL_DAEMON_PLATFORMS.has(platform)) return false;
   const override = env[LOCAL_DAEMON_ENV]?.trim();
   if (override === '1') return true;
   if (override === '0') return false;

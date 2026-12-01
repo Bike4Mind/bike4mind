@@ -1,10 +1,12 @@
 import { gunzipSync } from 'node:zlib';
 
 /*
- * Reads the host program's tarball (scripts/host-artifact.cjs packTarball) in Node, so this
- * computer's install needs no tar process. Only what that packer writes is accepted: ustar
- * regular files and directories with short relative ASCII paths. Anything else (a link, a device,
- * a path that climbs out with `..`, a bad checksum) rejects the whole archive.
+ * Reads the host program's tarball in Node, so this computer's install needs no tar process. It is
+ * the strict mirror of scripts/host-artifact.cjs packTarball and tarHeader, which write the format
+ * themselves (no system tar): ustar headers, regular files ('0') and directories ('5') only, short
+ * relative ASCII paths in the name field. Anything else (a link, a device, a prefix field, a path
+ * that climbs out with `..`, a bad checksum, a file the manifest does not list) rejects the whole
+ * archive. Must stay in sync with that packer.
  */
 
 const BLOCK = 512;
@@ -49,14 +51,38 @@ function safePath(raw: string): string {
   return path;
 }
 
-/** The regular files in the gzipped tarball `gzipped`, in archive order; directories are implied by their paths. */
-export function readHostTarball(gzipped: Buffer): TarballEntry[] {
+export type ManifestFile = { path: string; size: number };
+
+/** Every directory a listed file sits in, as the packer writes one entry for each. */
+function directoriesOf(files: readonly ManifestFile[]): Set<string> {
+  const directories = new Set<string>();
+  for (const { path } of files) {
+    const segments = path.split('/');
+    for (let depth = 1; depth < segments.length; depth++) directories.add(segments.slice(0, depth).join('/'));
+  }
+  return directories;
+}
+
+/**
+ * The files of the gzipped tarball `gzipped`, which must hold exactly `files` (the manifest's list):
+ * each at its listed size, none missing, nothing else but the directories those files sit in. The
+ * caller has already checked the tarball's hash against the manifest. Unpacked output is bounded by
+ * the listed sizes, so a damaged archive cannot inflate past them.
+ */
+export function readHostTarball(gzipped: Buffer, files: readonly ManifestFile[]): TarballEntry[] {
+  const expected = new Map(files.map(file => [safePath(file.path), file.size]));
+  if (expected.size !== files.length) throw new HostTarballError('The host manifest lists a file twice');
+  const directories = directoriesOf(files);
+  const listedBytes = [...expected.values()].reduce((total, size) => total + size, 0);
+  // A header and at most one block of padding per file, a header per directory, the end marker.
+  const maxOutputLength = listedBytes + (2 * expected.size + directories.size + 2) * BLOCK;
+
   let tar: Buffer;
   try {
-    tar = gunzipSync(gzipped);
+    tar = gunzipSync(gzipped, { maxOutputLength });
   } catch (error) {
     throw new HostTarballError(
-      `The host tarball is not gzip data: ${error instanceof Error ? error.message : String(error)}`
+      `The host tarball is not gzip data within its listed size: ${error instanceof Error ? error.message : String(error)}`
     );
   }
   const entries: TarballEntry[] = [];
@@ -64,23 +90,39 @@ export function readHostTarball(gzipped: Buffer): TarballEntry[] {
   let offset = 0;
   while (offset + BLOCK <= tar.length) {
     const header = tar.subarray(offset, offset + BLOCK);
-    if (header.every(byte => byte === 0)) return entries;
+    if (header.every(byte => byte === 0)) {
+      const missing = [...expected.keys()].filter(path => !seen.has(path));
+      if (missing.length > 0) throw new HostTarballError(`The host tarball is missing ${missing.join(', ')}`);
+      return entries;
+    }
     if (field(header, 257, 6) !== 'ustar' || !checksumMatches(header)) {
       throw new HostTarballError(`The host tarball has a damaged header at byte ${offset}`);
     }
-    const prefix = field(header, 345, 155);
-    const name = field(header, 0, 100);
-    const path = safePath(prefix === '' ? name : `${prefix}/${name}`);
+    // The packer never needs the prefix field (its paths fit in 100 bytes), so one in use is not its output.
+    if (field(header, 345, 155) !== '')
+      throw new HostTarballError(`The host tarball uses a long path at byte ${offset}`);
+    const path = safePath(field(header, 0, 100));
     const size = octal(header, 124, 12, 'size');
     const type = field(header, 156, 1);
     const dataStart = offset + BLOCK;
     const dataEnd = dataStart + size;
     if (dataEnd > tar.length) throw new HostTarballError(`The host tarball ends inside ${path}`);
-    if (type === '0' || type === '') {
-      if (seen.has(path)) throw new HostTarballError(`The host tarball holds ${path} twice`);
-      seen.add(path);
+    if (seen.has(path)) throw new HostTarballError(`The host tarball holds ${path} twice`);
+    seen.add(path);
+    if (type === '0') {
+      if (expected.get(path) !== size) {
+        throw new HostTarballError(
+          expected.has(path)
+            ? `The host tarball holds ${path} at ${size} bytes, not the ${expected.get(path)} its manifest lists`
+            : `The host tarball holds ${path}, which its manifest does not list`
+        );
+      }
       entries.push({ path, data: tar.subarray(dataStart, dataEnd) });
-    } else if (type !== '5') {
+    } else if (type === '5') {
+      if (size !== 0 || !directories.has(path)) {
+        throw new HostTarballError(`The host tarball holds a directory ${path} that no listed file sits in`);
+      }
+    } else {
       throw new HostTarballError(`The host tarball holds ${path} as type ${JSON.stringify(type)}, not a file`);
     }
     offset = dataStart + Math.ceil(size / BLOCK) * BLOCK;

@@ -49,6 +49,17 @@ export class HostArtifactError extends Error {
   }
 }
 
+/** A source run's build could not prepare the Node runtime its local host needs (`--node-runtime`). */
+export class HostArtifactRuntimeMissingError extends HostArtifactError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HostArtifactRuntimeMissingError';
+  }
+}
+
+/** scripts/host-artifact.cjs RUNTIME_MISSING_EXIT. */
+const RUNTIME_MISSING_EXIT = 3;
+
 function sha256Of(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
@@ -101,12 +112,19 @@ const BUILD_OUTPUT_TAIL = 4 * 1024;
 
 /**
  * Runs scripts/host-artifact.cjs with the Electron binary acting as Node, the way packaging runs
- * it, so a source run installs the source it runs.
+ * it, so a source run installs the source it runs. `nodeRuntime` also prepares the pinned runtime
+ * the local host daemon runs on (`--node-runtime`), which the first time downloads it.
  */
-export function scriptArtifactBuilder(appPath: string, execPath: string = process.execPath): HostArtifactBuilder {
+export function scriptArtifactBuilder(
+  appPath: string,
+  execPath: string = process.execPath,
+  options: { nodeRuntime?: boolean } = {}
+): HostArtifactBuilder {
   return version =>
     new Promise((resolve, reject) => {
-      const child = spawn(execPath, [join(appPath, 'scripts', 'host-artifact.cjs'), 'build', '--version', version], {
+      const args = [join(appPath, 'scripts', 'host-artifact.cjs'), 'build', '--version', version];
+      if (options.nodeRuntime) args.push('--node-runtime');
+      const child = spawn(execPath, args, {
         cwd: appPath,
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -121,6 +139,7 @@ export function scriptArtifactBuilder(appPath: string, execPath: string = proces
       child.once('error', error => reject(new HostArtifactError(`Could not build the host program: ${error.message}`)));
       child.once('close', code => {
         if (code === 0) resolve();
+        else if (code === RUNTIME_MISSING_EXIT) reject(new HostArtifactRuntimeMissingError(output.trim()));
         else reject(new HostArtifactError(`Building the host program failed (exit ${code}): ${output.trim()}`));
       });
     });

@@ -3,7 +3,7 @@ import type { HostInstallProgressEvent, HostRunningWork } from '@shared/hostConn
 import { HostConnectError, type HostTransport } from '@shared/hostProtocol';
 import { hostInfo } from '../../__fixtures__/fakeHost';
 import { HostNeedsUserError } from '../../handshake';
-import type { HostArtifact } from './hostArtifact';
+import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import { HostInstallError } from './HostInstaller';
 import type { HostProbe } from './hostProbe';
 import { HostProvisioner, queryRunningWork, type HostProvisionerOptions } from './HostProvisioner';
@@ -466,6 +466,29 @@ describe('HostProvisioner.install and update', () => {
     await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
       status: 'failed',
       failure: { kind: 'artifactUnavailable', detail: 'The host program is missing from this Desktop' },
+    });
+  });
+
+  it('reports a source build that could not prepare the local runtime as runtimeMissing', async () => {
+    const { installer } = setup(machine());
+    const provisioner = new HostProvisioner({
+      installer,
+      artifact: async () => {
+        throw new HostArtifactRuntimeMissingError('No Node runtime for the local host');
+      },
+      version: VERSION,
+      hosts: {
+        installTarget: () => ({ alias: 'box', installConsent: true }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect: () => undefined,
+      runningWork: async () => ({ kind: 'unknown' }),
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
+      status: 'failed',
+      failure: { kind: 'runtimeMissing', detail: 'No Node runtime for the local host' },
     });
   });
 

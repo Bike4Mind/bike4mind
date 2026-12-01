@@ -16,6 +16,7 @@ import { acquireInstallLock, INSTALL_LOCK_STALE_MS, InstallLockHeldError } from 
 import {
   CURRENT_FILE,
   INSTALL_LOCK_FILE,
+  LOCAL_DAEMON_PLATFORMS,
   localHostPaths,
   RUNTIME_LICENSE_FILE,
   runtimeBinaryName,
@@ -76,7 +77,6 @@ type LocalManifest = z.infer<typeof manifestSchema>;
 /** `uname -s` and `uname -m` names, which HostProbe carries. */
 const SYSTEM_NAMES: Readonly<Record<string, string>> = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows_NT' };
 const MACHINE_NAMES: Readonly<Record<string, string>> = { x64: 'x86_64', arm64: 'arm64' };
-const SUPPORTED_PLATFORMS: ReadonlySet<string> = new Set(['darwin', 'linux']);
 
 const failure = (kind: HostInstallFailure['kind'], detail: string, stderrTail = ''): HostInstallError =>
   new HostInstallError({ kind, detail, stderrTail });
@@ -162,7 +162,7 @@ export class LocalInstaller implements HostInstallDriver {
   }
 
   installBlocker(probe: HostProbe, target: string): HostInstallFailure | null {
-    if (!SUPPORTED_PLATFORMS.has(this.platform)) {
+    if (!LOCAL_DAEMON_PLATFORMS.has(this.platform)) {
       return {
         kind: 'unsupportedPlatform',
         detail: `${target} runs ${probe.os}; the local host program runs on macOS and Linux`,
@@ -311,11 +311,7 @@ export class LocalInstaller implements HostInstallDriver {
         `The host program in this Desktop (${artifact.tarballPath}) does not match its manifest`
       );
     }
-    const entries = readHostTarball(tarball);
-    const expected = new Map(manifest.files.map(file => [file.path, file.size]));
-    if (entries.length !== expected.size || entries.some(entry => expected.get(entry.path) !== entry.data.length)) {
-      throw failure('hashMismatch', 'The host program tarball does not hold the files its manifest lists');
-    }
+    const entries = readHostTarball(tarball, manifest.files);
     for (const entry of entries) {
       const path = join(staging, entry.path);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -383,7 +379,10 @@ export class LocalInstaller implements HostInstallDriver {
    */
   private async prune(keep: ReadonlyArray<string | null>): Promise<void> {
     const daemon = await this.daemonState().catch(() => ({ state: 'unknown' as const }));
-    if (daemon.state === 'unknown') return;
+    if (daemon.state === 'unknown') {
+      this.log('HOST local: keeping every installed version; the running daemon could not be read');
+      return;
+    }
     const kept = new Set([...keep, daemon.state === 'running' ? daemon.version : null]);
     for (const name of await this.installedVersions()) {
       if (kept.has(name)) continue;

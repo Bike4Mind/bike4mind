@@ -15,7 +15,7 @@ import {
 } from '@shared/hostProtocol';
 import { isNewerRelease } from '@shared/update';
 import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } from '../../handshake';
-import type { HostArtifact } from './hostArtifact';
+import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import type { HostInstallDriver } from './hostInstallDriver';
 import { HostInstallError } from './HostInstaller';
 import { installBlocker, type HostProbe } from './hostProbe';
@@ -100,9 +100,10 @@ const daemonIsNewer = (probe: HostProbe, version: string): boolean =>
   probe.daemon.state === 'running' && isNewerRelease(probe.daemon.version, version);
 
 /**
- * Keeps a remote machine's host program at this Desktop's version, and decides when that may
- * happen without asking. Before each connection (`beforeConnect`) it checks the machine once per
- * run: a missing install waits for the user (`needsInstall`). With another version installed, a
+ * Keeps a machine's host program at this Desktop's version, and decides when that may happen
+ * without asking. Before each connection (`beforeConnect`) it checks the machine once per run: a
+ * missing install waits for the user (`needsInstall`), unless the target installs when absent, as
+ * this computer does. With another version installed, a
  * running daemon is connected to as it is (the handshake decides whether its protocol fits, and
  * the UI compares `hostVersion`); with no daemon, the install is replaced quietly when the user
  * has agreed to installs on that host, and otherwise waits for the user (`needsUpdate`).
@@ -291,7 +292,8 @@ export class HostProvisioner {
     try {
       return await this.options.artifact();
     } catch (error) {
-      throw new HostInstallError({ kind: 'artifactUnavailable', detail: messageOf(error), stderrTail: '' });
+      const kind = error instanceof HostArtifactRuntimeMissingError ? 'runtimeMissing' : 'artifactUnavailable';
+      throw new HostInstallError({ kind, detail: messageOf(error), stderrTail: '' });
     }
   }
 

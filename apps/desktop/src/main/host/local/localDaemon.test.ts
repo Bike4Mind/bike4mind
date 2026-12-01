@@ -123,7 +123,7 @@ describe('the local daemon host', () => {
       }
     });
 
-    it('activates once the daemon is idle', async () => {
+    it('activates without asking when the daemon is idle', async () => {
       await host('1.0.0').connector.prepare?.();
       const daemon = await fakeDaemon(fixture.root, '1.0.0');
       try {

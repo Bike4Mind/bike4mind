@@ -60,13 +60,25 @@ export async function localConnectSpec(root: string, env: NodeJS.ProcessEnv = pr
 /**
  * Opens a connection to this computer's daemon through `b4m-host connect`, which starts the
  * daemon when none runs; the same process transport a remote host's connection uses. The daemon
- * is detached, so it outlives the connection and Desktop.
+ * is detached, so it outlives the connection and Desktop. The transport reports a process it could
+ * not start as `sshFailed`, which retries; here no ssh is involved, so it is the installed runtime
+ * that cannot run, reported as `nodeMissing`, which waits for the user.
  */
 export async function ensureLocalDaemon(
   root: string,
   options: { spawnProcess?: SpawnRuntime; onProtocolError?(detail: string): void; env?: NodeJS.ProcessEnv } = {}
 ): Promise<ProcessTransport> {
-  return createProcessTransport(await localConnectSpec(root, options.env), options);
+  const spec = await localConnectSpec(root, options.env);
+  try {
+    return await createProcessTransport(spec, options);
+  } catch (error) {
+    if (!(error instanceof HostConnectError) || error.failure.kind !== 'sshFailed') throw error;
+    throw new HostConnectError({
+      ...error.failure,
+      kind: 'nodeMissing',
+      detail: `${error.failure.detail}. Its installed Node runtime cannot run; reinstall Bike4Mind.`,
+    });
+  }
 }
 
 export type LocalDaemonHostOptions = {

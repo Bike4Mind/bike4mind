@@ -17,6 +17,9 @@ import { join } from 'node:path';
  * the version's own runtime with its entry script directly.
  */
 
+/** Platforms the local daemon runs on (host/headless/cli.ts refuses the rest). */
+export const LOCAL_DAEMON_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin', 'linux']);
+
 /** A packaged Desktop's root; a source run uses DEV_ROOT_NAME, so neither touches the other's install. */
 export const PACKAGED_ROOT_NAME = 'host';
 export const DEV_ROOT_NAME = 'host-dev';

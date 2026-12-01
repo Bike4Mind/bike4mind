@@ -4,7 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HostArtifactError, hostArtifactProvider, isHostVersion, readHostArtifact } from './hostArtifact';
+import {
+  HostArtifactError,
+  HostArtifactRuntimeMissingError,
+  hostArtifactProvider,
+  isHostVersion,
+  readHostArtifact,
+  scriptArtifactBuilder,
+} from './hostArtifact';
 
 let root: string;
 
@@ -172,4 +179,50 @@ describe('hostArtifactProvider', () => {
     await expect(provide()).rejects.toThrow('boom');
     expect(build).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('scriptArtifactBuilder', () => {
+  let directory: string;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'b4m-builder-'));
+  });
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  /** Stands in for Electron-as-Node: records its arguments and exits with `code`. */
+  function fakeNode(code: number): string {
+    const path = join(directory, 'node');
+    writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(directory, 'args')}"\nexit ${code}\n`, {
+      mode: 0o755,
+    });
+    return path;
+  }
+  const args = () => readFileSync(join(directory, 'args'), 'utf8').trim().split('\n');
+
+  it.skipIf(process.platform === 'win32')('builds as before unless asked for the runtime', async () => {
+    await scriptArtifactBuilder(directory, fakeNode(0))('1.2.3');
+    expect(args()).toEqual([join(directory, 'scripts', 'host-artifact.cjs'), 'build', '--version', '1.2.3']);
+    await scriptArtifactBuilder(directory, fakeNode(0), { nodeRuntime: true })('1.2.3');
+    expect(args()).toEqual([
+      join(directory, 'scripts', 'host-artifact.cjs'),
+      'build',
+      '--version',
+      '1.2.3',
+      '--node-runtime',
+    ]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'reports a runtime it could not prepare apart from other failures',
+    async () => {
+      const missing = await scriptArtifactBuilder(directory, fakeNode(3), { nodeRuntime: true })('1.2.3').catch(
+        (error: unknown) => error
+      );
+      expect(missing).toBeInstanceOf(HostArtifactRuntimeMissingError);
+      const failed = await scriptArtifactBuilder(directory, fakeNode(1))('1.2.3').catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(HostArtifactError);
+      expect(failed).not.toBeInstanceOf(HostArtifactRuntimeMissingError);
+    }
+  );
 });
