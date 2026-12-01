@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from '@tanstack/react-router';
+import { z } from 'zod';
+import { PointStep, useAttachCue } from '../genericSteps';
+import type { TutorialStepProps } from '../types';
+
+const paramsSchema = z.object({
+  /** The sidebar entry to point at: its row, else the More menu that holds it, else More itself. */
+  navKey: z.string().optional(),
+  /** What moves the step on besides Next: the route matching, the route no longer matching, or an element showing. */
+  completeWhen: z
+    .object({ route: z.string().optional(), routeNot: z.string().optional(), element: z.string().optional() })
+    .optional(),
+  /** Types `value` into the input once it shows, unless the user already typed something. */
+  fill: z.object({ testid: z.string(), value: z.string() }).optional(),
+  /** Rings the module's sample file in the File Browser, as the attach step does. */
+  ringFile: z.object({ fileName: z.string() }).optional(),
+});
+
+type GuidedParams = z.infer<typeof paramsSchema>;
+
+const byTestid = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testid)}"]`);
+
+function observeBody(callback: () => void) {
+  callback();
+  const observer = new MutationObserver(callback);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
+
+/** Keeps the latest `complete`, since the runner hands a fresh one each render. */
+function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  useEffect(() => {
+    ref.current = value;
+  });
+  return ref;
+}
+
+function NavCue({ navKey, setAnchor }: Pick<TutorialStepProps, 'setAnchor'> & { navKey: string }) {
+  useEffect(
+    () =>
+      observeBody(() => {
+        const anchor = [`sidenav-more-${navKey}`, `sidenav-nav-${navKey}`, 'sidenav-nav-more'].find(byTestid);
+        setAnchor(anchor, { placement: 'right' });
+      }),
+    [navKey, setAnchor]
+  );
+  return null;
+}
+
+function RouteWatch({ when, complete }: { when: NonNullable<GuidedParams['completeWhen']>; complete: () => void }) {
+  const pathname = useLocation({ select: location => location.pathname });
+  const completeRef = useLatest(complete);
+  const { route, routeNot } = when;
+  useEffect(() => {
+    const matches = route !== undefined && new RegExp(route).test(pathname);
+    const left = routeNot !== undefined && !new RegExp(routeNot).test(pathname);
+    if (matches || left) completeRef.current();
+  }, [pathname, route, routeNot, completeRef]);
+  return null;
+}
+
+function ElementWatch({ testid, complete }: { testid: string; complete: () => void }) {
+  const completeRef = useLatest(complete);
+  useEffect(
+    () =>
+      observeBody(() => {
+        if (byTestid(testid)) completeRef.current();
+      }),
+    [testid, completeRef]
+  );
+  return null;
+}
+
+function FillInput({ testid, value }: { testid: string; value: string }) {
+  useEffect(() => {
+    let filled = false;
+    const stop = observeBody(() => {
+      const input = byTestid(testid);
+      if (filled || !(input instanceof HTMLInputElement) || input.value) return;
+      filled = true;
+      // The framework tracks the value setter, so assign through the prototype to fire its change handler.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    return stop;
+  }, [testid, value]);
+  return null;
+}
+
+function RingFile({
+  fileName,
+  sheetFileId,
+  setAnchor,
+}: Pick<TutorialStepProps, 'sheetFileId' | 'setAnchor'> & { fileName: string }) {
+  const [fileId, setFileId] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    // Without the id the cue still rings the first matching row, so a failed lookup is not worth a message.
+    sheetFileId()
+      .then(id => live && setFileId(id))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [sheetFileId]);
+  const cue = useAttachCue(fileId, fileName);
+  useEffect(
+    () => setAnchor(cue.anchor, cue.placement && { placement: cue.placement }),
+    [cue.anchor, cue.placement, setAnchor]
+  );
+  return null;
+}
+
+/**
+ * A point step that also follows what the user does: it moves on when the user's action lands, and can aim
+ * the card at a sidebar entry that may sit under More, type a sample value, or ring the sample file. Next
+ * stays as the fallback. `step.params` carries the settings; unreadable ones leave a plain point step.
+ */
+export function GuidedPointStep(props: TutorialStepProps) {
+  const parsed = paramsSchema.safeParse(props.step.params ?? {});
+  const params: GuidedParams = parsed.success ? parsed.data : {};
+  const { completeWhen, navKey, fill, ringFile } = params;
+  return (
+    <>
+      {navKey && <NavCue navKey={navKey} setAnchor={props.setAnchor} />}
+      {completeWhen && (completeWhen.route !== undefined || completeWhen.routeNot !== undefined) && (
+        <RouteWatch when={completeWhen} complete={props.complete} />
+      )}
+      {completeWhen?.element && <ElementWatch testid={completeWhen.element} complete={props.complete} />}
+      {fill && <FillInput testid={fill.testid} value={fill.value} />}
+      {ringFile && (
+        <RingFile fileName={ringFile.fileName} sheetFileId={props.sheetFileId} setAnchor={props.setAnchor} />
+      )}
+      <PointStep {...props} />
+    </>
+  );
+}
