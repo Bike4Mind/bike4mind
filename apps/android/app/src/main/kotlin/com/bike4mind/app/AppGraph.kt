@@ -8,7 +8,9 @@ import com.bike4mind.app.calendar.BusyBlockPermissionStore
 import com.bike4mind.app.calendar.BusyBlockSyncWorker
 import com.bike4mind.app.calendar.CalendarBusyBlockReader
 import com.bike4mind.app.capture.MediaAudioRecorder
+import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
+import com.bike4mind.app.media.downloadStorageFile
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
@@ -57,7 +59,10 @@ import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.media.FileMediaListCache
+import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
+import com.bike4mind.kit.media.MediaExportController
+import com.bike4mind.kit.media.MediaExporter
 import com.bike4mind.kit.media.MediaFirstPageStore
 import com.bike4mind.kit.media.MediaGalleryController
 import com.bike4mind.kit.media.MediaItem
@@ -198,6 +203,17 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     fun mediaGallery(scope: CoroutineScope) = MediaGalleryController(media, mediaFirstPages, scope)
 
     fun mediaDetail(item: MediaItem, scope: CoroutineScope) = MediaDetailController(item, media, scope)
+
+    val mediaGallerySaver = MediaGallerySaver(appContext)
+
+    /** Exports land in cache/exports, which xml/capture_paths.xml shares with the share sheet. */
+    fun mediaExport(scope: CoroutineScope) = MediaExportController(
+        MediaExporter(media, { url, target -> downloadStorageFile(storageHttp, url, target) }, File(appContext.cacheDir, "exports")),
+        mediaGallerySaver::save,
+        scope,
+    )
+
+    fun lineage(fileId: String, scope: CoroutineScope) = LineageController(fileId, media, scope)
 
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see
