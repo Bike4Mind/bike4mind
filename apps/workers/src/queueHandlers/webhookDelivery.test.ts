@@ -79,7 +79,7 @@ const runDispatch = () =>
 
 describe('webhookDelivery dispatch', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     h.validateTargetUrl.mockResolvedValue({ valid: true });
     h.claimDedup.mockResolvedValue({ claimed: true });
     h.casUpdateDedup.mockResolvedValue(true);
@@ -137,6 +137,50 @@ describe('webhookDelivery dispatch', () => {
       errorMessage: expect.stringMatching(/redirect/i),
     });
     expect(h.incrementConsecutiveFailuresAtomic).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([302, 410])('retains a terminal HTTP %s claim when its receipt write fails', async status => {
+    const error = new Error('terminal receipt unavailable');
+    h.fetchMock.mockResolvedValue({ ok: false, status, headers: new Headers() });
+    h.casUpdateDedup.mockRejectedValueOnce(error);
+
+    await expect(runDispatch()).rejects.toBe(error);
+
+    expect(h.fetchMock).toHaveBeenCalledOnce();
+    expect(h.recordAttempt).toHaveBeenCalledOnce();
+    expect(h.incrementConsecutiveFailuresAtomic).toHaveBeenCalledOnce();
+    expect(h.casDeleteDedup).not.toHaveBeenCalled();
+
+    h.claimDedup.mockResolvedValue({ claimed: false, existingData: { status: 'pending', owner: 'original' } });
+    await expect(runDispatch()).rejects.toThrow('claim is pending');
+    expect(h.fetchMock).toHaveBeenCalledOnce();
+    expect(h.incrementConsecutiveFailuresAtomic).toHaveBeenCalledOnce();
+  });
+
+  it.each([302, 410])('does not recategorize terminal HTTP %s history failure as a network retry', async status => {
+    const error = new Error('terminal history unavailable');
+    h.fetchMock.mockResolvedValue({ ok: false, status, headers: new Headers() });
+    h.recordAttempt.mockRejectedValueOnce(error);
+
+    await expect(runDispatch()).rejects.toBe(error);
+
+    expect(h.fetchMock).toHaveBeenCalledOnce();
+    expect(h.recordAttempt).toHaveBeenCalledOnce();
+    expect(h.incrementConsecutiveFailuresAtomic).not.toHaveBeenCalled();
+    expect(h.casDeleteDedup).not.toHaveBeenCalled();
+    expect(h.casUpdateDedup).not.toHaveBeenCalled();
+  });
+
+  it('retains a completed skip when its terminal receipt write fails', async () => {
+    const error = new Error('terminal receipt unavailable');
+    h.findSubscription.mockResolvedValue({ id: 'sub-1', enabled: false });
+    h.casUpdateDedup.mockRejectedValueOnce(error);
+
+    await expect(runDispatch()).rejects.toBe(error);
+
+    expect(h.fetchMock).not.toHaveBeenCalled();
+    expect(h.recordAttempt).toHaveBeenCalledOnce();
+    expect(h.casDeleteDedup).not.toHaveBeenCalled();
   });
 
   it('records a 2xx response as a successful delivery', async () => {

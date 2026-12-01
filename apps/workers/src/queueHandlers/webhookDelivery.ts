@@ -90,6 +90,8 @@ export const MAX_RETRIES = 5;
  */
 const CIRCUIT_BREAKER_THRESHOLD = 10;
 
+type DeliveryAttempt = { outcome: 'retryable' | 'accepted' | 'terminal' };
+
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = JSON.parse(event.Records[0].body);
   const parsed = WebhookDeliveryPayloadSchema.parse(body);
@@ -163,13 +165,16 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     throw new RetryableError('Delivery claim is pending; defer without sending another POST');
   }
 
-  const attempt = { sent: false };
+  const attempt: DeliveryAttempt = { outcome: 'retryable' };
   try {
     await deliverClaimed(payload, startTime, dedupKey, claimOwner, logger, attempt);
-    if (!attempt.sent) await finishClaim(dedupKey, claimOwner, payload, 'terminal');
+    if (attempt.outcome !== 'accepted') {
+      attempt.outcome = 'terminal';
+      await finishClaim(dedupKey, claimOwner, payload, 'terminal');
+    }
   } catch (error) {
-    // Release unaccepted work for retry. Accepted work retains its receipt for reconciliation.
-    if (!attempt.sent) {
+    // A known remote outcome must not be repeated because its bookkeeping failed.
+    if (attempt.outcome === 'retryable') {
       await releaseClaim(dedupKey, claimOwner, logger);
     }
     throw error;
@@ -182,7 +187,7 @@ async function deliverClaimed(
   dedupKey: string,
   claimOwner: string,
   logger: Logger,
-  attempt: { sent: boolean }
+  attempt: DeliveryAttempt
 ): Promise<void> {
   // 1. SSRF Protection - validate target URL with DNS resolution; the send in step 7 re-checks the dialed address
   const urlValidation = await validateTargetUrl(payload.targetUrl);
@@ -306,7 +311,7 @@ async function deliverClaimed(
       },
       { allowHttp: true, discardBody: true }
     );
-    if (response.ok) attempt.sent = true;
+    if (response.ok) attempt.outcome = 'accepted';
     clearTimeout(timeoutId);
     await response.body?.cancel().catch(() => undefined);
 
@@ -335,6 +340,7 @@ async function deliverClaimed(
 
     // A redirect is never followed (see above), and retrying would get the same answer.
     if (response.status >= 300 && response.status < 400) {
+      attempt.outcome = 'terminal';
       const errorMessage = `HTTP ${response.status}: Redirects are not followed - point the webhook at its final URL`;
       logger.warn('Redirect response, not following or retrying', {
         statusCode: response.status,
@@ -349,6 +355,7 @@ async function deliverClaimed(
 
     // Permanent failures - don't retry
     if (PERMANENT_FAILURE_CODES.includes(response.status)) {
+      attempt.outcome = 'terminal';
       const errorMessage = `HTTP ${response.status}: Permanent failure - not retrying`;
       logger.warn('Permanent failure, not retrying', {
         statusCode: response.status,
@@ -397,7 +404,7 @@ async function deliverClaimed(
     throw new RetryableError(errorMessage);
   } catch (error) {
     clearTimeout(timeoutId);
-    if (attempt.sent) throw error;
+    if (attempt.outcome !== 'retryable') throw error;
 
     const processingDurationMs = Date.now() - startTime;
 

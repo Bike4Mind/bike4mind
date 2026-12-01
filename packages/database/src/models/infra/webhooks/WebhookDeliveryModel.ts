@@ -133,7 +133,8 @@ class WebhookDeliveryRepository
   /**
    * Record an outbound attempt, overwriting the row an earlier receive of the same message wrote.
    * SQS redelivers the same `deliveryId`, so the row tracks the latest attempt. A row that already
-   * reads Success is never downgraded. The replay `payload`/`targetUrl` are kept only while Failed.
+   * reads Success is never downgraded, and a later skip cannot erase a replayable Failed row.
+   * The replay `payload`/`targetUrl` are kept only while Failed.
    */
   async recordAttempt(data: Omit<IWebhookDeliveryDocument, 'id' | 'updatedAt' | 'createdAt'>): Promise<boolean> {
     const { status, processingDurationMs, errorMessage, retryCount, payload, targetUrl, ...identity } = data;
@@ -145,31 +146,35 @@ class WebhookDeliveryRepository
       unset.targetUrl = '';
     }
 
+    const filter = {
+      deliveryId: identity.deliveryId,
+      subscriptionId: identity.subscriptionId,
+      status:
+        status === WebhookDeliveryStatus.Skipped
+          ? { $nin: [WebhookDeliveryStatus.Success, WebhookDeliveryStatus.Failed] }
+          : { $ne: WebhookDeliveryStatus.Success },
+    };
+    const update = {
+      $setOnInsert: identity,
+      $set: {
+        status,
+        processingDurationMs,
+        retryCount,
+        ...(errorMessage !== undefined && { errorMessage }),
+        ...(failed && { payload, targetUrl }),
+      },
+      ...(Object.keys(unset).length > 0 && { $unset: unset }),
+    };
+
     try {
-      await WebhookDelivery.updateOne(
-        {
-          deliveryId: identity.deliveryId,
-          subscriptionId: identity.subscriptionId,
-          status: { $ne: WebhookDeliveryStatus.Success },
-        },
-        {
-          $setOnInsert: identity,
-          $set: {
-            status,
-            processingDurationMs,
-            retryCount,
-            ...(errorMessage !== undefined && { errorMessage }),
-            ...(failed && { payload, targetUrl }),
-          },
-          ...(Object.keys(unset).length > 0 && { $unset: unset }),
-        },
-        { upsert: true, runValidators: true }
-      );
+      await WebhookDelivery.updateOne(filter, update, { upsert: true, runValidators: true });
       return true;
     } catch (error) {
-      // The filter missed a Success row, so the upsert's insert hit the unique index.
       if ((error as { code?: number }).code === 11000) {
-        return false;
+        // A concurrent insert can be updatable. Recheck the same status guard without inserting;
+        // protected Failed/Success rows still cannot be overwritten by a skipped attempt.
+        const result = await WebhookDelivery.updateOne(filter, update, { upsert: false, runValidators: true });
+        return result.matchedCount > 0;
       }
       throw error;
     }
