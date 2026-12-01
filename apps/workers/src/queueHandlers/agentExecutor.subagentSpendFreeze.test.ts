@@ -149,6 +149,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(actual.agentExecutionRepository, 'markComplete').mockImplementation((...args) => mockMarkComplete(...args));
   vi.spyOn(actual.agentExecutionRepository, 'incrementCreditsUsed').mockResolvedValue(undefined as never);
   vi.spyOn(actual.agentExecutionRepository, 'markFailed').mockImplementation((...args) => mockMarkFailed(...args));
+  vi.spyOn(actual.agentExecutionRepository, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await mockMarkFailed(...args);
+    return true;
+  });
   vi.spyOn(actual.agentExecutionRepository, 'markAborted').mockImplementation((...args) => mockMarkAborted(...args));
   vi.spyOn(actual.agentExecutionRepository, 'checkAbortFlag').mockImplementation((...args) =>
     mockCheckAbortFlag(...args)
