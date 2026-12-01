@@ -59,24 +59,27 @@ describe('LoopBar', () => {
     );
     const status = host.querySelector('[data-testid="loop-status"]');
     expect(status?.textContent).toContain('/review');
-    expect(status?.textContent).toContain('5m after completion');
-    expect(status?.textContent).toContain('Next:');
+    expect(host.querySelector('[data-testid="loop-status-meta"]')?.textContent).toMatch(/^Next \d/);
+    expect(host.querySelector('[data-testid="loop-status-meta"]')?.getAttribute('title')).toBe(
+      'Every 5m after completion'
+    );
     const button = host.querySelector<HTMLButtonElement>('[data-testid="loop-stop-btn"]');
     expect(button?.tagName).toBe('BUTTON');
     expect(button?.disabled).toBe(false);
     act(() => button?.click());
     expect(stop).toHaveBeenCalledWith('s', 'stop');
     act(() => changed({ sessionId: 's', state: { ...state, phase: 'paused', nextRunAt: null, error: 'No credits' } }));
-    expect(host.textContent).toContain('No credits');
+    expect(host.querySelector('[data-testid="loop-status-message"]')?.textContent).toBe('No credits');
+    expect(host.querySelector('[data-testid="loop-status-meta"]')?.textContent).toBe('Paused');
     act(() =>
       changed({
         sessionId: 's',
         state: { ...state, phase: 'ended', nextRunAt: null, until: Date.now() + 60_000, notice: 'Loop ended: done.' },
       })
     );
-    expect(host.textContent).toContain(', until ');
+    expect(host.querySelector('[data-testid="loop-status-meta"]')?.getAttribute('title')).toContain(', until ');
     expect(host.textContent).toContain('Loop ended: done.');
-    expect(host.querySelector('[data-testid="loop-stop-btn"]')?.textContent).toBe('Dismiss');
+    expect(host.querySelector('[data-testid="loop-stop-btn"]')?.getAttribute('aria-label')).toBe('Dismiss loop');
     act(() => changed({ sessionId: 's', state: null }));
     expect(host.querySelector('[data-testid="loop-status"]')).toBeNull();
   });
