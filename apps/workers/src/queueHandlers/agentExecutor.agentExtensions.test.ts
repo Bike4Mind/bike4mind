@@ -7,8 +7,8 @@ const { order, tag } = vi.hoisted(() => {
     (id: string) =>
     (tools: Record<string, unknown>, ...rest: unknown[]): Record<string, unknown> => {
       order.push(id);
-      const state = rest.find(r => typeof r === 'object') as { seen?: string[] } | undefined;
-      state?.seen?.push(id);
+      const ctx = rest[0] as { runState?: { seen?: string[] } } | undefined;
+      ctx?.runState?.seen?.push(id);
       return { ...tools, [id]: { name: id, implementation: () => ({}) } };
     };
   return { order, tag };

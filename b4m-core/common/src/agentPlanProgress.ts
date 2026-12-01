@@ -1,10 +1,9 @@
 /**
  * Step progress of an agent run that is working through a captured plan.
  *
- * The one place the "how many planned steps are done" rule lives: the executor's completion guard
- * (`planIsComplete`) and the public poll response
- * (`step_progress` on `GET /api/v1/agent-executions/{id}`) both read it, so a run the guard calls
- * finished always reports `completed === total`.
+ * The one place the "how many planned steps are done" rule lives: the public poll response
+ * (`step_progress` on `GET /api/v1/agent-executions/{id}`) reads it, and any contributed completion
+ * guard should too, so a run such a guard calls finished reports `completed === total`.
  *
  * Structural input, so this stays free of the database package: the persisted ledger is
  * `IOptiPlanState` (packages/database AgentExecutionModel.ts).
