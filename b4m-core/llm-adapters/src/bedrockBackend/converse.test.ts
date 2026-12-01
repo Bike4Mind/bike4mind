@@ -480,6 +480,58 @@ describe('ConverseBedrockBackend', () => {
     expect(sent[0].input.messages).toEqual([{ role: 'user', content: [{ text: 'a\n\nb' }] }]);
   });
 
+  describe('identity line while current_model_details is offered', () => {
+    const modelDetailsTool: ICompletionOptionTools = {
+      toolFn: async () => '',
+      toolSchema: {
+        name: 'current_model_details',
+        description: 'Get the details of the AI model serving this conversation.',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+    };
+    const messages: IMessage[] = [
+      { role: 'system', content: 'Be brief.' },
+      { role: 'user', content: 'Which model are you?' },
+    ];
+    const systemOf = (backend: ConverseBedrockBackend, model: string, options: Partial<ICompletionOptions>) =>
+      JSON.parse(backend.getPayload(model, messages, options).body).system;
+
+    it('keeps the line for Nova, which answers from its persona instead of calling the tool', () => {
+      const body = JSON.parse(
+        new TestConverseBackend().getPayload(NOVA, messages, {
+          tools: [modelDetailsTool],
+          identityViaTool: true,
+          modelDisplayName: 'Amazon Nova Pro',
+        }).body
+      );
+
+      expect(body.system).toEqual([{ text: `Be brief.\n\n${buildIdentityReminder(NOVA, 'Amazon Nova Pro')}` }]);
+      expect(body.toolConfig.tools.map((t: { toolSpec: { name: string } }) => t.toolSpec.name)).toEqual([
+        'current_model_details',
+      ]);
+    });
+
+    it('still lets the tool replace the line on a tool-capable model without the flag', () => {
+      const backend = new TestConverseBackend();
+      const other = 'us.example.tool-model-v1:0';
+      backend.setDispatchModel({ ...CONVERSE_BEDROCK_MODELS[0], id: other as ModelInfo['id'] });
+
+      expect(systemOf(backend, other, { tools: [modelDetailsTool], identityViaTool: true })).toEqual([
+        { text: 'Be brief.' },
+      ]);
+    });
+
+    it('still omits the line for Nova on a raw-prompt request', () => {
+      expect(
+        systemOf(new TestConverseBackend(), NOVA, {
+          tools: [modelDetailsTool],
+          identityViaTool: true,
+          omitIdentityReminder: true,
+        })
+      ).toEqual([{ text: 'Be brief.' }]);
+    });
+  });
+
   it('sends a data-URL image as decoded bytes', async () => {
     const backend = new TestConverseBackend();
     const { sent } = withMockClient(backend, () => ({

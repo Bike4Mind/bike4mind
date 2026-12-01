@@ -26,8 +26,13 @@ import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityRemind
 import { BaseBedrockBackend } from './base';
 import { createInlineReasoningScanner, type InlineReasoningScanner } from './inlineReasoning';
 
-/** A Converse table row; inlineReasoningTag names a tag the model wraps its chain-of-thought in inside plain text. */
-export type ConverseModelInfo = ModelInfo & { inlineReasoningTag?: 'thinking' };
+/**
+ * A Converse table row. inlineReasoningTag names a tag the model wraps its chain-of-thought in inside
+ * plain text. identityReminderWithTool keeps the identity line on requests that also offer
+ * current_model_details, for a model that answers "which model are you" from its trained persona
+ * instead of calling the tool.
+ */
+export type ConverseModelInfo = ModelInfo & { inlineReasoningTag?: 'thinking'; identityReminderWithTool?: true };
 
 /**
  * Models served by ConverseBedrockBackend. Adding a Converse-compatible Bedrock model is a
@@ -48,6 +53,8 @@ export const CONVERSE_BEDROCK_MODELS: readonly ConverseModelInfo[] = [
       300_000: { input: 0.0000008, output: 0.0000032 },
     },
     inlineReasoningTag: 'thinking',
+    // Nova answers identity questions with a generic Amazon persona and does not call the tool.
+    identityReminderWithTool: true,
     supportsVision: true,
     supportsTools: true,
     supportsImageVariation: false,
@@ -261,7 +268,14 @@ export class ConverseBedrockBackend extends BaseBedrockBackend {
 
     // Appended before the demote-to-user branch below, so a system-only payload carries the
     // line too. Only tools actually sent can replace the reminder on this request.
-    const systemText = shouldOmitIdentityReminder({ ...options, tools: sendTools ? options.tools : undefined })
+    const identityViaTool =
+      options.identityViaTool &&
+      CONVERSE_BEDROCK_MODELS.find(m => String(m.id) === model)?.identityReminderWithTool !== true;
+    const systemText = shouldOmitIdentityReminder({
+      ...options,
+      identityViaTool,
+      tools: sendTools ? options.tools : undefined,
+    })
       ? callerSystemText
       : appendIdentityReminder(
           callerSystemText,
