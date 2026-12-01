@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
-import { dialogInTheWay, stepTargetsDialog, topModalDialog } from './dialogFocus';
+import { bridgeDialogFocus, dialogInTheWay, stepTargetsDialog, topModalDialog } from './dialogFocus';
 
 const mount = (html: string) => {
   document.body.innerHTML = html;
@@ -111,5 +111,54 @@ describe('dialogInTheWay', () => {
       `<div role="dialog" aria-modal="true"><button data-testid="file-browser-pick"></button></div>`
     );
     expect(dialogInTheWay(inNested)).toBe(false);
+  });
+});
+
+describe('bridgeDialogFocus', () => {
+  const card = () => document.querySelector<HTMLElement>('[data-testid="tutorial-coach-card"]');
+  const focusOnCard = () => {
+    const heard = vi.fn();
+    document.addEventListener('focusin', heard);
+    card()!.querySelector('button')!.focus();
+    document.removeEventListener('focusin', heard);
+    return heard;
+  };
+
+  it('keeps card focus from the document only while a trapped modal is open', () => {
+    mount(`
+      <div data-testid="tutorial-coach-card"><button>Next</button></div>
+      <div><div role="dialog" aria-modal="true"></div></div>
+    `);
+    const cleanup = bridgeDialogFocus(card);
+    expect(focusOnCard()).toHaveBeenCalled();
+
+    mount(`
+      <div data-testid="tutorial-coach-card"><button>Next</button></div>
+      <div>
+        <div tabindex="0" data-testid="sentinelStart"></div>
+        <div role="dialog" aria-modal="true"><button>Create</button></div>
+        <div tabindex="0" data-testid="sentinelEnd"></div>
+      </div>
+    `);
+    expect(focusOnCard()).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it('removes its listeners on cleanup', () => {
+    mount(`
+      <div data-testid="tutorial-coach-card"><button>Next</button><button>Leave</button></div>
+      <div>
+        <div tabindex="0" data-testid="sentinelStart"></div>
+        <div role="dialog" aria-modal="true"><button>Create</button></div>
+        <div tabindex="0" data-testid="sentinelEnd"></div>
+      </div>
+    `);
+    bridgeDialogFocus(card)();
+    expect(focusOnCard()).toHaveBeenCalled();
+    const leave = card()!.querySelectorAll('button')[1];
+    leave.focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    leave.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
   });
 });

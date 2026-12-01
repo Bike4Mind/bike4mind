@@ -54,6 +54,14 @@ const tabStops = (region: HTMLElement): HTMLElement[] =>
 const sentinelOf = (target: EventTarget | null): string | null =>
   target instanceof HTMLElement && target.tabIndex === 0 ? target.getAttribute('data-testid') : null;
 
+/** Whether a FocusTrap is active around `dialog`: its sentinels sit beside the content it wraps. */
+function trapped(dialog: HTMLElement): boolean {
+  for (let node = dialog.parentElement; node; node = node.parentElement) {
+    if (Array.from(node.children).some(child => sentinelOf(child) === SENTINEL_START)) return true;
+  }
+  return false;
+}
+
 /** Focuses the first of `controls` that takes it: one hidden by CSS (a close button shown only on wide screens) refuses. */
 function focusFirst(controls: readonly HTMLElement[]): boolean {
   for (const control of controls) {
@@ -89,9 +97,9 @@ export function bridgeDialogFocus(region: () => HTMLElement | null): () => void 
   // On the body, bubbling: past React's own listeners in the card, short of the trap's on the document.
   const onCardFocusIn = (event: FocusEvent) => {
     const card = region();
-    if (card && event.target instanceof Node && card.contains(event.target) && topModalDialog()) {
-      event.stopPropagation();
-    }
+    if (!card || !(event.target instanceof Node) || !card.contains(event.target)) return;
+    const dialog = topModalDialog();
+    if (dialog && trapped(dialog)) event.stopPropagation();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
