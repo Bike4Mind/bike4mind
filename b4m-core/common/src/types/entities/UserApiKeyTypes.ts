@@ -780,6 +780,14 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
     organizationId: string,
     stamp: { revokedBy: string; revokedReason: string }
   ) => Promise<string[]>;
+  /**
+   * Disables every not-yet-DISABLED exchange key minted for the OAuth client, stamping the revoke.
+   * Resolves the number of keys it disabled.
+   */
+  revokeLiveExchangeKeysByOAuthClientId: (
+    oauthClientId: string,
+    stamp: { revokedBy: string; revokedReason: string }
+  ) => Promise<number>;
   findExpiredKeys: () => Promise<IUserApiKeyDocument[]>;
   /**
    * Counts the user's ACTIVE keys that have not expired - an expired key cannot authenticate and must not consume a cap slot.

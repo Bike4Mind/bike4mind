@@ -352,6 +352,23 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     return ids.map(String);
   }
 
+  // No batch id: a client deactivation is not undone key by key, and the spoke re-mints after reactivation.
+  async revokeLiveExchangeKeysByOAuthClientId(
+    oauthClientId: string,
+    { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
+  ): Promise<number> {
+    const result = await this.model.updateMany(
+      {
+        'metadata.createdFrom': 'oauth-exchange',
+        'metadata.oauthClientId': oauthClientId,
+        status: { $ne: ApiKeyStatus.DISABLED },
+      },
+      { $set: { status: ApiKeyStatus.DISABLED, revokedAt: new Date(), revokedBy, revokedReason } },
+      { runValidators: true }
+    );
+    return result.modifiedCount;
+  }
+
   /**
    * Undo of `revokeLiveByUserId`: restores each key's prior status, but only for keys of this user still
    * DISABLED by that same batch, so a key revoked again since (by anyone) stays revoked.

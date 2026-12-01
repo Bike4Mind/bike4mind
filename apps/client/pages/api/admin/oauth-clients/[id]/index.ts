@@ -2,6 +2,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { updateOAuthClient } from '@bike4mind/database';
+import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { ApiKeyScope, updateOAuthClientSchema } from '@bike4mind/common';
 
 const handler = adminApi({
@@ -14,6 +15,16 @@ const handler = adminApi({
 
   const input = parseOrBadRequest(updateOAuthClientSchema, req.body);
   const { before, after } = await updateOAuthClient(id, input);
+
+  // After the flip, so no new mint can land behind the sweep; ai-token re-checks the client after it mints.
+  // Runs on every isActive=false write, not only the transition, so a failed sweep is retried by resending it.
+  const revokedExchangeKeys =
+    input.isActive === false && !after.isActive
+      ? await userApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId(after.clientId, {
+          revokedBy: req.user.impersonatedBy ?? req.user.id,
+          revokedReason: 'OAuth client deactivated',
+        })
+      : undefined;
 
   const action =
     input.isActive !== undefined && input.isActive !== before.isActive
@@ -49,7 +60,7 @@ const handler = adminApi({
         after: after.unpaidAccountsAllowed ?? null,
       },
     ],
-    details: { clientId: after.clientId },
+    details: { clientId: after.clientId, ...(revokedExchangeKeys !== undefined ? { revokedExchangeKeys } : {}) },
   });
 
   res.status(200).json(after);
