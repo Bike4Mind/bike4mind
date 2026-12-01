@@ -56,6 +56,15 @@ export const CORE_TUTORIALS: readonly CoreTutorial[] = [
     track: 'different',
     order: 60,
   },
+  {
+    id: 'deep-research',
+    title: 'Research a big question',
+    visibility: { public: true },
+    enabled: true,
+    requires: ['EnableDeepResearch'],
+    track: 'different',
+    order: 70,
+  },
 ];
 
 /** Resolves only core's own tutorials, so an owner's module id never reaches a core route. */
