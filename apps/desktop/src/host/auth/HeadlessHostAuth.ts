@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { HOST_DEVICE_CLIENT_ID } from '@bike4mind/common';
 import type { AuthenticatedApiClient, AuthLogger } from '@bike4mind/client-auth';
 import type { AuthState, EnvironmentSelection, PendingApproval } from '@shared/auth';
@@ -8,8 +8,10 @@ import { normalizeSelection, validateSelection } from '../../main/auth/environme
 import { TokenVault, type VaultFile } from '../../main/auth/tokenVault';
 import { createVaultFile } from '../../main/auth/vaultFile';
 import { accountOf } from './hostAccount';
-import { createPermissionProtectedCipher } from './permissionProtectedCipher';
+import { describeSecretProtection, HostSecretCipher, type SecretProtection } from './hostSecretCipher';
 import { ensurePrivateDirectory, restrictMode } from './privateDirectory';
+import { createSecretServiceKeyStore } from './secretService/secretServiceKeyStore';
+import type { WrappingKeyStore } from './wrappingKeyStore';
 
 const VAULT_FILE_NAME = 'auth-vault.json';
 const OWNER_ONLY_FILE = 0o600;
@@ -27,6 +29,11 @@ export type HeadlessHostAuthOptions = {
   defaultApiUrl?: string;
   createDeviceFlowClient?: AuthServiceDeps['createDeviceFlowClient'];
   createApiClient?: AuthServiceDeps['createApiClient'];
+  /**
+   * Where the key that seals stored secrets lives. Omitted: the Secret Service on Linux, none
+   * elsewhere (owner-only files). Null: none.
+   */
+  secretKeyStore?: WrappingKeyStore | null;
 };
 
 export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & {
@@ -38,6 +45,8 @@ export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & 
    */
   startSignIn(): Promise<HostSignInStart>;
   status(): HostAuthStatus;
+  /** How stored secrets are protected, including why an OS store is not in use. */
+  secretProtection(): SecretProtection;
   cancelSignIn(): Promise<void>;
   signOut(): Promise<void>;
   dispose(): void;
@@ -53,13 +62,20 @@ export function createHeadlessHostAuth(options: HeadlessHostAuthOptions): Headle
 }
 
 class HeadlessHostAuthService implements HeadlessHostAuth {
+  private readonly cipher: HostSecretCipher;
   private readonly vault: TokenVault;
   private readonly service: AuthService;
   private readonly listeners = new Set<(state: AuthState) => void>();
   private starting: Promise<HostSignInStart> | null = null;
 
   constructor(private readonly options: HeadlessHostAuthOptions) {
-    this.vault = new TokenVault(createPermissionProtectedCipher(), this.privateVaultFile(), options.logger);
+    this.cipher = new HostSecretCipher({
+      platform: process.platform,
+      dataDirectory: options.dataDirectory,
+      keyStore:
+        options.secretKeyStore === undefined ? defaultSecretKeyStore(options.dataDirectory) : options.secretKeyStore,
+    });
+    this.vault = new TokenVault(this.cipher, this.privateVaultFile(), options.logger);
     this.service = new AuthService({
       vault: this.vault,
       logger: options.logger,
@@ -86,6 +102,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
   async initialize(): Promise<void> {
     await ensurePrivateDirectory(this.options.dataDirectory);
     await restrictMode(this.vaultPath(), OWNER_ONLY_FILE);
+    this.reportProtection(await this.cipher.open());
     if (this.options.defaultApiUrl !== undefined) await this.pinEnvironment(this.options.defaultApiUrl);
     await this.service.initialize();
   }
@@ -106,14 +123,20 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
       return Promise.reject(new Error(`Cannot start sign-in while authentication is ${state.busy}.`));
     }
 
-    this.starting = this.beginSignIn().finally(() => {
-      this.starting = null;
-    });
+    this.starting = this.prepareSecretsForSignIn()
+      .then(() => this.beginSignIn())
+      .finally(() => {
+        this.starting = null;
+      });
     return this.starting;
   }
 
   status(): HostAuthStatus {
     return { account: accountOf(this.service.getState()) };
+  }
+
+  secretProtection(): SecretProtection {
+    return this.cipher.protection;
   }
 
   cancelSignIn(): Promise<void> {
@@ -126,6 +149,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
 
   dispose(): void {
     this.service.dispose();
+    this.cipher.dispose();
     this.listeners.clear();
   }
 
@@ -169,6 +193,44 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
     });
   }
 
+  /**
+   * Runs before every device flow, so new tokens are never kept where stored ones cannot follow:
+   * - A store that came up since start-up is adopted, and the session it holds is restored.
+   * - A lost key (`key-missing`, `reference-unreadable`) is replaced; its sealed secrets are dropped.
+   * - A recorded key that is locked or unreachable refuses the sign-in with the reason, rather than
+   *   starting a memory-only session that the stored one would replace on the next start.
+   * `unprotectable` (Windows) still signs in, memory-only, as before.
+   */
+  private async prepareSecretsForSignIn(): Promise<void> {
+    const before = this.cipher.protection;
+    let after = before;
+    if (before.kind !== 'os-key') {
+      try {
+        after = await this.cipher.open();
+        if (after.kind === 'unavailable') after = await this.cipher.replaceLostKey();
+      } catch (err) {
+        this.options.logger.warn(
+          `SECRETS: re-checking secret protection failed (${err instanceof Error ? err.name : 'unknown'})`
+        );
+        after = this.cipher.protection;
+      }
+    }
+    if (!sameProtection(before, after)) {
+      this.reportProtection(after);
+      await this.service.initialize();
+      if (this.service.getState().status === 'signed-in') throw new Error(alreadySignedInMessage());
+    }
+    if (after.kind === 'unavailable' && after.reason !== 'unprotectable') {
+      throw new Error(`Cannot sign in: ${describeSecretProtection(after)}.`);
+    }
+  }
+
+  private reportProtection(protection: SecretProtection): void {
+    const line = `SECRETS: secret storage: ${describeSecretProtection(protection)}`;
+    if (protection.kind === 'unavailable') this.options.logger.warn(line);
+    else this.options.logger.debug(line);
+  }
+
   /** Why AuthService.signIn returned without publishing a code. */
   private signInNotStartedMessage(): string {
     const state = this.service.getState();
@@ -208,6 +270,21 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
       },
     };
   }
+}
+
+/** DBUS_SESSION_BUS_ADDRESS is the only environment variable read; see secretService/busAddress.ts. */
+function defaultSecretKeyStore(dataDirectory: string): WrappingKeyStore | null {
+  if (process.platform !== 'linux' || typeof process.getuid !== 'function') return null;
+  return createSecretServiceKeyStore({
+    dataDirectory: resolve(dataDirectory),
+    sessionBusAddress: process.env.DBUS_SESSION_BUS_ADDRESS,
+    uid: process.getuid(),
+  });
+}
+
+function sameProtection(a: SecretProtection, b: SecretProtection): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind !== 'unavailable' || b.kind !== 'unavailable' || a.reason === b.reason;
 }
 
 function alreadySignedInMessage(): string {

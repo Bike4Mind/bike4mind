@@ -959,6 +959,15 @@ token.
   `ready` event, so `registerAuth()` must be called from inside `whenReady()`. Where encryption
   is unavailable (Linux with no keyring) the vault degrades to memory-only and the UI says so -
   it never falls back to writing plaintext.
+- **Headless host storage.** `b4m-host` keeps its vault in `<data-dir>/auth-vault.json`. On Linux,
+  when an unlocked Secret Service is already running on the session bus, the vault is sealed
+  (AES-256-GCM) under a key stored there as the item `Bike4Mind host key`, and
+  `<data-dir>/secret-key.json` records which key. Otherwise, and on macOS, the vault is an
+  owner-only (0600) file; Windows keeps tokens in memory only. The host never prompts or unlocks,
+  and never starts a keyring daemon. Once a key is recorded, a locked or unreachable store refuses
+  sign-in with the reason (unlock it, then sign in or restart the host) rather than writing weaker
+  files. A key the store has lost is replaced at the next sign-in. The code is in
+  `src/host/auth/` (`hostSecretCipher.ts`, and the D-Bus client in `secretService/`).
 - **Secret key per build type.** Windows, Linux, unpackaged runs and macOS builds signed with a
   Developer ID use Electron `safeStorage`. A packaged macOS build whose signature has no team
   identifier (ad-hoc or self-signed) instead encrypts with AES-256-GCM under its own key, kept in
