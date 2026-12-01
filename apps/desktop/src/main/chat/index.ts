@@ -145,6 +145,7 @@ import { simulatorToolsPresent } from '../../host/nativePieces';
 import { permissionRulesPath } from '../../host/permissionStack';
 import { localHostControl } from '../host/localHostControl';
 import { nodePtyResolves } from '../terminal/nodePty';
+import { openRuntimeSocket } from '../claudeImport/WebLiveSocket';
 import type { LocalHost } from '../host/registerHostConnections';
 
 const VERBOSE = process.env.B4M_DESKTOP_VERBOSE === '1';
@@ -1309,6 +1310,12 @@ export function registerChat(
     send,
     logger,
     webApi: () => auth.getApiClient(),
+    isReplying: sessionId => service.isReplying(sessionId),
+    live: {
+      api: () => auth.getApiClient(),
+      createSocket: openRuntimeSocket,
+      authExpiresAt: () => auth.accessTokenExpiresAt(),
+    },
   });
 
   return {

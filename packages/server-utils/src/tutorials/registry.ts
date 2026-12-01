@@ -1,10 +1,12 @@
-import type { CoreTutorialVisibility, TutorialTrack } from '@bike4mind/common';
+import type { CoreTutorialVisibility, SettingKey, TutorialTrack } from '@bike4mind/common';
 
 export interface CoreTutorial {
   id: string;
   title: string;
   visibility: CoreTutorialVisibility;
   enabled: boolean;
+  /** Admin feature flags that must all be on. Off, the tutorial is not listed and cannot be started, resumed or answered. */
+  requires?: readonly SettingKey[];
   /** The picker group the core host lists it under. Optional so a generated entry (tutorials:apply) still compiles. */
   track?: TutorialTrack;
   /** Position in the picker, lowest first; entries without one follow in registry order. */

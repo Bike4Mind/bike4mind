@@ -4595,6 +4595,11 @@ export class ChatService {
     }
   }
 
+  /** True while this session has a turn of its own in hand (running, starting or compacting). */
+  isReplying(sessionId: string): boolean {
+    return this.isBusy(sessionId);
+  }
+
   private isBusy(sessionId: string, spawnSeed = false): boolean {
     return (
       this.active.has(sessionId) ||
