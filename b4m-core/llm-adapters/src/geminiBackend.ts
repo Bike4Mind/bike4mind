@@ -1,5 +1,5 @@
 import { getAbortAwareRetrySignal, reportUsageOnAbort, retryAbortAware } from './abortAwareRetry';
-import {
+import type {
   Content,
   GenerateContentConfig,
   GenerateContentParameters,
@@ -90,15 +90,25 @@ function geminiOutputTokens(usage: GenerateContentResponse['usageMetadata']): nu
 }
 
 export class GeminiBackend implements ICompletionBackend {
-  private _api: GoogleGenAI;
+  // Built on the first request, so importing llm-adapters does not load @google/genai.
+  private _api?: GoogleGenAI;
+  private readonly apiKey: string;
   private logger: Logger;
   public currentModel: string = '';
   /** Catalog view of the model being completed; see DispatchModel. */
   private readonly _dispatch = new DispatchModel();
 
   constructor(apiKey: string, logger?: Logger) {
-    this._api = new GoogleGenAI({ apiKey });
+    this.apiKey = apiKey;
     this.logger = logger ?? new Logger();
+  }
+
+  private async api(): Promise<GoogleGenAI> {
+    if (!this._api) {
+      const { GoogleGenAI } = await import('@google/genai');
+      this._api ??= new GoogleGenAI({ apiKey: this.apiKey });
+    }
+    return this._api;
   }
 
   setDispatchModel(info: ModelInfo): void {
@@ -879,6 +889,7 @@ export class GeminiBackend implements ICompletionBackend {
     });
     // This round's visible answer text (thought parts excluded), for shouldEndTurnAfterTools.
     let streamedRoundText = '';
+    const api = await this.api();
 
     if (options.stream) {
       // Read by the catch below: usage and output seen while the stream loop was still open.
@@ -890,7 +901,7 @@ export class GeminiBackend implements ICompletionBackend {
         if (options.abortSignal?.aborted) throw new Error('Request aborted');
         const result = await retryTransportErrors(
           () =>
-            this._api.models.generateContentStream({
+            api.models.generateContentStream({
               ...request,
               config: { ...request.config, abortSignal: options.abortSignal },
             }),
@@ -1261,7 +1272,7 @@ export class GeminiBackend implements ICompletionBackend {
                   () => attempt.abort(retrySignal.reason),
                   () => {
                     retrySignal.throwIfAborted();
-                    return this._api.models.generateContent({
+                    return api.models.generateContent({
                       ...request,
                       config: { ...request.config, abortSignal: attempt.signal },
                     });
@@ -1272,7 +1283,7 @@ export class GeminiBackend implements ICompletionBackend {
               { isRetryable: error => isTransportError(error) && !isHeadersTimeoutError(error) }
             )
           : await withAbortListener(options.abortSignal, abortListener, () =>
-              retryTransportErrors(() => this._api.models.generateContent(request), {
+              retryTransportErrors(() => api.models.generateContent(request), {
                 logger: this.logger,
                 label: 'GeminiBackend',
                 abortSignal: options.abortSignal,
@@ -1859,7 +1870,7 @@ export class GeminiBackend implements ICompletionBackend {
     // Only 3.x and 4.x take thinkingLevel; the -latest aliases track Google's newest 3.x Flash / Flash-Lite.
     // Other ids get the cap alone.
     return isGemini3Or4(model.id) || /^gemini-flash(-lite)?-latest$/.test(model.id)
-      ? { maxOutputTokens, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+      ? { maxOutputTokens, thinkingConfig: { thinkingLevel: 'LOW' as ThinkingLevel } }
       : { maxOutputTokens };
   }
 
