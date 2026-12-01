@@ -14,6 +14,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { toPublicArtifact } from '@server/artifacts/toPublicArtifact';
+import { loadPublishedUrls } from '@server/artifacts/loadPublishedUrls';
 import { isSupersededSave, readPointedContent } from '@server/artifacts/supersededSave';
 import { ARTIFACT_DB, hideArtifactDenial } from '@bike4mind/server-utils/artifacts/artifactAccess';
 
@@ -28,8 +29,9 @@ const getRoute = nextRouteForContract(getArtifactContract, {
       { db: ARTIFACT_DB }
     )
   );
+  const publishedUrl = (await loadPublishedUrls(req.user.id, [artifact.id])).get(artifact.id) ?? null;
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json(toPublicArtifact(artifact, content?.content ?? null));
+  return res.json(toPublicArtifact(artifact, content?.content ?? null, publishedUrl));
 });
 
 const updateRoute = nextRouteForContract(updateArtifactContract, {
@@ -59,8 +61,9 @@ const updateRoute = nextRouteForContract(updateArtifactContract, {
     !version || isSupersededSave(artifact, version)
       ? await readPointedContent(req.user.id, artifact)
       : (content ?? (await readPointedContent(req.user.id, artifact)));
+  const publishedUrl = (await loadPublishedUrls(req.user.id, [artifact.id])).get(artifact.id) ?? null;
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json(toPublicArtifact(artifact, current));
+  return res.json(toPublicArtifact(artifact, current, publishedUrl));
 });
 
 const deleteRoute = nextRouteForContract(deleteArtifactContract, {

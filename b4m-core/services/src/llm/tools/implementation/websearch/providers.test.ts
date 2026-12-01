@@ -1273,3 +1273,65 @@ describe('supplementary SerpAPI lookup failure logging', () => {
     );
   });
 });
+
+describe('search page offset', () => {
+  const requestUrl = (call = 0) => new URL(String(fetchMock.mock.calls[call][0]));
+
+  beforeEach(() => {
+    mockGetSerperKey.mockResolvedValue('serp-key');
+  });
+
+  it('maps the offset to SerpAPI start', async () => {
+    fetchMock.mockResolvedValue(jsonRes({ organic_results: [] }));
+
+    await serpApiSearch(adapters, 'q', 10, { pageOffset: 20 });
+
+    expect(requestUrl().searchParams.get('start')).toBe('20');
+  });
+
+  it('sends the same SerpAPI request without an offset as before', async () => {
+    fetchMock.mockResolvedValue(jsonRes({ organic_results: [] }));
+
+    await serpApiSearch(adapters, 'q', 30);
+    await serpApiSearch(adapters, 'q', 30, { pageOffset: 0 });
+
+    expect(requestUrl(0).searchParams.has('start')).toBe(false);
+    expect(requestUrl(1).toString()).toBe(requestUrl(0).toString());
+  });
+
+  it('sends the SearXNG page number as given and omits it on page one', async () => {
+    fetchMock.mockResolvedValue(jsonRes({ results: [] }));
+    const provider = createSearxngProvider('http://searxng:8080');
+
+    await provider.search('cats', 10);
+    await provider.search('cats', 10, { pageIndex: 1 });
+    await provider.search('cats', 10, { pageIndex: 2, pageOffset: 25 });
+
+    expect(requestUrl(0).searchParams.has('pageno')).toBe(false);
+    expect(requestUrl(1).searchParams.has('pageno')).toBe(false);
+    expect(requestUrl(2).searchParams.get('pageno')).toBe('2');
+  });
+
+  it('does not truncate a later SearXNG page to ten results', async () => {
+    const results = Array.from({ length: 25 }, (_, i) => ({
+      url: `https://example.com/${i}`,
+      title: 't',
+      content: 's',
+    }));
+    fetchMock.mockResolvedValue(jsonRes({ results }));
+    const provider = createSearxngProvider('http://searxng:8080');
+
+    const page = await provider.search('cats', 25, { pageIndex: 2 });
+
+    expect(page).toHaveLength(25);
+  });
+
+  it('does not derive a SearXNG page number from the offset', async () => {
+    fetchMock.mockResolvedValue(jsonRes({ results: [] }));
+    const provider = createSearxngProvider('http://searxng:8080');
+
+    await provider.search('cats', 10, { pageOffset: 20 });
+
+    expect(requestUrl(0).searchParams.has('pageno')).toBe(false);
+  });
+});

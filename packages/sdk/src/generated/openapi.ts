@@ -217,6 +217,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/turns': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add a turn to a session
+     * @description Adds a user message to an existing session (called a "notebook" in the product UI) and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
+     *
+     *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
+     *
+     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key without `ai:chat` `403` (with `required_scopes`); a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the two are indistinguishable on purpose); a body that fails schema validation `422`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
+     */
+    post: operations['createSessionTurn'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/completion-runs': {
     parameters: {
       query?: never;
@@ -1369,7 +1393,7 @@ export interface paths {
     };
     /**
      * List a session's quests
-     * @description Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessionQuests'];
     put?: never;
@@ -1571,7 +1595,7 @@ export interface paths {
     put?: never;
     /**
      * Create a research config
-     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules recurring runs.
+     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are rejected with 422. A `cadence` other than `off` schedules recurring runs.
      */
     post: operations['createDataLakeResearchConfig'];
     delete?: never;
@@ -2845,7 +2869,7 @@ export interface paths {
     put?: never;
     /**
      * Submit a new version of a Skill Market listing
-     * @description Submits the source skill's current content as the listing's next version. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
+     * @description Submits the source skill's current content as the listing's next version. With `from_skill_id`, an administrator of the listing's organization or Space submits their own imported copy instead. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
      */
     post: operations['submitSkillMarketListingVersion'];
     delete?: never;
@@ -4444,6 +4468,8 @@ export interface components {
             name: string;
             arguments?: string;
             id?: string;
+            /** @description Gemini only, and only when the model returned one. A client that runs the tool itself sends it back unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later never see that call or its result. */
+            thought_signature?: string;
           }[];
           usage?: {
             inputTokens?: number;
@@ -4682,6 +4708,7 @@ export interface components {
                   input: {
                     [key: string]: unknown;
                   };
+                  thought_signature?: string;
                 } & {
                   [key: string]: unknown;
                 })
@@ -4907,6 +4934,190 @@ export interface components {
          */
         cacheTtl?: '5m' | '1h';
       };
+    };
+    /**
+     * @example {
+     *       "type": "delta",
+     *       "quest_id": "664f1c2b9a1e4d0012ab34cd",
+     *       "slot": 0,
+     *       "text": "The report covers"
+     *     }
+     */
+    createSessionTurnResponse200:
+      | {
+          /** @enum {string} */
+          type: 'meta';
+          requestId: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'turn';
+          quest_id: string;
+          session_id: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'delta';
+          quest_id: string;
+          slot: number;
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'replace';
+          quest_id: string;
+          slot: number;
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'settled';
+          quest_id: string;
+          /** @enum {string} */
+          status: 'done' | 'stopped';
+          failed: boolean;
+          credits_used?: number;
+          /** @enum {string} */
+          error_code?:
+            | 'insufficient_credits'
+            | 'spend_cap_exceeded'
+            | 'spend_frozen'
+            | 'free_quest_limit_reached'
+            | 'run_budget_exhausted'
+            | 'content_blocked';
+        }
+      | {
+          /** @enum {string} */
+          type: 'error';
+          message: string;
+          requestId?: string;
+          /** @enum {string} */
+          code?:
+            | 'insufficient_credits'
+            | 'spend_cap_exceeded'
+            | 'spend_frozen'
+            | 'free_quest_limit_reached'
+            | 'run_budget_exhausted'
+            | 'invalid_request'
+            | 'provider_error'
+            | 'provider_rejected'
+            | 'content_blocked'
+            | 'output_budget_exhausted';
+        };
+    createSessionTurnResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'invalid_request'
+        | 'unknown_model'
+        | 'assistant_prefill_unsupported'
+        | 'tool_search_unsupported'
+        | 'all_tools_deferred'
+        | 'deferred_tool_cache_control'
+        | 'unknown_tool_reference'
+        | 'tool_changes_unsupported'
+        | 'invalid_tool_change'
+        | 'end_user_id_not_allowed'
+        | 'invalid_end_user_id';
+    };
+    createSessionTurnResponse403: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed'
+        | 'spend_frozen';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
+       * @enum {string}
+       */
+      frozenScope?: 'user' | 'organization' | 'api_key';
+      /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
+      frozenAt?: string;
+    };
+    createSessionTurnResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'insufficient_credits'
+        | 'spend_cap_exceeded'
+        | 'spend_frozen'
+        | 'free_quest_limit_reached'
+        | 'run_budget_exhausted';
+    };
+    /**
+     * @example {
+     *       "session_id": "664f1c2b9a1e4d0012ab34cd",
+     *       "message": "Summarize the attached report.",
+     *       "model": "claude-opus-4-8"
+     *     }
+     */
+    createSessionTurnRequest: {
+      /** @description The session (notebook) to add the turn to. It must already exist. */
+      session_id: string;
+      /** @description The user message for this turn. */
+      message: string;
+      /** @description Model id, as listed by `GET /api/v1/models`. */
+      model: string;
+      temperature?: number;
+      top_p?: number;
+      /** @description Output ceiling. Omit it to let the server size it for the model. */
+      max_tokens?: number;
+      thinking?: {
+        enabled: boolean;
+        budget_tokens?: number;
+      };
+      /** @description Files attached to this message. */
+      message_file_ids?: string[];
+      /** @description Workbench files to put in context for this turn. */
+      fab_file_ids?: string[];
+      /** @description Earlier turns of the session to send as context. Defaults to 10. 14 is reserved and rejected with 422. */
+      history_count?: number;
+      /**
+       * @description How much of the system stack to place in front of the model. Unset keeps the full stack the web app uses.
+       * @enum {string}
+       */
+      prompt_mode?: 'raw' | 'grounded' | 'surface';
+      /** @description Organization to bill. `null` bills personal credits; omitted uses the caller default. */
+      organization_id?: string | null;
+      /** @description Epoch ms when the client submitted the message, for the turn timing log. */
+      client_submitted_at?: number;
     };
     /**
      * @example {
@@ -8478,9 +8689,6 @@ export interface components {
             | 'create_data_lake'
             | 'save_content_to_data_lake'
             | 'delegate_to_agent'
-            | 'optihashi_schedule'
-            | 'optihashi_formulate'
-            | 'optihashi_edit_problem'
             | 'navigate_view'
             | 'generate_jupyter_notebook'
             | 'excel_generation'
@@ -10538,6 +10746,13 @@ export interface components {
           };
           /** @description When the approval was requested, in Unix milliseconds. It lapses after 15 minutes. */
           ts: number;
+          /** @description Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval. */
+          customConnector?: {
+            /** @description The connection the call goes to, as named in the product. */
+            displayName: string;
+            /** @description The host the connection sends the call to. */
+            urlHost: string;
+          };
         };
       }[];
       next_cursor: string | null;
@@ -14019,6 +14234,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14057,6 +14274,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -14081,6 +14302,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14115,6 +14338,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14172,6 +14399,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14206,6 +14435,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14242,6 +14475,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14320,6 +14557,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email] --> C[Done]"
@@ -14354,6 +14593,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14393,6 +14636,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14431,6 +14676,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -16005,6 +16254,17 @@ export interface components {
         created_at: string;
       };
     };
+    submitSkillMarketListingVersionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'stale_base' | 'pending_by_other';
+    };
     /**
      * @default {}
      * @example {}
@@ -16012,6 +16272,10 @@ export interface components {
     submitSkillMarketListingVersionRequest: {
       /** @description Replaces the listing tags once the version is accepted. */
       tags?: string[];
+      /** @description Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space. */
+      from_skill_id?: string;
+      /** @description Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
     };
     importSkillMarketListingResponse200: {
       skill: {
@@ -19121,6 +19385,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -19278,11 +19548,17 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. */
+      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -21202,6 +21478,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21316,6 +21598,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -21342,6 +21630,169 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['createCompletionResponse503'];
+        };
+      };
+    };
+  };
+  createSessionTurn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['createSessionTurnRequest'];
+      };
+    };
+    responses: {
+      /** @description SSE stream of turn events (see the SessionTurnStreamEvent shape). */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': components['schemas']['createSessionTurnResponse200'];
+        };
+      };
+      /** @description A `model` that does not exist, is disabled or cannot run a chat completion, or an otherwise invalid request. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key does not hold `ai:chat`, the account is suspended (`errorCode: "account_suspended"`), AI access is turned off for the account, the organization policy does not allow the model for an API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed turn in the stream), or the caller named an `organization_id` it cannot bill (`errorCode: "billing_organization_mismatch"` for an organization-billed key). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse403'];
+        };
+      };
+      /** @description No session with that id exists, or the caller cannot write to it. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request body over 25 MB. */
+      413: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The body failed schema validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`). */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error before the stream opened. */
+      500: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The database is unreachable. Retry later. */
+      503: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };
@@ -31680,6 +32131,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for. */
+        order?: 'asc' | 'desc';
       };
       header?: never;
       path: {
@@ -31689,7 +32142,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description One page of quests, oldest first. */
+      /** @description One page of quests, in the requested `order` (oldest first by default). */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -31782,7 +32235,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were given, with the same `order`. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49062,7 +49515,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can submit, and only while still in the organization. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49121,7 +49574,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The listing is withdrawn or delisted. */
+      /** @description The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and is not the one this submission was based on. `pending_by_other`: another person's version is waiting for review. Retry either with `overwrite: true` once the caller has confirmed. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49141,7 +49594,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse409'];
         };
       };
       /** @description Request failed validation. */

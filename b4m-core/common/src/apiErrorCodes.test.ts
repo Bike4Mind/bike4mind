@@ -37,7 +37,7 @@ import { MUSIC_GENERATION_API_ERROR_CODES, MUSIC_JOB_PUBLIC_ERROR_CODES } from '
 import { IMAGE_JOB_API_ERROR_CODES, IMAGE_JOB_PUBLIC_ERROR_CODES } from './schemas/imageJobs';
 import { DECISIONS_ERROR_CODES } from './schemas/decisions';
 import { STORAGE_ERROR_CODES } from './errors';
-import { SKILL_MARKET_IMPORT_ERROR_CODES } from './schemas/skillMarketPublic';
+import { SKILL_MARKET_IMPORT_ERROR_CODES, SKILL_MARKET_SUBMIT_ERROR_CODES } from './schemas/skillMarketPublic';
 import { PENDING_ACTION_ERROR_CODES } from './schemas/pendingActions';
 import { BRIEF_DECISION_ERROR_CODES, BRIEF_REPLY_ERROR_CODES } from './schemas/brief';
 import { SLACK_MESSAGE_ERROR_CODES } from './schemas/slackMessagesApi';
@@ -79,6 +79,7 @@ describe('API_ERROR_CODES', () => {
       STORAGE_ERROR_CODES,
       COMPLETION_TOOL_ERROR_CODES,
       SKILL_MARKET_IMPORT_ERROR_CODES,
+      SKILL_MARKET_SUBMIT_ERROR_CODES,
       SLACK_MESSAGE_ERROR_CODES,
       COMPLETION_SSE_ERROR_CODES,
       PENDING_ACTION_ERROR_CODES,

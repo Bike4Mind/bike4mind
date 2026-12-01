@@ -201,6 +201,9 @@ import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
 import { previewSleepForWeb } from './previewSleep';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
+import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
+import { LOAD_SERVER_BUNDLE_IN_INIT } from './nextServerInit';
 
 // Every queue this stage creates, by SST's physical-name prefix. SST keeps `${app}-${stage}-`
 // in front of a queue name only while app + stage + logical name + 2 fit in 71 characters (SQS's
@@ -384,14 +387,19 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   }),
 });
 
+// Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
+// cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
+// every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
+// Keep this a string literal: scripts/check-opennext-build.mjs reads it out of this file.
+const openNextVersion = '4.1.8';
+
 export const web = new sst.aws.Nextjs(
   'frontend',
   {
     path: 'apps/client',
-    // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
-    // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
-    // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
-    openNextVersion: '4.1.8',
+    openNextVersion,
+    // With this set sst no longer builds the command from openNextVersion itself.
+    buildCommand: openNextBuildCommand(openNextVersion),
 
     vpc: lambdaVpc,
     router: router ? { instance: router } : undefined,
@@ -612,12 +620,14 @@ export const web = new sst.aws.Nextjs(
       ...callableFunctionDataForWeb.permissions,
       ...previewSleepForWeb.permissions,
       ...callableFunctionSourceFetchForWeb.permissions,
+      ...callableFunctionRuntimeForCallers.permissions,
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
       ...callableFunctionDataForWeb.environment,
       ...previewSleepForWeb.environment,
       ...callableFunctionSourceFetchForWeb.environment,
+      ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       B4M_DEPLOYED_REVISION: process.env.B4M_DEPLOYED_REVISION || '',
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
@@ -748,10 +758,9 @@ export const web = new sst.aws.Nextjs(
       ...(process.env.GA_COOKIE_DOMAIN ? { NEXT_PUBLIC_GA_COOKIE_DOMAIN: process.env.GA_COOKIE_DOMAIN } : {}),
       ...providerFederation.environment,
     },
-    // warm pings invoke the handler, keeping the lazy OpenNext bundle resident — the lever for
-    // the #8985 cold-open tail (provisioned concurrency only pre-runs the ~165ms init, not the
-    // in-handler bundle load). 10 ≈ one page-load fan-out (~12 concurrent calls), ~$0.30/mo. (#9148)
-    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 10 : 0,
+    // Warm pings keep up to this many environments alive, each with the server bundle loaded during init
+    // (transform.server below). 20 covers a page-load fan-out (~12 concurrent calls) with headroom, ~$0.60/mo.
+    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 20 : 0,
     transform: {
       // Reserved concurrency on `dev` only. Reserved is also a hard ceiling; prod peaks ~319
       // concurrent with 0 throttles today, so capping at 150 would throttle into 429s. A sized
@@ -764,6 +773,14 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
+        // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
+        if (!$dev) {
+          args.injections = $output(args.injections ?? []).apply(injections => [
+            ...injections,
+            LOAD_SERVER_BUNDLE_IN_INIT,
+          ]);
+        }
       },
     },
     // Order the frontend deploy strictly AFTER the database migration Invocation (CI only). The

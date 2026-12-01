@@ -4,16 +4,16 @@ import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 
 // Config is module-scoped; mock it so tests can control analytics configuration state.
-vi.mock('../utils/config', () => ({
-  Config: {
+const { CONFIGURED } = vi.hoisted(() => ({
+  CONFIGURED: {
     B4M_ANALYTICS_ENABLED: 'true',
-    OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
+    OVERWATCH_INGEST_URL: 'https://overwatch.invalid/api/overwatch/v1/events',
     OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
     OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
     OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-    STAGE: 'test',
   },
 }));
+vi.mock('../utils/config', () => ({ Config: { ...CONFIGURED, STAGE: 'test' } }));
 const { mockEmitMetric } = vi.hoisted(() => ({ mockEmitMetric: vi.fn() }));
 vi.mock('../utils/cloudwatch', () => ({ emitMetric: mockEmitMetric }));
 
@@ -29,13 +29,6 @@ import { pseudonymize } from './pseudonymize';
 import { OVERWATCH_ANONYMOUS_USER_ID, OVERWATCH_UNKNOWN_SESSION_ID } from '@bike4mind/common';
 import { Config } from '../utils/config';
 
-const CONFIGURED = {
-  B4M_ANALYTICS_ENABLED: 'true',
-  OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
-  OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
-  OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
-  OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-};
 const WIDGETS_KEY = 'b4m_live_widgetkey234567890abcdef1234567';
 
 function resetConfig() {
@@ -481,6 +474,27 @@ describe('emitProductEvent', () => {
     await emitProductEvent({ productId: 'widgets', event: 'e', metadata });
     expect(sent().metadata).toEqual(metadata);
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it.each(['src', 'dest', 'srcProductId'] as const)('keeps a %s that the product registry allows', async key => {
+    resetConfig();
+    const ids = ['acme', 'Acme', 'acme_widgets', '1acme', 'a'.repeat(64)];
+    for (const id of ids) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toEqual({ [key]: id });
+    }
+  });
+
+  it.each(['src', 'dest', 'srcProductId'] as const)('drops a %s that is not a product id', async key => {
+    resetConfig();
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    for (const id of ['', 'a.b', 'a b', 'a/b', 'a'.repeat(65)]) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toBeUndefined();
+    }
     warn.mockRestore();
   });
 

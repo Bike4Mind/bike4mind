@@ -116,9 +116,9 @@ const SCOPE_ABSTAIN_COPY: Record<ScopeAbstainReason, Record<ScopeAbstainSearched
 
 const SCOPE_ABSTAIN_REMEDY: Record<ScopeAbstainReason, Record<ScopeAbstainSearched, string>> = {
   draft: {
-    none: 'Publish the lake to ground answers in it.',
+    none: 'Use Go live on the lake to ground answers in it.',
     ownFiles:
-      'Publish the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
+      'Use Go live on the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
   },
   access: {
     none: 'Check that you still have access to it, or pick a different lake for this chat.',

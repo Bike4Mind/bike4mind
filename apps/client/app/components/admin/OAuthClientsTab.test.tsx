@@ -8,8 +8,11 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { AdminTab } from './adminSidebarConfig';
 import { useCreditAnalysisStore } from './CreditAnalysis/store';
 import { useAdminModal } from './useAdminModal';
+import { useUser } from '@client/app/contexts/UserContext';
 
-const { api, copy, adminSettings } = vi.hoisted(() => ({
+const { api, copy, copyState, adminSettings, navigate } = vi.hoisted(() => ({
+  copyState: { copied: false },
+  navigate: vi.fn(),
   adminSettings: {
     loaded: true,
     values: {
@@ -22,16 +25,23 @@ const { api, copy, adminSettings } = vi.hoisted(() => ({
   },
   api: {
     fetchOAuthClients: vi.fn(),
+    fetchOAuthClientStats: vi.fn(),
+    OAUTH_CLIENTS_QUERY_KEY: 'admin-oauth-clients',
+    OAUTH_CLIENT_STATS_QUERY_KEY: 'admin-oauth-client-stats',
     createOAuthClient: vi.fn(),
     updateOAuthClient: vi.fn(),
     rotateOAuthClientSecret: vi.fn(),
+    fetchOAuthClientRoles: vi.fn(),
+    addOAuthClientRole: vi.fn(),
+    removeOAuthClientRole: vi.fn(),
   },
   copy: vi.fn(),
 }));
 
 vi.mock('@client/app/utils/oauthClientAPICalls', () => api);
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
-  useCopyToClipboard: () => ({ copied: false, handleCopyToClipboard: copy }),
+  useCopyToClipboard: () => ({ copied: copyState.copied, handleCopyToClipboard: copy }),
 }));
 vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
   useAdminSettings: () => ({
@@ -75,9 +85,12 @@ const client = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
 const SECRET = 'shown-once-secret';
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signInAs = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as CurrentUser });
 
 // Edit and rotate live in each row's "..." menu, which renders its items only while open.
-const openRowAction = async (action: 'edit' | 'rotate' | 'usage', clientId = client.clientId) => {
+const openRowAction = async (action: 'edit' | 'rotate' | 'usage' | 'roles', clientId = client.clientId) => {
   fireEvent.click(await screen.findByTestId(`oauth-client-actions-${clientId}`));
   fireEvent.click(await screen.findByTestId(`oauth-client-${action}-${clientId}`));
 };
@@ -88,13 +101,39 @@ const pickReason = (dialog: 'rotate' | 'deactivate') =>
 
 beforeEach(() => {
   // Not resetAllMocks: that also wipes global setup mocks (matchMedia) the theme provider needs.
-  for (const fn of [...Object.values(api), copy, toast.success, toast.error]) vi.mocked(fn).mockReset();
+  for (const fn of [
+    ...Object.values(api).filter(v => typeof v === 'function'),
+    copy,
+    navigate,
+    toast.success,
+    toast.error,
+  ])
+    vi.mocked(fn).mockReset();
   api.fetchOAuthClients.mockResolvedValue([client]);
+  api.fetchOAuthClientStats.mockResolvedValue({
+    [client.clientId]: { signups7d: 2, signups30d: 5, activeUsers7d: 3, activeUsers30d: 9 },
+  });
   adminSettings.loaded = true;
   adminSettings.trustGate = true;
+  copyState.copied = false;
+  signInAs({ isAdmin: true });
 });
 
 describe('OAuthClientsTab', () => {
+  it('opens the roles of a client from its row menu and closes them', async () => {
+    api.fetchOAuthClientRoles.mockResolvedValue({
+      roles: [{ key: 'admin', label: 'Admin' }],
+      holders: [],
+      holderCounts: {},
+    });
+    renderTab();
+    await openRowAction('roles');
+    expect(await screen.findByTestId('oauth-client-roles-section')).toHaveTextContent('Roles: My App');
+    expect(api.fetchOAuthClientRoles).toHaveBeenCalledWith('c1');
+    fireEvent.click(screen.getByTestId('oauth-client-roles-close-btn'));
+    expect(screen.queryByTestId('oauth-client-roles-section')).not.toBeInTheDocument();
+  });
+
   it('lists clients with their id, type, redirect URIs and scopes', async () => {
     renderTab();
     const row = await screen.findByTestId('oauth-client-row-b4m_my_app_0011aabb');
@@ -488,6 +527,49 @@ describe('OAuthClientsTab', () => {
   });
 });
 
+describe('OAuthClientsTab usage columns', () => {
+  it('shows sign-ups and active users per client', async () => {
+    renderTab();
+    expect(await screen.findByTestId(`oauth-client-signups-link-${client.clientId}`)).toHaveTextContent('2 / 5');
+    expect(screen.getByTestId(`oauth-client-active-users-${client.clientId}`)).toHaveTextContent('3 / 9');
+  });
+
+  it('shows dashes while the stats load', async () => {
+    api.fetchOAuthClientStats.mockReturnValue(new Promise(() => undefined));
+    renderTab();
+    const row = await screen.findByTestId(`oauth-client-row-${client.clientId}`);
+    expect(row).toHaveTextContent('\u2014');
+    expect(screen.queryByTestId(`oauth-client-signups-link-${client.clientId}`)).not.toBeInTheDocument();
+  });
+
+  it('keeps the list and shows dashes when the stats request fails', async () => {
+    api.fetchOAuthClientStats.mockRejectedValue(new Error('boom'));
+    renderTab();
+    const row = await screen.findByTestId(`oauth-client-row-${client.clientId}`);
+    await waitFor(() => expect(api.fetchOAuthClientStats).toHaveBeenCalled());
+    expect(row).toHaveTextContent('My App');
+    expect(screen.queryByTestId(`oauth-client-signups-link-${client.clientId}`)).not.toBeInTheDocument();
+  });
+
+  it('shows a dash for a client missing from the stats', async () => {
+    api.fetchOAuthClientStats.mockResolvedValue({});
+    renderTab();
+    const row = await screen.findByTestId(`oauth-client-row-${client.clientId}`);
+    await waitFor(() => expect(api.fetchOAuthClientStats).toHaveBeenCalled());
+    expect(row).toHaveTextContent('\u2014');
+    expect(screen.queryByTestId(`oauth-client-signups-link-${client.clientId}`)).not.toBeInTheDocument();
+  });
+
+  it('opens the Users tab filtered to the client from the sign-ups link', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-signups-link-${client.clientId}`));
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/admin',
+      search: expect.objectContaining({ tab: 'users', signupClient: client.clientId, signedUp: 'month' }),
+    });
+  });
+});
+
 describe('OAuthClientsTab rotate and deactivate confirms', () => {
   const open = async (dialog: 'rotate' | 'deactivate') => {
     if (dialog === 'rotate') await openRowAction('rotate');
@@ -547,7 +629,7 @@ describe('OAuthClientsTab page frame', () => {
     renderTab();
     await screen.findByTestId('oauth-client-row-b4m_my_app_0011aabb');
 
-    expect(screen.getByTestId('oauth-clients-table')).toHaveStyle({ minWidth: '68rem' });
+    expect(screen.getByTestId('oauth-clients-table')).toHaveStyle({ minWidth: '85rem' });
     expect(screen.getByTestId('oauth-clients-table-frame').parentElement).toBe(screen.getByTestId('oauth-clients-tab'));
     expect(screen.getAllByRole('table')).toHaveLength(1);
     expect(screen.getByTestId('oauth-clients-table')).toContainElement(
@@ -737,6 +819,14 @@ describe('edit modal scopes and federated trust', () => {
         expectedUpdatedAt: client.updatedAt,
       })
     );
+  });
+
+  it('describes the unpaid-accounts toggle without tying it to the paid-only switch', async () => {
+    api.fetchOAuthClients.mockResolvedValue([federatedClient]);
+    await openEdit();
+    const helper = screen.getByTestId('oauth-client-edit-unpaid-accounts-switch-helper');
+    expect(helper).toHaveTextContent('under the open and paid API key settings');
+    expect(helper).not.toHaveTextContent('paid-only API key switch');
   });
 
   it('shows the toggle off for a stored opt-out', async () => {
@@ -1116,5 +1206,195 @@ describe('unpaid limits payload', () => {
         unpaidLimits: { ...fresh.unpaidLimits, enabled: true },
       })
     ).toEqual({ federatedIdp: null });
+  });
+});
+
+describe('OAuthClientsTab remaining interactions', () => {
+  const federatedClient = {
+    ...client,
+    allowedScopes: [...client.allowedScopes, 'ai:generate', 'me:read'],
+    federatedIdp: {
+      subjectSource: 'sub' as const,
+      issuer: 'https://b4m.example.test',
+      audience: client.clientId,
+      jwksUri: 'https://b4m.example.test/api/oauth/jwks',
+    },
+  };
+  const limitsClient = {
+    ...federatedClient,
+    unpaidAccountLimits: { requestsPerMinute: 30, requestsPerDay: 600, tokensPerMinute: 400000, maxConcurrent: 4 },
+  };
+  const limitInput = (name: string) =>
+    screen.getByTestId(`oauth-client-edit-unpaid-limits-${name}-input`) as HTMLInputElement;
+
+  it('shows a check mark on the client ID copy button once copied', async () => {
+    copyState.copied = true;
+    renderTab();
+    const button = await screen.findByTestId('oauth-client-copy-id-b4m_my_app_0011aabb');
+    expect(within(button).getByTestId('CheckIcon')).toBeInTheDocument();
+    expect(within(button).queryByTestId('ContentCopyIcon')).toBeNull();
+  });
+
+  it('shows a check mark on the secret copy buttons once copied', async () => {
+    copyState.copied = true;
+    api.createOAuthClient.mockResolvedValue({ client, clientSecret: SECRET });
+    renderTab();
+    fireEvent.click(await screen.findByTestId('oauth-client-add-btn'));
+    fireEvent.click(screen.getByTestId('oauth-client-create-submit-btn'));
+    await screen.findByTestId('oauth-client-secret-modal');
+    const button = screen.getByTestId('oauth-client-secret-modal-secret-copy-btn');
+    expect(within(button).getByTestId('CheckIcon')).toBeInTheDocument();
+  });
+
+  it('registers a first-party client that opts out of unpaid accounts', async () => {
+    api.createOAuthClient.mockResolvedValue({ client, clientSecret: SECRET });
+    renderTab();
+    fireEvent.click(await screen.findByTestId('oauth-client-add-btn'));
+    fireEvent.change(screen.getByTestId('oauth-client-name-input'), { target: { value: 'My App' } });
+    fireEvent.change(screen.getByTestId('oauth-client-redirect-uris-input'), {
+      target: { value: 'https://app.example.test/cb' },
+    });
+    fireEvent.click(screen.getByTestId('oauth-client-first-party-checkbox'));
+    fireEvent.click(screen.getByTestId('oauth-client-federated-switch'));
+    fireEvent.click(screen.getByTestId('oauth-client-unpaid-accounts-switch'));
+    fireEvent.click(screen.getByTestId('oauth-client-create-submit-btn'));
+    await waitFor(() => expect(api.createOAuthClient).toHaveBeenCalled());
+    expect(api.createOAuthClient.mock.calls[0][0]).toMatchObject({
+      clientType: 'first-party',
+      unpaidAccountsAllowed: false,
+    });
+  });
+
+  it('closes the register dialog from Cancel without a request', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByTestId('oauth-client-add-btn'));
+    fireEvent.click(within(screen.getByTestId('oauth-client-create-modal')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByTestId('oauth-client-create-modal')).not.toBeInTheDocument());
+    expect(api.createOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it('closes the edit dialog from Cancel and from Escape when idle', async () => {
+    renderTab();
+    await openRowAction('edit');
+    fireEvent.click(within(screen.getByTestId('oauth-client-edit-modal')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByTestId('oauth-client-edit-modal')).not.toBeInTheDocument());
+
+    await openRowAction('edit');
+    fireEvent.keyDown(screen.getByTestId('oauth-client-edit-modal'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('oauth-client-edit-modal')).not.toBeInTheDocument());
+    expect(api.updateOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it('sends an edited federated trust field and the changed config', async () => {
+    api.fetchOAuthClients.mockResolvedValue([federatedClient]);
+    api.updateOAuthClient.mockResolvedValue(federatedClient);
+    renderTab();
+    await openRowAction('edit');
+    fireEvent.change(screen.getByTestId('oauth-client-edit-federated-jwks-input'), {
+      target: { value: 'https://b4m.example.test/other-jwks' },
+    });
+    fireEvent.click(screen.getByTestId('oauth-client-edit-save-btn'));
+    await waitFor(() =>
+      expect(api.updateOAuthClient).toHaveBeenCalledWith('c1', {
+        federatedIdp: expect.objectContaining({ jwksUri: 'https://b4m.example.test/other-jwks' }),
+        expectedUpdatedAt: client.updatedAt,
+      })
+    );
+  });
+
+  it('closes the narrowing confirm on Escape when idle, but not while the save is in flight', async () => {
+    let resolveUpdate: (v: typeof client) => void = () => {};
+    api.updateOAuthClient.mockReturnValue(new Promise(r => (resolveUpdate = r)));
+    renderTab();
+    await openRowAction('edit');
+    fireEvent.click(screen.getByTestId('oauth-client-edit-scope-email'));
+    fireEvent.click(screen.getByTestId('oauth-client-edit-save-btn'));
+    fireEvent.keyDown(await screen.findByTestId('oauth-client-edit-narrow-modal'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('oauth-client-edit-narrow-modal')).not.toBeInTheDocument());
+    expect(api.updateOAuthClient).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('oauth-client-edit-save-btn'));
+    fireEvent.click(await screen.findByTestId('oauth-client-edit-narrow-confirm-btn'));
+    await waitFor(() => expect(api.updateOAuthClient).toHaveBeenCalled());
+    fireEvent.keyDown(screen.getByTestId('oauth-client-edit-narrow-modal'), { key: 'Escape' });
+    expect(screen.getByTestId('oauth-client-edit-narrow-modal')).toBeInTheDocument();
+    resolveUpdate(client);
+  });
+
+  it('disables the active switch of the row being re-activated while the request is in flight', async () => {
+    let resolveUpdate: (v: typeof client) => void = () => {};
+    api.fetchOAuthClients.mockResolvedValue([{ ...client, isActive: false }]);
+    api.updateOAuthClient.mockReturnValue(new Promise(r => (resolveUpdate = r)));
+    renderTab();
+    const toggle = await screen.findByTestId('oauth-client-toggle-b4m_my_app_0011aabb');
+    const input = toggle.querySelector('input') ?? (toggle as HTMLInputElement);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(input).toBeDisabled());
+    resolveUpdate(client);
+  });
+
+  it('keeps a typed limit that is not a number on blur, and flags it', async () => {
+    api.fetchOAuthClients.mockResolvedValue([limitsClient]);
+    renderTab();
+    await openRowAction('edit');
+    fireEvent.change(limitInput('rpd'), { target: { value: '12a' } });
+    fireEvent.blur(limitInput('rpd'));
+    expect(limitInput('rpd')).toHaveValue('12a');
+    expect(screen.getByTestId('oauth-client-edit-save-btn')).toBeDisabled();
+  });
+
+  it('words the global line when the global per-minute limit is off', async () => {
+    adminSettings.values.apiKeyUntrustedRateLimitPerMin = 0;
+    api.fetchOAuthClients.mockResolvedValue([federatedClient]);
+    renderTab();
+    await openRowAction('edit');
+    expect(screen.getByTestId('oauth-client-edit-unpaid-limits-global-text')).toHaveTextContent('no per-minute limit');
+    adminSettings.values.apiKeyUntrustedRateLimitPerMin = 20;
+  });
+
+  it('says a limit has no global cap when the global value is 0', async () => {
+    api.fetchOAuthClients.mockResolvedValue([limitsClient]);
+    renderTab();
+    await openRowAction('edit');
+    const field = limitInput('rpd').closest('.MuiFormControl-root');
+    expect(field).toHaveTextContent('Global: no limit');
+  });
+
+  it('omits the unpaid limits from the edit payload when a field is invalid', () => {
+    const form = editFormFromClient(limitsClient as never);
+    expect(
+      buildEditPayload(limitsClient as never, { ...form, unpaidLimits: { ...form.unpaidLimits, rpm: '0' } })
+    ).toEqual({});
+  });
+});
+
+describe('OAuthClientsTab for a delegated admin', () => {
+  beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['settings:manage', 'support:read'] }));
+
+  const expectBlocked = (control: HTMLElement) => {
+    expect(control).toHaveProperty('disabled', true);
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Only full administrators can perform this action'
+    );
+  };
+
+  it('disables register, edit, rotate and the active switch, which need a full admin', async () => {
+    renderTab();
+    expectBlocked(await screen.findByTestId('oauth-client-add-btn'));
+    expectBlocked(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
+
+    fireEvent.click(screen.getByTestId(`oauth-client-actions-${client.clientId}`));
+    for (const action of ['edit', 'rotate']) {
+      const item = await screen.findByTestId(`oauth-client-${action}-${client.clientId}`);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
+    }
+    expect(screen.getByTestId(`oauth-client-usage-${client.clientId}`).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('disables the empty-state register action', async () => {
+    api.fetchOAuthClients.mockResolvedValue([]);
+    renderTab();
+    expectBlocked(await screen.findByTestId('oauth-clients-empty-add-btn'));
   });
 });

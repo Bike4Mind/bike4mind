@@ -23,7 +23,7 @@ describe('adapterPriceTiers', () => {
 
     for (const id of [
       ChatModels.GPT5_2,
-      ChatModels.CLAUDE_4_5_OPUS,
+      ChatModels.CLAUDE_4_8_OPUS,
       ChatModels.GEMINI_3_1_PRO_PREVIEW,
       ChatModels.GROK_4_5,
       ChatModels.KIMI_K3,

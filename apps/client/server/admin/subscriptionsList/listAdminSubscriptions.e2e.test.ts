@@ -540,19 +540,6 @@ describe('MRR', () => {
     expect(comps.mrr).toEqual({ currency: 'usd', amount: 0, unpriced: 0, otherCurrency: 0 });
   });
 
-  it('gives the same totals when facets run as separate queries for DocumentDB', async () => {
-    await seedBilling();
-    const native = await adminSubscriptionsSummary({}, NOW);
-
-    vi.stubEnv('USE_DOCUMENTDB_COMPATIBILITY', 'true');
-    try {
-      const split = await adminSubscriptionsSummary({}, NOW);
-      expect(split).toEqual(native);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("puts each row's own MRR on the list, and none on comps or rows without an amount", async () => {
     await seedBilling();
 

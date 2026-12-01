@@ -21,6 +21,8 @@ export default defineConfig({
     // Server-only product cutout (jimp): pads a source for the matte model and lays its alpha onto the original.
     'src/imageCutout.ts',
     'src/llm/backend.ts',
+    // Own entry so the Next server instrumentation registers the process error handlers without the utils barrel.
+    'src/lambdaErrorHandler.ts',
     'src/escapeRegex.ts',
     'src/escapeHtml.ts',
     'src/safeObjectKey.ts',

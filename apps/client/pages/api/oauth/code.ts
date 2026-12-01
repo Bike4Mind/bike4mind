@@ -10,6 +10,7 @@
 
 import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
+import { OAUTH_ROLES_SCOPE } from '@bike4mind/common';
 import { oauthGrantRepository } from '@bike4mind/database';
 import { generateAuthCode, validateClient } from '@server/auth/oauthServer';
 import { PKCE_S256_CHALLENGE_RE } from '@server/auth/pkce';
@@ -89,8 +90,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   const requestedScopes = scope.split(' ').filter(Boolean);
   // offline_access is admitted for every relying party without a client-registration backfill: the
   // user's consent prompt is the control, and it only yields a refresh token at /api/oauth/token.
+  // `roles` is admitted only for a relying party that defines roles.
   const disallowedScopes = requestedScopes.filter(
-    s => !client.allowedScopes.includes(s) && !(s === 'offline_access' && client.clientType === 'relying-party')
+    s =>
+      !client.allowedScopes.includes(s) &&
+      !(s === 'offline_access' && client.clientType === 'relying-party') &&
+      !(s === OAUTH_ROLES_SCOPE && client.clientType === 'relying-party' && (client.roles?.length ?? 0) > 0)
   );
   if (disallowedScopes.length > 0) {
     logError('invalid_scope', 400);

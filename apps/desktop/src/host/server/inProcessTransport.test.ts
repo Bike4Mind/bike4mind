@@ -24,6 +24,7 @@ function fakeServer(answer: (request: HostRequest) => HostResponse | Promise<Hos
           handled.push(request);
           return answer(request);
         },
+        receive: () => false,
         close,
       };
     },

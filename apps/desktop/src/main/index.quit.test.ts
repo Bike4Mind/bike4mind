@@ -114,6 +114,7 @@ vi.mock('./orchestrateMini', () => ({
   }),
 }));
 vi.mock('./host/registerHostConnections', () => ({ registerHostConnections: vi.fn() }));
+vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
     service: { sessionStatuses: harness.sessionStatuses },
@@ -125,6 +126,8 @@ vi.mock('./chat', () => ({
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
   }),
+  shrinkImage: () => null,
+  pickAttachmentFiles: async () => [],
 }));
 
 import { app } from 'electron';

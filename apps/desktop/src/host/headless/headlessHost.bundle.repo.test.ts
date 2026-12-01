@@ -1,90 +1,33 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ChatMessage, ChatStreamEvent } from '@shared/chat';
+import { applyLiveEvent, startReply } from '@shared/liveReply';
 import {
+  ATTACHMENT_UPLOAD_CHUNK_BYTES,
   createHostFrameDecoder,
   encodeHostFrame,
+  HOST_ERROR_CODES,
   HOST_PROTOCOL_VERSION,
   type EventCursor,
   type HostMessage,
   type HostNotification,
   type HostResponse,
 } from '@shared/hostProtocol';
-import { ensurePrivateDirectory } from '../auth/privateDirectory';
+import { makePdf } from '../../main/chat/pdfFixtures';
 import { DAEMON_OUTPUT_FILE_NAME } from './daemonOutput';
-import { createPermissionProtectedCipher } from '../auth/permissionProtectedCipher';
-import { TokenVault } from '../../main/auth/tokenVault';
-import { createVaultFile } from '../../main/auth/vaultFile';
+import { buildHostBundle, E2E_USER_ID as USER_ID, seedSignedInVault, startFakeApi } from './__fixtures__/builtHost';
 
 /**
- * End to end against the BUILT program: vite.host.config.ts builds the bundle into a folder under
- * /tmp, where no node_modules sits above it, so `electron` cannot resolve; `connect` and the
- * daemon then run as plain Node child processes. The seam is the Bike4Mind HTTP API: a local
- * server answers sign-in identity, settings, the model list and the completions stream, so the
- * real chat service, runtime, protocol server, daemon and bridge all run unchanged.
+ * End to end against the BUILT program: the bundle is built into a folder under /tmp, where no
+ * node_modules sits above it, so `electron` cannot resolve; `connect` and the daemon then run as
+ * plain Node child processes against a fake Bike4Mind API (see __fixtures__/builtHost.ts).
  */
 
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
-const DESKTOP = resolve(__dirname, '../../..');
-const USER_ID = 'user-e2e';
-
-function fakeAccessToken(userId: string): string {
-  const payload = Buffer.from(JSON.stringify({ id: userId }), 'utf8').toString('base64url');
-  return `header.${payload}.signature`;
-}
-
-/** The Bike4Mind API, as far as one chat turn needs it. The first completion is held until released. */
-function startFakeApi() {
-  let releaseTurn: () => void = () => undefined;
-  const turnReleased = new Promise<void>(resolve => {
-    releaseTurn = resolve;
-  });
-  let completions = 0;
-  const unexpected: string[] = [];
-  const sse = (body: unknown) => `data: ${typeof body === 'string' ? body : JSON.stringify(body)}\n\n`;
-
-  const json = (response: ServerResponse, body: unknown) => {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify(body));
-  };
-  const server: Server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    const path = (request.url ?? '').split('?')[0];
-    request.resume();
-    if (path === '/api/identify') return json(response, { user: { id: USER_ID, email: 'rider@example.com' } });
-    if (path === '/api/settings/fetch') return json(response, {});
-    if (path === '/api/settings/serverConfig') return json(response, {});
-    if (path === '/api/skills') return json(response, { data: [] });
-    if (path === '/api/models' || path === '/api/v1/models' || path === '/api/v1/video-models') {
-      return json(response, { data: [], models: [] });
-    }
-    if (path === '/api/ai/v1/completions' && request.method === 'POST') {
-      const first = ++completions === 1;
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      response.write(sse({ type: 'content', text: 'Hello ' }));
-      const finish = () =>
-        response.end(sse({ type: 'content', text: 'there.', stopReason: 'end_turn' }) + sse('[DONE]'));
-      if (first) void turnReleased.then(finish);
-      else finish();
-      return;
-    }
-    unexpected.push(`${request.method} ${path}`);
-    response.writeHead(404).end();
-  });
-  return {
-    server,
-    unexpected,
-    releaseTurn: () => releaseTurn(),
-    completions: () => completions,
-    listen: () =>
-      new Promise<string>(resolve =>
-        server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
-      ),
-  };
-}
 
 type Connection = {
   child: ChildProcessWithoutNullStreams;
@@ -196,45 +139,9 @@ describePosix('the built b4m-host program', () => {
   beforeAll(async () => {
     apiUrl = await api.listen();
     root = await mkdtemp('/tmp/b4mh-e2e-');
-    bin = join(root, 'bin');
     dataDirectory = join(root, 'host');
-
-    // A fork bakes its own server the same way; here it keeps every call on the fake API.
-    const baked = process.env.B4M_DEFAULT_API_URL;
-    process.env.B4M_DEFAULT_API_URL = apiUrl;
-    try {
-      const { build } = await import('vite');
-      await build({
-        configFile: join(DESKTOP, 'vite.host.config.ts'),
-        root: DESKTOP,
-        mode: 'production',
-        logLevel: 'error',
-        build: { outDir: bin, emptyOutDir: true },
-      });
-    } finally {
-      if (baked === undefined) delete process.env.B4M_DEFAULT_API_URL;
-      else process.env.B4M_DEFAULT_API_URL = baked;
-    }
-    bin = join(bin, 'b4m-host.cjs');
-
-    // Signed in already, as a user who ran sign-in once before: tokens far from expiry.
-    await ensurePrivateDirectory(dataDirectory);
-    const vault = new TokenVault(
-      createPermissionProtectedCipher(),
-      createVaultFile(join(dataDirectory, 'auth-vault.json')),
-      {
-        debug: () => undefined,
-        warn: () => undefined,
-        error: () => undefined,
-      }
-    );
-    await vault.setEnvironment({ preset: 'custom', customUrl: apiUrl });
-    await vault.setTokens(apiUrl, {
-      accessToken: fakeAccessToken(USER_ID),
-      refreshToken: 'refresh-e2e',
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      userId: USER_ID,
-    });
+    bin = await buildHostBundle(join(root, 'bin'), apiUrl);
+    await seedSignedInVault(dataDirectory, apiUrl);
   }, 180_000);
 
   afterAll(async () => {
@@ -252,7 +159,14 @@ describePosix('the built b4m-host program', () => {
   it('runs a turn through connect and resumes it from the cursor after a reconnect', async () => {
     const first = connect();
     const hello = await initialize(first);
-    expect(hello.capabilities).toEqual(['queue', 'backgroundProcesses', 'attachments']);
+    expect(hello.capabilities).toEqual([
+      'queue',
+      'backgroundProcesses',
+      'attachments',
+      'sessionSettings',
+      'turnRevision',
+      'clientRequests',
+    ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
     const pid = daemonPid();
@@ -291,6 +205,267 @@ describePosix('the built b4m-host program', () => {
     const status = run('status', '--json');
     expect(JSON.parse(status.stdout)).toMatchObject({ running: true, pid });
   }, 120_000);
+
+  it('ships a bundle with no require of electron', () => {
+    const source = readFileSync(bin, 'utf8');
+    expect(source).not.toMatch(/require\(\s*["']electron["']\s*\)/);
+    expect(source).not.toMatch(/from\s*["']electron["']/);
+  });
+
+  type SessionRead = { session: { messages: ChatMessage[] } | null; cursor: EventCursor };
+  type EventParams = { sessionId: string; seq: number; epoch?: string; event: ChatStreamEvent };
+
+  const transcript = (messages: readonly ChatMessage[]) =>
+    messages.map(({ id, role, content }) => ({ id, role, content }));
+
+  const hostTranscript = async (connection: Connection, sessionId: string) =>
+    transcript((await result<SessionRead>(connection.request('session/get', { sessionId }))).session?.messages ?? []);
+
+  /**
+   * One client's copy of a session, kept as the renderer keeps it: read once, then built from the
+   * session's events, and read again whenever an event carries an epoch the copy does not hold.
+   */
+  function mirror(connection: Connection, sessionId: string) {
+    let messages: ChatMessage[] = [];
+    let cursor: EventCursor | null = null;
+    let next = 0;
+    let reading: Promise<void> | null = null;
+    let resyncs = 0;
+
+    const read = () => {
+      reading = result<SessionRead>(connection.request('session/get', { sessionId })).then(answer => {
+        messages = answer.session?.messages ?? [];
+        cursor = answer.cursor;
+        reading = null;
+      });
+      return reading;
+    };
+
+    const pump = () => {
+      while (!reading && cursor && next < connection.notifications.length) {
+        const notification = connection.notifications[next++];
+        if (notification.method !== 'session/event') continue;
+        const params = notification.params as EventParams;
+        if (params.sessionId !== sessionId || params.seq <= cursor.seq) continue;
+        if (params.epoch !== undefined && params.epoch !== cursor.epoch) {
+          resyncs += 1;
+          void read();
+          return;
+        }
+        cursor = { epoch: cursor.epoch, seq: params.seq };
+        const { event } = params;
+        if (event.type === 'start') messages = startReply(messages, event.messageId);
+        else messages = messages.map(message => applyLiveEvent(message, event));
+        if (event.type === 'done') {
+          messages = messages.map(message =>
+            message.id === event.messageId ? { ...message, content: event.content } : message
+          );
+        }
+      }
+    };
+
+    return {
+      async open() {
+        await result(connection.request('session/subscribe', { sessionId }));
+        await read();
+      },
+      pump,
+      messages: () => transcript(messages),
+      resyncs: () => resyncs,
+      settled: () => !reading,
+    };
+  }
+
+  async function newSession(connection: Connection): Promise<string> {
+    const created = await result<{ ok: boolean; session?: { id: string } }>(connection.request('session/create'));
+    expect(created.ok).toBe(true);
+    return created.session?.id ?? '';
+  }
+
+  async function finishTurn(connection: Connection, sessionId: string, messageId: string) {
+    await until(
+      () =>
+        sessionEvents(connection, sessionId).some(
+          e => e.event.type === 'done' && (e.event as { messageId?: string }).messageId === messageId
+        ),
+      `the end of reply ${messageId}`
+    );
+  }
+
+  async function upload(connection: Connection, sessionId: string, name: string, bytes: Buffer) {
+    const { uploadId } = await result<{ uploadId: string }>(
+      connection.request('attachment/uploadBegin', { sessionId, name, byteSize: bytes.length })
+    );
+    for (let index = 0; index * ATTACHMENT_UPLOAD_CHUNK_BYTES < bytes.length; index++) {
+      const data = bytes
+        .subarray(index * ATTACHMENT_UPLOAD_CHUNK_BYTES, (index + 1) * ATTACHMENT_UPLOAD_CHUNK_BYTES)
+        .toString('base64');
+      await result(connection.request('attachment/uploadChunk', { uploadId, index, data }));
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return result<{ attachment?: { id: string; kind: string }; rejected?: unknown }>(
+      connection.request('attachment/uploadCommit', { uploadId, sha256 })
+    );
+  }
+
+  it('uploads an image, a text file and a multi-chunk PDF, and sends them to the model', async () => {
+    const connection = connect();
+    await initialize(connection);
+    const sessionId = await newSession(connection);
+    await result(connection.request('session/subscribe', { sessionId }));
+
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+    const image = await upload(connection, sessionId, 'shot.png', png);
+    expect(image.attachment).toMatchObject({ kind: 'image' });
+
+    const text = await upload(connection, sessionId, 'notes.txt', Buffer.from('marker-in-the-text-file'));
+    expect(text.attachment).toMatchObject({ kind: 'text' });
+
+    const page = Array.from({ length: 2500 }, (_, line) => `line ${line} of the long upload`).join('\n');
+    const pdfBytes = makePdf([page, page, page, 'marker-in-the-pdf']);
+    expect(pdfBytes.length).toBeGreaterThan(ATTACHMENT_UPLOAD_CHUNK_BYTES);
+    const pdf = await upload(connection, sessionId, 'long.pdf', pdfBytes);
+    expect(pdf.attachment).toMatchObject({ kind: 'pdf' });
+
+    const before = api.completionBodies().length;
+    const sent = await result<{ ok: boolean; messageId: string }>(
+      connection.request('turn/send', {
+        sessionId,
+        text: 'Read these',
+        attachments: [image.attachment, text.attachment, pdf.attachment],
+      })
+    );
+    await finishTurn(connection, sessionId, sent.messageId);
+
+    const body = api.completionBodies()[before] ?? '';
+    expect(body).toContain(png.toString('base64'));
+    expect(body).toContain('marker-in-the-text-file');
+    expect(body).toContain('marker-in-the-pdf');
+    connection.child.kill('SIGKILL');
+  }, 120_000);
+
+  it('tells every client of a configure, and applies none of a refused one', async () => {
+    const first = connect();
+    const second = connect();
+    await initialize(first);
+    await initialize(second);
+    const sessionId = await newSession(first);
+    const initial = await result<{ session: { approvalMode?: string } }>(first.request('session/get', { sessionId }));
+    const target = initial.session.approvalMode === 'ask' ? 'auto' : 'ask';
+
+    const refused = await first.request('session/configure', {
+      sessionId,
+      patch: { approvalMode: target, reasoningEffort: 'not-an-effort' },
+    });
+    expect(refused).toMatchObject({ error: { code: HOST_ERROR_CODES.invalidParams } });
+    const unknownKey = await first.request('session/configure', { sessionId, patch: { approvalMode: target, x: 1 } });
+    expect(unknownKey).toMatchObject({ error: { code: HOST_ERROR_CODES.invalidParams } });
+    const untouched = await result<{ session: { approvalMode?: string } }>(first.request('session/get', { sessionId }));
+    expect(untouched.session.approvalMode).toBe(initial.session.approvalMode);
+
+    const configured = await result<{ summary: { id: string; approvalMode?: string; promptCacheTtl?: string } }>(
+      first.request('session/configure', { sessionId, patch: { approvalMode: target, promptCacheTtl: '1h' } })
+    );
+    expect(configured.summary).toMatchObject({ id: sessionId, approvalMode: target, promptCacheTtl: '1h' });
+    await until(
+      () =>
+        second.notifications.some(
+          n =>
+            n.method === 'session/summaryChanged' &&
+            (n.params as { summary: { id: string; approvalMode?: string } }).summary.id === sessionId &&
+            (n.params as { summary: { approvalMode?: string } }).summary.approvalMode === target
+        ),
+      'the configure on the second client'
+    );
+    first.child.kill('SIGKILL');
+    second.child.kill('SIGKILL');
+  }, 60_000);
+
+  it('leaves a watching client and a client resuming from an old cursor with the host transcript after an edit and a regenerate', async () => {
+    const driver = connect();
+    const watcher = connect();
+    await initialize(driver);
+    await initialize(watcher);
+    const sessionId = await newSession(driver);
+    await result(driver.request('session/subscribe', { sessionId }));
+
+    const first = await result<{ messageId: string }>(driver.request('turn/send', { sessionId, text: 'First' }));
+    await finishTurn(driver, sessionId, first.messageId);
+    const view = mirror(watcher, sessionId);
+    await view.open();
+    const oldCursor = (await result<SessionRead>(driver.request('session/get', { sessionId }))).cursor;
+    const prompt = (await result<SessionRead>(driver.request('session/get', { sessionId }))).session?.messages.find(
+      message => message.role === 'user'
+    );
+
+    const settle = async (messageId: string) => {
+      await finishTurn(driver, sessionId, messageId);
+      await finishTurn(watcher, sessionId, messageId);
+      await until(() => {
+        view.pump();
+        return view.settled() && view.messages().some(message => message.id === messageId);
+      }, 'the watcher to catch up');
+      view.pump();
+    };
+
+    const edited = await result<{ ok: boolean; messageId: string }>(
+      driver.request('turn/edit', { sessionId, messageId: prompt?.id, text: 'First, edited' })
+    );
+    expect(edited.ok).toBe(true);
+    await settle(edited.messageId);
+    const afterEdit = await hostTranscript(driver, sessionId);
+    expect(afterEdit.map(message => message.content)).toEqual(['First, edited', 'Hello there.']);
+    await until(
+      () => (view.pump(), JSON.stringify(view.messages()) === JSON.stringify(afterEdit)),
+      'equal transcripts'
+    );
+    expect(view.resyncs()).toBeGreaterThan(0);
+
+    const regenerated = await result<{ ok: boolean; messageId: string }>(
+      driver.request('turn/regenerate', { sessionId, messageId: edited.messageId })
+    );
+    expect(regenerated.ok).toBe(true);
+    await settle(regenerated.messageId);
+    const afterRegenerate = await hostTranscript(driver, sessionId);
+    expect(afterRegenerate.map(message => message.id)).not.toContain(edited.messageId);
+    await until(
+      () => (view.pump(), JSON.stringify(view.messages()) === JSON.stringify(afterRegenerate)),
+      'equal transcripts after the regenerate'
+    );
+
+    const stale = await driver.request('turn/regenerate', { sessionId, messageId: edited.messageId });
+    expect(stale).toMatchObject({ result: { ok: false } });
+
+    const late = connect();
+    await initialize(late);
+    const resumed = await late.request('session/subscribe', { sessionId, after: oldCursor });
+    expect(resumed).toMatchObject({ error: { code: HOST_ERROR_CODES.snapshotRequired } });
+    expect(await hostTranscript(late, sessionId)).toEqual(afterRegenerate);
+
+    const continued = await result<{ ok: boolean; error?: string }>(driver.request('turn/continue', { sessionId }));
+    expect(continued).toMatchObject({ ok: false });
+    for (const connection of [driver, watcher, late]) connection.child.kill('SIGKILL');
+  }, 120_000);
+
+  it('still serves a 1.3 client', async () => {
+    const old = connect();
+    const hello = await result<{ protocol: { major: number; minor: number } }>(
+      old.request('host/initialize', {
+        clientId: 'e2e-old',
+        clientName: 'a 1.3 client',
+        clientVersion: '1',
+        protocol: { major: 1, minor: 3 },
+      })
+    );
+    // The host answers with the version both sides agree on.
+    expect(hello.protocol).toEqual({ major: 1, minor: 3 });
+    const sessionId = await newSession(old);
+    await result(old.request('session/subscribe', { sessionId }));
+    const sent = await result<{ messageId: string }>(old.request('turn/send', { sessionId, text: 'Hi' }));
+    await finishTurn(old, sessionId, sent.messageId);
+    expect(await result(old.request('session/list'))).toMatchObject({ sessions: expect.any(Array) });
+    old.child.kill('SIGKILL');
+  }, 60_000);
 
   it('stops the daemon and removes its socket and lock', () => {
     expect(run('stop').status).toBe(0);

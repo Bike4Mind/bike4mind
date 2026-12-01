@@ -31,6 +31,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
     return [
       {
         id: ChatModels.LLAMA3_INSTRUCT_8B_V1,
+        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Llama 3 Instruct 8B',
         backend: ModelBackend.Bedrock,
@@ -49,6 +50,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.LLAMA3_INSTRUCT_70B_V1,
+        deprecationDate: '2026-08-03',
         type: 'text',
         name: 'Llama 3 Instruct 70B',
         backend: ModelBackend.Bedrock,
@@ -69,6 +71,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       // Llama 4 models
       {
         id: ChatModels.LLAMA4_MAVERICK_17B_INSTRUCT_BEDROCK,
+        deprecationDate: '2027-03-30',
         type: 'text',
         name: 'Llama 4 Maverick 17B Instruct',
         backend: ModelBackend.Bedrock,
@@ -77,7 +80,8 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
         max_tokens: 2048,
         can_stream: true,
         pricing: {
-          8000: { input: 0.001 / 1000, output: 0.002 / 1000 }, // Placeholder pricing - update with public rates
+          // $0.24 / 1M Input tokens, $0.97 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
+          8000: { input: 0.24 / 1_000_000, output: 0.97 / 1_000_000 },
         },
         supportsVision: false,
         logoFile: '512px-Meta-Logo.svg',
@@ -88,6 +92,7 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
       },
       {
         id: ChatModels.LLAMA4_SCOUT_17B_INSTRUCT_BEDROCK,
+        deprecationDate: '2027-03-30',
         type: 'text',
         name: 'Llama 4 Scout 17B Instruct',
         backend: ModelBackend.Bedrock,
@@ -96,7 +101,8 @@ export default class LlamaBedrockBackend extends BaseBedrockBackend {
         max_tokens: 2048,
         can_stream: true,
         pricing: {
-          8000: { input: 0.001 / 1000, output: 0.002 / 1000 }, // Placeholder pricing - update with public rates
+          // $0.17 / 1M Input tokens, $0.66 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
+          8000: { input: 0.17 / 1_000_000, output: 0.66 / 1_000_000 },
         },
         supportsVision: false,
         logoFile: '512px-Meta-Logo.svg',

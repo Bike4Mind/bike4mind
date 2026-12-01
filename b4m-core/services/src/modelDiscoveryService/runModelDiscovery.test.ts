@@ -442,6 +442,22 @@ describe('runModelDiscovery', () => {
     }
   });
 
+  it('warns when a hosted run has no openai or anthropic platform key, and only then', async () => {
+    const cases = [
+      { creds: testCredentials({ isSelfHost: false, openai: null, anthropic: null }), lines: 1 },
+      { creds: testCredentials({ isSelfHost: false, openai: 'k', anthropic: null }), lines: 1 },
+      { creds: testCredentials({ isSelfHost: false, openai: 'k', anthropic: 'k' }), lines: 0 },
+      { creds: testCredentials({ isSelfHost: true, openai: null, anthropic: null, awsIam: false }), lines: 0 },
+    ];
+
+    for (const { creds, lines } of cases) {
+      const bench = harness([openaiSource()]);
+      await runModelDiscovery({ ...bench.adapters, resolveCredentials: async () => creds }, bench.options);
+
+      expect(bench.warnings.filter(line => line.includes('no platform key'))).toHaveLength(lines);
+    }
+  });
+
   it('skips a source with no credential without failing the run', async () => {
     const partial = harness([openaiSource(), stubSource({ name: 'xai', configured: false })]);
 

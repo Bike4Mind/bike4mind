@@ -60,13 +60,14 @@ export * from './LakeContradictionReadingService';
 export * from './SmallLLMService';
 export * from './smallLLMHelpers';
 export * from './reranker';
-export { StatusManager } from './StatusManager';
+export { StatusManager, type ClientFrameSender } from './StatusManager';
 export { firecrawlFetch } from './tools/implementation/webfetch';
 export {
   serpApiSearch,
   resolveWebSearchProvider,
   resolveWebSearchProviders,
   searchWithHedge,
+  searchResearchPages,
   safeHostname,
 } from './tools/implementation/websearch';
 export type { WebSearchOptions, WebSearchProvider, WebSearchProviderResult } from './tools/implementation/websearch';
@@ -83,5 +84,6 @@ export type {
 export * from './toolEchoSources';
 export { DecisionToolRequestSchema } from './tools/implementation/decide';
 export type { DecideToolFn, DecisionToolRequest } from './tools/base/types';
+export { UrlProvenance, URL_NOT_IN_CONVERSATION_MESSAGE } from './tools/base/urlProvenance';
 
 export * from './embeddingProviders';
