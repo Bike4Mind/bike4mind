@@ -1,5 +1,17 @@
-import { ADMIN_AI_FEATURES, AdminAiStoredConfigSchema, type AdminAiFeature } from '@bike4mind/common';
-import { AdminAiAttemptModel, AdminAiClassModel, AdminAiSuggestionModel, AdminSettings } from '@bike4mind/database';
+import { isValidObjectId } from 'mongoose';
+import {
+  ADMIN_AI_FEATURES,
+  AdminAiStoredConfigSchema,
+  type AdminAiFeature,
+  type AdminAiSpendFeature,
+} from '@bike4mind/common';
+import {
+  AdminAiAttemptModel,
+  AdminAiClassModel,
+  AdminAiSuggestionModel,
+  AdminSettings,
+  User,
+} from '@bike4mind/database';
 import { getAdminAiClassReadiness } from '@bike4mind/server-utils/admin/ai/readiness';
 
 export async function loadAdminAiConfig() {
@@ -14,7 +26,7 @@ export async function getAdminAiOperations(now = new Date()) {
   const [config, attempts, suggestions, classes, recent] = await Promise.all([
     loadAdminAiConfig(),
     AdminAiAttemptModel.aggregate<{
-      _id: AdminAiFeature;
+      _id: AdminAiSpendFeature;
       today: number;
       month: number;
       calls: number;
@@ -156,10 +168,18 @@ export async function getAdminAiOperations(now = new Date()) {
       )
     )
   );
-  const monthUsd = features.reduce((sum, row) => sum + row.monthUsd, 0);
+  const assistant = await getAdminAssistantSpend(
+    attempts.find(row => row._id === 'adminAssistant'),
+    since,
+    day,
+    month
+  );
+  // The assistant spends from the same monthly cap, so the cap state counts it.
+  const monthUsd = features.reduce((sum, row) => sum + row.monthUsd, 0) + assistant.monthUsd;
   return {
     config,
     features,
+    assistant,
     classes: classReadiness,
     monthUsd,
     budgetState:
@@ -189,6 +209,62 @@ export async function getAdminAiOperations(now = new Date()) {
             )?.undoPath
           : undefined,
     })),
+  };
+}
+
+/** Platform-paid admin assistant spend (adminAssistantBudget.ts), in total and per admin. */
+async function getAdminAssistantSpend(
+  totals: { today: number; month: number; calls: number; skips: { reason: string; count: number }[] } | undefined,
+  since: Date,
+  day: Date,
+  month: Date
+) {
+  const byAdmin = await AdminAiAttemptModel.aggregate<{
+    _id: string;
+    todayUsd: number;
+    monthUsd: number;
+    turnsToday: number;
+    refusalsToday: number;
+    inputTokens: number;
+    outputTokens: number;
+  }>([
+    { $match: { feature: 'adminAssistant', startedAt: { $gte: since }, actorUserId: { $type: 'string' } } },
+    {
+      $group: {
+        _id: '$actorUserId',
+        todayUsd: { $sum: { $cond: [{ $gte: ['$startedAt', day] }, '$knownCostUsd', 0] } },
+        monthUsd: { $sum: { $cond: [{ $gte: ['$startedAt', month] }, '$knownCostUsd', 0] } },
+        turnsToday: { $sum: { $cond: [{ $gte: ['$startedAt', day] }, '$calls', 0] } },
+        refusalsToday: {
+          $sum: { $cond: [{ $and: [{ $gte: ['$startedAt', day] }, { $eq: ['$outcome', 'skip'] }] }, 1, 0] },
+        },
+        inputTokens: { $sum: { $cond: [{ $gte: ['$startedAt', month] }, { $ifNull: ['$inputTokens', 0] }, 0] } },
+        outputTokens: { $sum: { $cond: [{ $gte: ['$startedAt', month] }, { $ifNull: ['$outputTokens', 0] }, 0] } },
+      },
+    },
+    { $sort: { monthUsd: -1 } },
+  ]);
+  const admins = await User.find({ _id: { $in: byAdmin.map(row => row._id).filter(id => isValidObjectId(id)) } })
+    .select('name email')
+    .lean();
+  return {
+    todayUsd: totals?.today ?? 0,
+    monthUsd: totals?.month ?? 0,
+    turnsToday: totals?.calls ?? 0,
+    skips: (totals?.skips ?? []).filter(s => s.count > 0),
+    byAdmin: byAdmin.map(row => {
+      const admin = admins.find(user => String(user._id) === row._id);
+      return {
+        adminId: row._id,
+        adminLabel: admin?.name || admin?.email || row._id,
+        todayUsd: row.todayUsd,
+        monthUsd: row.monthUsd,
+        turnsToday: row.turnsToday,
+        refusalsToday: row.refusalsToday,
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+      };
+    }),
   };
 }
 

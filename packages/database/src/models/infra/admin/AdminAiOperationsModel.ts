@@ -1,12 +1,18 @@
 import '../../../registerMongoosePlugins';
 import mongoose, { Schema, model } from 'mongoose';
-import { ADMIN_AI_FEATURES, ADMIN_AI_MODES, type AdminAiAttempt, type AdminAiClassEvidence } from '@bike4mind/common';
+import {
+  ADMIN_AI_FEATURES,
+  ADMIN_AI_MODES,
+  ADMIN_AI_SPEND_FEATURES,
+  type AdminAiAttempt,
+  type AdminAiClassEvidence,
+} from '@bike4mind/common';
 
 const attemptSchema = new Schema<AdminAiAttempt>(
   {
-    feature: { type: String, enum: ADMIN_AI_FEATURES, required: true },
+    feature: { type: String, enum: ADMIN_AI_SPEND_FEATURES, required: true },
     policyVersion: { type: String, required: true },
-    outcome: { type: String, enum: ['running', 'suggestion', 'cached', 'skip'], required: true },
+    outcome: { type: String, enum: ['running', 'suggestion', 'cached', 'skip', 'turn'], required: true },
     skipReason: String,
     suggestionId: String,
     calls: { type: Number, min: 0, required: true },
@@ -14,6 +20,12 @@ const attemptSchema = new Schema<AdminAiAttempt>(
     costUnknown: { type: Boolean, required: true },
     startedAt: { type: Date, required: true },
     finishedAt: Date,
+    actorUserId: String,
+    model: String,
+    inputTokens: { type: Number, min: 0 },
+    outputTokens: { type: Number, min: 0 },
+    sessionId: String,
+    questId: String,
   },
   { collection: 'AdminAiAttempt', versionKey: false }
 );

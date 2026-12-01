@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_MODELS } from '../models';
-import { ADMIN_AI_FEATURE_ENGINE, ADMIN_AI_FEATURES, confidenceBand } from './adminAi';
+import { CHAT_MODELS, ChatModels } from '../models';
+import { ADMIN_AI_FEATURE_ENGINE, ADMIN_AI_FEATURES, ADMIN_AI_SPEND_FEATURES, confidenceBand } from './adminAi';
 import { API_SERVICE_GROUPS, AdminAiConfigSchema, SettingKeySchema, settingsMap } from './settings';
 
 describe('AdminAiConfigSchema', () => {
@@ -9,7 +9,7 @@ describe('AdminAiConfigSchema', () => {
 
     expect(config.enabled).toBe(false);
     expect(config.monthlyCapUsd).toBe(0);
-    expect(Object.keys(config.features).sort()).toEqual([...ADMIN_AI_FEATURES].sort());
+    expect(Object.keys(config.features).sort()).toEqual([...ADMIN_AI_SPEND_FEATURES].sort());
     for (const feature of ADMIN_AI_FEATURES) {
       expect(config.features[feature]).toEqual({
         mode: 'off',
@@ -20,6 +20,19 @@ describe('AdminAiConfigSchema', () => {
         maxCallsPerDay: 0,
       });
     }
+    expect(config.features.adminAssistant).toEqual({
+      enabled: false,
+      model: ChatModels.CLAUDE_4_5_HAIKU,
+      dailyBudgetUsd: 0,
+      maxCallsPerDay: 0,
+      perAdminDailyBudgetUsd: 0,
+    });
+  });
+
+  it('rejects an admin assistant model that is not a chat model', () => {
+    expect(AdminAiConfigSchema.safeParse({ features: { adminAssistant: { model: 'not-a-model' } } }).success).toBe(
+      false
+    );
   });
 
   it('fills the rest of a feature from defaults when one field is set', () => {
