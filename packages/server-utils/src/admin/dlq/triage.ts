@@ -103,6 +103,8 @@ export async function triageDlqMessage(
     sourceQueueUrl?: string | null;
     entityPresent?: boolean;
     logFallbackDeadline?: number;
+    /** Receives the evidence built for this message, whether or not a recommendation is visible. */
+    onEvidence?: (evidence: DlqTriageEvidence) => void;
   } = {}
 ): Promise<AdminAiSuggestionItem | null> {
   const startedAt = new Date();
@@ -168,6 +170,7 @@ export async function triageDlqMessage(
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),
   });
+  facts.onEvidence?.(evidence);
   const key = {
     feature: 'dlqTriage' as const,
     entityId: dlqTriageEntityId(queueLabel, messageId),

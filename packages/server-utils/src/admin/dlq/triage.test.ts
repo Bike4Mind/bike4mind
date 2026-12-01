@@ -92,6 +92,12 @@ describe('DLQ triage orchestration', () => {
     expect(h.create).toHaveBeenCalledTimes(2);
     expect(h.create.mock.calls[0][0].inputHash).not.toBe(h.create.mock.calls[1][0].inputHash);
   });
+  it('hands the built evidence to the caller even when the recommendation is hidden', async () => {
+    h.readiness.mockResolvedValue({ canRecommend: false, canAct: false });
+    const onEvidence = vi.fn();
+    expect(await triageDlqMessage('fixture', 'm1', { onEvidence })).toBeNull();
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ coverage: 'partial-sqs-sample' }));
+  });
   it('does not triage when the attached fix cannot be read', async () => {
     h.fixLink.mockRejectedValue(new Error('db down'));
     expect(await triageDlqMessage('fixture', 'm1')).toBeNull();

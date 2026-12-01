@@ -13,7 +13,7 @@ import { resolveConsumerLogs, settleWithinBudget } from '@bike4mind/server-utils
 import { describeDlqMessage, getDlqByLabel } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { triageDlqMessage, loadDlqTriageConfig } from '@bike4mind/server-utils/admin/dlq/triage';
 import { Resource } from 'sst';
-import { buildDlqTriageSection } from './dlqTriageMessage';
+import { buildDlqFixExpirySection, buildDlqTriageSection, type DlqFixExpiry } from './dlqTriageMessage';
 import { withinTriageBudget } from './dlqTriageBudget';
 import { connectRelayDb } from './relayDb';
 
@@ -70,6 +70,7 @@ async function collect(alarmName: string, appUrl: string | undefined, deadline: 
   // Spend at most half the remaining budget on log fallbacks so later messages still get sampled.
   const logFallbackDeadline = Date.now() + Math.max(0, deadline - Date.now()) / 2;
   const suggestions = new Map<string, NonNullable<Awaited<ReturnType<typeof triageDlqMessage>>>>();
+  const expiring: DlqFixExpiry[] = [];
   const seen = new Set<string>();
   // Visibility stays zero: triage must not reserve work or delay an admin action.
   for (let page = 0; page < 10; page++) {
@@ -97,44 +98,76 @@ async function collect(alarmName: string, appUrl: string | undefined, deadline: 
         sourceQueueUrl,
         entityPresent: describeDlqMessage(entry, message.Body) !== null,
         logFallbackDeadline,
+        onEvidence: evidence => {
+          if (evidence.fixVerification === 'verified' && evidence.expiry.status === 'within-24-hours')
+            expiring.push({ messageId: message.MessageId!, evidence });
+        },
       });
       if (suggestion?.status === 'pending') suggestions.set(message.MessageId, suggestion);
     }
     if (!fresh || messages.length === 0) break;
   }
-  if (!suggestions.size) return null;
+  if (!suggestions.size && !expiring.length) return null;
   if (!(await canNotifyDlqTriage({ queueLabel: label, suggestionIds: [] }))) return null;
   const claimed: Array<NonNullable<Awaited<ReturnType<typeof triageDlqMessage>>>> = [];
+  const notices: DlqFixExpiry[] = [];
   const coverage = `Sampled ${seen.size} unique messages; queue reports approximately ${attributes?.ApproximateNumberOfMessages ?? 'unknown'} visible. Partial coverage: SQS sampling is not an inventory. Only new recommendations that fit this notification are shown.`;
   let ready = false;
   try {
+    // The owner notice goes first: a verified fix about to expire needs a decision before any recommendation.
+    for (const item of expiring) {
+      if (Date.now() >= deadline) break;
+      if (buildDlqFixExpirySection(label, [...notices, item], appUrl).length > 900) break;
+      if (await dlqTriageDeliveryRepository.claim(fixExpiryKey(label, item.messageId))) notices.push(item);
+    }
+    const noticeSection = notices.length ? buildDlqFixExpirySection(label, notices, appUrl) : '';
     for (const suggestion of suggestions.values()) {
       if (Date.now() >= deadline) break;
-      if (buildDlqTriageSection(label, [...claimed, suggestion], appUrl).length > 1_800) break;
+      if (noticeSection.length + buildDlqTriageSection(label, [...claimed, suggestion], appUrl).length > 1_800) break;
       if (await dlqTriageDeliveryRepository.claim(`dlq-suggestion:${suggestion.id}`)) claimed.push(suggestion);
     }
-    if (!claimed.length || Date.now() >= deadline) return null;
+    if ((!claimed.length && !notices.length) || Date.now() >= deadline) return null;
     const ids = claimed.map(suggestion => suggestion.id).sort();
-    const key = `dlq-triage:${label}:${createHash('sha256').update(ids.join(':')).digest('hex')}`;
+    const noticeKeys = notices.map(item => fixExpiryKey(label, item.messageId)).sort();
+    const key = `dlq-triage:${label}:${createHash('sha256')
+      .update([...ids, ...noticeKeys].join(':'))
+      .digest('hex')}`;
     ready = true;
+    const recommendations = claimed.length
+      ? `${coverage} Showing ${claimed.length} of ${suggestions.size} pending sampled recommendations.\n${buildDlqTriageSection(label, claimed, appUrl)}`
+      : '';
     return {
       key,
       queueLabel: label,
       suggestionIds: ids,
-      section: `${coverage} Showing ${claimed.length} of ${suggestions.size} pending sampled recommendations.\n${buildDlqTriageSection(label, claimed, appUrl)}`,
+      noticeKeys,
+      section: [noticeSection, recommendations].filter(Boolean).join('\n'),
     };
   } finally {
-    if (!ready) await releaseDlqTriageDelivery({ suggestionIds: claimed.map(suggestion => suggestion.id) });
+    if (!ready)
+      await releaseDlqTriageDelivery({
+        suggestionIds: claimed.map(suggestion => suggestion.id),
+        noticeKeys: notices.map(item => fixExpiryKey(label, item.messageId)),
+      });
   }
 }
 
-export async function releaseDlqTriageDelivery(triage: { suggestionIds: string[] }) {
+const fixExpiryKey = (queueLabel: string, messageId: string) => `dlq-fix-expiry:${queueLabel}:${messageId}`;
+
+type DlqTriageClaims = { suggestionIds: string[]; noticeKeys?: string[] };
+
+const claimKeys = (triage: DlqTriageClaims) => [
+  ...triage.suggestionIds.map(id => `dlq-suggestion:${id}`),
+  ...(triage.noticeKeys ?? []),
+];
+
+export async function releaseDlqTriageDelivery(triage: DlqTriageClaims) {
   await withinTriageBudget(Date.now() + 2_000, () =>
-    Promise.all(triage.suggestionIds.map(id => dlqTriageDeliveryRepository.release(`dlq-suggestion:${id}`)))
+    Promise.all(claimKeys(triage).map(key => dlqTriageDeliveryRepository.release(key)))
   ).catch(() => Logger.warn('[DLQ Triage] Could not release unsent notification claims'));
 }
 
-export async function canNotifyDlqTriage(triage: { queueLabel: string; suggestionIds: string[] }) {
+export async function canNotifyDlqTriage(triage: DlqTriageClaims & { queueLabel: string }) {
   const allowed = await withinTriageBudget(Date.now() + 2_000, async () => {
     const config = await loadDlqTriageConfig();
     return (
@@ -147,10 +180,10 @@ export async function canNotifyDlqTriage(triage: { queueLabel: string; suggestio
   return allowed;
 }
 
-export async function finishDlqTriageDelivery(triage: { key: string; suggestionIds: string[] }, delivered: boolean) {
+export async function finishDlqTriageDelivery(triage: DlqTriageClaims & { key: string }, delivered: boolean) {
   if (delivered) {
     await withinTriageBudget(Date.now() + 2_000, () =>
-      Promise.all([...triage.suggestionIds.map(id => dlqTriageDeliveryRepository.delivered(`dlq-suggestion:${id}`))])
+      Promise.all(claimKeys(triage).map(key => dlqTriageDeliveryRepository.delivered(key)))
     ).catch(() => Logger.warn('[DLQ Triage] Delivery state remains unconfirmed'));
   }
 }
