@@ -317,7 +317,7 @@ describe('catalog signal initial delivery ordering', () => {
     }
   );
 
-  it('delivers every initial row in order of batches when one send fails', async () => {
+  it('delivers every initial row when one send fails', async () => {
     rows = Promise.resolve(
       Array.from({ length: 120 }, (_, index) => {
         const id = index.toString(16).padStart(24, '0');
