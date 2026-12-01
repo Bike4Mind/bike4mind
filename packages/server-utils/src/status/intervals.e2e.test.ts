@@ -7,7 +7,7 @@ import {
   StatusHistoryCorrection,
   StatusIncident,
 } from '@bike4mind/database';
-import { createMongoReplSet, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
+import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import { recordComponentIntervals } from './intervals';
 import { recomputeDailyRollup, recomputeDailyRollups, type RollupComponent } from './rollup';
 
@@ -31,10 +31,10 @@ const component = (overrides: Partial<RollupComponent> = {}): RollupComponent =>
   ...overrides,
 });
 
-let database: Awaited<ReturnType<typeof createMongoReplSet>>;
+let database: Awaited<ReturnType<typeof createMongoServer>>;
 
 beforeAll(async () => {
-  database = await createMongoReplSet();
+  database = await createMongoServer();
   await mongoose.connect(database.getUri(), { autoIndex: false });
 });
 
