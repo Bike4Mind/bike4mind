@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import menuItemClasses from '@mui/joy/MenuItem/menuItemClasses';
@@ -8,6 +8,12 @@ import DataLakeLakePicker from './DataLakeLakePicker';
 import { UNSEARCHABLE_LAKE_REASON } from './lakeRetrievability';
 import { DRAFT_LAKE_TOOLTIP } from './lakeVisibility';
 import { DATA_LAKES, type ManageableDataLakeConfig } from '@bike4mind/common';
+
+const followEnabled = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) =>
+    Object.fromEntries(features.map(f => [f, f === 'EnableLakeFollow' ? followEnabled() : false])),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -79,6 +85,8 @@ describe('DataLakeLakePicker - the no-lake scope', () => {
 });
 
 describe('DataLakeLakePicker', () => {
+  beforeEach(() => followEnabled.mockReturnValue(false));
+
   it('lists the caller lakes with an honest count, so the surface can answer "do I have any?"', () => {
     renderPicker({
       lakes: [lake({ id: 'a', name: 'Research Corpus' }), lake({ id: 'b', name: 'Design Docs' })],
@@ -322,7 +330,8 @@ describe('DataLakeLakePicker', () => {
     expect(screen.getByTestId('datalake-lake-picker-group-owner:u-dana')).not.toHaveTextContent('(');
   });
 
-  it('groups by access reason, like the manager nav, when the list carries one', () => {
+  it('groups by access reason, like the manager nav, when the follow setting is on and the list carries one', () => {
+    followEnabled.mockReturnValue(true);
     renderPicker({
       lakes: [
         lake({ id: 'f', name: 'Followed', isOwn: false, ownerDisplayName: 'Zed', accessReason: 'followed' }),
@@ -337,6 +346,21 @@ describe('DataLakeLakePicker', () => {
       .map(el => el.getAttribute('data-testid')?.replace('datalake-lake-picker-', ''));
     expect(order).toEqual(['group-mine', 'lake-a', 'group-shared', 'lake-o', 'group-following', 'lake-f']);
     expect(screen.getByTestId('datalake-lake-picker-group-following')).toHaveTextContent('Following');
+  });
+
+  it('keeps the owner groups for a list with access reasons while the follow setting is off', () => {
+    followEnabled.mockReturnValue(false);
+    renderPicker({
+      lakes: [
+        lake({ id: 'f', name: 'Followed', isOwn: false, ownerDisplayName: 'Zed', accessReason: 'followed' }),
+        lake({ id: 'a', name: 'Mine', accessReason: 'owner' }),
+      ],
+    });
+    openMenu();
+
+    expect(screen.queryByTestId('datalake-lake-picker-group-mine')).toBeNull();
+    expect(screen.queryByTestId('datalake-lake-picker-group-following')).toBeNull();
+    expect(screen.getByTestId('datalake-lake-picker-group-own')).toBeInTheDocument();
   });
 
   it('separates two owners who share a display name, telling them apart by username', () => {

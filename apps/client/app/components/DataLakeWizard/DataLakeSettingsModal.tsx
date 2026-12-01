@@ -1126,7 +1126,8 @@ export function DataLakeSettingsModal({
             stay the only person who can manage or add files, and you can switch it back to private at any time.
             {lakeFollowEnabled && (
               <Typography level="body-sm" sx={{ mt: 1 }} data-testid="datalake-publish-confirm-discover-note">
-                People can find it in Discover and follow it.
+                People can find it in Discover and follow it. Its Discover card also shows up to three of its trusted
+                research sites.
               </Typography>
             )}
           </DialogContent>

@@ -74,6 +74,7 @@ import {
   useUnarchiveDataLake,
 } from '@client/app/hooks/data/dataLakes';
 import { useLakeDriveConnection } from '@client/app/hooks/data/googleDrive';
+import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
 import { RowMenuItem } from '@client/app/components/datalake/rowActionsMenu';
 import FieldTooltip from '@client/app/components/help/FieldTooltip';
 import { FIELD_TOOLTIPS } from '@client/app/components/help/fieldTooltips';
@@ -220,7 +221,11 @@ export default function ManagerNav({
     );
   }, [lakes, searchQuery, sortBy, lakeCount]);
 
-  const lakeGroups = useMemo(() => groupLakesByAccess(filteredLakes), [filteredLakes]);
+  const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
+  const lakeGroups = useMemo(
+    () => (followEnabled ? groupLakesByAccess(filteredLakes) : null),
+    [followEnabled, filteredLakes]
+  );
 
   // The sidebar search also narrows the lifecycle lists; undefined stays undefined so the
   // sections keep their loading skeleton.
@@ -282,7 +287,7 @@ export default function ManagerNav({
 
   const renderLakeRow = (lake: ManagerLake) => {
     const count = lakeCount(lake);
-    const reasonTooltip = lakeAccessReasonTooltip(lake.accessReason);
+    const reasonTooltip = followEnabled ? lakeAccessReasonTooltip(lake.accessReason) : undefined;
     const taxonomyBatch = taxonomyBatchByLakeId.get(lake.id);
     return (
       <ListItem key={lake.id}>

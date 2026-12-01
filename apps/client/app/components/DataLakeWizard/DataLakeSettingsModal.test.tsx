@@ -505,6 +505,9 @@ describe('DataLakeSettingsModal - visibility applies on Save', () => {
       expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
         'People can find it in Discover and follow it.'
       );
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'Its Discover card also shows up to three of its trusted research sites.'
+      );
     } finally {
       lakeFollowEnabled.mockReturnValue(false);
     }

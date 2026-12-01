@@ -12,7 +12,7 @@ const GROUP_ORDER: { key: LakeAccessGroupKey; label: string }[] = [
   { key: 'mine', label: 'My lakes' },
   { key: 'shared', label: 'Shared with me' },
   { key: 'following', label: 'Following' },
-  // Only reached while EnableLakeFollow is off: with it on, the list route drops unfollowed public lakes.
+  // Callers group only with EnableLakeFollow on, when the list route drops unfollowed public lakes; kept as a fallback.
   { key: 'public', label: 'Public' },
 ];
 

@@ -54,14 +54,13 @@ interface BrowsePublicDataLakesAdapters {
 
 export const DISCOVER_TRUSTED_SITES_PER_LAKE = 3;
 
-/** Follow fields for one page: one count query and one read of the caller's follows, never per lake. */
+/** Follow fields for one page, once the caller has checked EnableLakeFollow: one count query and one read of the caller's follows, never per lake. */
 async function resolvePageFollowState(
   db: BrowsePublicDataLakesAdapters['db'],
   userId: string,
   lakeIds: string[]
 ): Promise<{ counts: Record<string, number>; followed: Set<string> } | null> {
-  if (!db.lakeFollows || !db.settings || lakeIds.length === 0) return null;
-  if ((await db.settings.getSettingsValue('EnableLakeFollow')) !== true) return null;
+  if (!db.lakeFollows || lakeIds.length === 0) return null;
   const [counts, followedIds] = await Promise.all([
     db.lakeFollows.countByLakes(lakeIds),
     db.lakeFollows.listLakeIdsForUser(userId),
@@ -143,12 +142,22 @@ export const browsePublicDataLakes = async (
 
   const pageLakeIds = lakes.map(l => l.id);
   // Card decoration only: a failed read drops these fields rather than failing the catalog page.
-  const [followState, trustedByLake] = await Promise.all([
-    resolvePageFollowState(db, actor.userId, pageLakeIds).catch(() => null),
-    db.researchConfigs && pageLakeIds.length > 0
-      ? db.researchConfigs.listTrustedDomainsByLakes(pageLakeIds, DISCOVER_TRUSTED_SITES_PER_LAKE).catch(() => null)
-      : Promise.resolve(null),
-  ]);
+  // Both field sets sit behind EnableLakeFollow, read once per page.
+  const followOn =
+    pageLakeIds.length > 0 && db.settings
+      ? await db.settings.getSettingsValue('EnableLakeFollow').then(
+          value => value === true,
+          () => false
+        )
+      : false;
+  const [followState, trustedByLake] = followOn
+    ? await Promise.all([
+        resolvePageFollowState(db, actor.userId, pageLakeIds).catch(() => null),
+        db.researchConfigs
+          ? db.researchConfigs.listTrustedDomainsByLakes(pageLakeIds, DISCOVER_TRUSTED_SITES_PER_LAKE).catch(() => null)
+          : Promise.resolve(null),
+      ])
+    : [null, null];
 
   const data: PublicDataLakeSummary[] = lakes.map((lake: IDataLakeDocument) => {
     const grants = grantsByLake.get(lake.id);
@@ -166,7 +175,7 @@ export const browsePublicDataLakes = async (
       totalSizeBytes: lake.totalSizeBytes ?? 0,
       isOwn,
       canManage: canManageLake(lake, actor, grants),
-      // lastSyncAt is stamped when file membership changes; updatedAt also moves on config edits.
+      // lastSyncAt moves on every stats recompute (file add/remove and backfills); updatedAt is the fallback.
       lastUpdatedAt: lake.lastSyncAt ?? lake.updatedAt ?? lake.createdAt,
       ...(trustedByLake ? { trustedSites: trustedByLake[lake.id] ?? [] } : {}),
       ...(followState

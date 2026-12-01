@@ -176,16 +176,16 @@ describe('DataLakeResearchConfigRepository', () => {
   });
 
   it('lists distinct trusted sites per lake, newest config first, capped per lake', async () => {
-    await repo.createConfig(input({ trustedDomains: ['old.org', 'shared.org'] }));
+    await repo.createConfig(input({ trustedDomains: ['shared.org', 'old.org'] }));
     await tick();
-    await repo.createConfig(input({ trustedDomains: ['new.org', 'shared.org', 'third.org'] }));
+    await repo.createConfig(input({ trustedDomains: ['new.org', 'shared.org'] }));
     await repo.createConfig(input({ dataLakeId: 'lake-2', trustedDomains: ['other.org'] }));
     await repo.createConfig(input({ dataLakeId: 'lake-3', trustedDomains: [] }));
     // A config stored before the site tiers existed has no trustedDomains field at all.
     await DataLakeResearchConfigModel.collection.insertOne({ dataLakeId: 'lake-4', name: 'legacy', query: 'q' });
 
     expect(await repo.listTrustedDomainsByLakes([LAKE, 'lake-2', 'lake-3', 'lake-4', 'lake-5'], 3)).toEqual({
-      [LAKE]: ['new.org', 'shared.org', 'third.org'],
+      [LAKE]: ['new.org', 'shared.org', 'old.org'],
       'lake-2': ['other.org'],
       'lake-3': [],
       'lake-4': [],

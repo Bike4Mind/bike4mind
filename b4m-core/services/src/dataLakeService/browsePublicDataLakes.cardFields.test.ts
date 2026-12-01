@@ -72,7 +72,9 @@ describe('browsePublicDataLakes - Discover card fields', () => {
     for (const lake of data) {
       expect(lake).not.toHaveProperty('followerCount');
       expect(lake).not.toHaveProperty('isFollowed');
+      expect(lake).not.toHaveProperty('trustedSites');
     }
+    expect(db.researchConfigs.listTrustedDomainsByLakes).not.toHaveBeenCalled();
   });
 
   it('reads trusted sites in one batched call capped at 3 per lake', async () => {

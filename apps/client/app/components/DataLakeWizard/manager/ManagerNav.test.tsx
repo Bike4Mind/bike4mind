@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -59,6 +59,12 @@ const useDataLakeFiles = vi.hoisted(() =>
     return { data: state.firstPage ? { data: state.firstPage } : undefined, isLoading: false, isError: false };
   })
 );
+
+const followEnabled = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) =>
+    Object.fromEntries(features.map(f => [f, f === 'EnableLakeFollow' ? followEnabled() : false])),
+}));
 
 // ManagerNav's root view reaches these hooks directly (lifecycle lists + in-lake tree) -
 // stub them so the render doesn't need a QueryClientProvider.
@@ -461,6 +467,9 @@ describe('ManagerNav responsive width', () => {
 });
 
 describe('ManagerNav access groups', () => {
+  beforeEach(() => followEnabled.mockReturnValue(true));
+  afterEach(() => followEnabled.mockReturnValue(false));
+
   const groupedLakes = [
     makeLake({ id: 'own', name: 'Own', accessReason: 'owner' }),
     makeLake({ id: 'managed', name: 'Managed', accessReason: 'manager' }),
@@ -516,20 +525,18 @@ describe('ManagerNav access groups', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Shared through your organization');
   });
 
-  it('puts unfollowed public lakes under Public while the follow setting is off', () => {
+  it('keeps the flat list and no reason tooltips while the follow setting is off', () => {
+    followEnabled.mockReturnValue(false);
     render(
       <TestWrapper>
-        <ManagerNav
-          {...baseProps}
-          lakes={[
-            makeLake({ id: 'own', name: 'Own', accessReason: 'owner' }),
-            makeLake({ id: 'pub', name: 'Pub', accessReason: 'public' }),
-          ]}
-        />
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
       </TestWrapper>
     );
 
-    expect(rowIdsIn('public')).toEqual(['pub']);
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+    expect(screen.queryByTestId(/^datalake-manager-reason-/)).toBeNull();
+    expect(screen.getByTestId('datalake-manager-lake-org')).toBeInTheDocument();
+    expect(screen.getByTestId('datalake-manager-lake-followed')).toBeInTheDocument();
   });
 
   it('stays flat for the admin list, which carries no accessReason, and for a single group', () => {
