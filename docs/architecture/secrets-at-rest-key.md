@@ -14,6 +14,8 @@ The key policy (`secretsAtRestKeyPolicy`) denies `Decrypt` unless the encryption
 
 The shared preview key's owner creates it with `secretsAtRestPreviewKeyPolicy`, which is the same policy pinned to any stage whose name matches `pr*` instead of one, and carries the alarms below.
 
+The policy applied to the shared preview key lives outside this repo and is not updated by a deploy. **Order matters:** re-apply the shared preview key policy first, so it includes `DenyDecryptOtherStageContext`, and only then mint a preview stage. Until it is applied, the `pr*` pattern is the only stage binding on that key, so one preview's roles are not isolated from another's.
+
 On production and `dev`, two critical alarms cover the key. Previews have no alarm topic, and the shared preview key's owner carries its own.
 
 - A `Decrypt` on the key was refused.
@@ -28,7 +30,7 @@ pnpm --filter @bike4mind/scripts create-wrapped-stage-data-key --stage <stage> [
 pnpm --filter @bike4mind/scripts create-wrapped-stage-data-key --stage <stage> [--key <alias|arn>]
 ```
 
-Re-running says "already set" and changes nothing. The script never replaces a set blob: it is the only copy of the data key, and a new one makes everything encrypted under the old one unreadable. Rotating it needs a keyring that reads two wrapped keys; until then, do not rotate. `--app` is passed to sst as `SEED_APP_NAME`. Previews require `--key`.
+Re-running says "already set" and changes nothing. The script never replaces a set blob: it is the only copy of the data key, and a new one makes everything encrypted under the old one unreadable. Rotating it needs a keyring that reads two wrapped keys; until then, do not rotate. `--app` is passed to sst as `SEED_APP_NAME`. Previews require `--key`. Do not mint a preview stage until the shared preview key policy matches `secretsAtRestPreviewKeyPolicy`.
 
 ## Checking reachability
 
