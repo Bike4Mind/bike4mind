@@ -162,11 +162,12 @@ private struct SessionsListScreen: View {
           }
           .task { if !isSearching { await model.loadMoreIfNeeded(currentItem: session) } }
         }
-        if isSearching, model.hasMore, !model.isLoadingMore, model.loadMoreError == nil {
+        if isSearching, model.hasMore, model.loadMoreError == nil {
           // A filtered list may not reach the "near the end" row that normally pages, so keep paging while
-          // searching: older notebooks that match surface as the pages arrive.
+          // searching. The row stays mounted for the whole run (it must not depend on isLoadingMore, or the
+          // load it starts would cancel its own task).
           Color.clear.frame(height: 1).listRowSeparator(.hidden)
-            .task { await model.loadMore() }
+            .task { await model.loadAllPages() }
         }
         if model.isLoadingMore {
           ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)

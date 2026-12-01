@@ -120,6 +120,20 @@ public final class SessionsViewModel {
     }
   }
 
+  /// Pages until the list is exhausted or a page fails, so a title query can reach older notebooks. Waits out a
+  /// refresh in flight; stops when cancelled, or when a page makes no progress (cached rows not yet confirmed).
+  public func loadAllPages() async {
+    while hasMore, loadMoreError == nil, !Task.isCancelled {
+      if let refreshTask {
+        await refreshTask.value
+        continue
+      }
+      let cursorBefore = pages.nextCursor
+      await loadMore()
+      if pages.nextCursor == cursorBefore { return }
+    }
+  }
+
   /// Shows `name` at once, then keeps the server's copy, or puts the old name back if the call fails. Blank or
   /// unchanged names, and a second mutation of a row that already has one in flight, are ignored.
   public func rename(_ id: String, to name: String) async {

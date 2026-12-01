@@ -60,6 +60,38 @@ final class SessionsViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c2"])
   }
 
+  func testLoadAllPagesSurfacesAnOlderMatchUnderAQuery() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a"), Samples.session("b")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("c"), Samples.session("d")], nextCursor: "c3"),
+      "c3": Page(items: [Samples.session("e")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache(), pageSize: 2)
+    await model.refresh()
+    XCTAssertTrue(SessionSearch.filter(model.sessions, query: Samples.session("e").title).isEmpty)
+
+    await model.loadAllPages()
+
+    XCTAssertFalse(model.hasMore)
+    XCTAssertEqual(model.sessions.map(\.id), ["a", "b", "c", "d", "e"])
+    XCTAssertEqual(SessionSearch.filter(model.sessions, query: Samples.session("e").title).map(\.id), ["e"])
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", "c3"])
+  }
+
+  func testLoadAllPagesWithNothingMoreIsANoOp() async {
+    let api = FakeAPI()
+    await api.setSessionPages([nil: Page(items: [Samples.session("a")], nextCursor: nil)])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+
+    await model.loadAllPages()
+
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil])
+  }
+
   func testPullToRefreshResetsToTheFirstPage() async {
     let api = FakeAPI()
     await api.setSessionPages([

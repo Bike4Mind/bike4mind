@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.bike4mind.kit.sessions.SessionSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,7 +65,7 @@ class SessionListBodyTest {
         show(SessionListState(sessions = sessions, nextCursor = "next"), loadMore = { loads++ })
         compose.onNodeWithTag("sessions-search-field").performTextInput("zzz")
         compose.waitForIdle()
-        assert(loads >= 1)
+        assertTrue("expected a page load while filtering", loads >= 1)
         compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
     }
 }
