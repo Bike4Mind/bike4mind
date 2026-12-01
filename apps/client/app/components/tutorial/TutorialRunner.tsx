@@ -6,7 +6,6 @@ import { useChatInput } from '@client/app/hooks/useChatInput';
 import { setOptimisticQueryData } from '@client/app/utils/react-query';
 import {
   carriesTutorialMarker,
-  markedTurn,
   samePrompt,
   type TutorialCardSide,
   type TutorialStatus,
@@ -22,6 +21,7 @@ import type {
   TutorialTransport,
 } from './types';
 import { useTutorialHost } from './hostBase';
+import { promptTurnState } from './promptTurn';
 import { StepFallback } from './steps/StepFallback';
 import { useTutorialStore, useTutorialStoreApi } from './useTutorialStore';
 
@@ -325,12 +325,11 @@ export function TutorialRunner({
     skipping.current = true;
     try {
       const turn = step.turn;
-      const seeded = turn !== undefined && (quests ?? NO_QUESTS).some(q => markedTurn(q) === turn);
-      const sentByUser =
-        Boolean(step.prompt) && (quests ?? NO_QUESTS).some(q => q.prompt && samePrompt(q.prompt, step.prompt!));
+      // A send that failed never took the turn, so it is seeded like an unsent one; a copy in flight takes it itself.
+      const state = promptTurnState(step, quests ?? NO_QUESTS);
       // Wait out a pending jump so seeded turns land in order.
       await jumpInFlight.current;
-      if (turn !== undefined && !seeded && !sentByUser) await advance(turn);
+      if (turn !== undefined && (state === 'unsent' || state === 'failed')) await advance(turn);
       const after = store.getState().active;
       // The walk may have ended or moved on while the turn was seeded.
       if (after?.moduleId !== script.id || after.stepId !== step.id) return;

@@ -2,20 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, GlobalStyles, Stack, Typography } from '@mui/joy';
 import { useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useChatInput } from '@client/app/hooks/useChatInput';
-import { markedTurn, samePrompt, type TutorialCardSide } from '@bike4mind/common';
+import { samePrompt, type TutorialCardSide } from '@bike4mind/common';
 import { useAgentModeCue } from './agentMode';
 import { dialogInTheWay } from './dialogFocus';
+import { promptTurnState } from './promptTurn';
 import type { TutorialStepProps, TutorialStepRegistry } from './types';
 
 export const SEND_ANCHOR = 'send-message-btn';
 
 /**
  * Pastes the turn's prompt into the chat composer and points at its send button. The user sends it,
- * and the step moves on once the recorded reply has answered it.
+ * and the step moves on once the recorded reply has answered it. A send that fails says so and offers the prompt again.
  */
 export function PromptStep({ step, sessionId, quests, complete, setAnchor }: TutorialStepProps) {
-  const sent = Boolean(step.prompt) && quests.some(q => q.prompt && samePrompt(q.prompt, step.prompt!));
-  const answered = quests.some(q => q.status !== 'running' && markedTurn(q) === step.turn);
+  const state = promptTurnState(step, quests);
+  const sent = state === 'sending' || state === 'answered';
+  const answered = state === 'answered';
   const agentCue = useAgentModeCue();
   const cue = sent ? null : agentCue;
 
@@ -72,9 +74,16 @@ export function PromptStep({ step, sessionId, quests, complete, setAnchor }: Tut
           Sent. The answer is on its way.
         </Typography>
       ) : (
-        <Button size="sm" variant="plain" onClick={paste} data-testid="tutorial-step-paste">
-          Paste it again
-        </Button>
+        <>
+          {state === 'failed' && (
+            <Typography level="body-xs" color="danger" sx={{ flex: 1 }} data-testid="tutorial-step-failed">
+              That message didn&apos;t go through. Paste it again and send it.
+            </Typography>
+          )}
+          <Button size="sm" variant="plain" onClick={paste} data-testid="tutorial-step-paste">
+            Paste it again
+          </Button>
+        </>
       )}
     </Stack>
   );
