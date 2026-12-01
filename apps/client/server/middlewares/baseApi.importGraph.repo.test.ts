@@ -63,6 +63,14 @@ const PROVIDER_SDKS = [
   '@opensearch-project/opensearch',
 ];
 
+// Storage, CDN and queue clients belong to the handlers that write through them.
+const WRITE_PATH_CLIENTS = [
+  '@aws-sdk/client-s3',
+  '@aws-sdk/client-cloudfront',
+  '@aws-sdk/client-sqs',
+  '@aws-sdk/client-eventbridge',
+];
+
 const FORBIDDEN_FILES = [
   'apps/client/server/auth/passportProviders.ts',
   'apps/client/server/auth/githubStrategy.ts',
@@ -243,6 +251,11 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   it.each(PROVIDER_SDKS)('does not load the %s SDK', pkg => {
     const chain = closure.packages.get(pkg);
     expect(chain, `load it where a provider is called; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(WRITE_PATH_CLIENTS)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(FORBIDDEN_FILES)('does not load %s', file => {

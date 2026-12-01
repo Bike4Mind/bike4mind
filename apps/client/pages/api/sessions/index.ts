@@ -14,8 +14,6 @@ import { Request } from 'express';
 import { searchOwnSessions } from '@bike4mind/services/sessionService/searchOwn';
 import { Session as SessionModel, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
-import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
-import { purgeDeletedNotebookMedia } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
 import { decodeOwnSessionListCursor, encodeOwnSessionListCursor } from '@server/sessions/ownSessionListCursor';
 
 // Door admits either notebook scope or admin:*; DELETE narrows to notebooks:write (or admin:*) below.
@@ -70,6 +68,11 @@ const handler = baseApi({
         userId,
         ...accessibleBy(req.ability, Permission.delete).ofType(SessionModel),
       };
+      // Loaded here so the S3, CloudFront and queue clients behind them stay off the list path.
+      const [{ unpublishUserArtifactsBySource }, { purgeDeletedNotebookMedia }] = await Promise.all([
+        import('@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts'),
+        import('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia'),
+      ]);
       // Published replies are snapshots that outlive their notebook, so take them down first: a
       // retry after a failed delete still finds the notebooks and finishes the job.
       const sessionIds = (await SessionModel.find(ownedFilter).select('_id').lean()).map(s => String(s._id));
