@@ -499,6 +499,18 @@ class SreErrorTrackingRepository extends BaseRepository<ISreErrorTracking> {
   }
 
   /**
+   * Store an issue number parsed from sourceRef on a doc that has none. Sets only that field, and only
+   * while it is still unset, so a status or number written after the caller's read is never reverted.
+   */
+  async backfillGithubIssueNumber(id: string, issueNumber: number): Promise<void> {
+    await this.model.updateOne(
+      { _id: id, githubIssueNumber: null },
+      { $set: { githubIssueNumber: issueNumber } },
+      { runValidators: true }
+    );
+  }
+
+  /**
    * Denormalize the linked GitHub issue's open/closed state onto every tracking
    * doc for that issue. Called from the webhook handlers (issues.closed/reopened)
    * and the issue-state endpoint (self-heal on view). Updates ALL docs for the

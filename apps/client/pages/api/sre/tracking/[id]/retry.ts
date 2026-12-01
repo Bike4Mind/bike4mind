@@ -66,7 +66,7 @@ const handler = adminApi({ adminPermissions: { POST: 'settings:manage' } }).post
       // Backfill stale doc so issue-state and future retries work without re-parsing
       if (!doc.githubIssueNumber && issueNumber) {
         try {
-          await sreErrorTrackingRepository.updateStatus(doc.id, doc.status, { githubIssueNumber: issueNumber });
+          await sreErrorTrackingRepository.backfillGithubIssueNumber(doc.id, issueNumber);
         } catch (err) {
           logger.warn('[SRE-RETRY] Failed to backfill githubIssueNumber', { id: doc.id, err });
         }
