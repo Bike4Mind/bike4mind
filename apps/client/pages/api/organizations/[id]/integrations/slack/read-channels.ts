@@ -33,8 +33,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
       const workspace = await orgSlackWorkspaceRepository.findByOrganizationId(org.id);
       if (!workspace) throw new NotFoundError('No Slack workspace connected');
 
+      // Only this org's grants: a reader honors a channel only for the org that turned it on.
       const configs = await slackChannelConfigRepository.findAppReadEnabledBySlackTeamId(workspace.slackTeamId);
-      return res.json({ channels: configs.map(config => ({ channelId: config.channelId, appReadEnabled: true })) });
+      const channels = configs
+        .filter(config => config.appReadOrganizationId === org.id)
+        .map(config => ({ channelId: config.channelId, appReadEnabled: true }));
+      return res.json({ channels });
     })
   )
   .put(

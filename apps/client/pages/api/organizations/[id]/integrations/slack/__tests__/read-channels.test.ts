@@ -281,12 +281,26 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
 
 describe('GET /api/organizations/[id]/integrations/slack/read-channels', () => {
   it("lists the workspace's app-read channels to the owner", async () => {
-    mockFindEnabled.mockResolvedValue([{ channelId: CHANNEL, slackTeamId: TEAM, appReadEnabled: true }]);
+    mockFindEnabled.mockResolvedValue([
+      { channelId: CHANNEL, slackTeamId: TEAM, appReadEnabled: true, appReadOrganizationId: ORG },
+    ]);
     const { req, res } = makeReq(owner, undefined, 'GET');
 
     await routeHandlers.GET(req, res);
 
     expect(mockFindEnabled).toHaveBeenCalledWith(TEAM);
+    expect(res._getJSONData()).toEqual({ channels: [{ channelId: CHANNEL, appReadEnabled: true }] });
+  });
+
+  it('leaves out a channel of the same workspace that another org turned on', async () => {
+    mockFindEnabled.mockResolvedValue([
+      { channelId: CHANNEL, slackTeamId: TEAM, appReadEnabled: true, appReadOrganizationId: ORG },
+      { channelId: 'C0999OTHER1', slackTeamId: TEAM, appReadEnabled: true, appReadOrganizationId: 'other-org' },
+    ]);
+    const { req, res } = makeReq(owner, undefined, 'GET');
+
+    await routeHandlers.GET(req, res);
+
     expect(res._getJSONData()).toEqual({ channels: [{ channelId: CHANNEL, appReadEnabled: true }] });
   });
 
