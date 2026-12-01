@@ -74,9 +74,8 @@ async function main() {
     const rawId = alert.pluginId || alert.id || name;
     const id = String(rawId).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'zap-alert';
 
-    // Include full instances array for SecOps Triage fan-out.
-    // The ingest endpoint strips instances before saving to MongoDB (security concern);
-    // the full payload is forwarded via SQS to the triage Lambda for GitHub issue creation.
+    // The ingest endpoint saves alerts without instances and forwards the full payload to the
+    // scan findings queue when one is contributed.
     const rawInstances = Array.isArray(alert.instances) ? alert.instances : [];
     const instances = rawInstances.map(i => ({
       uri: i.uri || '',
