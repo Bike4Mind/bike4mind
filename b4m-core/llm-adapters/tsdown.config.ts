@@ -1,8 +1,16 @@
 import { defineConfig } from 'tsdown';
 
 export default defineConfig({
-  // endUserId has its own entry so the database UserModel reaches it without the provider SDKs.
-  entry: ['src/index.ts', 'src/backend.ts', 'src/modelSizing.ts', 'src/endUserId.ts'],
+  // endUserId, modelDataProviders and resolveDeprecatedModel have their own entries so the database UserModel,
+  // its connect and the API rate limiter reach them without the provider SDKs.
+  entry: [
+    'src/index.ts',
+    'src/backend.ts',
+    'src/modelSizing.ts',
+    'src/endUserId.ts',
+    'src/modelDataProviders.ts',
+    'src/resolveDeprecatedModel.ts',
+  ],
   format: ['esm', 'cjs'],
   dts: true,
   outDir: 'dist',

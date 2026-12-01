@@ -32,7 +32,13 @@ const CLIENT_ALIASES: Array<[string, string]> = [
 ];
 
 // Roots whose barrels are the cost being kept off the shared path; a subpath of any is fine.
-const FORBIDDEN_ROOTS = ['@bike4mind/services', '@bike4mind/utils', '@bike4mind/database', '@bike4mind/fab-pipeline'];
+const FORBIDDEN_ROOTS = [
+  '@bike4mind/services',
+  '@bike4mind/utils',
+  '@bike4mind/database',
+  '@bike4mind/fab-pipeline',
+  '@bike4mind/llm-adapters',
+];
 
 // Sign-in strategies other than passport-jwt; they belong to the /api/auth routes alone.
 const FORBIDDEN_PACKAGES = [
@@ -43,6 +49,16 @@ const FORBIDDEN_PACKAGES = [
   '@node-saml/passport-saml',
   'openid-client',
   'disposable-domains',
+];
+
+// Model and search SDKs belong to the routes that call a provider.
+const PROVIDER_SDKS = [
+  'openai',
+  '@anthropic-ai/sdk',
+  '@google/genai',
+  '@aws-sdk/client-bedrock-runtime',
+  'ollama',
+  '@opensearch-project/opensearch',
 ];
 
 const FORBIDDEN_FILES = [
@@ -220,6 +236,11 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   it.each(FORBIDDEN_PACKAGES)('does not load %s', pkg => {
     const chain = closure.packages.get(pkg);
     expect(chain, `only the /api/auth routes may load it; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(PROVIDER_SDKS)('does not load the %s SDK', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `load it where a provider is called; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(FORBIDDEN_FILES)('does not load %s', file => {

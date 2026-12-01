@@ -48,7 +48,7 @@ vi.mock('@bike4mind/utils/security', async importOriginal => {
 });
 // connectDB collaborators: only the keyring wiring is under test.
 vi.mock('@bike4mind/db-core', () => ({ connectDB: vi.fn().mockResolvedValue('connection') }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters/modelDataProviders', () => ({
   setModelPriceRowsProvider: vi.fn(),
   setModelCatalogProvider: vi.fn(),
   setModelListRevisionProvider: vi.fn(),

@@ -3,7 +3,7 @@ import {
   setModelCatalogProvider,
   setModelListRevisionProvider,
   setModelPriceRowsProvider,
-} from '@bike4mind/llm-adapters';
+} from '@bike4mind/llm-adapters/modelDataProviders';
 import { ModelPrice, modelPriceRepository } from './models/billing/ModelPriceModel';
 import { ModelCatalog, modelCatalogRepository } from './models/ai/ModelCatalogModel';
 import { ModelDiscoveryState } from './models/ai/ModelDiscoveryStateModel';

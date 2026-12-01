@@ -21,7 +21,7 @@ const ModelPrice = { modelName: 'ModelPrice' };
 const logWarn = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/observability', () => ({ Logger: { warn: logWarn, info: vi.fn() } }));
 vi.mock('@bike4mind/db-core', () => ({ connectDB: baseConnectDB }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters/modelDataProviders', () => ({
   setModelPriceRowsProvider,
   setModelCatalogProvider,
   setModelListRevisionProvider,
