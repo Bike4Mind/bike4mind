@@ -578,7 +578,11 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       });
       continue;
     }
-    const buf = await resolved.read().catch(() => null);
+    // Only a missing object is a violation; other storage errors are rethrown so they stay retryable.
+    const buf = await resolved.read().catch((err: unknown) => {
+      if (isNoSuchKeyError(err)) return null;
+      throw err;
+    });
     if (!buf) {
       violations.push({ type: 'invalid_asset_url', message: `Stored file unreadable: ${src.path}`, file: src.path });
       continue;

@@ -556,7 +556,7 @@ describe('finalizeBundle', () => {
     });
 
     it('reports a file source whose bytes cannot be read as validation_failed', async () => {
-      const read = vi.fn().mockRejectedValue(new Error('NoSuchKey'));
+      const read = vi.fn().mockRejectedValue(noSuchKey());
       const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read });
       setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
         [`drafts/${DRAFT_ID}/index.html`]: v1,
@@ -567,6 +567,16 @@ describe('finalizeBundle', () => {
       expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({
         violations: [{ type: 'invalid_asset_url', file: 'logo.png' }],
       });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('rethrows a storage error other than a missing object when reading a file source', async () => {
+      const read = vi.fn().mockRejectedValue(new Error('SlowDown'));
+      const resolveFileSource = vi.fn().mockResolvedValue({ mimeType: 'image/png', size: 4, read });
+      setStorage(manifest({ fileSources: [{ path: 'logo.png', fileId: 'f1' }] }), {
+        [`drafts/${DRAFT_ID}/index.html`]: v1,
+      });
+      await expect(run({ resolveFileSource })).rejects.toThrow('SlowDown');
       expect(m.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
