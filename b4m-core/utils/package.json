@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "12.1.0",
+  "version": "13.2.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -108,6 +108,16 @@
       "require": {
         "types": "./dist/llm/backend.d.cts",
         "default": "./dist/llm/backend.cjs"
+      }
+    },
+    "./lambdaErrorHandler": {
+      "import": {
+        "types": "./dist/lambdaErrorHandler.d.mts",
+        "default": "./dist/lambdaErrorHandler.mjs"
+      },
+      "require": {
+        "types": "./dist/lambdaErrorHandler.d.cts",
+        "default": "./dist/lambdaErrorHandler.cjs"
       }
     },
     "./escapeRegex": {
@@ -279,6 +289,16 @@
         "types": "./dist/security/index.d.cts",
         "default": "./dist/security/index.cjs"
       }
+    },
+    "./security/testing": {
+      "import": {
+        "types": "./dist/security/testing.d.mts",
+        "default": "./dist/security/testing.mjs"
+      },
+      "require": {
+        "types": "./dist/security/testing.d.cts",
+        "default": "./dist/security/testing.cjs"
+      }
     }
   },
   "files": [
@@ -288,9 +308,8 @@
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit --types node",
-    "typecheck:fast": "tsgo --noEmit --types node || tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "generate:webp-wasm": "node scripts/generateWebpDecoderWasm.mjs"
@@ -298,6 +317,7 @@
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1150.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1150.0",
+    "@aws-sdk/client-kms": "^3.1150.0",
     "@aws-sdk/client-lambda": "^3.1150.0",
     "@aws-sdk/client-rekognition": "^3.1150.0",
     "@aws-sdk/client-sqs": "^3.1150.0",

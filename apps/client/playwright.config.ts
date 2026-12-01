@@ -87,6 +87,14 @@ const specProjects = [
     auth: './e2e/.auth/teams-user.json',
     skipWarmup: true,
   },
+  // Plays recorded replies only, so it makes no model call.
+  {
+    name: 'tutorial-basics',
+    setupMatch: /(?:^|\/)tutorial-basics\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-basics\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-basics-user.json',
+    skipWarmup: true,
+  },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
   // form level. Makes no chat-model call, so it skips the AI warmup.
   {
@@ -169,8 +177,13 @@ const config = defineConfig({
   globalTeardown: './e2e/global-teardown.ts',
   outputDir: 'e2e/test-results',
   reporter: process.env.CI
-    ? [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'pw-results.json' }]]
-    : [['list'], ['html', { open: 'never' }]],
+    ? [
+        ['./e2e/reporters/auth-error-redactor.ts'],
+        ['list'],
+        ['html', { open: 'never' }],
+        ['json', { outputFile: 'pw-results.json' }],
+      ]
+    : [['./e2e/reporters/auth-error-redactor.ts'], ['list'], ['html', { open: 'never' }]],
 
   use: {
     baseURL: process.env.API_URL || 'http://localhost:3000',
@@ -275,6 +288,7 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },
     // Per-spec test projects (each depends only on its own setup)

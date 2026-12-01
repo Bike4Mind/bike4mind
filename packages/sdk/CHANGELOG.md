@@ -1,5 +1,75 @@
 # @bike4mind/sdk
 
+## 6.4.0
+
+### Minor Changes
+
+- [#8586](https://github.com/Bike4Mind/bike4mind/pull/8586) [`01ee40e`](https://github.com/Bike4Mind/bike4mind/commit/01ee40e615015120e09df279363dfc8d2778116b) Thanks [@ken-b4m](https://github.com/ken-b4m)! - report the free-tier daily credit allowance in response headers
+
+- [#8724](https://github.com/Bike4Mind/bike4mind/pull/8724) [`dfecf69`](https://github.com/Bike4Mind/bike4mind/commit/dfecf69cdfe3df0de6970f3328d97c22940320e1) Thanks [@onoya](https://github.com/onoya)! - add a turns endpoint that adds a turn to a notebook and streams it
+
+- [#8766](https://github.com/Bike4Mind/bike4mind/pull/8766) [`7dd7b37`](https://github.com/Bike4Mind/bike4mind/commit/7dd7b377eed6f68b380f4ac6e21fa776b0df2278) Thanks [@maconard](https://github.com/maconard)! - add a functions page, an admin-only platform label, and async cancel
+
+- [#8772](https://github.com/Bike4Mind/bike4mind/pull/8772) [`8e4a569`](https://github.com/Bike4Mind/bike4mind/commit/8e4a569357272d671b762be3c59c93277747b014) Thanks [@maconard](https://github.com/maconard)! - add public authoring routes under a functions:author key scope
+
+- [#8780](https://github.com/Bike4Mind/bike4mind/pull/8780) [`4f9efe5`](https://github.com/Bike4Mind/bike4mind/commit/4f9efe5271c043a3df6c16324cadb3068a243bb2) Thanks [@maconard](https://github.com/maconard)! - let a recipient list, read, and review a shared function over the API
+
+- [#8783](https://github.com/Bike4Mind/bike4mind/pull/8783) [`1329bd2`](https://github.com/Bike4Mind/bike4mind/commit/1329bd23f5444fa7b44c2c4e73a9ad907a478e1f) Thanks [@maconard](https://github.com/maconard)! - add a signed-in audience and OAuth functions scopes
+
+- [#9004](https://github.com/Bike4Mind/bike4mind/pull/9004) [`3c34650`](https://github.com/Bike4Mind/bike4mind/commit/3c34650085388241d0d51c6701f861e838ceb990) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let Space and org admins maintain market listings
+
+### Patch Changes
+
+- [#8797](https://github.com/Bike4Mind/bike4mind/pull/8797) [`4d28840`](https://github.com/Bike4Mind/bike4mind/commit/4d2884014b15a29fceb01bcf32ed094bb83133e4) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - read contributed tool names as open strings
+
+- [#8909](https://github.com/Bike4Mind/bike4mind/pull/8909) [`446367a`](https://github.com/Bike4Mind/bike4mind/commit/446367a2d0a6874d4ee28784e3f1f83b23b26633) Thanks [@vinchi777](https://github.com/vinchi777)! - show the connector target and full request on the approval card
+
+- [#8987](https://github.com/Bike4Mind/bike4mind/pull/8987) [`67de881`](https://github.com/Bike4Mind/bike4mind/commit/67de881d3c6adc77abf7bf700f93b045b9635186) Thanks [@maconard](https://github.com/maconard)! - stream the Gemini thought signature for client-run tool loops
+
+## 6.3.0
+
+### Minor Changes
+
+- [#8602](https://github.com/Bike4Mind/bike4mind/pull/8602) [`36528fc`](https://github.com/Bike4Mind/bike4mind/commit/36528fc1f58b57e3df068623182179f189a544a4) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - hold the block-end push when the user muted agent run updates
+
+## 6.2.1
+
+### Patch Changes
+
+- [#8753](https://github.com/Bike4Mind/bike4mind/pull/8753) [`cce8f4c`](https://github.com/Bike4Mind/bike4mind/commit/cce8f4ce0b2912a23d561d1e12145cf03a1aef4d) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - tighten response fields for viewers of shared notebooks
+
+## 6.2.0
+
+### Minor Changes
+
+- [#8723](https://github.com/Bike4Mind/bike4mind/pull/8723) [`e1dee9d`](https://github.com/Bike4Mind/bike4mind/commit/e1dee9da4be4aef95f2efacd97cc022c0b5c7273) Thanks [@onoya](https://github.com/onoya)! - sync web notebooks from a change feed instead of a full re-list
+
+### Patch Changes
+
+- [#8705](https://github.com/Bike4Mind/bike4mind/pull/8705) [`2461e22`](https://github.com/Bike4Mind/bike4mind/commit/2461e2267ee7583121e554393aba27126cdccd70) Thanks [@vinchi777](https://github.com/vinchi777)! - require matching API key scopes on artifact, notebook, lake and integration routes
+
+## 6.1.0
+
+### Minor Changes
+
+- [#8408](https://github.com/Bike4Mind/bike4mind/pull/8408) [`6afd4ea`](https://github.com/Bike4Mind/bike4mind/commit/6afd4eab8bb90acbfeec78b4eed9058a60198bc2) Thanks [@dea0030](https://github.com/dea0030)! - report a step total on agent executions so clients can show real progress
+
+- [#8497](https://github.com/Bike4Mind/bike4mind/pull/8497) [`8623a01`](https://github.com/Bike4Mind/bike4mind/commit/8623a0113b7909e3ce148e9396bf6d97c09ab7b4) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - voice memo to drafted follow-up and reminders
+
+- [#8537](https://github.com/Bike4Mind/bike4mind/pull/8537) [`a11c0cf`](https://github.com/Bike4Mind/bike4mind/commit/a11c0cf401247443a6376e5b79d6900a0f86a213) Thanks [@maconard](https://github.com/maconard)! - pin data files to a saved function
+
+## 6.0.0
+
+### Major Changes
+
+- [#8557](https://github.com/Bike4Mind/bike4mind/pull/8557) [`862fa66`](https://github.com/Bike4Mind/bike4mind/commit/862fa66be1993684c7d6610daef38970456b04fe) Thanks [@wescarda](https://github.com/wescarda)! - remove the v4 QuestMaster chat-plan path and its questmasterplans readers
+
+### Minor Changes
+
+- [#8515](https://github.com/Bike4Mind/bike4mind/pull/8515) [`aac27dd`](https://github.com/Bike4Mind/bike4mind/commit/aac27ddd6b392a7464e18a1d986bb818c69788dc) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - scan a document and hand it to the assistant
+
+- [#8521](https://github.com/Bike4Mind/bike4mind/pull/8521) [`47f5337`](https://github.com/Bike4Mind/bike4mind/commit/47f53374181e4612f0c166ca428c85ce44059c8d) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - calendar-aware brief when a busy block ends
+
 ## 5.1.0
 
 ### Minor Changes

@@ -17,8 +17,9 @@ import React, {
   createContext,
   ComponentProps,
 } from 'react';
-import ReactMarkdown, { ExtraProps, Options as ReactMarkdownOptions } from 'react-markdown';
+import { ExtraProps, Options as ReactMarkdownOptions } from 'react-markdown';
 import { createMarkdownComponents } from './markdown/markdownComponents';
+import { StreamingMarkdown } from './markdown/StreamingMarkdown';
 import {
   CITATION_MARKER_TAG,
   CitationMarker,
@@ -30,7 +31,8 @@ import './markdown/observatory.css';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
 import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
-import QuestMasterPreviewCard from '@client/app/components/GenAI/QuestMasterPreviewCard';
+import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
+import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
@@ -45,18 +47,12 @@ import ContentTransformPreviewCard from '../GenAI/ContentTransformPreviewCard';
 import MermaidIcon from '@mui/icons-material/AccountTree';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import ImageDisplay from './ImageDisplay';
-import { FreeQuestLimitNotice } from './FreeQuestLimitNotice';
 import { InsufficientCreditsNotice } from './InsufficientCreditsNotice';
 import MementoIndicator from './MementoIndicator';
 import { agentAvatarFallbackSx } from '@client/app/components/Agent/AgentAvatar';
 import { assistantReplyRemarkPlugins, promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
 import rehypeKatex from 'rehype-katex';
-import {
-  FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
-  questGenerationJobs,
-  type ChessArtifact,
-  type MermaidArtifact,
-} from '@bike4mind/common';
+import { questGenerationJobs, type ChessArtifact, type MermaidArtifact } from '@bike4mind/common';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import EditModeContent from './EditModeContent';
 import { ExpandCollapseButton } from './ExpandCollapseButton';
@@ -167,6 +163,7 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 };
 
 const NO_CITABLES: readonly CitableSource[] = [];
+const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -633,9 +630,10 @@ const PromptReplies: FC<PromptReplyProps> = ({
       <ReplyContainer
         completed={messageData.status === 'done'}
         settled={messageData.status === 'done' || messageData.status === 'stopped'}
+        streaming={messageData.status === 'running'}
         errorCode={messageData.errorCode}
         showSyntaxHighlight={showSyntaxHighlight}
-        reply={messageData.questMasterReply || replies[0]}
+        reply={replies[0]}
         thought={thought}
         images={images}
         generatedFiles={generatedFiles}
@@ -648,7 +646,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
         onSendMessage={onSendMessage}
         messageId={messageData.id}
         onEdit={onEdit}
-        questMasterPlanId={messageData.questMasterPlanId}
+        legacyQuestMasterPlan={isLegacyQuestMasterMessage(messageData)}
         agentIds={messageData.agentIds}
         originalPrompt={messageData.promptEnhancement?.originalPrompt}
         enhancedPrompt={messageData.promptEnhancement?.enhancedPrompt}
@@ -1270,8 +1268,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   isExpandable = false,
   completed = false,
   settled = completed,
+  streaming = false,
   errorCode,
-  questMasterPlanId,
+  legacyQuestMasterPlan,
   onSendMessage,
   messageId,
   onEdit,
@@ -1385,11 +1384,36 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
 
   const codeComponent = useMemo(() => createCodeComponent(), []);
+  const currentReply = reply ?? '';
+  const [imageApproval, setImageApproval] = useState(() => ({
+    reply: currentReply,
+    sources: new Set<string>(),
+  }));
+  // A rewritten reply needs a new set identity so memoized image blocks also reset their approval.
+  const approvedImageSources = currentReply.startsWith(imageApproval.reply) ? imageApproval.sources : new Set<string>();
+  if (currentReply !== imageApproval.reply) {
+    setImageApproval({ reply: currentReply, sources: approvedImageSources });
+  }
+  // Callers may pass a fresh onSendMessage each render; a stable wrapper keeps markdownImage, and with it
+  // replyComponents, from changing every frame and re-rendering every settled block.
+  const onSendMessageRef = useRef(onSendMessage);
+  useEffect(() => {
+    onSendMessageRef.current = onSendMessage;
+  }, [onSendMessage]);
+  const sendFromImage = useCallback<typeof onSendMessage>(
+    (message, options) => onSendMessageRef.current(message, options),
+    []
+  );
   const markdownImage = useCallback(
     ({ alt, src }: ComponentProps<'img'>) => (
-      <ReplyMarkdownImage src={typeof src === 'string' ? src : ''} alt={alt} onSendMessage={onSendMessage} />
+      <ReplyMarkdownImage
+        src={typeof src === 'string' ? src : ''}
+        alt={alt}
+        onSendMessage={sendFromImage}
+        approvedSources={approvedImageSources}
+      />
     ),
-    [onSendMessage]
+    [sendFromImage, approvedImageSources]
   );
   const placesById = useMemo(() => placesFromCitables(promptMeta?.citables), [promptMeta?.citables]);
   // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text (search
@@ -1402,6 +1426,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     ],
     [linksCitationMarkers]
   );
+  const replyComponents = useMemo(
+    () => ({
+      ...markdownComponents,
+      code: codeComponent,
+      img: markdownImage,
+      a: link,
+      [CITATION_MARKER_TAG]: CitationMarker,
+    }),
+    [markdownComponents, codeComponent, markdownImage]
+  );
+  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${messageId ?? 'reply'}-` }), [messageId]);
 
   const cleanReply = useMemo(() => {
     return omitBetweenTags(reply || '', '<think>', '</think>');
@@ -1579,15 +1614,11 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // One row for both, shared by the two render paths below so they cannot drift.
   const replyActions =
     navSuggestions || choiceButtons ? (
-      <NavigationButtons
-        navigationIntents={navSuggestions ?? []}
-        leading={choiceButtons}
-        label={choiceButtons ? 'Your call' : undefined}
-      />
+      <NavigationButtons navigationIntents={navSuggestions ?? []} leading={choiceButtons} />
     ) : null;
 
-  if (questMasterPlanId) {
-    return <QuestMasterPreviewCard questMasterPlanId={questMasterPlanId} />;
+  if (legacyQuestMasterPlan) {
+    return <LegacyQuestMasterNote />;
   }
 
   // Out-of-credits errors render as a plain-language notice with an inline "Add Credits"
@@ -1595,10 +1626,6 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // message (with the credit numbers).
   if (errorCode === 'insufficient_credits') {
     return <InsufficientCreditsNotice message={reply} />;
-  }
-
-  if (errorCode === FREE_QUEST_LIMIT_REACHED_ERROR_CODE) {
-    return <FreeQuestLimitNotice message={reply} />;
   }
 
   return (
@@ -1905,20 +1932,14 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                             <ReplyCompleteContext.Provider value={!!completed}>
                               <ReplyPlacesContext.Provider value={placesById}>
                                 <ReplyCitablesContext.Provider value={promptMeta?.citables ?? NO_CITABLES}>
-                                  <ReactMarkdown
-                                    components={{
-                                      ...markdownComponents,
-                                      code: codeComponent,
-                                      img: markdownImage,
-                                      a: link,
-                                      [CITATION_MARKER_TAG]: CitationMarker,
-                                    }}
+                                  <StreamingMarkdown
+                                    text={mathReadyContent}
+                                    streaming={streaming}
+                                    components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={[rehypeKatex]}
-                                    remarkRehypeOptions={{ clobberPrefix: `fn-${messageId ?? 'reply'}-` }}
-                                  >
-                                    {mathReadyContent}
-                                  </ReactMarkdown>
+                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    remarkRehypeOptions={replyRemarkRehypeOptions}
+                                  />
                                 </ReplyCitablesContext.Provider>
                               </ReplyPlacesContext.Provider>
                             </ReplyCompleteContext.Provider>

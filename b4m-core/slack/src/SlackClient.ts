@@ -11,6 +11,10 @@ import {
   FilesUploadV2Arguments,
 } from '@slack/web-api';
 import { getSlackDeps, getSlackDb } from './di/registry';
+import { isSlackFileUrl } from './slackFileUrl';
+import { getSlackApiErrorCode, isExpectedSlackWorkspaceError } from './slack-export-errors';
+
+const MAX_FILE_DOWNLOAD_REDIRECTS = 5;
 
 type TruncatableText = { text?: string };
 type TruncatableBlock = {
@@ -387,6 +391,19 @@ export class SlackClient {
   }
 
   /**
+   * Log a caught Slack Web API failure. Workspace-side states the bot cannot fix itself
+   * (see isExpectedSlackWorkspaceError) go to warn; anything else stays at error.
+   */
+  private logApiFailure(method: string, message: string, error: unknown): void {
+    if (isExpectedSlackWorkspaceError(error)) {
+      const slackErrorCode = getSlackApiErrorCode(error);
+      this.logger.warn(`Slack ${method} rejected by workspace state: ${slackErrorCode}`, { method, slackErrorCode });
+      return;
+    }
+    this.logger.error(message, error);
+  }
+
+  /**
    * Send a message to a Slack channel or thread
    * Returns the message timestamp (ts) for future updates
    */
@@ -425,6 +442,8 @@ export class SlackClient {
         thread_ts: threadTs,
         blocks: blocks && blocks.length > 0 ? this.truncateBlocks(blocks) : undefined,
         metadata: metadata as MessageMetadata | undefined,
+        unfurl_links: false,
+        unfurl_media: false,
       });
 
       if (result.ok && result.ts) {
@@ -437,7 +456,7 @@ export class SlackClient {
 
       return null;
     } catch (error) {
-      this.logger.error('Error sending Slack message:', error);
+      this.logApiFailure('sendMessage', 'Error sending Slack message:', error);
       return null;
     }
   }
@@ -830,7 +849,7 @@ export class SlackClient {
       const messages = (result.messages || []) as SlackMessage[];
       return messages.reverse();
     } catch (error) {
-      this.logger.error('Error fetching Slack channel history:', error);
+      this.logApiFailure('fetchChannelHistory', 'Error fetching Slack channel history:', error);
       return [];
     }
   }
@@ -1090,30 +1109,36 @@ export class SlackClient {
   }
 
   /**
-   * Download a file from Slack using url_private
-   * Returns file content as Buffer for upload to S3
+   * Download a private Slack file. The bot token is sent only to a Slack file host over https;
+   * redirects are followed by hand so the token never leaves for another host, and every hop must
+   * be https.
    */
   async downloadFile(url: string, fileName: string): Promise<Buffer> {
     try {
-      this.logger.info('Downloading file from Slack', {
-        fileName,
-        url: url.substring(0, 50) + '...',
-      });
+      if (!isSlackFileUrl(url)) {
+        throw new Error('Refusing to download a Slack file from a non-Slack host');
+      }
+      this.logger.info('Downloading file from Slack', { fileName });
 
-      const response = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${this.client.token}`,
-        },
-      });
-      if (!response.ok) throw new Error(`Slack file download failed with status ${response.status}`);
+      let current = new URL(url);
+      for (let hop = 0; ; hop++) {
+        const response = await fetch(current, {
+          redirect: 'manual',
+          headers: isSlackFileUrl(current.href) ? { Authorization: `Bearer ${this.client.token}` } : {},
+        });
+        const location = response.headers.get('location');
+        if (response.status >= 300 && response.status < 400 && location) {
+          if (hop >= MAX_FILE_DOWNLOAD_REDIRECTS) throw new Error('Slack file download redirected too many times');
+          current = new URL(location, current);
+          if (current.protocol !== 'https:') throw new Error('Slack file download redirected off https');
+          continue;
+        }
+        if (!response.ok) throw new Error(`Slack file download failed with status ${response.status}`);
 
-      const buffer = Buffer.from(await response.arrayBuffer());
-      this.logger.info('File downloaded successfully', {
-        fileName,
-        sizeBytes: buffer.length,
-      });
-
-      return buffer;
+        const buffer = Buffer.from(await response.arrayBuffer());
+        this.logger.info('File downloaded successfully', { fileName, sizeBytes: buffer.length });
+        return buffer;
+      }
     } catch (error) {
       this.logger.error('Error downloading file from Slack', { error, fileName });
       throw error;

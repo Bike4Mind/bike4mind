@@ -5,10 +5,11 @@ import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest';
 import { ChatService } from './ChatService';
 import { McpManager } from './mcp/McpManager';
-import { McpServerStore, type SecretCipher, type StoreFile } from './mcp/McpServerStore';
+import { McpServerStore, type StoreFile } from './mcp/McpServerStore';
+import type { SecretCipher } from '../../host/ports';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -57,6 +58,7 @@ describe('ChatService installing an MCP server', () => {
   let streams: PassThrough[];
   let logger: { debug: Mock<(message: string) => void>; warn: Mock<(message: string) => void> };
   let sessionsDir: string;
+  let markerRemovals: MockInstance<SessionStore['deleteTurnMarker']>;
 
   const awaiting = () =>
     events.filter(
@@ -104,6 +106,13 @@ describe('ChatService installing an MCP server', () => {
       timeout: 10_000,
       interval: 5,
     });
+    // The turn removes its marker (turnMarkers) after 'done', unawaited, so a scan of the folder
+    // before that removal lands can list a file that is gone by the time it is read.
+    await vi.waitUntil(() => markerRemovals.mock.calls.some(([id]) => id === sessionId), {
+      timeout: 10_000,
+      interval: 5,
+    });
+    await Promise.all(markerRemovals.mock.results.map(result => result.value));
   }
 
   beforeEach(async () => {
@@ -123,8 +132,11 @@ describe('ChatService installing an MCP server', () => {
     mcp = new McpManager(new McpServerStore(cipher, memoryFile(), logger), logger, () => undefined);
     sessionsDir = await mkdtemp(join(tmpdir(), 'b4m-mcp-install-'));
 
+    const store = new SessionStore(sessionsDir, 'test-model');
+    markerRemovals = vi.spyOn(store, 'deleteTurnMarker');
+
     service = new ChatService({
-      store: new SessionStore(sessionsDir, 'test-model'),
+      store,
       access: { list: async () => [] } as unknown as AccessStore,
       approvals,
       mcp,

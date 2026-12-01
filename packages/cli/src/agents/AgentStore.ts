@@ -81,7 +81,7 @@ export const MODEL_ALIASES: Record<string, string> = {
   'claude-4.7-opus': ChatModels.CLAUDE_4_7_OPUS,
   'claude-4.6-opus': ChatModels.CLAUDE_4_6_OPUS,
   'claude-4.6-sonnet': ChatModels.CLAUDE_4_6_SONNET,
-  'claude-4.5-opus': ChatModels.CLAUDE_4_5_OPUS,
+  'claude-4.5-opus': ChatModels.CLAUDE_4_8_OPUS,
   'claude-4.5-sonnet': ChatModels.CLAUDE_5_5_SONNET,
   'claude-4.5-haiku': ChatModels.CLAUDE_4_5_HAIKU,
   'claude-4-opus': ChatModels.CLAUDE_4_8_OPUS,
@@ -94,15 +94,10 @@ export const MODEL_ALIASES: Record<string, string> = {
 
   // OpenAI Models
   // GPT-4 family
-  'gpt-4o': ChatModels.GPT4o,
-  'gpt-4o-mini': ChatModels.GPT4o_MINI,
   'gpt-4.1': ChatModels.GPT4_1,
   'gpt-4.1-mini': ChatModels.GPT4_1_MINI,
 
   // GPT-5 family
-  'gpt-5': ChatModels.GPT5,
-  'gpt-5-mini': ChatModels.GPT5_MINI,
-  'gpt-5-nano': ChatModels.GPT5_NANO,
   'gpt-5.1': ChatModels.GPT5_1,
   'gpt-5.2': ChatModels.GPT5_2,
   'gpt-5.4': ChatModels.GPT5_4,
@@ -112,6 +107,12 @@ export const MODEL_ALIASES: Record<string, string> = {
   'gpt-5.6-sol': ChatModels.GPT5_6_SOL,
   'gpt-5.6-luna': ChatModels.GPT5_6_LUNA,
   'gpt-5.6-terra': ChatModels.GPT5_6_TERRA,
+
+  // GPT-6 family
+  'gpt-6.2-astra': ChatModels.GPT6_2_ASTRA,
+  'gpt-6.2-sol': ChatModels.GPT6_2_SOL,
+  'gpt-6.1-terra': ChatModels.GPT6_1_TERRA,
+  'gpt-6-luna': ChatModels.GPT6_LUNA,
 
   // Google Gemini Models
   gemini: ChatModels.GEMINI_3_5_FLASH,
@@ -133,8 +134,8 @@ export const MODEL_ALIASES: Record<string, string> = {
   grok: ChatModels.GROK_4_5,
   'grok-3': ChatModels.GROK_4_5,
   'grok-3-fast': ChatModels.GROK_4_5,
-  'grok-3-mini': ChatModels.GROK_3_MINI,
-  'grok-3-mini-fast': ChatModels.GROK_3_MINI,
+  'grok-3-mini': ChatModels.GROK_4_5,
+  'grok-3-mini-fast': ChatModels.GROK_4_5,
   'grok-2': ChatModels.GROK_4_5,
   'grok-2-vision': ChatModels.GROK_4_5,
 
@@ -161,9 +162,14 @@ export const MODEL_ALIASES: Record<string, string> = {
 export const SUNSETTING_MODEL_ALIASES: Record<string, { model: string; retiresOn: string; successor: string }> = {
   'gpt-4': { model: ChatModels.GPT4, retiresOn: '2026-10-23', successor: 'gpt-5.5' },
   'gpt-4-turbo': { model: ChatModels.GPT4_TURBO, retiresOn: '2026-10-23', successor: 'gpt-5.5' },
-  'gpt-4.1-nano': { model: ChatModels.GPT4_1_NANO, retiresOn: '2026-10-23', successor: 'gpt-5-nano' },
-  'o4-mini': { model: ChatModels.O4_MINI, retiresOn: '2026-10-23', successor: 'gpt-5-mini' },
+  'gpt-4.1-nano': { model: ChatModels.GPT4_1_NANO, retiresOn: '2026-10-23', successor: 'gpt-6-luna' },
+  'o4-mini': { model: ChatModels.O4_MINI, retiresOn: '2026-10-23', successor: 'gpt-6-luna' },
   o3: { model: ChatModels.O3, retiresOn: '2026-12-11', successor: 'gpt-5.5' },
+  'gpt-5': { model: ChatModels.GPT5, retiresOn: '2026-12-11', successor: 'gpt-6.2-sol' },
+  'gpt-5-mini': { model: ChatModels.GPT5_MINI, retiresOn: '2026-12-11', successor: 'gpt-6-luna' },
+  'gpt-5-nano': { model: ChatModels.GPT5_NANO, retiresOn: '2026-12-11', successor: 'gpt-6-luna' },
+  'gpt-4o': { model: ChatModels.GPT4o, retiresOn: '2027-01-14', successor: 'gpt-6-luna' },
+  'gpt-4o-mini': { model: ChatModels.GPT4o_MINI, retiresOn: '2027-01-14', successor: 'gpt-6-luna' },
 };
 
 /**
@@ -175,8 +181,8 @@ export const RETIRED_MODEL_ALIASES: Record<string, string> = {
   'gpt-4.5': 'gpt-5.5',
   o1: 'gpt-5.5',
   'o1-preview': 'gpt-5.5',
-  'o1-mini': 'gpt-5-mini',
-  'o3-mini': 'gpt-5-mini',
+  'o1-mini': 'gpt-6-luna',
+  'o3-mini': 'gpt-6-luna',
   'gemini-2.0-flash': 'gemini-flash',
   'gemini-1.5-pro': 'gemini-pro',
   'gemini-1.5-flash': 'gemini-flash',

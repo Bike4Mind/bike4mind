@@ -3,7 +3,9 @@ import { ADMIN_TAB_PARAM, ADMIN_USERS_TAB_SLUG, USER_ID_PARAM } from '@bike4mind
 import {
   ADMIN_USERS_PAGE_SIZES,
   ADMIN_USERS_SORT_FIELDS,
+  fromLegacyPlanFilter,
   isUtcDay,
+  SIGNUP_CLIENT_ID_PATTERN,
   USER_FUNNEL_STEP_FILTERS,
   USER_PLAN_FILTERS,
   USER_RISK_FILTERS,
@@ -77,6 +79,7 @@ export const USERS_FILTER_PARAMS = {
   acqConverted: 'acqConverted',
   acqWindow: 'acqWindow',
   adminRole: 'role',
+  signupClient: 'signupClient',
 } as const satisfies Partial<Record<keyof UsersListView, string>>;
 export type UsersFilterKey = keyof typeof USERS_FILTER_PARAMS;
 export const USERS_FILTER_KEYS = Object.keys(USERS_FILTER_PARAMS) as UsersFilterKey[];
@@ -144,6 +147,7 @@ export type UsersSearch = {
   acqConverted?: UsersListView['acqConverted'];
   acqWindow?: UsersListView['acqWindow'];
   role?: string;
+  signupClient?: string;
 };
 
 const parseLimit = (value: unknown): number | undefined => {
@@ -187,13 +191,20 @@ const parseUsersPage = (value: unknown, search: Record<string, unknown> = {}): n
  * Per-key coercion for the route's `validateSearch`, given the whole raw search as well; anything
  * invalid becomes undefined.
  */
-const parsePlan = oneOf(USER_PLAN_FILTERS);
+const parsePlanFilter = oneOf(USER_PLAN_FILTERS);
+const parsePlan = (value: unknown) => parsePlanFilter(fromLegacyPlanFilter(value));
 const parseFlag = oneOf(['true'] as const);
 // A campaign part as the Analytics row carries it; the server folds case and spacing.
 const parseAcquisitionPart = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const part = value.trim();
   return part.length > 0 && part.length <= ACQUISITION_FOLDED_FIELD_LIMIT ? part : undefined;
+};
+
+const parseSignupClient = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const id = value.trim();
+  return SIGNUP_CLIENT_ID_PATTERN.test(id) ? id : undefined;
 };
 
 export const USERS_SEARCH_PARSERS: {
@@ -231,6 +242,7 @@ export const USERS_SEARCH_PARSERS: {
   acqConverted: parseFlag,
   acqWindow: oneOf(USER_ACQUISITION_WINDOW_FILTERS),
   role: parseObjectId,
+  signupClient: parseSignupClient,
 };
 
 function filtersFromSearch(search: Record<string, unknown>): Pick<UsersListView, UsersFilterKey> {
@@ -260,6 +272,7 @@ function filtersFromSearch(search: Record<string, unknown>): Pick<UsersListView,
     acqConverted: USERS_SEARCH_PARSERS.acqConverted(search.acqConverted),
     acqWindow: USERS_SEARCH_PARSERS.acqWindow(search.acqWindow),
     adminRole: parseObjectId(search.role),
+    signupClient: parseSignupClient(search.signupClient),
   };
 }
 
@@ -344,6 +357,7 @@ export function usersViewToSearch(params: UsersListView): Omit<UsersSearch, type
     acqConverted: params.acqConverted,
     acqWindow: params.acqWindow,
     role: parseObjectId(params.adminRole),
+    signupClient: parseSignupClient(params.signupClient),
   };
 }
 

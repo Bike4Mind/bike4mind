@@ -12,7 +12,7 @@ export interface paths {
     put?: never;
     /**
      * Send a chat message
-     * @description Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. A new exhausted QuestMaster start is refused synchronously with 403 before a quest exists; an older queued start can instead settle as an error quest with `free_quest_limit_reached`. `spend_cap_exceeded` is thrown only by the embed chat route's pre-flight, which fires outside the process try/catch that would classify it onto a quest, and `run_budget_exhausted` only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
+     * @description Sends a message to the AI and creates a quest to process it. By default (async) the call returns immediately with a quest id; poll `GET /api/v1/quests/{id}` for the reply. Send `wait: true` to block until the reply is ready and receive it inline. A `wait: true` turn is bounded at about 45 seconds: one that runs longer is ended (unused credits refunded) and answered with a 504 naming the quest in `quest_id`; one whose reasoning model spends its whole output budget thinking is answered with a 422 or 502 (see those responses). Send long or tool-heavy turns (large attachments, tool calls) in the default async mode and poll instead. A tool that produced machine-readable state reports it under `toolPayloads` - an array of `{ type, payload }` entries in emission order, alongside (never instead of) the prose reply - on the `wait: true` body and on the polled quest. A turn can FAIL after the ACK - reported on the polled quest as `type: "error"`, since the ACK was already sent. A terminal `status: "stopped"` (a missing session, a user-cancelled turn) is ALSO a failure even without `type: "error"` - it carries an explanatory string in `reply`/`replies` rather than an answer. `type` is the failure signal for the classified failure classes (an abort, a provider timeout, credit exhaustion); `errorCode` is an optional refinement present only when the failure has a classified reason. A recovered stuck quest is NOT in that list: one that still has renderable content resolves as a success by design. `QUEST_ERROR_CODES` has five members: `insufficient_credits`, `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, and `run_budget_exhausted`. `insufficient_credits` and `spend_frozen` are raised as quest errorCodes on this endpoint: a spending pause in force when the request arrives is refused synchronously with a 403, and one that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. `spend_cap_exceeded` is thrown only by the embed chat route's pre-flight, which fires outside the process try/catch that would classify it onto a quest, and `run_budget_exhausted` only by image generation. A turn that prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; do not resend it unchanged. A caller must treat `type: "error"` OR a terminal `status: "stopped"` as failure even when `errorCode` is absent, and must not read `reply` as an answer without checking those first. Organization-policy preflight refusals use 403 with `errorCode: "org_model_not_allowed"` or `"org_tool_not_allowed"`. An explicit-model JWT request can instead be accepted and refused during quest execution: that refusal appears on the 200 `wait: true` body or polled quest as `type: "error"`, without a policy `errorCode`. Check the quest outcome as described above. Authenticate with an API key (`b4m_live_`) or a JWT. Session resolution: pass `sessionId` to continue an existing notebook. An API-key caller that omits it gets a BRAND-NEW notebook rather than the notebook the human last had open, and `newConversation: true` forces a new notebook for any auth mode; both return the new id as `sessionId`, so the caller can continue the conversation by passing it back. A first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. Sending `sessionId` and `newConversation` together is a 422.
      */
     post: operations['sendChatMessage'];
     delete?: never;
@@ -50,7 +50,7 @@ export interface paths {
     };
     /**
      * Get an agent execution
-     * @description Returns the status, reasoning trace, and (once terminal) the final answer of a run started by `POST /api/v1/agent-executions`. `steps` grows while the run is in flight, so polling this endpoint is also how a REST caller follows the loop. Safe (GET) requests on this route are exempt from the per-day API-key quota: a poll consumes no daily slot, and only the per-minute burst limit applies.
+     * @description Returns the status, reasoning trace, and (once terminal) the final answer of a run started by `POST /api/v1/agent-executions`. `steps` grows while the run is in flight, so polling this endpoint is also how a REST caller follows the loop. Safe (GET) requests on this route are exempt from the per-day API-key quota: a poll consumes no daily slot, and only the per-minute burst limit applies. For a caller who only holds a share on the run's session, `observation` steps keep their place in the trace but their `content` is empty.
      */
     get: operations['getAgentExecution'];
     put?: never;
@@ -211,6 +211,30 @@ export interface paths {
      *     ERRORS. Everything checked before the model provider is called fails with a JSON error body and a real HTTP status, before any stream opens: an empty `messages` array, a conversation with no non-empty user or assistant message (system-only, or only blank content), a malformed request, or an unknown `model` `400` (`errorCode: "unknown_model"` for an unknown model), a bad credential `401`, a key without a required scope `403` (with `required_scopes`), a free-tier account calling a model outside the free-tier allowlist `403` with `errorCode: "model_requires_subscription"` (upgrade the plan or pick a free-tier model), a model the caller's organization policy does not allow `403` with `errorCode: "org_model_not_allowed"`, paused spending `403` with `errorCode: "spend_frozen"`, a body over 25 MB `413`, any other body that fails schema validation `422`, insufficient credits `422` with `errorCode: "insufficient_credits"` (personal or org balance, or an org per-member credit cap), a `run` minted with a budget that has too little left for even a short answer `422` with `errorCode: "run_budget_exhausted"` (retry once in-flight requests on the run settle, or raise the run budget; buying credits does not), a rate limit `429` with `Retry-After`, a `run` that does not exist or that another user or billing owner minted `404` with `errorCode: "run_not_found"`, and a catalogued model whose provider is not configured on this deployment, or a model that could only come from a self-hosted model server (Ollama, local image) that is currently unreachable, `503` with `errorCode: "provider_not_configured"` (retryable). A provider rejection of caller input that happens before the stream opens is also a JSON `400`, with `errorCode: "invalid_request"` (do not retry it unchanged). Once the stream has opened the status stays `200` and a failure arrives as one terminal in-band `error` event. Branch on that event's `code`, never on `message`, which is prose and may change: `insufficient_credits` (buy credits) when credits run out mid-generation, `invalid_request` when the provider rejects caller input (do not retry it unchanged), `provider_rejected` when the model provider refused our credentials, `content_blocked` when the model declined the request (do not retry it unchanged), `output_budget_exhausted` when a reasoning model spent your whole `max_tokens` thinking and wrote no answer (raise `max_tokens` or omit it; do not retry it unchanged), and `provider_error` for any other provider failure. Treat `code` as optional.
      */
     post: operations['createCompletion'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/turns': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add a turn to a session
+     * @description Adds a user message to an existing session (called a "notebook" in the product UI) and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
+     *
+     *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
+     *
+     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key without `ai:chat` `403` (with `required_scopes`); a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the two are indistinguishable on purpose); a body that fails schema validation `422`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
+     */
+    post: operations['createSessionTurn'];
     delete?: never;
     options?: never;
     head?: never;
@@ -471,7 +495,7 @@ export interface paths {
     };
     /**
      * List briefs
-     * @description Lists your most recent briefs (up to 20), newest first. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
+     * @description Lists your most recent briefs (up to 20), newest first. A brief composed from a dictated memo is not listed; read it by id. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
      */
     get: operations['listBriefs'];
     put?: never;
@@ -480,6 +504,26 @@ export interface paths {
      * @description Asks the assistant to compose a brief of what happened since the last one, what it handled and what needs a decision. Composition is asynchronous: the response is the brief in `composing` status, and a `brief_ready` push (or polling `GET /api/v1/briefs/{id}`) signals `ready` or `failed`. Idempotent while a brief is composing: the same brief is returned instead of starting another. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
      */
     post: operations['composeBrief'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/briefs/follow-ups': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Compose follow-ups from a dictated memo
+     * @description Turns a dictated memo (the transcript of a voice note after a meeting or call) into a brief whose decisions propose follow-ups: action items, a follow-up email draft and reminders, each carrying `followUp` in `pending` state. Nothing is sent or scheduled until you approve a decision. Composition is asynchronous like `POST /api/v1/briefs`: the response is the brief in `composing` status, then a `brief_ready` push (or polling `GET /api/v1/briefs/{id}`) signals `ready` or `failed`. Every call starts a new brief, and a follow-up brief does not change the window the next activity brief covers. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
+     */
+    post: operations['composeFollowUpBrief'];
     delete?: never;
     options?: never;
     head?: never;
@@ -523,6 +567,30 @@ export interface paths {
      * @description Replaces your brief schedule and returns it with the next due time. `timeOfDay` and `days` are read in `timeZone`, so a time skipped by a daylight-saving change runs at the shifted time and a repeated one runs once. Authenticate with a JWT access token of the signed-in user. The schedule is the caller's own; scheduled briefs are composed only when there was activity since the last one.
      */
     put: operations['putBriefSchedule'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/briefs/busy-blocks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get your busy blocks
+     * @description Reads the synced busy blocks and when the next block brief is due. Authenticate with a JWT access token of the signed-in user. The busy blocks are the caller's own; only start and end times are accepted, never event titles or attendees. A brief is composed after a block ends only when something arrived during it.
+     */
+    get: operations['getBusyBlocks'];
+    /**
+     * Sync your busy blocks
+     * @description Replaces the stored busy blocks with the device calendar's next busy intervals and returns them merged, with the next due time. Blocks more than 72 hours out and blocks already briefed are dropped. Authenticate with a JWT access token of the signed-in user. The busy blocks are the caller's own; only start and end times are accepted, never event titles or attendees. A brief is composed after a block ends only when something arrived during it.
+     */
+    put: operations['putBusyBlocks'];
     post?: never;
     delete?: never;
     options?: never;
@@ -574,6 +642,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/assistant/interruptions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get your interruption feedback
+     * @description Reads which categories stay quiet after a busy block ends. Authenticate with a JWT access token of the signed-in user. The feedback is the caller's own. `true` for a category means the push sent when a busy block ends stays quiet when that category is all the brief reports; the brief is still listed. If no brief is composed for the block, the run summary push still goes out. A decision or any other content always pushes.
+     */
+    get: operations['getInterruptionFeedback'];
+    /**
+     * Set your interruption feedback
+     * @description Updates the categories present in the body and leaves the others as they were, then returns the stored feedback. Authenticate with a JWT access token of the signed-in user. The feedback is the caller's own. `true` for a category means the push sent when a busy block ends stays quiet when that category is all the brief reports; the brief is still listed. If no brief is composed for the block, the run summary push still goes out. A decision or any other content always pushes.
+     */
+    put: operations['setInterruptionFeedback'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/briefs/{id}/decisions/{decisionId}/reply': {
     parameters: {
       query?: never;
@@ -588,6 +680,46 @@ export interface paths {
      * @description Answers a decision item that carries a `question`: the reply is sent to the agent as your next message in that notebook, starting an agent run. A question can be answered from the brief once; a second reply, or one after the conversation moved on (`state` other than `open`), is `409` with `errorCode: "question_closed"`. A decision that is an approval is `404` here; answer it through the pending-actions endpoints. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
      */
     post: operations['replyToBriefDecision'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/briefs/{id}/decisions/{decisionId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit a proposed follow-up
+     * @description Changes a follow-up decision (one carrying `followUp`) while it is still `pending`: `text` on any kind, `draftReply` fields only on a `followUpEmail`, `remindAt` only on a `reminder`. The response is the updated decision. Once the follow-up is approved or dismissed it cannot change; that is `409` with `errorCode: "decision_closed"`. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
+     */
+    patch: operations['editBriefDecision'];
+    trace?: never;
+  };
+  '/api/v1/briefs/{id}/decisions/{decisionId}/resolve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approve or dismiss a proposed follow-up
+     * @description Approves or dismisses a `pending` follow-up decision, once; the response is the updated decision. Approving records your approval and nothing more: the server never sends a `followUpEmail` (hand the approved `draftReply` to the device mail app) and needs `draftReply.to` to be an email address first. An approved `reminder` needs a `remindAt` and is listed in the first brief composed at or after it; with a brief schedule on, the next scheduled brief is moved earlier to that time. A second approve or dismiss is `409` with `errorCode: "decision_closed"`. Authenticate with a JWT access token of the signed-in user. A brief is readable only by the user it was composed for; anyone else gets `404`, exactly like a missing brief. Nothing in a push notification authorizes this call.
+     */
+    post: operations['resolveBriefDecision'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1217,7 +1349,7 @@ export interface paths {
     };
     /**
      * List sessions
-     * @description Lists the sessions you own (called "notebooks" in the product UI), newest first. Sessions shared with you are not included; read one of those by id with `GET /api/sessions/{id}`. Each item has the same shape `GET /api/sessions/{id}` returns. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Changing `search`, `surface` or `origin` starts a new listing, so drop the cursor when you do. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists the sessions you own (called "notebooks" in the product UI), newest first. Sessions shared with you are not included; read one of those by id with `GET /api/sessions/{id}`. Each item has the same shape `GET /api/sessions/{id}` returns. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Changing `search`, `surface` or `origin` starts a new listing, so drop the cursor when you do. With `updated_since` it becomes a change feed for keeping a copy in sync: only sessions changed since then, oldest change first, deleted ones included with `deletedAt` set. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessions'];
     put?: never;
@@ -1463,7 +1595,7 @@ export interface paths {
     put?: never;
     /**
      * Create a research config
-     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules recurring runs.
+     * @description Saves a research configuration: what a run searches for and the rules that decide what it proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers outside their documented range are rejected with 422. A `cadence` other than `off` schedules recurring runs.
      */
     post: operations['createDataLakeResearchConfig'];
     delete?: never;
@@ -2737,7 +2869,7 @@ export interface paths {
     put?: never;
     /**
      * Submit a new version of a Skill Market listing
-     * @description Submits the source skill's current content as the listing's next version. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
+     * @description Submits the source skill's current content as the listing's next version. With `from_skill_id`, an administrator of the listing's organization or Space submits their own imported copy instead. Every version is safety-scanned. A clean version goes live at once; one that needs a human waits in review, and importers keep receiving the previous approved version until it is approved. The body is optional.
      */
     post: operations['submitSkillMarketListingVersion'];
     delete?: never;
@@ -2959,11 +3091,15 @@ export interface paths {
     };
     /**
      * List live functions
-     * @description Lists the key owner's live functions: Python artifacts saved as functions and promoted after their tests passed on the server. Drafts and turned-off functions are not listed. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.
+     * @description Lists the live functions the key owner reaches: Python artifacts saved as functions and promoted after their tests passed on the server. `group` says whose each one is. A function shared with the key owner is listed before they review it, with `review_status: "needs_review"`, and can be called once it reads `allowed`. Drafts and turned-off functions are not listed. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.
      */
     get: operations['listFunctions'];
     put?: never;
-    post?: never;
+    /**
+     * Create a draft function
+     * @description Saves `code` as a new Python artifact of the key owner and pins it as a draft function. Run its tests and promote it to make it live. The name in `contract` is fixed from here on.
+     */
+    post: operations['createFunction'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2979,11 +3115,39 @@ export interface paths {
     };
     /**
      * Get a live function
-     * @description Returns one live function with its contract: `input_schema` and `output_schema` are the JSON Schemas its inputs and outputs must fit, with each number field naming its `unit`.
+     * @description Returns one live function with its contract: `input_schema` and `output_schema` are the JSON Schemas its inputs and outputs must fit, with each number field naming its `unit`. A function shared with the key owner reads the same before and after their review, with who shared it and the `review_hash` an allow sends back. Never the code or its data.
      */
     get: operations['getFunction'];
     put?: never;
     post?: never;
+    /**
+     * Delete your function
+     * @description Deletes the function with its pinned code, data files, and shares. Its artifact and the files its data came from stay.
+     */
+    delete: operations['deleteFunction'];
+    options?: never;
+    head?: never;
+    /**
+     * Turn your function on or off, or set its chat approval
+     * @description Sets one setting. `enabled: false` turns the function off: nobody can call it, and it stays saved and shared for when you turn it back on.
+     */
+    patch: operations['updateFunction'];
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/review': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Allow a function shared with you, or withdraw the allow
+     * @description Records the key owner's review of a function another person shared with them, as the review in the app does. `action: "allow"` with the `review_hash` read from `GET /api/v1/functions/{id}` lets them call it. `action: "withdraw"` takes the allow back, so calls are refused with `review_required` until they allow it again. An allow keeps the mode the key owner chose in the app for when chat and agent runs ask before a call; this route does not set it. Answers the function as `GET /api/v1/functions/{id}` reads it. Only a shared function can be reviewed: the key owner's own needs none.
+     */
+    post: operations['reviewFunction'];
     delete?: never;
     options?: never;
     head?: never;
@@ -3030,6 +3194,274 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/functions/calls/{call_id}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel an asynchronous function call
+     * @description Cancels an asynchronous call that is `queued` or `running` and returns it as `finished` with `outcome: "cancelled"`. A queued call never runs. A running call is left to end, but what it returns is discarded and never polled. A call that already finished is returned unchanged. Only the person whose key made the call can cancel it.
+     */
+    post: operations['cancelFunctionCall'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/mine': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List your functions in every state
+     * @description Lists the key owner's own functions: drafts, live, and turned off, without their code. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.
+     */
+    get: operations['listAuthoredFunctions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/source': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read your function with its code
+     * @description Returns one of your own functions in any state with its pinned code, its stored contract, its examples, data, sources, and share, and the run of its last promotion.
+     */
+    get: operations['getAuthoredFunction'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/code': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Save new code for your function
+     * @description Writes `code` as a new version of the function artifact and pins it, which returns the function to draft. A live function stays callable at its last promotion until you promote it again. The name cannot change, and a contract that would break callers of the promoted one is refused.
+     */
+    put: operations['saveFunctionCode'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/examples': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the worked examples of your function
+     * @description Saves every worked example, each checked against the contract as a declared test is. A promotion runs them on the server, and one passing cited example makes the function `verified`. Changing the examples of a live function makes it `unverified` until the next promotion.
+     */
+    put: operations['setFunctionExamples'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/test-runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Run the tests of your function on the server
+     * @description Runs the tests the pinned code declares on the server, one call each, within 45 s. The tests come from the server's own read of the code. A passing case is kept for the next promotion; cases the budget did not reach come back `not_run`, so send their names in `tests` to run them.
+     */
+    post: operations['runFunctionTests'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/data': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pin a data file to your function
+     * @description Copies a file you uploaded into the function, read at `/data/<name>` on every call. Pinning returns the function to draft.
+     */
+    post: operations['pinFunctionData'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/data/{name}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Unpin a data file from your function
+     * @description Removes a pinned data file, which returns the function to draft. The file you uploaded stays.
+     */
+    delete: operations['unpinFunctionData'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the sources of your function
+     * @description Saves every source: an https URL on an origin an administrator allowed, read at `/data/<name>`. A `live` source is fetched on each call, a `pinned` one once at promotion. A change returns the function to draft.
+     */
+    put: operations['setFunctionSources'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/promote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Promote your function to live
+     * @description Makes the function live once every declared test and worked example has passed on the server on this pin. Passes from earlier test runs are reused and the rest run within 45 s. Anyone the function is shared with calls the new promotion.
+     */
+    post: operations['promoteFunction'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/share': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read the share of your function
+     * @description Returns who the function is shared with, and the display names of the people named.
+     */
+    get: operations['getFunctionShare'];
+    /**
+     * Share your function
+     * @description Replaces the share of a live function: people by id, and a project or an organization you belong to. Each person reviews the function before calling it, and calls its last promotion. Removing someone also removes their review.
+     */
+    put: operations['shareFunction'];
+    post?: never;
+    /**
+     * Stop sharing your function
+     * @description Removes every person, project, and organization from the share, and their reviews.
+     */
+    delete: operations['unshareFunction'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/recipient': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find a person to share your function with
+     * @description Returns the id and display name of the account holding exactly `email`, to name in a share. Limited to 20 lookups a minute.
+     */
+    get: operations['findFunctionRecipient'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/functions/{id}/calls': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Summarize the calls of your function
+     * @description Counts the calls of the last 30 days by outcome and lists the latest few, yours and those of the people it is shared with. Never the inputs or outputs, and never who a recipient is.
+     */
+    get: operations['getFunctionCallSummary'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3052,7 +3484,7 @@ export interface components {
       name?: string;
     };
     /**
-     * @description Outcome fields of the quest polled at `GET /api/v1/quests/{id}` after this ACK. A finished turn that failed is `status: "done"` with `type: "error"` and the failure text in `reply`, so a caller reading `reply` alone cannot tell a failure from an answer - check `type` first, and also treat a terminal `status: "stopped"` (a missing session, a user-cancelled turn) as failure even though it never sets `type`. `errorCode` is an optional refinement of `type: "error"`, present only for a classified failure; credit exhaustion arrives here as `insufficient_credits`, the same vocabulary the synchronous 422s on `/api/ai/music`, `/api/ai/sound-effects` and `/api/ai/tts` use, and a spending pause that lands after the ACK arrives as `spend_frozen`. An older queued QuestMaster start can instead settle with `free_quest_limit_reached`; new exhausted starts are refused synchronously with 403 before a quest exists. `QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current throw site on this endpoint raises it as a quest errorCode: its only one, the embed chat route's pre-flight 422, fires outside the process try/catch that would classify it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses arrives as `content_blocked`; do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or overload - have NO `errorCode`; its absence does not mean success, only that the failure is unclassified. A recovered stuck quest that still has renderable content is not a failure at all: it keeps `type: "message"` even though it did not finish, so a caller gets the content rather than an error. `fallbackInfo` is present only when the requested model failed and another model produced the reply: `fallbackModel` answered, `primaryModel` is what was asked for, and `reason` is the error from the first failed attempt on the requested model. The poll body carries further fields not modelled here, including `images`, `files`, `toolPayloads`, `promptMeta`, and the attachment report (`attachmentNotices`/`attachmentDelivery`) - only the outcome subset is modelled here.
+     * @description Outcome fields of the quest polled at `GET /api/v1/quests/{id}` after this ACK. A finished turn that failed is `status: "done"` with `type: "error"` and the failure text in `reply`, so a caller reading `reply` alone cannot tell a failure from an answer - check `type` first, and also treat a terminal `status: "stopped"` (a missing session, a user-cancelled turn) as failure even though it never sets `type`. `errorCode` is an optional refinement of `type: "error"`, present only for a classified failure; credit exhaustion arrives here as `insufficient_credits`, the same vocabulary the synchronous 422s on `/api/ai/music`, `/api/ai/sound-effects` and `/api/ai/tts` use, and a spending pause that lands after the ACK arrives as `spend_frozen`. A quest that settled before the in-chat QuestMaster plan was retired can still carry `free_quest_limit_reached`; no current turn raises it. `QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current throw site on this endpoint raises it as a quest errorCode: its only one, the embed chat route's pre-flight 422, fires outside the process try/catch that would classify it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses arrives as `content_blocked`; do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or overload - have NO `errorCode`; its absence does not mean success, only that the failure is unclassified. A recovered stuck quest that still has renderable content is not a failure at all: it keeps `type: "message"` even though it did not finish, so a caller gets the content rather than an error. `fallbackInfo` is present only when the requested model failed and another model produced the reply: `fallbackModel` answered, `primaryModel` is what was asked for, and `reason` is the error from the first failed attempt on the requested model. The poll body carries further fields not modelled here, including `images`, `files`, `toolPayloads`, `promptMeta`, and the attachment report (`attachmentNotices`/`attachmentDelivery`) - only the outcome subset is modelled here.
      * @example {
      *       "id": "664f1c2b9a1e4d0012ab34cd",
      *       "status": "done",
@@ -3170,11 +3602,20 @@ export interface components {
        */
       status: 'queued' | 'running' | 'finished';
       /**
-       * @description How a finished call ended: `ok` carries `output`; any other outcome carries `error`.
+       * @description How a finished call ended: `ok` carries `output`; any other outcome carries `error`. `cancelled` means its caller cancelled it, and nothing it returned is kept.
        * @enum {string}
        */
       outcome?:
-        'ok' | 'input_invalid' | 'output_invalid' | 'error' | 'timeout' | 'memory' | 'output_too_large' | 'refused';
+        | 'ok'
+        | 'input_invalid'
+        | 'output_invalid'
+        | 'error'
+        | 'timeout'
+        | 'memory'
+        | 'output_too_large'
+        | 'refused'
+        | 'data_mismatch'
+        | 'cancelled';
       /** @description The outputs, checked against `output_schema`. */
       output?: {
         [key: string]: unknown;
@@ -3209,7 +3650,7 @@ export interface components {
         /** @description Other functions the call used. Always empty today. */
         uses: unknown[];
         /** @enum {string|null} */
-        trust_label: 'verified' | 'unverified' | null;
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @enum {string} */
         surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
         duration_ms: number;
@@ -3334,7 +3775,6 @@ export interface components {
       errorCode?:
         | 'account_suspended'
         | 'model_requires_subscription'
-        | 'free_quest_limit_reached'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'spend_frozen';
@@ -3450,6 +3890,7 @@ export interface components {
       toolMode?: 'fast' | 'smart';
       /** @description Explicit tool ids to offer the model. A non-empty array enables tools on its own; no companion `toolMode` or `enableTools` is required. Merged with the auto-selected set under `toolMode: "smart"`, and ignored under `toolMode: "fast"`. This list ADDS to what is offered rather than restricting it - the server still offers tools of its own (for example knowledge retrieval when the session has reachable documents). Unrecognized ids are dropped rather than rejecting the request; the response reports the surviving set as `tools.effectiveTools` and the ids that are not tools in this deployment as `tools.unrecognizedTools`, since no endpoint enumerates the valid ids. `unrecognizedTools` is reported under every `toolMode` - it describes the ids, not what the mode did with them - so under `toolMode: "fast"` an id can be absent from `effectiveTools` (the mode discarded it) without being unrecognized. Both reported lists are deduplicated, and `unrecognizedTools` names at most the first 10 distinct ids. */
       tools?: string[];
+      /** @description Deprecated and ignored. The in-chat QuestMaster plan this used to start has been retired. */
       enableQuestMaster?: boolean;
       enableMementos?: boolean;
       enableAgents?: boolean;
@@ -3557,6 +3998,11 @@ export interface components {
         tool_name?: string;
       }[];
       total_iterations: number | null;
+      /** @description Progress through a known number of steps, for a determinate progress display. `completed` and `total` count the same steps, which are not ReAct iterations, so do not pair `total` with `total_iterations`. The whole object is null when the executor cannot predict a total for this run, which is the common case: show indeterminate progress then. A run that has finished its last step can still be `running` while it writes its answer, so treat `status` as the source of truth for whether it is done. */
+      step_progress: {
+        completed: number;
+        total: number;
+      } | null;
       created_at: string;
       updated_at: string;
     };
@@ -3615,6 +4061,16 @@ export interface components {
       firstCreated: string;
       /** Format: date-time */
       lastUpdated: string;
+      /**
+       * Format: date-time
+       * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+       */
+      updatedAt?: string;
+      /**
+       * Format: date-time
+       * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+       */
+      deletedAt?: string;
     };
     updateSessionResponse200: {
       id: string;
@@ -3644,6 +4100,16 @@ export interface components {
       firstCreated: string;
       /** Format: date-time */
       lastUpdated: string;
+      /**
+       * Format: date-time
+       * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+       */
+      updatedAt?: string;
+      /**
+       * Format: date-time
+       * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+       */
+      deletedAt?: string;
     };
     /**
      * @example {
@@ -3708,6 +4174,16 @@ export interface components {
       firstCreated: string;
       /** Format: date-time */
       lastUpdated: string;
+      /**
+       * Format: date-time
+       * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+       */
+      updatedAt?: string;
+      /**
+       * Format: date-time
+       * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+       */
+      deletedAt?: string;
     };
     /**
      * @default {}
@@ -3992,6 +4468,8 @@ export interface components {
             name: string;
             arguments?: string;
             id?: string;
+            /** @description Gemini only, and only when the model returned one. A client that runs the tool itself sends it back unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later never see that call or its result. */
+            thought_signature?: string;
           }[];
           usage?: {
             inputTokens?: number;
@@ -4230,6 +4708,7 @@ export interface components {
                   input: {
                     [key: string]: unknown;
                   };
+                  thought_signature?: string;
                 } & {
                   [key: string]: unknown;
                 })
@@ -4455,6 +4934,190 @@ export interface components {
          */
         cacheTtl?: '5m' | '1h';
       };
+    };
+    /**
+     * @example {
+     *       "type": "delta",
+     *       "quest_id": "664f1c2b9a1e4d0012ab34cd",
+     *       "slot": 0,
+     *       "text": "The report covers"
+     *     }
+     */
+    createSessionTurnResponse200:
+      | {
+          /** @enum {string} */
+          type: 'meta';
+          requestId: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'turn';
+          quest_id: string;
+          session_id: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'delta';
+          quest_id: string;
+          slot: number;
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'replace';
+          quest_id: string;
+          slot: number;
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          type: 'settled';
+          quest_id: string;
+          /** @enum {string} */
+          status: 'done' | 'stopped';
+          failed: boolean;
+          credits_used?: number;
+          /** @enum {string} */
+          error_code?:
+            | 'insufficient_credits'
+            | 'spend_cap_exceeded'
+            | 'spend_frozen'
+            | 'free_quest_limit_reached'
+            | 'run_budget_exhausted'
+            | 'content_blocked';
+        }
+      | {
+          /** @enum {string} */
+          type: 'error';
+          message: string;
+          requestId?: string;
+          /** @enum {string} */
+          code?:
+            | 'insufficient_credits'
+            | 'spend_cap_exceeded'
+            | 'spend_frozen'
+            | 'free_quest_limit_reached'
+            | 'run_budget_exhausted'
+            | 'invalid_request'
+            | 'provider_error'
+            | 'provider_rejected'
+            | 'content_blocked'
+            | 'output_budget_exhausted';
+        };
+    createSessionTurnResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'invalid_request'
+        | 'unknown_model'
+        | 'assistant_prefill_unsupported'
+        | 'tool_search_unsupported'
+        | 'all_tools_deferred'
+        | 'deferred_tool_cache_control'
+        | 'unknown_tool_reference'
+        | 'tool_changes_unsupported'
+        | 'invalid_tool_change'
+        | 'end_user_id_not_allowed'
+        | 'invalid_end_user_id';
+    };
+    createSessionTurnResponse403: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed'
+        | 'spend_frozen';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
+       * @enum {string}
+       */
+      frozenScope?: 'user' | 'organization' | 'api_key';
+      /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
+      frozenAt?: string;
+    };
+    createSessionTurnResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'insufficient_credits'
+        | 'spend_cap_exceeded'
+        | 'spend_frozen'
+        | 'free_quest_limit_reached'
+        | 'run_budget_exhausted';
+    };
+    /**
+     * @example {
+     *       "session_id": "664f1c2b9a1e4d0012ab34cd",
+     *       "message": "Summarize the attached report.",
+     *       "model": "claude-opus-4-8"
+     *     }
+     */
+    createSessionTurnRequest: {
+      /** @description The session (notebook) to add the turn to. It must already exist. */
+      session_id: string;
+      /** @description The user message for this turn. */
+      message: string;
+      /** @description Model id, as listed by `GET /api/v1/models`. */
+      model: string;
+      temperature?: number;
+      top_p?: number;
+      /** @description Output ceiling. Omit it to let the server size it for the model. */
+      max_tokens?: number;
+      thinking?: {
+        enabled: boolean;
+        budget_tokens?: number;
+      };
+      /** @description Files attached to this message. */
+      message_file_ids?: string[];
+      /** @description Workbench files to put in context for this turn. */
+      fab_file_ids?: string[];
+      /** @description Earlier turns of the session to send as context. Defaults to 10. 14 is reserved and rejected with 422. */
+      history_count?: number;
+      /**
+       * @description How much of the system stack to place in front of the model. Unset keeps the full stack the web app uses.
+       * @enum {string}
+       */
+      prompt_mode?: 'raw' | 'grounded' | 'surface';
+      /** @description Organization to bill. `null` bills personal credits; omitted uses the caller default. */
+      organization_id?: string | null;
+      /** @description Epoch ms when the client submitted the message, for the turn timing log. */
+      client_submitted_at?: number;
     };
     /**
      * @example {
@@ -5736,7 +6399,7 @@ export interface components {
      *         "mcp_server": false,
      *         "custom_mcp_connectors": false,
      *         "mementos": false,
-     *         "quest_master": true,
+     *         "quest_master": false,
      *         "rapid_reply": true,
      *         "research_engine": true,
      *         "team_plan": false,
@@ -5809,6 +6472,7 @@ export interface components {
         mcp_server: boolean;
         custom_mcp_connectors: boolean;
         mementos: boolean;
+        /** @description Deprecated: the in-chat QuestMaster plan feature was removed. Always false. */
         quest_master: boolean;
         rapid_reply: boolean;
         research_engine: boolean;
@@ -6480,7 +7144,7 @@ export interface components {
            */
           state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
         };
-        /** @description Present when the decision is a question an agent asked. A decision carries `approval` or `question`, never both. */
+        /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
         question?: {
           /** @description The agent turn that asked the question. */
           questId: string;
@@ -6494,14 +7158,172 @@ export interface components {
            */
           state: 'open' | 'answered' | 'superseded';
         };
+        /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+        followUp?: {
+          /**
+           * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          kind: 'actionItem' | 'followUpEmail' | 'reminder';
+          /**
+           * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          state: 'pending' | 'approved' | 'dismissed';
+          /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+          remindAt: string | null;
+        };
         /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
         draftReply?: {
-          /** @description The source email's sender as received, unverified. */
+          /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
           to: string;
           subject: string;
           body: string;
         };
       }[];
+    };
+    composeFollowUpBriefResponse202: {
+      id: string;
+      /** @enum {string} */
+      status: 'composing' | 'ready' | 'failed';
+      /** @description ISO 8601 timestamp. */
+      createdAt: string;
+      /** @description ISO 8601 timestamp; null until the brief is ready. */
+      composedAt: string | null;
+      /** @description ISO 8601 start of the activity window the brief covers. */
+      periodStart: string;
+      /** @description ISO 8601 end of the activity window the brief covers. */
+      periodEnd: string;
+      headline: string | null;
+      happened: {
+        /** @description Stable within the brief. */
+        id: string;
+        text: string;
+        /** @description The record the item came from, when it was not agent activity. */
+        source?:
+          | {
+              /** @enum {string} */
+              kind: 'email';
+              /** @description The ingested email the item was triaged from. */
+              emailId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'delegation';
+              /** @description The item you delegated; read it with `GET /api/v1/delegations/{id}`. */
+              delegationId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'obligation';
+              /** @description A confirmed obligation; read it with `GET /api/v1/obligations/{id}`. */
+              obligationId: string;
+            };
+      }[];
+      handled: {
+        /** @description Stable within the brief. */
+        id: string;
+        text: string;
+        /** @description The record the item came from, when it was not agent activity. */
+        source?:
+          | {
+              /** @enum {string} */
+              kind: 'email';
+              /** @description The ingested email the item was triaged from. */
+              emailId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'delegation';
+              /** @description The item you delegated; read it with `GET /api/v1/delegations/{id}`. */
+              delegationId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'obligation';
+              /** @description A confirmed obligation; read it with `GET /api/v1/obligations/{id}`. */
+              obligationId: string;
+            };
+      }[];
+      decisions: {
+        /** @description Stable within the brief. */
+        id: string;
+        text: string;
+        /** @description The record the item came from, when it was not agent activity. */
+        source?:
+          | {
+              /** @enum {string} */
+              kind: 'email';
+              /** @description The ingested email the item was triaged from. */
+              emailId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'delegation';
+              /** @description The item you delegated; read it with `GET /api/v1/delegations/{id}`. */
+              delegationId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'obligation';
+              /** @description A confirmed obligation; read it with `GET /api/v1/obligations/{id}`. */
+              obligationId: string;
+            };
+        /** @description Present when the decision is an agent approval. `state` reflects the approval at fetch time; the pending-actions endpoints stay authoritative for a decision racing this read. */
+        approval?: {
+          questId: string;
+          /** @description The notebook holding the quest, where a client shows the approval card. */
+          sessionId: string;
+          pendingActionTs: number;
+          /**
+           * @description Live state of the approval at fetch time. Only `pending` can be approved or denied; a client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
+        };
+        /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
+        question?: {
+          /** @description The agent turn that asked the question. */
+          questId: string;
+          /** @description The notebook the reply continues. */
+          sessionId: string;
+          /** @description Suggested answers, in order; `choiceIndex` on a reply refers to this list. */
+          options: string[];
+          /**
+           * @description Live state of the question at fetch time. Only `open` can be replied to; a client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          state: 'open' | 'answered' | 'superseded';
+        };
+        /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+        followUp?: {
+          /**
+           * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          kind: 'actionItem' | 'followUpEmail' | 'reminder';
+          /**
+           * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          state: 'pending' | 'approved' | 'dismissed';
+          /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+          remindAt: string | null;
+        };
+        /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
+        draftReply?: {
+          /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
+          to: string;
+          subject: string;
+          body: string;
+        };
+      }[];
+    };
+    composeFollowUpBriefRequest: {
+      /** @description The dictated memo, as transcribed on the device. */
+      transcript: string;
+      /** @description IANA zone used to read times like "tomorrow at 9" in the memo; defaults to the brief schedule zone. */
+      timeZone?: string;
     };
     listBriefsResponse200: {
       /** @description Most recent first. */
@@ -6604,7 +7426,7 @@ export interface components {
              */
             state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
           };
-          /** @description Present when the decision is a question an agent asked. A decision carries `approval` or `question`, never both. */
+          /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
           question?: {
             /** @description The agent turn that asked the question. */
             questId: string;
@@ -6618,9 +7440,24 @@ export interface components {
              */
             state: 'open' | 'answered' | 'superseded';
           };
+          /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+          followUp?: {
+            /**
+             * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+             * @enum {string}
+             */
+            kind: 'actionItem' | 'followUpEmail' | 'reminder';
+            /**
+             * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+             * @enum {string}
+             */
+            state: 'pending' | 'approved' | 'dismissed';
+            /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+            remindAt: string | null;
+          };
           /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
           draftReply?: {
-            /** @description The source email's sender as received, unverified. */
+            /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
             to: string;
             subject: string;
             body: string;
@@ -6727,7 +7564,7 @@ export interface components {
            */
           state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
         };
-        /** @description Present when the decision is a question an agent asked. A decision carries `approval` or `question`, never both. */
+        /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
         question?: {
           /** @description The agent turn that asked the question. */
           questId: string;
@@ -6741,9 +7578,24 @@ export interface components {
            */
           state: 'open' | 'answered' | 'superseded';
         };
+        /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+        followUp?: {
+          /**
+           * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          kind: 'actionItem' | 'followUpEmail' | 'reminder';
+          /**
+           * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+           * @enum {string}
+           */
+          state: 'pending' | 'approved' | 'dismissed';
+          /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+          remindAt: string | null;
+        };
         /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
         draftReply?: {
-          /** @description The source email's sender as received, unverified. */
+          /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
           to: string;
           subject: string;
           body: string;
@@ -6804,6 +7656,70 @@ export interface components {
       /** @description IANA time zone name, e.g. `America/New_York`. Send the device zone on every save. */
       timeZone: string;
     };
+    getBusyBlocksResponse200: {
+      enabled: boolean;
+      /** @description Stored blocks after merging overlaps and dropping ones already briefed. */
+      blocks: {
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval starts.
+         */
+        start: string;
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval ends; after `start`.
+         */
+        end: string;
+      }[];
+      /** @description ISO 8601 instant the next block ends and its brief is due; null when off or none is pending. */
+      nextBlockBriefAt: string | null;
+    };
+    putBusyBlocksResponse200: {
+      enabled: boolean;
+      /** @description Stored blocks after merging overlaps and dropping ones already briefed. */
+      blocks: {
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval starts.
+         */
+        start: string;
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval ends; after `start`.
+         */
+        end: string;
+      }[];
+      /** @description ISO 8601 instant the next block ends and its brief is due; null when off or none is pending. */
+      nextBlockBriefAt: string | null;
+    };
+    /**
+     * @example {
+     *       "enabled": true,
+     *       "blocks": [
+     *         {
+     *           "start": "2026-11-20T15:00:00.000Z",
+     *           "end": "2026-11-20T16:00:00.000Z"
+     *         }
+     *       ]
+     *     }
+     */
+    putBusyBlocksRequest: {
+      /** @description Whether a brief is composed when a busy block ends. Disabling clears the stored blocks. */
+      enabled: boolean;
+      /** @description Busy intervals from the device calendar, times only; replaces the stored list. Empty is valid. */
+      blocks: {
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval starts.
+         */
+        start: string;
+        /**
+         * Format: date-time
+         * @description ISO 8601 instant the busy interval ends; after `start`.
+         */
+        end: string;
+      }[];
+    };
     listAssistantInstructionsResponse200: {
       /** @description Oldest first. */
       instructions: {
@@ -6839,6 +7755,27 @@ export interface components {
       /** @description The instruction, trimmed. Whitespace-only text is rejected. */
       text: string;
     };
+    getInterruptionFeedbackResponse200: {
+      feedback: {
+        agent_completed?: boolean;
+        agent_failed?: boolean;
+      };
+    };
+    setInterruptionFeedbackResponse200: {
+      feedback: {
+        agent_completed?: boolean;
+        agent_failed?: boolean;
+      };
+    };
+    /**
+     * @example {
+     *       "agent_completed": true
+     *     }
+     */
+    setInterruptionFeedbackRequest: {
+      agent_completed?: boolean;
+      agent_failed?: boolean;
+    };
     replyToBriefDecisionResponse202: {
       /** @description The agent run continuing the conversation with your reply. */
       executionId: string;
@@ -6851,14 +7788,178 @@ export interface components {
       /** @description Index into the question `options` when the reply picks one of them; recorded on the question. */
       choiceIndex?: number;
     };
+    editBriefDecisionResponse200: {
+      /** @description Stable within the brief. */
+      id: string;
+      text: string;
+      /** @description The record the item came from, when it was not agent activity. */
+      source?:
+        | {
+            /** @enum {string} */
+            kind: 'email';
+            /** @description The ingested email the item was triaged from. */
+            emailId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'delegation';
+            /** @description The item you delegated; read it with `GET /api/v1/delegations/{id}`. */
+            delegationId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'obligation';
+            /** @description A confirmed obligation; read it with `GET /api/v1/obligations/{id}`. */
+            obligationId: string;
+          };
+      /** @description Present when the decision is an agent approval. `state` reflects the approval at fetch time; the pending-actions endpoints stay authoritative for a decision racing this read. */
+      approval?: {
+        questId: string;
+        /** @description The notebook holding the quest, where a client shows the approval card. */
+        sessionId: string;
+        pendingActionTs: number;
+        /**
+         * @description Live state of the approval at fetch time. Only `pending` can be approved or denied; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
+      };
+      /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
+      question?: {
+        /** @description The agent turn that asked the question. */
+        questId: string;
+        /** @description The notebook the reply continues. */
+        sessionId: string;
+        /** @description Suggested answers, in order; `choiceIndex` on a reply refers to this list. */
+        options: string[];
+        /**
+         * @description Live state of the question at fetch time. Only `open` can be replied to; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'open' | 'answered' | 'superseded';
+      };
+      /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+      followUp?: {
+        /**
+         * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        kind: 'actionItem' | 'followUpEmail' | 'reminder';
+        /**
+         * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'pending' | 'approved' | 'dismissed';
+        /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+        remindAt: string | null;
+      };
+      /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
+      draftReply?: {
+        /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
+        to: string;
+        subject: string;
+        body: string;
+      };
+    };
+    editBriefDecisionRequest: {
+      text?: string;
+      /** @description Fields of a `followUpEmail` draft to replace. */
+      draftReply?: {
+        to?: string;
+        subject?: string;
+        body?: string;
+      };
+      /**
+       * Format: date-time
+       * @description New ISO 8601 due instant of a `reminder`.
+       */
+      remindAt?: string;
+    };
+    resolveBriefDecisionResponse200: {
+      /** @description Stable within the brief. */
+      id: string;
+      text: string;
+      /** @description The record the item came from, when it was not agent activity. */
+      source?:
+        | {
+            /** @enum {string} */
+            kind: 'email';
+            /** @description The ingested email the item was triaged from. */
+            emailId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'delegation';
+            /** @description The item you delegated; read it with `GET /api/v1/delegations/{id}`. */
+            delegationId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'obligation';
+            /** @description A confirmed obligation; read it with `GET /api/v1/obligations/{id}`. */
+            obligationId: string;
+          };
+      /** @description Present when the decision is an agent approval. `state` reflects the approval at fetch time; the pending-actions endpoints stay authoritative for a decision racing this read. */
+      approval?: {
+        questId: string;
+        /** @description The notebook holding the quest, where a client shows the approval card. */
+        sessionId: string;
+        pendingActionTs: number;
+        /**
+         * @description Live state of the approval at fetch time. Only `pending` can be approved or denied; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'pending' | 'approved' | 'denied' | 'replaced' | 'lapsed' | 'resolved';
+      };
+      /** @description Present when the decision is a question an agent asked. A decision carries at most one of `approval`, `question` and `followUp`. */
+      question?: {
+        /** @description The agent turn that asked the question. */
+        questId: string;
+        /** @description The notebook the reply continues. */
+        sessionId: string;
+        /** @description Suggested answers, in order; `choiceIndex` on a reply refers to this list. */
+        options: string[];
+        /**
+         * @description Live state of the question at fetch time. Only `open` can be replied to; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'open' | 'answered' | 'superseded';
+      };
+      /** @description Present when the decision is a follow-up proposed from a dictated memo; act on it through `/api/v1/briefs/{id}/decisions/{decisionId}`. */
+      followUp?: {
+        /**
+         * @description What the follow-up proposes. A `followUpEmail` carries its draft in the decision `draftReply`. A client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        kind: 'actionItem' | 'followUpEmail' | 'reminder';
+        /**
+         * @description Only `pending` can be edited, approved or dismissed; a client should treat an unknown value as not actionable.
+         * @enum {string}
+         */
+        state: 'pending' | 'approved' | 'dismissed';
+        /** @description ISO 8601 instant a `reminder` is due; null when none was understood, and always null on other kinds. */
+        remindAt: string | null;
+      };
+      /** @description Proposed reply for the user to review; nothing sends it. Model-written from third-party email content, so treat every field as untrusted text. */
+      draftReply?: {
+        /** @description The source email's sender as received, unverified. On a follow-up email it is the recipient the user dictated, which may be a name rather than an address until the user edits it. */
+        to: string;
+        subject: string;
+        body: string;
+      };
+    };
+    resolveBriefDecisionRequest: {
+      /** @enum {string} */
+      outcome: 'approve' | 'dismiss';
+    };
     getPendingDecisionCountResponse200: {
       /** @description Decisions waiting on you: `approvals` plus `briefDecisions`. Nothing is counted twice. */
       count: number;
       /** @description Agent approvals still open in your notebooks: raised within the last 15 minutes and not yet answered. */
       approvals: number;
-      /** @description Decisions in your latest ready brief that are not agent approvals. An approval decision in the brief is counted under `approvals` while it is open, and not at all once it was answered or lapsed. */
+      /** @description Unanswered decisions that are not agent approvals, in your latest regular ready brief and the busy-block briefs readied since it. An approval decision in a brief is counted under `approvals` while it is open, and not at all once it was answered or lapsed. */
       briefDecisions: number;
-      /** @description The latest ready brief `briefDecisions` comes from; null when there is none. */
+      /** @description The latest ready brief, the one a client shows by default; null when there is none. */
       briefId: string | null;
     };
     createDelegationResponse202: {
@@ -7588,9 +8689,6 @@ export interface components {
             | 'create_data_lake'
             | 'save_content_to_data_lake'
             | 'delegate_to_agent'
-            | 'optihashi_schedule'
-            | 'optihashi_formulate'
-            | 'optihashi_edit_problem'
             | 'navigate_view'
             | 'generate_jupyter_notebook'
             | 'excel_generation'
@@ -9464,6 +10562,16 @@ export interface components {
       firstCreated: string;
       /** Format: date-time */
       lastUpdated: string;
+      /**
+       * Format: date-time
+       * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+       */
+      updatedAt?: string;
+      /**
+       * Format: date-time
+       * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+       */
+      deletedAt?: string;
     };
     /**
      * @example {
@@ -9541,6 +10649,16 @@ export interface components {
         firstCreated: string;
         /** Format: date-time */
         lastUpdated: string;
+        /**
+         * Format: date-time
+         * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+         */
+        updatedAt?: string;
+        /**
+         * Format: date-time
+         * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+         */
+        deletedAt?: string;
       }[];
       next_cursor: string | null;
     };
@@ -9572,6 +10690,16 @@ export interface components {
       firstCreated: string;
       /** Format: date-time */
       lastUpdated: string;
+      /**
+       * Format: date-time
+       * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+       */
+      updatedAt?: string;
+      /**
+       * Format: date-time
+       * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+       */
+      deletedAt?: string;
     };
     listSessionQuestsResponse200: {
       data: {
@@ -9618,6 +10746,13 @@ export interface components {
           };
           /** @description When the approval was requested, in Unix milliseconds. It lapses after 15 minutes. */
           ts: number;
+          /** @description Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval. */
+          customConnector?: {
+            /** @description The connection the call goes to, as named in the product. */
+            displayName: string;
+            /** @description The host the connection sends the call to. */
+            urlHost: string;
+          };
         };
       }[];
       next_cursor: string | null;
@@ -13930,6 +15065,16 @@ export interface components {
         firstCreated: string;
         /** Format: date-time */
         lastUpdated: string;
+        /**
+         * Format: date-time
+         * @description When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only with chat activity. Absent only on sessions older than this field.
+         */
+        updatedAt?: string;
+        /**
+         * Format: date-time
+         * @description Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.
+         */
+        deletedAt?: string;
       }[];
       next_cursor: string | null;
     };
@@ -15075,6 +16220,17 @@ export interface components {
         created_at: string;
       };
     };
+    submitSkillMarketListingVersionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'stale_base' | 'pending_by_other';
+    };
     /**
      * @default {}
      * @example {}
@@ -15082,6 +16238,10 @@ export interface components {
     submitSkillMarketListingVersionRequest: {
       /** @description Replaces the listing tags once the version is accepted. */
       tags?: string[];
+      /** @description Your imported copy of this listing to submit, instead of the author's source skill. Organization and Space listings only; you must administer the organization or Space. */
+      from_skill_id?: string;
+      /** @description Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
     };
     importSkillMarketListingResponse200: {
       skill: {
@@ -15722,14 +16882,24 @@ export interface components {
     listFunctionsResponse200: {
       data: {
         id: string;
-        /** @description The function's name, fixed when it was saved. */
+        /** @description The function's name, fixed when it was saved. When two functions the key owner reaches share a name, a shared one ends in `_` and the last six characters of its id. */
         slug: string;
         description: string;
         /**
-         * @description `verified` when a cited worked example passed on the server at promotion; otherwise `unverified`.
+         * @description `own` is a function of the key owner; `shared` is one another person shared with them, by name, project, or organization; `platform` is one an admin offered to everyone signed in that no share reaches them by. A function both shared with them and offered lists as `shared`, and stays listed when the offer ends.
+         * @enum {string}
+         */
+        group: 'own' | 'shared' | 'platform';
+        /**
+         * @description Null on the key owner's own functions. On another's: `needs_review` until the key owner allows it, and again after its interface changes; `allowed` once they have; `withdrawn` after they took the allow back. Only `allowed` can be called. See `POST /api/v1/functions/{id}/review`.
          * @enum {string|null}
          */
-        trust_label: 'verified' | 'unverified' | null;
+        review_status: 'needs_review' | 'allowed' | 'withdrawn' | null;
+        /**
+         * @description `verified` when a cited worked example passed on the server at promotion; otherwise `unverified`. `platform` is a `verified` function curated and checked by Bike4Mind.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @description The artifact version the function runs. */
         pin_version: number;
         /** @description The promotion that made this pin live: 1 for the first. */
@@ -15741,14 +16911,24 @@ export interface components {
     getFunctionResponse200: {
       data: {
         id: string;
-        /** @description The function's name, fixed when it was saved. */
+        /** @description The function's name, fixed when it was saved. When two functions the key owner reaches share a name, a shared one ends in `_` and the last six characters of its id. */
         slug: string;
         description: string;
         /**
-         * @description `verified` when a cited worked example passed on the server at promotion; otherwise `unverified`.
+         * @description `own` is a function of the key owner; `shared` is one another person shared with them, by name, project, or organization; `platform` is one an admin offered to everyone signed in that no share reaches them by. A function both shared with them and offered lists as `shared`, and stays listed when the offer ends.
+         * @enum {string}
+         */
+        group: 'own' | 'shared' | 'platform';
+        /**
+         * @description Null on the key owner's own functions. On another's: `needs_review` until the key owner allows it, and again after its interface changes; `allowed` once they have; `withdrawn` after they took the allow back. Only `allowed` can be called. See `POST /api/v1/functions/{id}/review`.
          * @enum {string|null}
          */
-        trust_label: 'verified' | 'unverified' | null;
+        review_status: 'needs_review' | 'allowed' | 'withdrawn' | null;
+        /**
+         * @description `verified` when a cited worked example passed on the server at promotion; otherwise `unverified`. `platform` is a `verified` function curated and checked by Bike4Mind.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @description The artifact version the function runs. */
         pin_version: number;
         /** @description The promotion that made this pin live: 1 for the first. */
@@ -15762,8 +16942,97 @@ export interface components {
         output_schema: {
           [key: string]: unknown;
         };
+        /** @description Who shared the function, by display name. Null on the key owner's own. */
+        shared_by: {
+          name: string;
+        } | null;
+        /**
+         * @description How the function reaches the key owner: named, through a project or organization they belong to, or `signed_in` when an admin offered it to everyone signed in. Null on the key owner's own.
+         * @enum {string|null}
+         */
+        shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
+        /** @description The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
+        review_hash: string | null;
       };
     };
+    reviewFunctionResponse200: {
+      data: {
+        id: string;
+        /** @description The function's name, fixed when it was saved. When two functions the key owner reaches share a name, a shared one ends in `_` and the last six characters of its id. */
+        slug: string;
+        description: string;
+        /**
+         * @description `own` is a function of the key owner; `shared` is one another person shared with them, by name, project, or organization; `platform` is one an admin offered to everyone signed in that no share reaches them by. A function both shared with them and offered lists as `shared`, and stays listed when the offer ends.
+         * @enum {string}
+         */
+        group: 'own' | 'shared' | 'platform';
+        /**
+         * @description Null on the key owner's own functions. On another's: `needs_review` until the key owner allows it, and again after its interface changes; `allowed` once they have; `withdrawn` after they took the allow back. Only `allowed` can be called. See `POST /api/v1/functions/{id}/review`.
+         * @enum {string|null}
+         */
+        review_status: 'needs_review' | 'allowed' | 'withdrawn' | null;
+        /**
+         * @description `verified` when a cited worked example passed on the server at promotion; otherwise `unverified`. `platform` is a `verified` function curated and checked by Bike4Mind.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function runs. */
+        pin_version: number;
+        /** @description The promotion that made this pin live: 1 for the first. */
+        pin_seq: number | null;
+        updated_at: string;
+        /** @description A JSON Schema object: `type: "object"`, `properties`, `required` and `additionalProperties: false`. Each number field carries `unit`, an extension keyword naming its unit (`1` when dimensionless). */
+        input_schema: {
+          [key: string]: unknown;
+        };
+        /** @description A JSON Schema object: `type: "object"`, `properties`, `required` and `additionalProperties: false`. Each number field carries `unit`, an extension keyword naming its unit (`1` when dimensionless). */
+        output_schema: {
+          [key: string]: unknown;
+        };
+        /** @description Who shared the function, by display name. Null on the key owner's own. */
+        shared_by: {
+          name: string;
+        } | null;
+        /**
+         * @description How the function reaches the key owner: named, through a project or organization they belong to, or `signed_in` when an admin offered it to everyone signed in. Null on the key owner's own.
+         * @enum {string|null}
+         */
+        shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
+        /** @description The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
+        review_hash: string | null;
+      };
+    };
+    reviewFunctionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /**
+       * @description `review_conflict`: the interface changed since `review_hash` was read. `not_reviewed`: nothing to withdraw.
+       * @enum {string}
+       */
+      code?: 'review_conflict' | 'not_reviewed';
+    };
+    /**
+     * @example {
+     *       "action": "allow",
+     *       "review_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     *     }
+     */
+    reviewFunctionRequest:
+      | {
+          /** @enum {string} */
+          action: 'allow';
+          /** @description `review_hash` as `GET /api/v1/functions/{id}` returned it. */
+          review_hash: string;
+        }
+      | {
+          /** @enum {string} */
+          action: 'withdraw';
+        };
     invokeFunctionResponse200: {
       /** @description The outputs, checked against `output_schema`. */
       output: {
@@ -15799,7 +17068,7 @@ export interface components {
         /** @description Other functions the call used. Always empty today. */
         uses: unknown[];
         /** @enum {string|null} */
-        trust_label: 'verified' | 'unverified' | null;
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @enum {string} */
         surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
         duration_ms: number;
@@ -15811,6 +17080,33 @@ export interface components {
       call_id: string;
       /** @enum {string} */
       status: 'queued';
+    };
+    invokeFunctionResponse403: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'review_required';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
     };
     invokeFunctionResponse422: {
       error: string;
@@ -15840,7 +17136,15 @@ export interface components {
        * @enum {string}
        */
       outcome:
-        'ok' | 'input_invalid' | 'output_invalid' | 'error' | 'timeout' | 'memory' | 'output_too_large' | 'refused';
+        | 'ok'
+        | 'input_invalid'
+        | 'output_invalid'
+        | 'error'
+        | 'timeout'
+        | 'memory'
+        | 'output_too_large'
+        | 'refused'
+        | 'data_mismatch';
       /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
       stamp?: {
         function_id: string;
@@ -15871,7 +17175,7 @@ export interface components {
         /** @description Other functions the call used. Always empty today. */
         uses: unknown[];
         /** @enum {string|null} */
-        trust_label: 'verified' | 'unverified' | null;
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @enum {string} */
         surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
         duration_ms: number;
@@ -15918,7 +17222,7 @@ export interface components {
         /** @description Other functions the call used. Always empty today. */
         uses: unknown[];
         /** @enum {string|null} */
-        trust_label: 'verified' | 'unverified' | null;
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @enum {string} */
         surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
         duration_ms: number;
@@ -15954,11 +17258,20 @@ export interface components {
        */
       status: 'queued' | 'running' | 'finished';
       /**
-       * @description How a finished call ended: `ok` carries `output`; any other outcome carries `error`.
+       * @description How a finished call ended: `ok` carries `output`; any other outcome carries `error`. `cancelled` means its caller cancelled it, and nothing it returned is kept.
        * @enum {string}
        */
       outcome?:
-        'ok' | 'input_invalid' | 'output_invalid' | 'error' | 'timeout' | 'memory' | 'output_too_large' | 'refused';
+        | 'ok'
+        | 'input_invalid'
+        | 'output_invalid'
+        | 'error'
+        | 'timeout'
+        | 'memory'
+        | 'output_too_large'
+        | 'refused'
+        | 'data_mismatch'
+        | 'cancelled';
       /** @description The outputs, checked against `output_schema`. */
       output?: {
         [key: string]: unknown;
@@ -15993,7 +17306,7 @@ export interface components {
         /** @description Other functions the call used. Always empty today. */
         uses: unknown[];
         /** @enum {string|null} */
-        trust_label: 'verified' | 'unverified' | null;
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
         /** @enum {string} */
         surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
         duration_ms: number;
@@ -16005,6 +17318,2011 @@ export interface components {
         path: string;
         message: string;
       }[];
+    };
+    cancelFunctionCallResponse200: {
+      call_id: string;
+      /**
+       * @description `queued` and `running` carry nothing else; poll again. `finished` carries how the call ended.
+       * @enum {string}
+       */
+      status: 'queued' | 'running' | 'finished';
+      /**
+       * @description How a finished call ended: `ok` carries `output`; any other outcome carries `error`. `cancelled` means its caller cancelled it, and nothing it returned is kept.
+       * @enum {string}
+       */
+      outcome?:
+        | 'ok'
+        | 'input_invalid'
+        | 'output_invalid'
+        | 'error'
+        | 'timeout'
+        | 'memory'
+        | 'output_too_large'
+        | 'refused'
+        | 'data_mismatch'
+        | 'cancelled';
+      /** @description The outputs, checked against `output_schema`. */
+      output?: {
+        [key: string]: unknown;
+      };
+      /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+      stamp?: {
+        function_id: string;
+        slug: string;
+        pin_version: number;
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        /** @description sha256 hex of the canonical JSON of the validated inputs. */
+        input_hash: string;
+        runtime: {
+          kind: string;
+          version: string;
+          lock_hash: string | null;
+        };
+        packages: {
+          name: string;
+          version: string;
+        }[];
+        /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+        data: {
+          name: string;
+          mode: string;
+          sha256: string;
+          bytes: number;
+          fetched_at?: string;
+        }[];
+        /** @description Other functions the call used. Always empty today. */
+        uses: unknown[];
+        /** @enum {string|null} */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @enum {string} */
+        surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+        duration_ms: number;
+        called_at: string;
+      };
+      error?: string;
+      problems?: {
+        /** @description The field, as a dotted path from the inputs, such as `span`. */
+        path: string;
+        message: string;
+      }[];
+    };
+    createFunctionResponse201: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+        /** @description The pinned Python source. */
+        code: string;
+        /** @description The `FUNCTION` contract as stored. */
+        contract: {
+          [key: string]: unknown;
+        };
+        /** @description The run the last promotion made. */
+        last_server_run: {
+          at: string;
+          passed: number;
+          failed: number;
+          results: {
+            name: string;
+            passed: boolean;
+            /** @description How the case ended: `ok`, `error`, `timeout`, `not_run`, and so on. */
+            outcome: string;
+            reason?: string;
+            duration_ms?: number;
+            /** @description The call-log row the case wrote. */
+            call_id?: string;
+            /** @enum {string} */
+            kind: 'test' | 'example';
+          }[];
+          /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+          stamp?: {
+            function_id: string;
+            slug: string;
+            pin_version: number;
+            pin_seq: number | null;
+            /** @description sha256 hex of the pinned code. */
+            code_hash: string;
+            /** @description sha256 hex of the canonical JSON of the validated inputs. */
+            input_hash: string;
+            runtime: {
+              kind: string;
+              version: string;
+              lock_hash: string | null;
+            };
+            packages: {
+              name: string;
+              version: string;
+            }[];
+            /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+            data: {
+              name: string;
+              mode: string;
+              sha256: string;
+              bytes: number;
+              fetched_at?: string;
+            }[];
+            /** @description Other functions the call used. Always empty today. */
+            uses: unknown[];
+            /** @enum {string|null} */
+            trust_label: 'platform' | 'verified' | 'unverified' | null;
+            /** @enum {string} */
+            surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+            duration_ms: number;
+            called_at: string;
+          };
+        } | null;
+      };
+    };
+    createFunctionResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    createFunctionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    createFunctionResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @example {
+     *       "code": "FUNCTION = {\"name\": \"beam_midspan_deflection\", \"description\": \"Midspan deflection of a simply supported beam.\", \"inputs\": {...}, \"outputs\": {...}, \"tests\": [...]}\n\ndef run(inputs):\n    ...\n",
+     *       "contract": {
+     *         "name": "beam_midspan_deflection",
+     *         "description": "Midspan deflection of a simply supported beam."
+     *       }
+     *     }
+     */
+    createFunctionRequest: {
+      /** @description The Python source: a `FUNCTION` contract and a `run` function, at most 256 KB. */
+      code: string;
+      /** @description The `FUNCTION` object in `code`, as JSON. The server checks it, and checks it against the code before a test run or a promotion. */
+      contract: {
+        [key: string]: unknown;
+      };
+    };
+    listAuthoredFunctionsResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      }[];
+      next_cursor: string | null;
+    };
+    getAuthoredFunctionResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+        /** @description The pinned Python source. */
+        code: string;
+        /** @description The `FUNCTION` contract as stored. */
+        contract: {
+          [key: string]: unknown;
+        };
+        /** @description The run the last promotion made. */
+        last_server_run: {
+          at: string;
+          passed: number;
+          failed: number;
+          results: {
+            name: string;
+            passed: boolean;
+            /** @description How the case ended: `ok`, `error`, `timeout`, `not_run`, and so on. */
+            outcome: string;
+            reason?: string;
+            duration_ms?: number;
+            /** @description The call-log row the case wrote. */
+            call_id?: string;
+            /** @enum {string} */
+            kind: 'test' | 'example';
+          }[];
+          /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+          stamp?: {
+            function_id: string;
+            slug: string;
+            pin_version: number;
+            pin_seq: number | null;
+            /** @description sha256 hex of the pinned code. */
+            code_hash: string;
+            /** @description sha256 hex of the canonical JSON of the validated inputs. */
+            input_hash: string;
+            runtime: {
+              kind: string;
+              version: string;
+              lock_hash: string | null;
+            };
+            packages: {
+              name: string;
+              version: string;
+            }[];
+            /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+            data: {
+              name: string;
+              mode: string;
+              sha256: string;
+              bytes: number;
+              fetched_at?: string;
+            }[];
+            /** @description Other functions the call used. Always empty today. */
+            uses: unknown[];
+            /** @enum {string|null} */
+            trust_label: 'platform' | 'verified' | 'unverified' | null;
+            /** @enum {string} */
+            surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+            duration_ms: number;
+            called_at: string;
+          };
+        } | null;
+      };
+    };
+    saveFunctionCodeResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+        /** @description The pinned Python source. */
+        code: string;
+        /** @description The `FUNCTION` contract as stored. */
+        contract: {
+          [key: string]: unknown;
+        };
+        /** @description The run the last promotion made. */
+        last_server_run: {
+          at: string;
+          passed: number;
+          failed: number;
+          results: {
+            name: string;
+            passed: boolean;
+            /** @description How the case ended: `ok`, `error`, `timeout`, `not_run`, and so on. */
+            outcome: string;
+            reason?: string;
+            duration_ms?: number;
+            /** @description The call-log row the case wrote. */
+            call_id?: string;
+            /** @enum {string} */
+            kind: 'test' | 'example';
+          }[];
+          /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+          stamp?: {
+            function_id: string;
+            slug: string;
+            pin_version: number;
+            pin_seq: number | null;
+            /** @description sha256 hex of the pinned code. */
+            code_hash: string;
+            /** @description sha256 hex of the canonical JSON of the validated inputs. */
+            input_hash: string;
+            runtime: {
+              kind: string;
+              version: string;
+              lock_hash: string | null;
+            };
+            packages: {
+              name: string;
+              version: string;
+            }[];
+            /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+            data: {
+              name: string;
+              mode: string;
+              sha256: string;
+              bytes: number;
+              fetched_at?: string;
+            }[];
+            /** @description Other functions the call used. Always empty today. */
+            uses: unknown[];
+            /** @enum {string|null} */
+            trust_label: 'platform' | 'verified' | 'unverified' | null;
+            /** @enum {string} */
+            surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+            duration_ms: number;
+            called_at: string;
+          };
+        } | null;
+      };
+    };
+    saveFunctionCodeResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    saveFunctionCodeResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    saveFunctionCodeResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @example {
+     *       "code": "FUNCTION = {\"name\": \"beam_midspan_deflection\", \"description\": \"Midspan deflection of a simply supported beam.\", \"inputs\": {...}, \"outputs\": {...}, \"tests\": [...]}\n\ndef run(inputs):\n    ...\n",
+     *       "contract": {
+     *         "name": "beam_midspan_deflection",
+     *         "description": "Midspan deflection of a simply supported beam."
+     *       },
+     *       "pin_version": 3
+     *     }
+     */
+    saveFunctionCodeRequest: {
+      /** @description The Python source: a `FUNCTION` contract and a `run` function, at most 256 KB. */
+      code: string;
+      /** @description The `FUNCTION` object in `code`, as JSON. The server checks it, and checks it against the code before a test run or a promotion. */
+      contract: {
+        [key: string]: unknown;
+      };
+      /** @description The `pin_version` you read. A function changed since is refused with `code: "version_changed"`. */
+      pin_version: number;
+    };
+    updateFunctionResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    updateFunctionResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @description One setting per request.
+     * @example {
+     *       "enabled": false
+     *     }
+     */
+    updateFunctionRequest:
+      | {
+          /** @description `false` turns the function off; it stays saved. */
+          enabled: boolean;
+        }
+      | {
+          /**
+           * @description When chat asks before calling the function: `default`, `always_allow`, or `always_ask`.
+           * @enum {string}
+           */
+          approval: 'default' | 'always_allow' | 'always_ask';
+        };
+    setFunctionExamplesResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    setFunctionExamplesResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    setFunctionExamplesResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    setFunctionExamplesResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    setFunctionExamplesRequest: {
+      /** @description Every worked example, replacing the ones saved. */
+      examples: {
+        name: string;
+        input: {
+          [key: string]: unknown;
+        };
+        expected: {
+          [key: string]: unknown;
+        };
+        tolerance?: {
+          abs?: number;
+          rel?: number;
+        };
+        /** @description Where a reader can check `expected`. */
+        citation: string;
+      }[];
+    };
+    runFunctionTestsResponse200: {
+      data: {
+        function_id: string;
+        passed: number;
+        failed: number;
+        /** @description Cases the 45 s budget did not reach; run them by name. */
+        not_run: number;
+        results: {
+          name: string;
+          passed: boolean;
+          /** @description How the case ended: `ok`, `error`, `timeout`, `not_run`, and so on. */
+          outcome: string;
+          reason?: string;
+          duration_ms?: number;
+          /** @description The call-log row the case wrote. */
+          call_id?: string;
+          error_class?: string;
+          problems?: {
+            path: string;
+            message: string;
+          }[];
+          /** @description The first output that differs from `expected`. */
+          mismatch: {
+            path: string;
+            expected?: unknown;
+            actual?: unknown;
+          } | null;
+          /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+          stamp?: {
+            function_id: string;
+            slug: string;
+            pin_version: number;
+            pin_seq: number | null;
+            /** @description sha256 hex of the pinned code. */
+            code_hash: string;
+            /** @description sha256 hex of the canonical JSON of the validated inputs. */
+            input_hash: string;
+            runtime: {
+              kind: string;
+              version: string;
+              lock_hash: string | null;
+            };
+            packages: {
+              name: string;
+              version: string;
+            }[];
+            /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+            data: {
+              name: string;
+              mode: string;
+              sha256: string;
+              bytes: number;
+              fetched_at?: string;
+            }[];
+            /** @description Other functions the call used. Always empty today. */
+            uses: unknown[];
+            /** @enum {string|null} */
+            trust_label: 'platform' | 'verified' | 'unverified' | null;
+            /** @enum {string} */
+            surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+            duration_ms: number;
+            called_at: string;
+          };
+        }[];
+      };
+    };
+    runFunctionTestsResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    runFunctionTestsResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    runFunctionTestsResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    runFunctionTestsResponse503: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    runFunctionTestsRequest: {
+      /** @description Names of declared tests to run; every declared test when absent. */
+      tests?: string[];
+    };
+    pinFunctionDataResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    pinFunctionDataResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    pinFunctionDataResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    pinFunctionDataResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @example {
+     *       "file_id": "<file-id>",
+     *       "name": "table.csv"
+     *     }
+     */
+    pinFunctionDataRequest: {
+      /** @description A file you uploaded. */
+      file_id: string;
+      /** @description The name the function reads it under, at `/data/<name>`. */
+      name: string;
+    };
+    unpinFunctionDataResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    setFunctionSourcesResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    setFunctionSourcesResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    setFunctionSourcesResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    setFunctionSourcesResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @example {
+     *       "sources": [
+     *         {
+     *           "name": "feed.json",
+     *           "url": "https://data.example.com/feed.json",
+     *           "mode": "live"
+     *         }
+     *       ]
+     *     }
+     */
+    setFunctionSourcesRequest: {
+      /** @description Every source, replacing the ones saved. Leave one out to remove it. */
+      sources: {
+        name: string;
+        /** @description An https URL on an allowed origin. */
+        url: string;
+        /**
+         * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+         * @enum {string}
+         */
+        mode: 'live' | 'pinned';
+      }[];
+    };
+    promoteFunctionResponse200: {
+      data: {
+        function: {
+          id: string;
+          slug: string;
+          description: string;
+          /**
+           * @description `live` once promoted; any edit returns it to `draft`.
+           * @enum {string}
+           */
+          state: 'draft' | 'live';
+          /**
+           * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+           * @enum {string}
+           */
+          status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+          enabled: boolean;
+          /** @enum {string} */
+          approval: 'default' | 'always_allow' | 'always_ask';
+          /**
+           * @description Null unless live.
+           * @enum {string|null}
+           */
+          trust_label: 'platform' | 'verified' | 'unverified' | null;
+          /** @description The artifact version the function is pinned to. */
+          pin_version: number;
+          /** @description The promotion of this pin; null until promoted. */
+          pin_seq: number | null;
+          /** @description sha256 hex of the pinned code. */
+          code_hash: string;
+          pinned_at: string;
+          artifact_id: string;
+          latest_version: number | null;
+          /** @description The artifact has a version newer than the pin. */
+          update_available: boolean;
+          data: {
+            name: string;
+            sha256: string;
+            bytes: number;
+            pinned_at: string;
+          }[];
+          sources: {
+            name: string;
+            /** @description An https URL on an allowed origin. */
+            url: string;
+            /**
+             * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+             * @enum {string}
+             */
+            mode: 'live' | 'pinned';
+            /** @description What promotion froze for a `pinned` source. */
+            pinned?: {
+              sha256: string;
+              bytes: number;
+              fetched_at: string;
+            };
+          }[];
+          examples: {
+            name: string;
+            input: {
+              [key: string]: unknown;
+            };
+            expected: {
+              [key: string]: unknown;
+            };
+            tolerance?: {
+              abs?: number;
+              rel?: number;
+            };
+            /** @description Where a reader can check `expected`. */
+            citation: string;
+          }[];
+          share: {
+            /**
+             * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+             * @enum {string}
+             */
+            visibility: 'private' | 'project' | 'organization';
+            project_id?: string;
+            organization_id?: string;
+            user_ids: string[];
+          } | null;
+          created_at: string;
+          updated_at: string;
+        };
+        run: {
+          at: string;
+          passed: number;
+          failed: number;
+          results: {
+            name: string;
+            passed: boolean;
+            /** @description How the case ended: `ok`, `error`, `timeout`, `not_run`, and so on. */
+            outcome: string;
+            reason?: string;
+            duration_ms?: number;
+            /** @description The call-log row the case wrote. */
+            call_id?: string;
+            /** @enum {string} */
+            kind: 'test' | 'example';
+          }[];
+          /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
+          stamp?: {
+            function_id: string;
+            slug: string;
+            pin_version: number;
+            pin_seq: number | null;
+            /** @description sha256 hex of the pinned code. */
+            code_hash: string;
+            /** @description sha256 hex of the canonical JSON of the validated inputs. */
+            input_hash: string;
+            runtime: {
+              kind: string;
+              version: string;
+              lock_hash: string | null;
+            };
+            packages: {
+              name: string;
+              version: string;
+            }[];
+            /** @description Each data file the call read, by hash. Empty while functions read no data files. */
+            data: {
+              name: string;
+              mode: string;
+              sha256: string;
+              bytes: number;
+              fetched_at?: string;
+            }[];
+            /** @description Other functions the call used. Always empty today. */
+            uses: unknown[];
+            /** @enum {string|null} */
+            trust_label: 'platform' | 'verified' | 'unverified' | null;
+            /** @enum {string} */
+            surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+            duration_ms: number;
+            called_at: string;
+          };
+        };
+      };
+    };
+    promoteFunctionResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    promoteFunctionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    promoteFunctionResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    promoteFunctionResponse503: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    promoteFunctionRequest: Record<string, never>;
+    getFunctionShareResponse200: {
+      data: {
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        /** @description Display names of `user_ids`. */
+        people: {
+          id: string;
+          name: string;
+        }[];
+      };
+    };
+    shareFunctionResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    shareFunctionResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    shareFunctionResponse409: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    shareFunctionResponse422: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @description Why the request was refused, such as `version_changed` or `not_live`. */
+      code?: string;
+      /** @description Each field of the contract or the examples that has a problem. */
+      problems?: {
+        path: string;
+        message: string;
+      }[];
+    };
+    /**
+     * @description The whole share, replacing the one saved. Find a person id with the recipient lookup.
+     * @example {
+     *       "visibility": "private",
+     *       "user_ids": [
+     *         "<user-id>"
+     *       ]
+     *     }
+     */
+    shareFunctionRequest: {
+      /**
+       * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+       * @enum {string}
+       */
+      visibility: 'private' | 'project' | 'organization';
+      project_id?: string;
+      organization_id?: string;
+      user_ids: string[];
+    };
+    unshareFunctionResponse200: {
+      data: {
+        id: string;
+        slug: string;
+        description: string;
+        /**
+         * @description `live` once promoted; any edit returns it to `draft`.
+         * @enum {string}
+         */
+        state: 'draft' | 'live';
+        /**
+         * @description `state`, or `disabled` when turned off, or `source_deleted` when its artifact is gone.
+         * @enum {string}
+         */
+        status: 'draft' | 'live' | 'disabled' | 'source_deleted';
+        enabled: boolean;
+        /** @enum {string} */
+        approval: 'default' | 'always_allow' | 'always_ask';
+        /**
+         * @description Null unless live.
+         * @enum {string|null}
+         */
+        trust_label: 'platform' | 'verified' | 'unverified' | null;
+        /** @description The artifact version the function is pinned to. */
+        pin_version: number;
+        /** @description The promotion of this pin; null until promoted. */
+        pin_seq: number | null;
+        /** @description sha256 hex of the pinned code. */
+        code_hash: string;
+        pinned_at: string;
+        artifact_id: string;
+        latest_version: number | null;
+        /** @description The artifact has a version newer than the pin. */
+        update_available: boolean;
+        data: {
+          name: string;
+          sha256: string;
+          bytes: number;
+          pinned_at: string;
+        }[];
+        sources: {
+          name: string;
+          /** @description An https URL on an allowed origin. */
+          url: string;
+          /**
+           * @description `live` is fetched on each call; `pinned` is fetched once at promotion.
+           * @enum {string}
+           */
+          mode: 'live' | 'pinned';
+          /** @description What promotion froze for a `pinned` source. */
+          pinned?: {
+            sha256: string;
+            bytes: number;
+            fetched_at: string;
+          };
+        }[];
+        examples: {
+          name: string;
+          input: {
+            [key: string]: unknown;
+          };
+          expected: {
+            [key: string]: unknown;
+          };
+          tolerance?: {
+            abs?: number;
+            rel?: number;
+          };
+          /** @description Where a reader can check `expected`. */
+          citation: string;
+        }[];
+        share: {
+          /**
+           * @description `private` shares with the people in `user_ids` only; `project` and `organization` also share with everyone in the one named.
+           * @enum {string}
+           */
+          visibility: 'private' | 'project' | 'organization';
+          project_id?: string;
+          organization_id?: string;
+          user_ids: string[];
+        } | null;
+        created_at: string;
+        updated_at: string;
+      };
+    };
+    findFunctionRecipientResponse200: {
+      /** @description The account holding that address; null when none does. */
+      data: {
+        id: string;
+        name: string;
+      } | null;
+    };
+    getFunctionCallSummaryResponse200: {
+      data: {
+        since: string;
+        total: number;
+        outcomes: {
+          [key: string]: number;
+        };
+        recent: {
+          id: string;
+          started_at: string;
+          outcome: string;
+          /** @enum {string} */
+          surface: 'test' | 'rest' | 'chat' | 'agent' | 'mcp';
+          /** @description Made by someone the function is shared with; who is not shown. */
+          by_recipient: boolean;
+          pin_seq?: number;
+          duration_ms: number;
+          api_key?: {
+            name: string | null;
+          };
+        }[];
+      };
     };
   };
   responses: never;
@@ -16028,11 +19346,17 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Message accepted - NOT a completed turn. The default (async) path returns this queued ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` schema). With `wait: true` the body is instead the completed turn: the ACK fields plus the reply (`response`/`responses`), `toolPayloads`, `createdAt`, `performance` timings and, when requested, `promptDetails`/`promptText`. A turn that FAILS still resolves with `200`, never a 4xx, on both that `wait: true` body and the polled quest (`GET /api/v1/quests/{id}`) - the prose explaining why lands in `reply`/`response` like any other answer, so the reply text alone cannot tell a failure from an answer. `type` is the field that can: both surfaces carry it unconditionally, so match on `type: "error"` first - it covers credit exhaustion, a provider timeout or overload, and an in-process aborted turn; a real answer carries the turn's actual completion type instead (`"message"` for an ordinary reply). Two related states do NOT set `type: "error"`: a user-cancelled turn resolves as `status: "stopped"` with `type` left at `"message"`, and a recovered stuck quest that still has renderable content resolves as a success (`status: "done"`, no error) by design, to avoid destroying content to report a failure. The one exception is output-budget exhaustion: a `wait: true` request answers it with the 422 or 502 error envelope (plus `quest_id`) instead of this body. `errorCode` names a classified failure: `insufficient_credits`, `spend_frozen` (a spending pause that landed after the ACK), or `free_quest_limit_reached` when an older queued QuestMaster start is refused during processing. A new exhausted start is refused synchronously with 403 before a quest exists. Other `type: "error"` turns may have no classifier, so never use its absence to infer success. On a real answer `errorCode` is absent from the `wait: true` body. The body also carries `sessionId`, the notebook the turn was recorded in - for an API-key caller that sent none (or any caller sending `newConversation: true`), that is the freshly created notebook's id; pass it back as the request's `sessionId` to continue. Contrast the tts/music/soundEffects contracts, which reject synchronously with a 422 carrying the same `errorCode` vocabulary. */
+      /** @description Message accepted - NOT a completed turn. The default (async) path returns this queued ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` schema). With `wait: true` the body is instead the completed turn: the ACK fields plus the reply (`response`/`responses`), `toolPayloads`, `createdAt`, `performance` timings and, when requested, `promptDetails`/`promptText`. A turn that FAILS still resolves with `200`, never a 4xx, on both that `wait: true` body and the polled quest (`GET /api/v1/quests/{id}`) - the prose explaining why lands in `reply`/`response` like any other answer, so the reply text alone cannot tell a failure from an answer. `type` is the field that can: both surfaces carry it unconditionally, so match on `type: "error"` first - it covers credit exhaustion, a provider timeout or overload, and an in-process aborted turn; a real answer carries the turn's actual completion type instead (`"message"` for an ordinary reply). Two related states do NOT set `type: "error"`: a user-cancelled turn resolves as `status: "stopped"` with `type` left at `"message"`, and a recovered stuck quest that still has renderable content resolves as a success (`status: "done"`, no error) by design, to avoid destroying content to report a failure. The one exception is output-budget exhaustion: a `wait: true` request answers it with the 422 or 502 error envelope (plus `quest_id`) instead of this body. `errorCode` names a classified failure: `insufficient_credits` or `spend_frozen` (a spending pause that landed after the ACK). Other `type: "error"` turns may have no classifier, so never use its absence to infer success. On a real answer `errorCode` is absent from the `wait: true` body. The body also carries `sessionId`, the notebook the turn was recorded in - for an API-key caller that sent none (or any caller sending `newConversation: true`), that is the freshly created notebook's id; pass it back as the request's `sessionId` to continue. Contrast the tts/music/soundEffects contracts, which reject synchronously with a 422 carrying the same `errorCode` vocabulary. */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -16085,7 +19409,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), a free account already started its QuestMaster quest (`errorCode: "free_quest_limit_reached"`), organization-policy preflight refuses the model (`errorCode: "org_model_not_allowed"`), or an API-key caller named a built-in tool the organization does not allow (`errorCode: "org_tool_not_allowed"`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), organization-policy preflight refuses the model (`errorCode: "org_model_not_allowed"`), or an API-key caller named a built-in tool the organization does not allow (`errorCode: "org_tool_not_allowed"`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -16190,11 +19514,17 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. */
+      /** @description Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by `errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and `X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal with nothing remaining. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -16331,7 +19661,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`). */
+      /** @description The API key holds neither the `ai:chat` nor the `ai:generate` scope, or it sent `file_ids` or `session_file_ids` without the `files:read` scope, or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`), or a non-admin caller sent `confidence_overrides`, or an API-key caller named built-in `tools` the billed organization does not allow (`errorCode: org_tool_not_allowed`). */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -18114,6 +21444,12 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -18228,6 +21564,12 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description Seconds to wait before retrying. */
           'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -18254,6 +21596,169 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['createCompletionResponse503'];
+        };
+      };
+    };
+  };
+  createSessionTurn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['createSessionTurnRequest'];
+      };
+    };
+    responses: {
+      /** @description SSE stream of turn events (see the SessionTurnStreamEvent shape). */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': components['schemas']['createSessionTurnResponse200'];
+        };
+      };
+      /** @description A `model` that does not exist, is disabled or cannot run a chat completion, or an otherwise invalid request. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key does not hold `ai:chat`, the account is suspended (`errorCode: "account_suspended"`), AI access is turned off for the account, the organization policy does not allow the model for an API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed turn in the stream), or the caller named an `organization_id` it cannot bill (`errorCode: "billing_organization_mismatch"` for an organization-billed key). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse403'];
+        };
+      };
+      /** @description No session with that id exists, or the caller cannot write to it. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request body over 25 MB. */
+      413: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The body failed schema validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createSessionTurnResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`). */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
+          /** @description Credits a Free-tier account may spend today, after the account-age ramp. */
+          'X-Daily-Credits-Limit'?: string;
+          /** @description Credits left today, rounded up and measured before this request ran, so it overstates what is left by this request's cost. It reads 0 only on the refusal. */
+          'X-Daily-Credits-Remaining'?: string;
+          /** @description Unix epoch (seconds) of the next UTC midnight, when the allowance resets. */
+          'X-Daily-Credits-Reset'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Internal error before the stream opened. */
+      500: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The database is unreachable. Retry later. */
+      503: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };
@@ -20732,6 +24237,111 @@ export interface operations {
       };
     };
   };
+  composeFollowUpBrief: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['composeFollowUpBriefRequest'];
+      };
+    };
+    responses: {
+      /** @description The follow-ups are being composed. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['composeFollowUpBriefResponse202'];
+        };
+      };
+      /** @description The transcript is empty, blank or too long, or the time zone is unknown. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   getBrief: {
     parameters: {
       query?: never;
@@ -20937,6 +24547,190 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['putBriefScheduleResponse200'];
+        };
+      };
+      /** @description Malformed JSON request body. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getBusyBlocks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Your busy blocks. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getBusyBlocksResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  putBusyBlocks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['putBusyBlocksRequest'];
+      };
+    };
+    responses: {
+      /** @description The stored busy blocks. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['putBusyBlocksResponse200'];
         };
       };
       /** @description Malformed JSON request body. */
@@ -21306,6 +25100,190 @@ export interface operations {
       };
     };
   };
+  getInterruptionFeedback: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Your interruption feedback. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInterruptionFeedbackResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  setInterruptionFeedback: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['setInterruptionFeedbackRequest'];
+      };
+    };
+    responses: {
+      /** @description The stored interruption feedback. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setInterruptionFeedbackResponse200'];
+        };
+      };
+      /** @description Malformed JSON body. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Unknown category or non-boolean value. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   replyToBriefDecision: {
     parameters: {
       query?: never;
@@ -21438,6 +25416,270 @@ export interface operations {
       };
       /** @description The agent run could not be started. When the dispatch could not be confirmed either way the question stays answered so the reply can never run twice; open the conversation to see whether it went through. Otherwise nothing was sent and the question stays open for another reply. */
       502: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  editBriefDecision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The brief id. */
+        id: string;
+        /** @description The decision item id within the brief. */
+        decisionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['editBriefDecisionRequest'];
+      };
+    };
+    responses: {
+      /** @description The updated decision. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['editBriefDecisionResponse200'];
+        };
+      };
+      /** @description No field to change, or a field that does not apply to this kind of follow-up. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such brief or decision, it is not yours, or the decision is not a follow-up. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The follow-up was already approved or dismissed (`errorCode: "decision_closed"`). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  resolveBriefDecision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The brief id. */
+        id: string;
+        /** @description The decision item id within the brief. */
+        decisionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['resolveBriefDecisionRequest'];
+      };
+    };
+    responses: {
+      /** @description The updated decision. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['resolveBriefDecisionResponse200'];
+        };
+      };
+      /** @description Approving an email whose recipient is not an email address, or a reminder with no time. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such brief or decision, it is not yours, or the decision is not a follow-up. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The follow-up was already approved or dismissed (`errorCode: "decision_closed"`). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
@@ -23863,7 +28105,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The request cannot run: a malformed body (`invalid_request`), something the model does not honour (`errorCode` names the first, e.g. `unsupported_size` or `missing_input`; `message` lists them all), an unknown or unavailable model (`model_unavailable`), an input file that is not yours or not found (`input_image_not_found`) or not a usable image (`unsupported_input_image`), too few credits (`insufficient_credits`), a `run` budget with too little left for every job (`run_budget_exhausted`), or an Idempotency-Key problem (`invalid_idempotency_key`, `idempotency_key_reused`). */
+      /** @description The request cannot run: a malformed body (`invalid_request`), something the model does not honour (`errorCode` names the first, e.g. `unsupported_size` or `missing_input`; `message` lists them all), an unknown or unavailable model (`model_unavailable`), an input file that is not yours or not found (`input_image_not_found`) or not a usable image (`unsupported_input_image`), too few credits (`insufficient_credits`), a `run` budget with too little left for every job (`run_budget_exhausted`), or an Idempotency-Key problem (`invalid_idempotency_key`, `idempotency_key_reused`). An API key without `files:read` may only name generated images and images staged by an `ai:generate` key without `files:write`; any other file is `input_image_not_found`. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27360,6 +31602,8 @@ export interface operations {
         surface?: string;
         /** @description Lists only sessions created through this channel. `web` also matches sessions with no recorded origin. */
         origin?: 'web' | 'api' | 'slack' | 'cli' | 'desktop' | 'agent';
+        /** @description Lists only sessions changed at or after this time, oldest change first, including deleted sessions (with `deletedAt` set) so a sync can drop its copy. Pass the latest `updatedAt` you have read, ideally minus a few minutes to absorb clock skew between servers; rows you already have come back and can be skipped. */
+        updated_since?: string;
       };
       header?: never;
       path?: never;
@@ -27367,7 +31611,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description One page of sessions, newest first by `id`. */
+      /** @description One page of sessions, newest first by `id`; with `updated_since`, oldest change first by `updatedAt`. */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27437,7 +31681,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, a filter is malformed, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` is out of range, a filter is malformed, or `cursor` is malformed or was issued by a different endpoint or listing order. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -33043,7 +37287,7 @@ export interface operations {
           'application/json': components['schemas']['createVideoGenerationResponse403'];
         };
       };
-      /** @description An `inputs` file (or `input_image_file_id`) does not name an image you own (`errorCode: input_image_not_found`), or the `run` does not exist or another user or billing owner minted it (`errorCode: run_not_found`). A nonexistent `organization_id` is `404` only for an admin caller; for anyone else it is `403`. */
+      /** @description An `inputs` file (or `input_image_file_id`) does not name an image you own (`errorCode: input_image_not_found`), or the `run` does not exist or another user or billing owner minted it (`errorCode: run_not_found`). A nonexistent `organization_id` is `404` only for an admin caller; for anyone else it is `403`. An API key without `files:read` may only name generated images and images staged by an `ai:generate` key without `files:write`; any other file is `input_image_not_found`. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -34753,7 +38997,7 @@ export interface operations {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
         };
       };
-      /** @description An input file id is not one of your files, is deleted, or is still being scanned (`errorCode: input_file_not_found`). */
+      /** @description An input file id is not one of your files, is deleted, or is still being scanned (`errorCode: input_file_not_found`). An API key without `files:read` may only name generated files and images staged by an `ai:generate` key without `files:write`; any other file is reported the same way. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45235,7 +49479,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. Only the author can submit, and only while still in the organization. */
+      /** @description The API key lacks `skills:write`, or the caller may not act on this listing. The author can submit, and so can an administrator of an Organization or Space listing's audience (with `from_skill_id`). Both must still belong to it. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45294,7 +49538,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The listing is withdrawn or delisted. */
+      /** @description The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and is not the one this submission was based on. `pending_by_other`: another person's version is waiting for review. Retry either with `overwrite: true` once the caller has confirmed. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45314,7 +49558,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['submitSkillMarketListingVersionResponse409'];
         };
       };
       /** @description Request failed validation. */
@@ -47619,6 +51863,206 @@ export interface operations {
       };
     };
   };
+  createFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['createFunctionRequest'];
+      };
+    };
+    responses: {
+      /** @description The draft, with its code. */
+      201: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createFunctionResponse201'];
+        };
+      };
+      /** @description The code or its contract was refused: `code` is `source_too_large`, `no_entry_point`, `invalid_contract` (with `problems`), or `invalid_name`. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createFunctionResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description A function of the key owner already has that name (`functionId` names it), or the owner has as many functions as an account may keep. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createFunctionResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createFunctionResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   getFunction: {
     parameters: {
       query?: never;
@@ -47688,7 +52132,7 @@ export interface operations {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
         };
       };
-      /** @description No live function with that id belongs to the key owner. A draft, a turned-off function, one whose artifact was deleted, and another person's function all answer this same 404. */
+      /** @description No live function with that id is the key owner's or shared with them. A draft, a turned-off function, one whose artifact was deleted, and another person's function not shared with them all answer this same 404. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -47725,6 +52169,565 @@ export interface operations {
         };
       };
       /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  deleteFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': string;
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  updateFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['updateFunctionRequest'];
+      };
+    };
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updateFunctionResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updateFunctionResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  reviewFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['reviewFunctionRequest'];
+      };
+    };
+    responses: {
+      /** @description The function after the review. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['reviewFunctionResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:invoke`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No live function with that id is shared with the key owner. Their own function, a function not shared with them, and a missing id all answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The interface changed since `review_hash` was read (`code: "review_conflict"`): read the function again and allow the new hash. Or a withdraw of a function never allowed (`code: "not_reviewed"`). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['reviewFunctionResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -47868,7 +52871,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `functions:invoke`, or callable functions are turned off for the key owner or one of their organizations. */
+      /** @description The API key lacks `functions:invoke`, or callable functions are turned off for the key owner or one of their organizations. Or, with `errorCode: "review_required"`, the function was shared with the key owner and its `review_status` is not `allowed`: allow it with `POST /api/v1/functions/{id}/review`, then call again. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -47888,10 +52891,10 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['invokeFunctionResponse403'];
         };
       };
-      /** @description No live function with that id belongs to the key owner. A draft, a turned-off function, one whose artifact was deleted, and another person's function all answer this same 404. */
+      /** @description No live function with that id is the key owner's or shared with them. A draft, a turned-off function, one whose artifact was deleted, and another person's function not shared with them all answer this same 404. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -48160,6 +53163,3024 @@ export interface operations {
         };
       };
       /** @description No call with that id was made by the key owner, or its result is more than 24 hours old. Another person's call answers this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  cancelFunctionCall: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The `call_id` an asynchronous invoke answered with. */
+        call_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The call after the cancel. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['cancelFunctionCallResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:invoke`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No call with that id was made by the key owner, or its result is more than 24 hours old. Another person's call answers this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listAuthoredFunctions: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of functions. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listAuthoredFunctionsResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `limit` is out of range, or `cursor` is malformed. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getAuthoredFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getAuthoredFunctionResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  saveFunctionCode: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['saveFunctionCodeRequest'];
+      };
+    };
+    responses: {
+      /** @description The function at its new pin, with its code. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['saveFunctionCodeResponse200'];
+        };
+      };
+      /** @description The code or its contract was refused: `code` is `source_too_large`, `no_entry_point`, `invalid_contract` (with `problems`), or `invalid_name`. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['saveFunctionCodeResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The function changed since you read it (`code: "version_changed"`). Read it again and resend with the new `pin_version`. Also: the name changed (`name_changed`), or the contract breaks the promoted one (`breaking_change`, with the changes). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['saveFunctionCodeResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['saveFunctionCodeResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  setFunctionExamples: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['setFunctionExamplesRequest'];
+      };
+    };
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionExamplesResponse200'];
+        };
+      };
+      /** @description `code` is `invalid_examples` (with `problems`) or `too_many_examples`. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionExamplesResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The function changed since you read it (`code: "version_changed"`). Read it again and resend with the new `pin_version`. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionExamplesResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionExamplesResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  runFunctionTests: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['runFunctionTestsRequest'];
+      };
+    };
+    responses: {
+      /** @description Each case and how it ended. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['runFunctionTestsResponse200'];
+        };
+      };
+      /** @description `code` is `no_tests`, or `unknown_test` with the unknown `names`. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['runFunctionTestsResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The stored contract does not match the pinned code. Save the code again. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['runFunctionTestsResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. Also: the server could not read the contract from the code. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['runFunctionTestsResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No function runtime is available here (`runtime_unavailable`), or it is starting (`runtime_starting`). Try again in a minute. */
+      503: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['runFunctionTestsResponse503'];
+        };
+      };
+    };
+  };
+  pinFunctionData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['pinFunctionDataRequest'];
+      };
+    };
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['pinFunctionDataResponse200'];
+        };
+      };
+      /** @description The name, the file, or its size was refused; `code` names which. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['pinFunctionDataResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The name is taken (`data_name_taken`), the file is still being scanned, or the function has 10 files. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['pinFunctionDataResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['pinFunctionDataResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  unpinFunctionData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id. */
+        id: string;
+        /** @description The data file name, as `name` in `data`. */
+        name: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['unpinFunctionDataResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. Also: no data file has that name. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  setFunctionSources: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['setFunctionSourcesRequest'];
+      };
+    };
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionSourcesResponse200'];
+        };
+      };
+      /** @description A name, URL, mode, or origin was refused; `code` names which. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionSourcesResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The name is taken (`data_name_taken`), or there are too many sources. The function changed since you read it (`code: "version_changed"`). Read it again and resend with the new `pin_version`. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionSourcesResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setFunctionSourcesResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  promoteFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['promoteFunctionRequest'];
+      };
+    };
+    responses: {
+      /** @description The live function and the run. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['promoteFunctionResponse200'];
+        };
+      };
+      /** @description The function declares no test and has no worked example (`no_cases`). */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['promoteFunctionResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description A case failed, cases were left for the budget (`cases_left`; promote again), the runtime changed, the contract breaks the promoted one or does not match the code, a pinned source could not be fetched, or the function changed during the promotion. `code` names which. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['promoteFunctionResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. Also: the server could not read the contract from the code. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['promoteFunctionResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description No function runtime is available here (`runtime_unavailable`), or it is starting (`runtime_starting`). Try again in a minute. */
+      503: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['promoteFunctionResponse503'];
+        };
+      };
+    };
+  };
+  getFunctionShare: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The share; `share` is null when it was never shared. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getFunctionShareResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  shareFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['shareFunctionRequest'];
+      };
+    };
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['shareFunctionResponse200'];
+        };
+      };
+      /** @description `code` is `too_many_people`, `invalid_person`, or `no_recipients`. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['shareFunctionResponse400'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. Also: the project or organization named. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The function is not live (`not_live`): promote it first. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['shareFunctionResponse409'];
+        };
+      };
+      /** @description The body does not fit the request schema. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['shareFunctionResponse422'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  unshareFunction: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The function. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['unshareFunctionResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  findFunctionRecipient: {
+    parameters: {
+      query: {
+        /** @description The exact address of the person to share with. */
+        email: string;
+      };
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person, or null. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['findFunctionRecipientResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `email` is missing. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getFunctionCallSummary: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The function id, as `id` in the list. */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The summary. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getFunctionCallSummaryResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `functions:author`, or callable functions are turned off for the key owner or one of their organizations. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No function with that id belongs to the key owner. A function shared with them and another person's function answer this same 404. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -26,8 +26,10 @@ export const MCP_ACTION_REPLACED_ERROR_CODE = 'action_replaced';
 export const PENDING_ACTION_EXPIRED_ERROR_CODE = 'action_expired';
 export const PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE = 'action_already_resolved';
 export const BRIEF_QUESTION_CLOSED_ERROR_CODE = 'question_closed';
+export const BRIEF_DECISION_CLOSED_ERROR_CODE = 'decision_closed';
 export const END_USER_ID_NOT_ALLOWED_ERROR_CODE = 'end_user_id_not_allowed';
 export const INVALID_END_USER_ID_ERROR_CODE = 'invalid_end_user_id';
+export const FUNCTION_REVIEW_REQUIRED_ERROR_CODE = 'review_required';
 
 /**
  * The one enumerated vocabulary for the `errorCode` field on a public error body
@@ -74,6 +76,7 @@ export const API_ERROR_CODES = [
   UNKNOWN_MODEL_ERROR_CODE,
   /** The model is outside the free-tier allowlist; remediation is a paid plan or a model from GET /api/v1/models. */
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+  /** No longer raised: kept because quests that settled before the in-chat QuestMaster plan was retired carry it. */
   FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
   /** An organization-billed API key named a different billing organization; remediation is omitting it. */
   BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
@@ -119,6 +122,8 @@ export const API_ERROR_CODES = [
   PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
   /** A 409: the brief question was already replied to, or the conversation moved past it; nothing was sent. */
   BRIEF_QUESTION_CLOSED_ERROR_CODE,
+  /** A 409: the brief follow-up decision was already approved or dismissed; nothing changed. */
+  BRIEF_DECISION_CLOSED_ERROR_CODE,
   // Video generation (POST /api/v1/video-generations). Must stay in sync with VIDEO_GENERATION_API_ERROR_CODES.
   'unsupported_duration',
   'unsupported_aspect_ratio',
@@ -214,6 +219,12 @@ export const API_ERROR_CODES = [
   'local_changes',
   /** The caller already has a skill with that name; retry with another `name`. */
   'name_taken',
+  // Skill Market version-submit conflicts (POST /api/v1/skills/market/listings/{id}/versions); see
+  // SKILL_MARKET_SUBMIT_ERROR_CODES in schemas/skillMarketPublic.ts.
+  /** The live version was submitted by someone else and is not the one the submission was based on; retry with `overwrite`. */
+  'stale_base',
+  /** Another person's version is waiting for review and this submission would replace it; retry with `overwrite`. */
+  'pending_by_other',
   // Slack posting (POST /api/v1/slack/messages); see SLACK_MESSAGE_ERROR_CODES in schemas/slackMessagesApi.ts.
   /** The Bike4Mind bot is not a member of the channel; remediation is inviting it (`/invite @<bot name>`). */
   'slack_bot_not_in_channel',
@@ -221,6 +232,8 @@ export const API_ERROR_CODES = [
   'slack_channel_archived',
   /** The channel restricts who may post or where (announcement-only or thread-only), and refused the bot. */
   'slack_channel_restricted',
+  /** A 403 on a function call: the function was shared with the caller, who has not allowed it (or withdrew it). */
+  FUNCTION_REVIEW_REQUIRED_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

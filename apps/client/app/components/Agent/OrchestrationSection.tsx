@@ -33,10 +33,11 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import { B4MLLMToolsList } from '@bike4mind/common';
+import { B4MLLMToolsList, randomUuid } from '@bike4mind/common';
 
 import { AgentOrchestration, ThoroughnessLevel } from '../../types/agentForm';
 import { THOROUGHNESS_OPTIONS, TOOLS_REQUIRING_APPROVAL } from '../../constants/agentForm';
+import { ChipListInput } from '../common/ChipListInput';
 import { isOrchestrationConfigured } from '../../utils/agentFormUtils';
 import { TOOL_MAPPING } from '../../utils/toolMapping';
 import { useAccessibleModels } from '../../hooks/useAccessibleModels';
@@ -65,11 +66,6 @@ interface OrchestrationSectionProps {
 const PICKABLE_TOOLS: string[] = B4MLLMToolsList.filter(t => t in TOOL_MAPPING).sort();
 
 const ITERATION_BOUNDS = { min: 1, max: 100 } as const;
-
-const newVariableId = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `var-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const OrchestrationSection: React.FC<OrchestrationSectionProps> = ({ value, onChange, readOnly = false }) => {
   const [expanded, setExpanded] = useState(false);
@@ -110,7 +106,7 @@ const OrchestrationSection: React.FC<OrchestrationSectionProps> = ({ value, onCh
 
   const handleAddVariable = useCallback(() => {
     update({
-      defaultVariables: [...value.defaultVariables, { id: newVariableId(), key: '', value: '' }],
+      defaultVariables: [...value.defaultVariables, { id: randomUuid(), key: '', value: '' }],
     });
   }, [update, value.defaultVariables]);
 
@@ -351,14 +347,13 @@ const OrchestrationSection: React.FC<OrchestrationSectionProps> = ({ value, onCh
 
           {/* MCP servers + fallback models */}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-            <ChipInputField
+            <ChipListInput
               label="Exclusive MCP servers"
               helper="Restrict tool calls to these MCP servers only. Empty = all available servers."
               testId="orchestration-mcp-servers"
               values={value.exclusiveMcpServers}
               readOnly={readOnly}
-              onAdd={text => handleAddChip('exclusiveMcpServers', text)}
-              onRemoveByEntry={entry => handleRemoveChip('exclusiveMcpServers', entry)()}
+              onChange={next => update({ exclusiveMcpServers: next })}
             />
             <ModelChipPickerField
               label="Fallback models"
@@ -462,94 +457,6 @@ const ToolMultiSelect: React.FC<ToolMultiSelectProps> = ({
   );
 };
 
-interface ChipInputFieldProps {
-  label: string;
-  helper?: string;
-  testId: string;
-  values: string[];
-  readOnly: boolean;
-  onAdd: (text: string) => void;
-  onRemoveByEntry: (entry: string) => void;
-}
-
-/**
- * Free-text chip input - user types a value, presses Enter, chip appears. Used
- * for opaque identifiers (MCP server names) where we don't have a known
- * registry to populate a picker.
- *
- * Both `onKeyDown(Enter)` and `onBlur` call `commit()`. The empty-input guard
- * lives downstream in `handleAddChip` - `commit()` with no text is a no-op, so
- * "type then click away" and "type then press Enter" produce the same result.
- */
-const ChipInputField: React.FC<ChipInputFieldProps> = ({
-  label,
-  helper,
-  testId,
-  values,
-  readOnly,
-  onAdd,
-  onRemoveByEntry,
-}) => {
-  const [draft, setDraft] = useState('');
-
-  const commit = useCallback(() => {
-    onAdd(draft);
-    setDraft('');
-  }, [draft, onAdd]);
-
-  return (
-    <FormControl size="sm">
-      <FormLabel sx={{ fontWeight: 400, color: 'text.primary50' }}>{label}</FormLabel>
-      <Input
-        size="sm"
-        placeholder="Type and press Enter"
-        value={draft}
-        onChange={e => setDraft(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          }
-        }}
-        onBlur={commit}
-        readOnly={readOnly}
-        sx={{
-          border: '1px solid',
-          borderColor: 'border.input',
-          backgroundColor: 'background.panel',
-          boxShadow: 'none',
-        }}
-        data-testid={`${testId}-input`}
-      />
-      {values.length > 0 && (
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 1 }} data-testid={`${testId}-chips`}>
-          {values.map(entry => (
-            <Chip
-              key={entry}
-              size="sm"
-              variant="soft"
-              endDecorator={
-                !readOnly && (
-                  <IconButton size="sm" variant="plain" onClick={() => onRemoveByEntry(entry)}>
-                    <DeleteOutlineIcon fontSize="small" />
-                  </IconButton>
-                )
-              }
-            >
-              {entry}
-            </Chip>
-          ))}
-        </Box>
-      )}
-      {helper && (
-        <Typography level="body-xs" sx={{ mt: 0.5, color: 'text.tertiary' }}>
-          {helper}
-        </Typography>
-      )}
-    </FormControl>
-  );
-};
-
 interface ModelChipPickerFieldProps {
   label: string;
   helper?: string;
@@ -562,7 +469,7 @@ interface ModelChipPickerFieldProps {
 }
 
 /**
- * Same shape as `ChipInputField` but with a model dropdown - fallback models
+ * Same shape as `ChipListInput` but with a model dropdown - fallback models
  * have a known registry (the user's accessible models), so a picker is better
  * UX than free-text.
  */

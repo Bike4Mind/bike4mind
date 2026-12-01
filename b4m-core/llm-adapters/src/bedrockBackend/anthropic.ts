@@ -1,5 +1,5 @@
 import {
-  BadRequestError,
+  EmptyConversationError,
   BEDROCK_NO_PROMPT_CACHING_MODELS,
   ChatModels,
   createThinkMarkerEscaper,
@@ -394,142 +394,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
    */
   private getModelInfoList(): ModelInfo[] {
     return [
-      {
-        id: ChatModels.CLAUDE_3_HAIKU_BEDROCK,
-        type: 'text',
-        name: 'Claude 3 Haiku',
-        backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 4096,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.00025 / 1000, output: 0.00125 / 1000 }, // $0.00025 / 1,000 Input tokens, $0.00125 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 6,
-        supportsTools: true,
-        trainingCutoff: '2023-08-01',
-        deprecationDate: '2026-09-10',
-        description:
-          "Anthropic's fast and efficient Claude 3 Haiku model via AWS Bedrock. Good balance of speed and capability with vision support.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_HAIKU_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Haiku',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.0008 / 1000, output: 0.004 / 1000 }, // $0.0008 / 1,000 Input tokens, $0.004 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-
-        // Note: The Claude 3.5 Haiku model does NOT support vision when accessed via Amazon Bedrock.
-        // Vision support is only available when using the model directly through the Anthropic API.
-        supportsVision: false,
-
-        logoFile: 'Anthropic_logo.png',
-        rank: 5,
-        supportsTools: true,
-        trainingCutoff: '2024-07-01',
-        deprecationDate: '2026-02-19',
-        description:
-          "Anthropic's Claude 3.5 Haiku model via AWS Bedrock. Fast and efficient with improved reasoning capabilities.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet',
-        backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 }, // $0.003 / 1,000 Input tokens, $0.015 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic's highly capable Claude 3.5 Sonnet model via AWS Bedrock. Excellent for complex tasks requiring nuanced understanding.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_V2_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet V2',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 }, // $0.003 / 1,000 Input tokens, $0.015 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic\'s Claude 3.5 Sonnet V2 model via AWS Bedrock. Designed for complex tasks with enhanced reasoning and vision capabilities.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_7_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.7 Sonnet',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 3 / 1_000_000, output: 15 / 1_000_000 }, // $3 / 1M Input tokens, $15 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-11-01',
-        deprecationDate: '2025-10-28',
-        description:
-          "Anthropic's most advanced Claude 3.7 Sonnet model via AWS Bedrock. Highly capable with excellent reasoning, tool use, and thinking capabilities.",
-      },
-
       // Claude 4 series
-      {
-        id: ChatModels.CLAUDE_4_OPUS_BEDROCK,
-        type: 'text',
-        name: 'Claude Opus 4',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 0.015 / 1000, output: 0.075 / 1000 },
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-05-01',
-        releaseDate: '2025-05-23',
-        deprecationDate: '2026-10-15',
-        description:
-          "Claude 4 Opus via AWS Bedrock. Anthropic's most capable model with enhanced reasoning and multimodal capabilities. Routes across us-east-1, us-east-2, us-west-2.",
-        isSlowModel: true,
-      },
       {
         id: ChatModels.CLAUDE_4_1_OPUS_BEDROCK,
         type: 'text',
@@ -555,29 +420,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         description:
           'Claude 4.1 Opus via AWS Bedrock. Latest iteration with improved performance and reliability. Routes across us-east-1, us-east-2, us-west-2.',
         isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude Sonnet 4',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 64000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 },
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2025-05-01',
-        releaseDate: '2025-05-23',
-        deprecationDate: '2026-10-14',
-        description:
-          'Claude 4 Sonnet via AWS Bedrock. Balanced model offering excellent performance at competitive pricing. Routes across us-east-1, us-east-2, us-west-2.',
       },
       {
         id: ChatModels.CLAUDE_4_5_SONNET_BEDROCK,
@@ -658,8 +500,8 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        max_tokens: 16384,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
         can_stream: true,
         can_think: true,
         pricing: {
@@ -1013,7 +855,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
     ) as unknown as typeof sanitizedMessages;
 
     if (filteredMessages.length === 0) {
-      throw new BadRequestError('request must contain at least one non-empty user or assistant message');
+      throw new EmptyConversationError();
     }
 
     // Kept as discrete blocks, not joined immediately, because a mid-stack cache breakpoint

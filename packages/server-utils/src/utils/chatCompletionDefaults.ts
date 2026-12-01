@@ -19,7 +19,6 @@ import {
   spendFreezeRepository,
   projectRepository,
   promptRepository,
-  questMasterPlanRepository,
   questRepository,
   rapidReplyMappingRepository,
   rapidReplyResultRepository,
@@ -64,7 +63,6 @@ import { recallLakeMemoryForSession } from '../memory/lakeMemoryRecall';
 import { loadSystemPromptById } from './sessionSystemPromptResolver';
 import { summarizeSession, contextSummarizeSession } from '../managers/sessionManager';
 import { getUserEntitlements } from '../entitlements/index';
-import { admitQuestStart, releaseQuestStart } from '../entitlements/questStartAllowance';
 import { resolveThinkingVisibility } from './thinkingVisibility';
 import { Config } from './config';
 import { getFilesStorage, getGeneratedImageStorage } from './storage/index';
@@ -153,7 +151,6 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
     db: {
       sessions: sessionRepository,
       quests: questRepository,
-      questMasterPlans: questMasterPlanRepository,
       users: userRepository,
       apiKeys: apiKeyRepository,
       adminSettings: adminSettingsRepository,
@@ -230,8 +227,6 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
     // comp-tag holder already gets here, closing the Q3b asymmetry on the generic surfaces
     // (not just the libonc Tutor). Pure fn ref; per-request resolution is memoized in core.
     getEntitlements: getUserEntitlements,
-    admitQuestStart,
-    releaseQuestStart,
     getThinkingVisibility: resolveThinkingVisibility,
     autoNameSession: autoNameSessionAdapter,
     notifyModerationEscalation: publishModerationEscalation,
@@ -385,6 +380,12 @@ export interface ResolvedDefaultChatModel {
   models?: ModelInfo[];
 }
 
+const DIRECT_TWIN_OF_BEDROCK_DEFAULT: Readonly<Record<string, string>> = {
+  [ChatModels.CLAUDE_5_5_SONNET_BEDROCK]: ChatModels.CLAUDE_5_5_SONNET,
+  // The previous schema default, still stored on deployments that saved it explicitly.
+  [ChatModels.CLAUDE_5_SONNET_BEDROCK]: ChatModels.CLAUDE_5_SONNET,
+};
+
 /**
  * Resolve the default chat model for a request that omits `model`.
  *
@@ -405,17 +406,14 @@ export async function resolveDefaultChatModel(params: {
   userId: string;
   logger?: Logger;
 }): Promise<ResolvedDefaultChatModel> {
-  const cloudDefault = params.configuredModel || ChatModels.CLAUDE_5_SONNET_BEDROCK;
+  const cloudDefault = params.configuredModel || ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
 
   if (process.env.B4M_SELF_HOST !== 'true') {
     return { model: cloudDefault };
   }
 
   const keepExplicitBedrock = !!params.configuredModel && bedrockClientCredentials() !== null;
-  const configuredDefault =
-    cloudDefault === ChatModels.CLAUDE_5_SONNET_BEDROCK && !keepExplicitBedrock
-      ? ChatModels.CLAUDE_5_SONNET
-      : cloudDefault;
+  const configuredDefault = (!keepExplicitBedrock && DIRECT_TWIN_OF_BEDROCK_DEFAULT[cloudDefault]) || cloudDefault;
 
   const logger = params.logger ?? new Logger();
   const apiKeys = (await apiKeyService.getEffectiveLLMApiKeys(

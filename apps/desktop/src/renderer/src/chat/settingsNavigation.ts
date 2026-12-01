@@ -6,6 +6,7 @@ export const SETTINGS_SECTIONS = [
   'notifications',
   'agents',
   'models',
+  'connections',
   'permissions',
   'privacy',
   'advanced',
@@ -22,6 +23,7 @@ export const SECTION_LABEL: Record<SettingsSection, string> = {
   notifications: 'Notifications and sounds',
   agents: 'Agents and code',
   models: 'Models',
+  connections: 'Connections',
   permissions: 'Permissions',
   privacy: 'Data and privacy',
   advanced: 'Advanced',
@@ -34,6 +36,7 @@ export const SECTION_INTRO: Record<Exclude<SettingsSection, 'permissions'>, stri
   notifications: 'When the app gets your attention, and how.',
   agents: 'How agents start, where they work, and how far they go on their own.',
   models: 'Local model servers and how replies are shown.',
+  connections: 'Other computers that run your sessions over SSH.',
   privacy: 'What stays on this device, and moving data in and out.',
   advanced: 'For troubleshooting and development.',
   about: 'Your version, updates, and what changed.',
@@ -44,10 +47,11 @@ export const SECTION_INTRO: Record<Exclude<SettingsSection, 'permissions'>, stri
  * SettingsPanel.test.tsx fails on one that is missing, and the screen shows a stray one on Advanced.
  */
 export const PAGE_ENTRIES = {
-  general: ['appearance', 'menu-bar', 'prompt-suggestions', 'nested-sessions', 'pr-attention-sort'],
+  general: ['launch-place', 'appearance', 'menu-bar', 'prompt-suggestions', 'nested-sessions', 'pr-attention-sort'],
   notifications: ['notify-scope', 'orchestrator-sound', 'orchestrator-sound-mix'],
   agents: ['spawn-location', 'worktree-default', 'autofix-attempts', 'turn-extensions', 'orchestration-policy'],
   models: ['reply-stats', 'local-context', 'curated-list', 'model-servers'],
+  connections: ['connections'],
   permissions: ['permissions'],
   privacy: ['local-history', 'local-data-export', 'claude-import'],
   advanced: ['server', 'worktrees', 'dollar-costs'],
@@ -70,6 +74,7 @@ export function sectionOfSetting(id: string): SettingsSection | undefined {
 
 /** Plain words a user might search for that the label and description do not say. */
 export const SETTING_KEYWORDS: Record<SettingId, string> = {
+  'launch-place': 'startup open launch start studio code chat',
   appearance: 'theme dark light mode color colour',
   'menu-bar': 'tray status bar menubar quick approvals tavern',
   'prompt-suggestions': 'suggestion next prompt autocomplete follow up',
@@ -87,6 +92,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'local-context': 'context window memory ram local model length',
   'curated-list': 'refresh catalog curated models list',
   'model-servers': 'ollama llama local llm credentials server endpoint',
+  connections: 'ssh remote host machine server install sign in devbox connect',
   permissions: 'allow deny approve rules access',
   'local-history': 'offline history search device local storage',
   'local-data-export': 'export backup download bundle',

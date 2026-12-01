@@ -64,6 +64,7 @@ import {
 } from './embedding';
 import { SreAgentConfigSchema } from '../types/entities/SreTypes';
 import { DEFAULT_FEATURE_SPIKE_MULTIPLE } from '../types/entities/SpendExplorerTypes';
+import { CALLABLE_FUNCTION_DATA_LIMITS } from '../types/entities/CallableFunctionTypes';
 import {
   hasNestedSecretValue,
   isValidNestedSecretGroups,
@@ -136,7 +137,7 @@ Types: text/html, application/vnd.ant.react, image/svg+xml, application/vnd.ant.
 
 TWO SURFACES - CHOOSE THE RIGHT ONE FIRST:
 Artifacts live on two surfaces with different rules. Decide which the user wants BEFORE you pick a type.
-- IN-APP preview (renders in chat/notebook): permissive. React/JSX, Tailwind classes, and the supported npm set work here.
+- IN-APP preview (renders in chat/notebook): permissive. React/JSX, Tailwind classes, and the supported npm set work here. In-app React previews cannot hot-link third-party images or stylesheets (images: inline SVG, data: URIs or the B4M host only).
 - PUBLISH / SHARE (a /p/ link teammates open): strict + validated. TWO shapes publish: (1) a self-contained text/html file (inline CSS + inline VANILLA JS), and (2) a React artifact, which is transpiled server-side at publish into a self-contained inert bundle (no CDN React, no Babel, no eval on the live page). Either shape must be self-contained and eval-free; the wrong shape is rejected.
 Both text/html and React artifacts are shareable. Pick the type by the deliverable, then follow that type's publish rules:
 - If the user signals SHARE/PUBLISH/SEND/LINK/EMBED/CLIENT/TEAM/PUBLIC, OR the deliverable is clearly external-facing (landing page, report, dashboard, calculator, portfolio, game, toy), OR intent is ambiguous -> prefer type="text/html" (simplest publishable shape) unless it is genuinely a React component. When truly unsure, ask once: "Do you want a shareable link?"
@@ -304,6 +305,8 @@ export const FORMAT_PROMPT_TEMPLATE = `Formatting only - nothing here decides wh
 export const SettingKeySchema = z.enum([
   'openaiDemoKey',
   'anthropicDemoKey',
+  'openaiCredentialMode',
+  'anthropicCredentialMode',
   'geminiDemoKey',
   'xaiApiKey',
   'moonshotApiKey',
@@ -330,9 +333,9 @@ export const SettingKeySchema = z.enum([
   'UseFormatPrompt',
   'EnableDeferredToolLoading',
   'DeferredToolStartSetMaxTokens',
-  'EnableQuestMaster',
+  'evaluationUserIds',
+  'evaluationModelIds',
   'QuestMasterLegacyShutdownDate',
-  'EnableQuestMasterDefault',
   'EnableHearth',
   'EnableHearthDefault',
   'EnableMementos',
@@ -344,6 +347,8 @@ export const SettingKeySchema = z.enum([
   'EnableCallableFunctionsMcp',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
+  'CallableFunctionDataFileMaxMb',
+  'CallableFunctionDataTotalMaxMb',
   'EnableAgents',
   'EnableAgentsDefault',
   'EnableAgentMode',
@@ -426,6 +431,7 @@ export const SettingKeySchema = z.enum([
   'EnableUserDeletionEmailNotification',
   'EnableUserDeletionSlackNotification',
   'AdminEmail',
+  'mailFrom',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -434,6 +440,10 @@ export const SettingKeySchema = z.enum([
   'ScanURLinPrompt',
   'DefaultInviteCode',
   'serverStatus',
+  'statusPageEnabled',
+  'statusPagePublicEnabled',
+  'statusPageVendorFeedsEnabled',
+  'statusPageSyntheticLlmEnabled',
   'CSMandCTAFlag',
   'showDesktopAppPromo',
   'SystemFiles',
@@ -591,6 +601,8 @@ export const SettingKeySchema = z.enum([
   'spendMonitorAutoPauseTrustedMinCredits',
   'youngAccountSpendPageUsdPerHour',
   'youngAccountSpendWarnUsdPerHour',
+  'providerSpendOpenaiUsdPerHour',
+  'providerSpendAnthropicUsdPerHour',
   'freeTierDailySystemCostCapUsd',
   'signupGrantSignupPoolDaily',
   'signupGrantTricklePoolDaily',
@@ -1332,6 +1344,14 @@ function makeStringSetting(
   };
 }
 
+/**
+ * How the platform authenticates to a provider. `federated` takes effect only where the deploy
+ * grants the workload identity federation capability (infra/providerFederation.ts); read by
+ * ChatCompletionProcess through withProviderCredentialPlan in @bike4mind/llm-adapters.
+ */
+export const PROVIDER_CREDENTIAL_MODES = ['static', 'federated'] as const;
+export type ProviderCredentialMode = (typeof PROVIDER_CREDENTIAL_MODES)[number];
+
 /** Modes of the spend monitor's automatic pause; read by apps/workers/src/cron/spendMonitor/autoPause.ts. */
 export const SPEND_AUTO_PAUSE_MODES = ['off', 'shadow', 'enforce'] as const;
 export type SpendAutoPauseMode = (typeof SPEND_AUTO_PAUSE_MODES)[number];
@@ -1528,6 +1548,8 @@ function makeBooleanSetting({
 // A SHA-256 certificate fingerprint as Digital Asset Links expects it: 32 colon-separated uppercase hex bytes.
 const ANDROID_CERT_FINGERPRINT_RE = /^[0-9A-F]{2}(?::[0-9A-F]{2}){31}$/;
 const APPLE_TEAM_ID_RE = /^[A-Z0-9]{10}$/;
+/** Longest accepted `mailFrom` value; the server parses the rest (packages/server-utils/src/utils/mailer/sender.ts). */
+export const MAIL_FROM_SETTING_MAX_LENGTH = 320;
 const AndroidCertFingerprintsSchema = z
   .array(z.string().regex(ANDROID_CERT_FINGERPRINT_RE, 'Expected 32 colon-separated uppercase hex bytes'))
   .max(10);
@@ -1823,6 +1845,16 @@ export const AutoContainmentConfigSchema = z.object({
     title: 'Device-link common networks',
     description: 'A device seen on signups from this many distinct networks in 30 days is mainstream, never evidence.',
   }),
+  linkRules: z
+    .object({
+      enabled: z.boolean().prefault(true).meta({
+        title: 'Enabled',
+        description:
+          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device) may decide Limit or Hold signup grant, under the settings of those tiers.',
+      }),
+    })
+    .prefault({})
+    .meta({ title: 'Link rules' }),
   tiers: z
     .object({
       limit: z
@@ -2044,6 +2076,9 @@ export const SIGNUP_RISK_SIGNALS = [
   'generatedLocalPart',
   'wafAnonIp',
   'wafBotSignal',
+  'emailSubdomainBurst',
+  'bannedEmailSubdomainSibling',
+  'instantApiKey',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2067,11 +2102,23 @@ export const SignupRiskScoringSchema = z
         // Edge labels on signupMeta, recorded only where label forwarding is on. Off until a weight is set.
         wafAnonIp: signupRiskWeight(0),
         wafBotSignal: signupRiskWeight(0),
+        emailSubdomainBurst: signupRiskWeight(30),
+        bannedEmailSubdomainSibling: signupRiskWeight(30),
+        instantApiKey: signupRiskWeight(20),
       })
       .strict()
       .prefault({}),
     /** A first API key minted within this many minutes of signup counts as quick. */
     quickApiKeyMinutes: z.number().int().min(1).max(10_080).prefault(60),
+    /** A first API key minted within this many seconds of signup counts as instant; it also counts as quick. */
+    instantApiKeySeconds: z.number().int().min(1).max(3600).prefault(120),
+    /**
+     * Accounts (this one included) on the same email subdomain within `emailSubdomainWindowHours` either
+     * side of signup at which emailSubdomainBurst applies. Only a subdomain host counts, never a bare
+     * registrable domain, so a shared mail provider cannot trip it.
+     */
+    emailSubdomainBurstAccounts: z.number().int().min(2).max(1000).prefault(3),
+    emailSubdomainWindowHours: z.number().int().min(1).max(720).prefault(24),
     /** Credits spent in the first 24h at which fastSpend reaches its full weight; less scales linearly. */
     fastSpendCredits: z.number().positive().prefault(1000),
     /** A score at or above this needs review. */
@@ -2454,6 +2501,7 @@ export const API_SERVICE_GROUPS = {
     icon: 'SmartToy',
     settings: [
       { key: 'openaiDemoKey', order: 1 },
+      { key: 'openaiCredentialMode', order: 1.5 },
       { key: 'DefaultContext', order: 2 },
       { key: 'DefaultChunkSize', order: 3 },
       { key: 'FormatPromptTemplate', order: 4 },
@@ -2570,7 +2618,10 @@ export const API_SERVICE_GROUPS = {
     name: 'Anthropic Service',
     description: 'Anthropic API integration settings',
     icon: 'Psychology',
-    settings: [{ key: 'anthropicDemoKey', order: 1 }],
+    settings: [
+      { key: 'anthropicDemoKey', order: 1 },
+      { key: 'anthropicCredentialMode', order: 2 },
+    ],
   },
   GEMINI: {
     id: 'geminiAPIService',
@@ -2694,6 +2745,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableCallableFunctionsMcp', order: 24 },
       { key: 'CallableFunctionTimeLimitSeconds', order: 24.5 },
       { key: 'CallableFunctionPendingCallLimit', order: 24.6 },
+      { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
+      { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2722,8 +2775,6 @@ export const API_SERVICE_GROUPS = {
       { key: 'HardwareComputeMaxConcurrentRunsPerUser', order: 90 },
       { key: 'HardwareComputeMaxUsdPerUserPerDay', order: 91 },
       { key: 'SimulatorComputeCreditsPerRound', order: 91.5 },
-      { key: 'EnableQuestMaster', order: 92 },
-      { key: 'EnableQuestMasterDefault', order: 93 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -2822,6 +2873,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'spendMonitorAutoPauseTrustedMinCredits', order: 19.4948 },
       { key: 'youngAccountSpendPageUsdPerHour', order: 19.495 },
       { key: 'youngAccountSpendWarnUsdPerHour', order: 19.496 },
+      { key: 'providerSpendOpenaiUsdPerHour', order: 19.497 },
+      { key: 'providerSpendAnthropicUsdPerHour', order: 19.498 },
       { key: 'freeTierDailySystemCostCapUsd', order: 19.5 },
       { key: 'syntheticUserEmailDomains', order: 20 },
       { key: 'turnstileEnabled', order: 21 },
@@ -2916,6 +2969,11 @@ export const API_SERVICE_GROUPS = {
     settings: [
       { key: 'serverStatus', order: 1 },
       { key: 'AdminEmail', order: 2 },
+      { key: 'mailFrom', order: 3 },
+      { key: 'statusPageEnabled', order: 4 },
+      { key: 'statusPagePublicEnabled', order: 5 },
+      { key: 'statusPageVendorFeedsEnabled', order: 6 },
+      { key: 'statusPageSyntheticLlmEnabled', order: 7 },
     ],
   },
   REGISTRATION: {
@@ -3180,7 +3238,7 @@ export const settingsMap = {
     // Anthropic-hosted twin.
     // This is the authoritative default returned by getSettingsValue() when no AdminSettings override exists.
     defaultValue:
-      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_SONNET_BEDROCK,
+      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     description: 'The default AI model to use for API requests when no model is specified.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -3212,6 +3270,17 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.OPENAI.id,
     order: 1,
+  }),
+  openaiCredentialMode: makeStringSetting({
+    key: 'openaiCredentialMode',
+    name: 'OpenAI Credential Mode',
+    defaultValue: 'static',
+    options: [...PROVIDER_CREDENTIAL_MODES],
+    description:
+      '"static" (default): the platform authenticates to OpenAI with the API key above. "federated": it uses a short-lived token from workload identity federation instead, where the deploy grants that capability, and falls back to the API key for a request whose token exchange fails or times out before it is sent; an error after sending is never retried with the API key. Without the capability it keeps using the API key.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.OPENAI.id,
+    order: 1.5,
   }),
   xaiApiKey: makeStringSetting({
     key: 'xaiApiKey',
@@ -3272,6 +3341,17 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.ANTHROPIC.id,
     order: 1,
+  }),
+  anthropicCredentialMode: makeStringSetting({
+    key: 'anthropicCredentialMode',
+    name: 'Anthropic Credential Mode',
+    defaultValue: 'static',
+    options: [...PROVIDER_CREDENTIAL_MODES],
+    description:
+      '"static" (default): the platform authenticates to Anthropic with the API key above. "federated": it uses a short-lived token from workload identity federation instead, where the deploy grants that capability, and falls back to the API key for a request whose token exchange fails or times out before it is sent; an error after sending is never retried with the API key. Without the capability it keeps using the API key.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.ANTHROPIC.id,
+    order: 2,
   }),
   geminiDemoKey: makeStringSetting({
     key: 'geminiDemoKey',
@@ -3577,25 +3657,6 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 89,
   }),
-  EnableQuestMaster: makeBooleanSetting({
-    key: 'EnableQuestMaster',
-    name: 'Enable Quest Master',
-    defaultValue: true,
-    description: 'Whether to enable the Quest Master feature.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 90,
-  }),
-  EnableQuestMasterDefault: makeBooleanSetting({
-    key: 'EnableQuestMasterDefault',
-    name: 'Quest Master: On by default for users',
-    defaultValue: false,
-    description: 'When enabled, Quest Master is active for users who have never explicitly toggled it.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 91,
-    dependsOn: 'EnableQuestMaster',
-  }),
   QuestMasterLegacyShutdownDate: {
     ...makeStringSetting({
       key: 'QuestMasterLegacyShutdownDate',
@@ -3754,6 +3815,37 @@ export const settingsMap = {
     order: 24.6,
     dependsOn: 'EnableCallableFunctions',
     // Read through resolveCallableFunctionPendingCallLimit in packages/server-utils.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  CallableFunctionDataFileMaxMb: makeNumberSetting({
+    key: 'CallableFunctionDataFileMaxMb',
+    name: 'Callable Functions: Largest Data File (MB)',
+    defaultValue: 100,
+    min: 1,
+    // The pin streams the file through the web API function in one request, which has 60 s; 512 MB leaves room at
+    // a conservative 20 MB/s for the pass and the server-side copy (packages/server-utils dataPins.ts).
+    max: 512,
+    int: true,
+    description:
+      'The largest file a person can pin to a saved function as data, in MB (at most 512). Checked when the file is pinned. Can be overridden per organization; a member of several organizations gets the lowest.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.7,
+    dependsOn: 'EnableCallableFunctions',
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  CallableFunctionDataTotalMaxMb: makeNumberSetting({
+    key: 'CallableFunctionDataTotalMaxMb',
+    name: 'Callable Functions: Data Per Function (MB)',
+    defaultValue: CALLABLE_FUNCTION_DATA_LIMITS.defaultTotalMb,
+    min: 1,
+    max: CALLABLE_FUNCTION_DATA_LIMITS.cacheMb,
+    int: true,
+    description: `The most data, in MB, all the files pinned to one saved function and the most its sources can fetch add up to (at most ${CALLABLE_FUNCTION_DATA_LIMITS.cacheMb}, the runtime's data cache). Checked when a file is pinned or the sources are saved. Can be overridden per organization; a member of several organizations gets the lowest.`,
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.8,
+    dependsOn: 'EnableCallableFunctions',
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
   EnableAgents: makeBooleanSetting({
@@ -4169,6 +4261,24 @@ export const settingsMap = {
     order: 15,
     dependsOn: 'EnableDeferredToolLoading',
     userReadable: true,
+  }),
+  evaluationUserIds: makeStringSetting({
+    key: 'evaluationUserIds',
+    name: 'Controlled Evaluation: Allowed User IDs',
+    defaultValue: '',
+    description:
+      'Comma-separated user IDs allowed to create evaluation completion runs and send evaluation requests (the Desktop controlled cost evaluation). Evaluation mode disables provider retries and fallback, bounds output and returns per-request provider usage receipts. Empty (default) refuses every evaluation request. Changes apply to the next request.',
+    category: 'AI',
+    order: 16,
+  }),
+  evaluationModelIds: makeStringSetting({
+    key: 'evaluationModelIds',
+    name: 'Controlled Evaluation: Allowed Model IDs',
+    defaultValue: '',
+    description:
+      'Comma-separated exact catalog model IDs an evaluation request may dispatch to. Aliases are not matched, so confirm each ID resolves to the intended provider model before adding it. Empty (default) refuses every evaluation dispatch. Changes apply to the next request.',
+    category: 'AI',
+    order: 17,
   }),
   UseFormatPrompt: makeBooleanSetting({
     key: 'UseFormatPrompt',
@@ -5076,6 +5186,24 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 2,
   }),
+  // Read by the email-send worker for every send (packages/server-utils/src/utils/mailer/sender.ts).
+  mailFrom: {
+    ...makeStringSetting({
+      key: 'mailFrom',
+      name: 'System Email Sender',
+      defaultValue: '',
+      description:
+        'The sender of every system email: an address such as noreply@example.com, or a name and address such as Example <noreply@example.com>. Empty (default) uses the MAIL_FROM secret. On Amazon SES the address must be on the domain the stage sends from, the same domain as the MAIL_FROM secret. Changes apply to the next email.',
+      category: 'Admin',
+      group: API_SERVICE_GROUPS.ADMIN.id,
+      order: 3,
+    }),
+    schema: z
+      .string()
+      .refine(value => value.trim() === '' || (value.length <= MAIL_FROM_SETTING_MAX_LENGTH && !/[\r\n]/.test(value)), {
+        message: `Use one line of at most ${MAIL_FROM_SETTING_MAX_LENGTH} characters, or leave it empty.`,
+      }),
+  },
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',
     userReadable: true,
@@ -5156,6 +5284,44 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 1,
     options: Object.values(ServerStatusEnum),
+  }),
+  statusPageEnabled: makeBooleanSetting({
+    key: 'statusPageEnabled',
+    name: 'Status Page Checks',
+    defaultValue: false,
+    description: 'Whether the status page tick runs: probes, vendor feeds, incident drafts and snapshot publishing.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 4,
+  }),
+  statusPagePublicEnabled: makeBooleanSetting({
+    key: 'statusPagePublicEnabled',
+    name: 'Status Page Public',
+    defaultValue: false,
+    description:
+      'Whether the public status route and the in-app status page are served. History can accumulate while this is off.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 5,
+  }),
+  statusPageVendorFeedsEnabled: makeBooleanSetting({
+    key: 'statusPageVendorFeedsEnabled',
+    name: 'Status Page Vendor Feeds',
+    defaultValue: true,
+    description: 'Whether the status page reads upstream vendor status feeds.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 6,
+  }),
+  statusPageSyntheticLlmEnabled: makeBooleanSetting({
+    key: 'statusPageSyntheticLlmEnabled',
+    name: 'Status Page Synthetic LLM Probe',
+    defaultValue: false,
+    description:
+      'Whether the status page runs a synthetic LLM completion probe. Each probe call spends provider credits.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 7,
   }),
   enforceCredits: makeBooleanSetting({
     key: 'enforceCredits',
@@ -6283,6 +6449,26 @@ export const settingsMap = {
     min: 0,
     description:
       'Estimated provider USD per rolling hour spent by accounts under 7 days old at which the young-account spend warning posts. 0 (default) stops managing the threshold and leaves its current value unchanged, including any previous override, until a deploy restores the deployed default. A positive change is applied to the CloudWatch alarm by the hourly young-account spend job, so it takes up to an hour.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'SecOps',
+  }),
+  providerSpendOpenaiUsdPerHour: makeNumberSetting({
+    key: 'providerSpendOpenaiUsdPerHour',
+    name: 'Provider Spend Alarm: OpenAI Hourly Ceiling (USD)',
+    defaultValue: 0,
+    min: 0,
+    description:
+      'OpenAI organization-wide spend per hour, from its own usage report priced with our model rates, at which the provider spend alarm pages. 0 or empty (default) keeps the deployed default and leaves the current threshold unchanged, including any previous override, until a deploy restores the default. A positive change is applied to the CloudWatch alarm by the hourly young-account spend job, so it takes up to an hour.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'SecOps',
+  }),
+  providerSpendAnthropicUsdPerHour: makeNumberSetting({
+    key: 'providerSpendAnthropicUsdPerHour',
+    name: 'Provider Spend Alarm: Anthropic Hourly Ceiling (USD)',
+    defaultValue: 0,
+    min: 0,
+    description:
+      'Anthropic organization-wide spend per hour, from its own usage report priced with our model rates, at which the provider spend alarm pages. 0 or empty (default) keeps the deployed default and leaves the current threshold unchanged, including any previous override, until a deploy restores the default. A positive change is applied to the CloudWatch alarm by the hourly young-account spend job, so it takes up to an hour.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'SecOps',
   }),
@@ -8244,7 +8430,7 @@ export const settingsMap = {
   OrgFeedbackSummaryModel: makeStringSetting({
     key: 'OrgFeedbackSummaryModel',
     name: 'Organization Feedback Summary Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
     description: 'The AI model used for organization feedback summaries. The selected provider must be configured.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -8273,8 +8459,8 @@ export const settingsMap = {
   EmailAnalysisModel: makeStringSetting({
     key: 'EmailAnalysisModel',
     name: 'Email Analysis Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
-    description: 'The AI model to use for email analysis. Defaults to Claude 4.5 Haiku via Bedrock.',
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
+    description: 'The AI model to use for email analysis. Defaults to Claude Haiku 5.5 via Bedrock.',
     options: CHAT_MODELS,
     category: 'AI',
     order: 201,
@@ -8613,9 +8799,8 @@ export const settingsMap = {
       'only affects later submissions. Set to 0 to make simulator rounds free.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    // 89.5, not 90: the admin tab sorts by this field, and 90 ties EnableDataLakeSlackAdd and
-    // EnableQuestMaster, which would render this row after them instead of beside the Hardware
-    // Compute settings.
+    // 89.5, not 90: the admin tab sorts by this field, and 90 ties EnableDataLakeSlackAdd, which
+    // would render this row after it instead of beside the Hardware Compute settings.
     order: 89.5,
     dependsOn: 'EnableComputeSubmission',
   }),
@@ -9101,6 +9286,12 @@ const MASK_WRITE_BACK_PATTERN = /^\*{4,}/;
  */
 export function isMaskedSensitiveSettingValue(value: unknown): boolean {
   return typeof value === 'string' && MASK_WRITE_BACK_PATTERN.test(value);
+}
+
+/** Whether the setting's whole value is masked on read: tagged `isSensitive`, or with no definition at all. */
+export function isMaskedSetting(settingName: string): boolean {
+  const definition = resolveSettingDefinition(settingName);
+  return !definition || definition.isSensitive === true;
 }
 
 /**

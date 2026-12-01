@@ -235,7 +235,6 @@ const handler = adminApi({
             frequency_penalty: 0,
           },
           promptMeta,
-          enableQuestMaster: false,
           enableMementos: true,
           enableArtifacts: true,
           enableAgents: false,
@@ -245,7 +244,6 @@ const handler = adminApi({
           ...requestTurnAuth(req),
           // Optional schema fields - declared for QuestStartBodySchema type conformance
           dashboardParams: undefined,
-          questMaster: undefined,
           researchMode: undefined,
           imageConfig: undefined,
         };
@@ -255,7 +253,7 @@ const handler = adminApi({
           // No externalTools merge here on purpose: this admin test endpoint
           // hardcodes its tool list above and never requests premium overlay
           // tools. Add the premiumLlmTools merge if that ever changes.
-          await chatCompletion.process({ body: testBody, logger: req.logger });
+          await chatCompletion.process({ body: testBody, logger: req.logger, contributedToolNames: new Set<string>() });
           const completedQuest = await chatCompletion.db.quests.findById(quest.id);
           const performance = (
             completedQuest?.promptMeta as { performance?: { firstTokenTime?: number; firstChunkTime?: number } }

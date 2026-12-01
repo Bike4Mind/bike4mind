@@ -35,6 +35,8 @@ import {
   type IUserDocument,
   normalizeMultimodalMessages,
   BadRequestError,
+  EmptyConversationError,
+  hasReadableConversationMessage,
   HTTPError,
   UnauthorizedError,
   type CompletionSource,
@@ -447,6 +449,35 @@ function buildClaudeCacheStrategy(
 }
 
 /**
+ * A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it.
+ * Routes like getLlmByModel (@bike4mind/llm-adapters): a catalog adapterFamily wins over the backend.
+ */
+function withoutForeignThoughtSignatures(
+  messages: IMessage[],
+  modelInfo: Pick<ModelInfo, 'backend' | 'adapterFamily'> | undefined
+): IMessage[] {
+  const routesToGemini = modelInfo?.adapterFamily
+    ? modelInfo.adapterFamily === 'gemini'
+    : modelInfo?.backend === ModelBackend.Gemini;
+  if (routesToGemini) return messages;
+  return messages.map(message => {
+    if (
+      !Array.isArray(message.content) ||
+      !message.content.some(b => b?.type === 'tool_use' && 'thought_signature' in b)
+    )
+      return message;
+    return {
+      ...message,
+      content: message.content.map(block => {
+        if (block?.type !== 'tool_use' || !('thought_signature' in block)) return block;
+        const { thought_signature: _geminiOnly, ...rest } = block;
+        return rest;
+      }),
+    } as IMessage;
+  });
+}
+
+/**
  * A first round's messages with the breakpoints the server's Claude cache strategy will place
  * (system prompt, history anchor; see AnthropicCachingAdapter) marked as if the client had flagged
  * them, so the hold prices that round's cache write. Only for a round with no assistant message:
@@ -596,19 +627,6 @@ export function resolveOpenAiBareModelAlias(modelId: string): string {
   return OPENAI_BARE_MODEL_ALIASES.get(modelId) ?? modelId;
 }
 
-const EMPTY_CONVERSATION_MESSAGE = 'request must contain at least one non-empty user or assistant message';
-
-function hasEffectiveConversationMessage(messages: IMessage[]): boolean {
-  return messages.some(message => {
-    if (message.role !== 'user' && message.role !== 'assistant') return false;
-    if ('tool_calls' in message && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) return true;
-    if (typeof message.content === 'string') return message.content.trim().length > 0;
-    return Array.isArray(message.content)
-      ? message.content.some(block => block.type !== 'text' || Boolean(block.text?.trim()))
-      : false;
-  });
-}
-
 async function resolveCallerThinkingVisibility(
   params: Pick<CompletionParams, 'getThinkingVisibility' | 'userId' | 'db'>,
   actor: IUserDocument | null,
@@ -667,8 +685,8 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   const runLineage = params.run && { ...params.run, sessionId: params.sessionId };
   const completionStartTime = Date.now();
 
-  if (!hasEffectiveConversationMessage(messages)) {
-    throw new BadRequestError(EMPTY_CONVERSATION_MESSAGE);
+  if (!hasReadableConversationMessage(messages)) {
+    throw new EmptyConversationError();
   }
 
   // Fail-closed before any credit reservation: wire tools (client-executed, executeTools
@@ -1405,7 +1423,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       : llm;
   try {
     if (!params.evaluation) await params.onReady?.();
-    await completionLlm.complete(runModel, messages, completionOptions, wrappedOnChunk);
+    await completionLlm.complete(
+      runModel,
+      withoutForeignThoughtSignatures(messages, modelInfo),
+      completionOptions,
+      wrappedOnChunk
+    );
     if (stoppedForCredits) finalStopReason = 'max_tokens';
     const heldText = reasoningWithholder?.flush();
     if (heldText) await onChunk([heldText]);

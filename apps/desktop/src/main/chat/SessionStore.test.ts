@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ChatMessage, ChatProject, ChatReplyStats, ChatSpawnSuggestion } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentMayRetitle, deriveTitle, SessionStore } from './SessionStore';
+import { STUDIO_BINDINGS_DIRECTORY } from './studio/StudioFamilyStore';
 import { ApprovalModePreference } from './ApprovalModePreference';
 import { PromptCacheTtlPreference } from './PromptCacheTtlPreference';
 import { inheritancePolicy } from '@shared/orchestration';
@@ -47,6 +48,13 @@ describe('SessionStore', () => {
     const loaded = await store.get(created.id);
     expect(loaded?.messages).toEqual([]);
     expect(loaded?.historyEnabled).toBeUndefined();
+  });
+
+  it('scans workspace owners past the Studio bindings folder a nested session writes', async () => {
+    const parent = await store.create();
+    await store.create(undefined, { origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'child' } });
+    expect((await readdir(directory)).filter(name => name.startsWith('.'))).toContain(STUDIO_BINDINGS_DIRECTORY);
+    await expect(store.workspaceOwnersExcept(parent.id)).resolves.toEqual(expect.any(Array));
   });
 
   it('persists per-session local history consent', async () => {
@@ -326,8 +334,64 @@ describe('SessionStore', () => {
       expect((await relaunched.list())[0]).not.toHaveProperty('orchestrate');
     });
 
+    it('keeps the orchestrator mark across a relaunch, and clears it only when Orchestrate is turned off', async () => {
+      const { id } = await store.create();
+      expect(await store.setOrchestrate(id, true)).toMatchObject({ orchestrate: true, orchestrator: true });
+      await store.list();
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
+      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+      expect((await relaunched.list())[0]).toMatchObject({ orchestrator: true });
+
+      expect(await relaunched.setOrchestrate(id, false)).not.toHaveProperty('orchestrator');
+      expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestrator');
+    });
+
+    it('marks a session saved by an earlier launch with Orchestrate on, before the mark existed', async () => {
+      const { id } = await store.create();
+      const path = join(directory, `${id}.json`);
+      const legacy = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+      await writeFile(path, JSON.stringify({ ...legacy, orchestrate: true, orchestrateLaunch: 'old-launch' }), 'utf8');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
+      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+    });
+
     it('returns null for a session that does not exist', async () => {
       expect(await store.setOrchestrate('00000000-0000-4000-8000-000000000000', true)).toBeNull();
+    });
+  });
+
+  describe('setOrchestratorLabel', () => {
+    it('keeps the override across a relaunch, leaves Orchestrate alone, and clears it on auto', async () => {
+      const { id, updatedAt } = await store.create();
+      const off = await store.setOrchestratorLabel(id, 'off');
+      expect(off).toMatchObject({ orchestratorLabel: 'off', updatedAt });
+      expect(off).not.toHaveProperty('orchestrate');
+      expect(off).not.toHaveProperty('orchestrator');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestratorLabel: 'off' });
+      expect((await relaunched.list())[0]).toMatchObject({ orchestratorLabel: 'off' });
+      expect(await relaunched.setOrchestratorLabel(id, 'on')).toMatchObject({ orchestratorLabel: 'on' });
+
+      expect(await relaunched.setOrchestratorLabel(id, 'auto')).not.toHaveProperty('orchestratorLabel');
+      expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestratorLabel');
+    });
+
+    it('reads a missing or unknown stored value as the automatic rule', async () => {
+      const { id } = await store.create();
+      const path = join(directory, `${id}.json`);
+      const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+      await writeFile(path, JSON.stringify({ ...stored, orchestratorLabel: 'sometimes' }), 'utf8');
+
+      expect(await new SessionStore(directory, MODEL, 'next-launch').get(id)).not.toHaveProperty('orchestratorLabel');
+    });
+
+    it('returns null for a session that does not exist', async () => {
+      expect(await store.setOrchestratorLabel('00000000-0000-4000-8000-000000000000', 'on')).toBeNull();
     });
   });
 
@@ -1563,5 +1627,127 @@ describe('orchestration', () => {
     expect(await restarted.clearServerRunId(child.id, 'run-one', 'older-run')).toBeNull();
     await restarted.clearServerRunId(child.id, 'run-one', 'server-run');
     expect((await new SessionStore(directory, 'worker').get(child.id))?.orchestrationPolicy).toEqual(legacyPolicy);
+  });
+});
+
+describe('SessionStore.configure', () => {
+  it('writes every named setting at once and remembers the preferences their setters remember', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'b4m-configure-'));
+    const directory = join(base, 'sessions');
+    const approvalFile = join(base, 'approval-mode.json');
+    const ttlFile = join(base, 'prompt-cache-ttl.json');
+    const store = new SessionStore(
+      directory,
+      MODEL,
+      'launch-one',
+      undefined,
+      new ApprovalModePreference(approvalFile),
+      undefined,
+      new PromptCacheTtlPreference(ttlFile)
+    );
+    const created = await store.create();
+
+    const summary = await store.configure(
+      created.id,
+      { model: 'other-model', reasoningEffort: 'high', promptCacheTtl: '1h', approvalMode: 'ask' },
+      store.scopeKey()
+    );
+
+    expect(summary).toMatchObject({ model: 'other-model', reasoningEffort: 'high', promptCacheTtl: '1h' });
+    const stored = await new SessionStore(directory, MODEL, 'launch-two').get(created.id);
+    expect(stored).toMatchObject({
+      model: 'other-model',
+      reasoningEffort: 'high',
+      promptCacheTtl: '1h',
+      approvalMode: 'ask',
+    });
+    expect(await new ApprovalModePreference(approvalFile).read()).toBe('ask');
+    expect(await new PromptCacheTtlPreference(ttlFile).read()).toBe('1h');
+  });
+
+  it('writes none of the settings when one of them is refused', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'b4m-configure-refused-'));
+    const store = new SessionStore(directory, 'worker');
+    const child = await store.create('worker', {
+      workerSelection: { role: 'implementation', effectiveModel: 'worker', source: 'override', rootRunId: 'run' },
+      workerTask: {
+        version: 1,
+        contract: {
+          version: 1,
+          outcome: 'Bounded task',
+          rationale: 'Focused scope',
+          role: 'implementation',
+          paths: [],
+          contextReferences: [],
+          ownedChanges: [],
+          coordinationConstraints: [],
+          nonGoals: [],
+          acceptanceCriteria: ['Observed result'],
+          verification: [],
+          assumptions: [],
+          escalationConditions: [],
+        },
+        automaticUpgrades: 0,
+        resolvedDecisions: [],
+        attempts: [{ id: 'attempt', model: 'worker', startedAt: '2026-11-19', trigger: 'initial' }],
+        state: { status: 'queued' },
+      },
+    });
+    await store.updateWorkerTask(child.id, task => ({
+      ...task,
+      state: { status: 'canceled', reason: 'Canceled by user' },
+    }));
+    const before = await store.get(child.id);
+
+    await expect(
+      store.configure(child.id, { model: 'reviewer', reasoningEffort: 'high' }, store.scopeKey())
+    ).rejects.toThrow(/Canceled/);
+
+    const after = await new SessionStore(directory, 'worker', 'launch-two').get(child.id);
+    expect(after?.model).toBe('worker');
+    expect(after?.reasoningEffort).toBe(before?.reasoningEffort);
+  });
+
+  it('skips a field equal to the current value, so a worker queues no new attempt', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'b4m-configure-echo-'));
+    const store = new SessionStore(directory, 'worker');
+    const child = await store.create('worker', {
+      workerSelection: { role: 'implementation', effectiveModel: 'worker', source: 'override', rootRunId: 'run' },
+      workerTask: {
+        version: 1,
+        contract: {
+          version: 1,
+          outcome: 'Bounded task',
+          rationale: 'Focused scope',
+          role: 'implementation',
+          paths: [],
+          contextReferences: [],
+          ownedChanges: [],
+          coordinationConstraints: [],
+          nonGoals: [],
+          acceptanceCriteria: ['Observed result'],
+          verification: [],
+          assumptions: [],
+          escalationConditions: [],
+        },
+        automaticUpgrades: 0,
+        resolvedDecisions: [],
+        attempts: [{ id: 'attempt', model: 'worker', startedAt: '2026-11-19', trigger: 'initial' }],
+        state: { status: 'running' },
+      },
+    });
+
+    await store.configure(child.id, { model: 'worker', reasoningEffort: 'high' }, store.scopeKey());
+
+    const after = await new SessionStore(directory, 'worker', 'launch-two').get(child.id);
+    expect(after?.reasoningEffort).toBe('high');
+    expect(after?.workerTask?.attempts).toHaveLength(1);
+    expect(after?.workerTask?.state.status).toBe('running');
+    expect(after?.workerSelection?.source).toBe('override');
+  });
+
+  it('answers null for a session that does not exist', async () => {
+    const { store } = await freshStore();
+    expect(await store.configure('3f0c2c55-9a43-4cf6-8d0e-1b1f0a2b3c4d', { reasoningEffort: 'high' }, null)).toBeNull();
   });
 });

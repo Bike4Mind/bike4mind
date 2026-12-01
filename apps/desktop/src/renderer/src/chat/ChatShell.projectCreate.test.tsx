@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { setWorktreeByDefault } from './worktreeDefault';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -143,6 +144,7 @@ beforeEach(() => {
   }));
   (window as unknown as { b4m: unknown }).b4m = new Proxy(
     {
+      host: chatBackedHostBridge(),
       chat: quietBridge({
         listSessions: async () => (created ? [FIRST, SECOND, created] : [FIRST, SECOND]),
         getSession: async (id: string) =>
@@ -157,6 +159,7 @@ beforeEach(() => {
         // The bridge's `[]` default is truthy, so the changes bar would render it as a reading.
         workspaceChanges: async () => null,
         inspectProject,
+        pickProjectDirectory: async () => PROJECT.directory,
         createCodeSession,
       }),
       sidebar: quietBridge({ getSections: async () => ({ sections: [], assignments: {} }) }),
@@ -221,6 +224,26 @@ async function clickNewInProject() {
   await act(async () => el('project-new-btn').click());
   await act(async () => undefined);
 }
+
+describe('adding a project from the host menu', () => {
+  it('starts it in a worktree when the user wants that by default', async () => {
+    setWorktreeByDefault(true);
+    (window as unknown as { b4m: { host: unknown } }).b4m.host = chatBackedHostBridge({
+      remote: { hostId: 'devbox', label: 'Devbox' },
+    });
+    await mount();
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+
+    await act(async () => el('host-new-menu-btn').click());
+    await act(async () => el('host-add-project').click());
+    await act(async () => el('add-project-continue-btn').click());
+    await act(async () => undefined);
+
+    expect(el('chat-code-workspace-setup').textContent).toContain(PROJECT.name);
+    const toggle = el('session-workspace-worktree-row').querySelector<HTMLInputElement>('input');
+    expect(toggle?.checked).toBe(true);
+  });
+});
 
 describe("starting a new session from a project group's header", () => {
   it('starts it in a worktree when the user wants that by default', async () => {

@@ -81,9 +81,7 @@ describe('OpenAI request shaping with no dispatchProfile (today behavior)', () =
     ChatModels.GPT5,
     ChatModels.GPT5_MINI,
     ChatModels.GPT5_NANO,
-    ChatModels.GPT5_CHAT_LATEST,
     ChatModels.GPT5_1,
-    ChatModels.GPT5_1_CHAT_LATEST,
     ChatModels.GPT5_2,
     ChatModels.GPT5_2_CHAT_LATEST,
     ChatModels.GPT5_4,
@@ -134,11 +132,10 @@ describe('OpenAI request shaping with no dispatchProfile (today behavior)', () =
     expect(await callChat(fixed.backend, fixed.chatCreate, ChatModels.GPT5_4, { temperature: 0.3 })).toMatchObject({
       temperature: 1.0,
     });
-    // gpt-5-chat-latest uses max_completion_tokens but is NOT fixed-temperature.
     const free = buildBackend();
-    expect(
-      await callChat(free.backend, free.chatCreate, ChatModels.GPT5_CHAT_LATEST, { temperature: 0.3 })
-    ).toMatchObject({ temperature: 0.3 });
+    expect(await callChat(free.backend, free.chatCreate, ChatModels.GPT4_1, { temperature: 0.3 })).toMatchObject({
+      temperature: 0.3,
+    });
   });
 
   it('routes tool turns to /v1/responses only for the narrator family', async () => {
@@ -255,13 +252,11 @@ describe('OpenAI request shaping with a dispatchProfile', () => {
   });
 
   it('does not pin temperature on a seeded model whose row states nothing about the request shape', async () => {
-    // gpt-5-chat-latest is not fixed-temperature; a row merely existing must not
+    // gpt-4.1 is not fixed-temperature; a row merely existing must not
     // make it one just because the merged record reports can_think.
     const { backend, chatCreate } = buildBackend();
-    backend.setDispatchModel(
-      modelRecord(ChatModels.GPT5_CHAT_LATEST, { can_think: true, dispatchProfile: partialProfile })
-    );
-    const params = await callChat(backend, chatCreate, ChatModels.GPT5_CHAT_LATEST, { temperature: 0.3 });
+    backend.setDispatchModel(modelRecord(ChatModels.GPT4_1, { can_think: true, dispatchProfile: partialProfile }));
+    const params = await callChat(backend, chatCreate, ChatModels.GPT4_1, { temperature: 0.3 });
     expect(params.temperature).toBe(0.3);
   });
 

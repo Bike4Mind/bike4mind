@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AdminUsersQuerySchema } from '../../app/utils/adminUsersFilter';
+import { ForbiddenError } from '@bike4mind/common';
+import { AdminUsersQuerySchema, assertCanFilterByPlan, canReadUserPlans } from '../../app/utils/adminUsersFilter';
 import { ACQUISITION_FOLDED_FIELD_LIMIT } from '../../lib/subscriptions/acquisitionLimits';
 import {
   adminUsersSort,
@@ -99,11 +100,8 @@ describe('buildAdminUsersMatch', () => {
     ]);
   });
 
-  it('maps plan, verified, signed-up window and risk band', () => {
-    expect(
-      conditionsOf(buildAdminUsersMatch({ plan: 'PaidUser', verified: 'no', signedUp: 'hour', risk: 'high' }, context))
-    ).toEqual([
-      { level: 'PaidUser' },
+  it('maps verified, signed-up window and risk band', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ verified: 'no', signedUp: 'hour', risk: 'high' }, context))).toEqual([
       { emailVerified: { $ne: true } },
       { createdAt: { $gte: new Date('2026-10-27T11:00:00.000Z') } },
       { 'signupGrantAssessment.band': 'review' },
@@ -113,6 +111,12 @@ describe('buildAdminUsersMatch', () => {
   it('matches the holders of one admin role', () => {
     expect(conditionsOf(buildAdminUsersMatch({ adminRole: '0123456789abcdef01234567' }, context))).toEqual([
       { adminRoleIds: { objectId: '0123456789abcdef01234567' } },
+    ]);
+  });
+
+  it('matches the accounts that signed up through one client, stating the partial index filter', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ signupClient: 'b4m_app_0011aabb' }, context))).toEqual([
+      { signupClientId: { $type: 'string', $eq: 'b4m_app_0011aabb' } },
     ]);
   });
 
@@ -156,6 +160,45 @@ describe('buildAdminUsersMatch hasApiKey', () => {
 
   it('refuses a key filter whose holders were not resolved', () => {
     expect(() => buildAdminUsersMatch({ hasApiKey: 'yes' }, context)).toThrow('liveApiKeyUserIds');
+  });
+});
+
+describe('buildAdminUsersMatch plan', () => {
+  const paid = 'b'.repeat(24);
+  const comped = 'c'.repeat(24);
+  const resolved = { ...context, planUserIds: { paid: [paid, 'not-an-object-id'], comped: [comped] } };
+
+  it('matches the resolved plan holders by _id, never the legacy level', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'paid' }, resolved))).toEqual([
+      { _id: { $in: [{ objectId: paid }] } },
+    ]);
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'comped' }, resolved))).toEqual([
+      { _id: { $in: [{ objectId: comped }] } },
+    ]);
+    expect(conditionsOf(buildAdminUsersMatch({ plan: 'free' }, resolved))).toEqual([
+      { _id: { $nin: [{ objectId: paid }, { objectId: comped }] } },
+    ]);
+  });
+
+  it('refuses a plan filter whose holders were not resolved', () => {
+    expect(() => buildAdminUsersMatch({ plan: 'paid' }, context)).toThrow('planUserIds');
+  });
+
+  it('reads an old level value as the matching plan', () => {
+    expect(AdminUsersQuerySchema.parse({ plan: 'PaidUser' }).plan).toBe('paid');
+    expect(AdminUsersQuerySchema.parse({ plan: 'DemoUser' }).plan).toBe('free');
+    expect(AdminUsersQuerySchema.safeParse({ plan: 'VIPUser' }).success).toBe(false);
+  });
+
+  it('reads plans only with the subscription read permission', () => {
+    const delegate = (...adminPermissions: string[]) => ({ isAdmin: false, adminPermissions });
+    expect(canReadUserPlans({ isAdmin: true })).toBe(true);
+    expect(canReadUserPlans(delegate('support:read'))).toBe(true);
+    expect(canReadUserPlans(delegate('credits:adjust'))).toBe(true);
+    expect(canReadUserPlans(delegate('users:moderate'))).toBe(false);
+    expect(() => assertCanFilterByPlan({ plan: 'free' }, false)).toThrow(ForbiddenError);
+    expect(() => assertCanFilterByPlan({}, false)).not.toThrow();
+    expect(() => assertCanFilterByPlan({ plan: 'paid' }, true)).not.toThrow();
   });
 });
 

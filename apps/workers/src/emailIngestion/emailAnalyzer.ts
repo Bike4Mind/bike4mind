@@ -68,6 +68,7 @@ type EmailAnalysisPayload = z.infer<typeof EmailAnalysisPayload>;
 function calculateLLMCost(model: string, inputTokens: number, outputTokens: number): number {
   // Pricing per 1M tokens (USD)
   const pricing: Record<string, { input: number; output: number }> = {
+    [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK]: { input: 0.1, output: 0.5 },
     [ChatModels.CLAUDE_4_5_HAIKU_BEDROCK]: { input: 0.8, output: 4.0 },
     [ChatModels.CLAUDE_5_SONNET_BEDROCK]: { input: 3.0, output: 15.0 },
     [ChatModels.CLAUDE_4_6_SONNET_BEDROCK]: { input: 3.0, output: 15.0 },
@@ -333,9 +334,9 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       return;
     }
 
-    // Get model configuration (default to Claude 4.5 Haiku via Bedrock)
+    // Get model configuration (default to Claude Haiku 5.5 via Bedrock)
     const emailAnalysisModel =
-      (await adminSettingsRepository.getSettingsValue('EmailAnalysisModel')) || ChatModels.CLAUDE_4_5_HAIKU_BEDROCK;
+      (await adminSettingsRepository.getSettingsValue('EmailAnalysisModel')) || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 
     const temperature = (await adminSettingsRepository.getSettingsValue('EmailAnalysisTemperature')) || 0.3;
 

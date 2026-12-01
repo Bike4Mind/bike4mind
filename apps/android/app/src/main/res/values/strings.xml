@@ -29,11 +29,19 @@
     <string name="sessions_brief">Brief</string>
     <string name="sessions_settings">Settings</string>
     <string name="sessions_studio">Studio</string>
+    <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
     <string name="sessions_load_failed">Could not load chats</string>
 
     <!-- Chat -->
+    <!-- Launcher shortcuts (xml/shortcuts.xml): the Pixel launcher menu shows the short label. -->
+    <string name="shortcut_ask_short">Ask</string>
+    <string name="shortcut_ask_long">Ask Bike4Mind</string>
+    <string name="shortcut_note_short">Capture note</string>
+    <string name="shortcut_note_long">Capture note</string>
+    <string name="shortcut_quest_short">Start quest</string>
+    <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
     <string name="chat_message_placeholder">Message</string>
@@ -53,6 +61,9 @@
     <string name="approval_approve">Approve</string>
     <string name="approval_deny">Deny</string>
     <string name="approval_param">%1$s: %2$s</string>
+    <string name="approval_connector">Sent to %1$s (%2$s)</string>
+    <string name="approval_show_all">Show the full request to approve it</string>
+    <string name="approval_show_less">Show less</string>
     <string name="approval_open">Approve or deny this request</string>
     <string name="approval_lapsed">This request expired</string>
     <string name="approval_approving">Approving</string>
@@ -106,7 +117,7 @@
     <string name="brief_empty_body">Your assistant can summarize what happened, what it handled and what needs you.</string>
     <string name="brief_compose">Compose a brief</string>
     <string name="brief_timed_out_title">Still working on it</string>
-    <string name="brief_timed_out_body">This is taking longer than usual. Refresh to check again.</string>
+    <string name="brief_timed_out_body">This is taking longer than usual. Pull down to check again.</string>
     <string name="brief_composing">Putting your brief together</string>
     <string name="brief_failed_title">The brief didn\'t finish</string>
     <string name="brief_failed_body">Something went wrong while putting it together.</string>
@@ -119,6 +130,29 @@
     <string name="brief_handled">Handled</string>
     <string name="brief_happened">What happened</string>
     <string name="brief_open_approval">Open approval</string>
+    <string name="brief_followup_dictate">Dictate follow-up</string>
+    <string name="brief_followup_ok">OK</string>
+    <string name="brief_followup_no_mail_app">No mail app is set up on this device to send the draft.</string>
+    <string name="brief_followup_action_item">Action item</string>
+    <string name="brief_followup_email">Follow-up email</string>
+    <string name="brief_followup_reminder_at">Reminder, %1$s</string>
+    <string name="brief_followup_reminder_unset">Reminder, no time set yet</string>
+    <string name="brief_followup_to">To: %1$s</string>
+    <string name="brief_followup_subject">Subject: %1$s</string>
+    <string name="brief_followup_approve">Approve</string>
+    <string name="brief_followup_edit">Edit</string>
+    <string name="brief_followup_dismiss">Dismiss</string>
+    <string name="brief_followup_approved">Approved</string>
+    <string name="brief_followup_open_mail">Open in mail app</string>
+    <string name="brief_followup_dismissed">Dismissed</string>
+    <string name="brief_followup_edit_title">Edit follow-up</string>
+    <string name="brief_followup_text">Text</string>
+    <string name="brief_followup_email_to">To</string>
+    <string name="brief_followup_email_subject">Subject</string>
+    <string name="brief_followup_email_body">Message</string>
+    <string name="brief_followup_pick_time">Time</string>
+    <string name="brief_followup_save">Save</string>
+    <string name="brief_followup_cancel">Cancel</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -127,6 +161,12 @@
     <string name="settings_notifications_intro">Choose what Bike4Mind tells you about. This applies to every device you\'re signed in on.</string>
     <string name="settings_notifications_off">Notifications are off for Bike4Mind on this device.</string>
     <string name="settings_notifications_open_system">Open notification settings</string>
+    <string name="settings_busy_block_title">Brief after busy blocks</string>
+    <string name="settings_busy_block_detail">Hold run updates while a calendar event marks you busy, then get one brief of what happened when it ends. Only event start and end times leave this device.</string>
+    <string name="settings_busy_block_denied">Bike4Mind needs calendar access for this. Allow calendar access in system settings, then turn it on again.</string>
+    <string name="settings_busy_block_open_settings">Open settings</string>
+    <string name="settings_busy_block_load_failed">Couldn\'t load your busy-block setting. Try again later.</string>
+    <string name="settings_busy_block_save_failed">Couldn\'t save your busy-block setting. Try again.</string>
     <string name="settings_save_failed">Couldn\'t save that change. Try again.</string>
     <string name="settings_account">Account</string>
     <string name="settings_credits">Credits</string>
@@ -294,6 +334,37 @@
     <string name="notification_channel_agent_runs">Running agents</string>
     <string name="agent_run_working">Working</string>
     <string name="agent_run_iteration">Step %1$d</string>
+    <string name="agent_run_steps_done">%1$d of %2$d steps done</string>
     <string name="agent_run_chip">Agent</string>
     <string name="agent_run_needs_you">Needs you</string>
+
+    <string name="artifacts_title">Artifacts</string>
+    <string name="artifacts_loading">Loading artifacts</string>
+    <string name="artifacts_load_failed">Couldn\'t load your artifacts</string>
+    <string name="artifacts_empty_title">No artifacts yet</string>
+    <string name="artifacts_empty_body">Pages, diagrams and code that Bike4Mind creates for you will appear here.</string>
+    <string name="artifacts_row_description">%1$s, %2$s</string>
+    <string name="artifacts_type_html">Web page</string>
+    <string name="artifacts_type_svg">Image</string>
+    <string name="artifacts_type_mermaid">Diagram</string>
+    <string name="artifacts_type_code">Code</string>
+    <string name="artifacts_type_python">Python</string>
+    <string name="artifacts_type_file">File</string>
+    <string name="artifacts_type_blog_draft">Blog draft</string>
+    <string name="artifacts_type_react">React app</string>
+    <string name="artifacts_type_recharts">Chart</string>
+    <string name="artifacts_type_lattice">Lattice</string>
+    <string name="artifacts_type_chess">Chess</string>
+    <string name="artifacts_type_other">Artifact</string>
+    <string name="artifacts_updated">Updated %1$s</string>
+    <string name="artifacts_open_failed">Couldn\'t open this artifact</string>
+    <string name="artifacts_empty_content">This artifact has no content to show.</string>
+    <string name="artifacts_full_version_title">Best viewed in the web app</string>
+    <string name="artifacts_full_version_body">This kind of artifact is interactive. Open it in the browser to see it in full.</string>
+    <string name="artifacts_open_full_version">Open full version</string>
+    <string name="artifacts_error_offline">Couldn\'t reach Bike4Mind. Check your connection and try again.</string>
+    <string name="artifacts_error_not_found">This artifact is no longer available to you.</string>
+    <string name="artifacts_error_rate_limited">Too many requests. Try again in a moment.</string>
+    <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
+    <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
 </resources>

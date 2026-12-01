@@ -363,9 +363,10 @@ export interface ChatToolDetail {
 }
 
 /**
- * 'always' repeats the approval for identical later calls in the SAME conversation, and is
- * forgotten when the app exits. It is matched on the exact request - an approved `git status`
- * does not carry over to `git status; rm -rf ~`.
+ * 'always' repeats the approval for identical later calls in the SAME conversation, kept with
+ * that conversation across restarts and dropped when it is deleted. It is matched on the exact
+ * request, or for a shell command on the prefix patterns or command shape it was derived into
+ * (see ApprovalGate) - an approved `git status` does not carry over to `git status; rm -rf ~`.
  *
  * 'redirect' is NOT a refusal, and the difference is the whole point of it: the user wants the
  * work done, just in the conversation they are already in rather than by the tool. A denial
@@ -490,6 +491,32 @@ export interface AddAttachmentsResult {
   attachments: ChatAttachment[];
   rejected: { name: string; reason: string }[];
 }
+
+/**
+ * A file that did not reach the host for a reason that may pass (the connection dropped, the
+ * host was busy), unlike a rejection, which is the host's verdict on the file itself. `input` is
+ * what to hand back to addAttachments to try again.
+ */
+export type FailedAttachmentUpload = { name: string; reason: string; input: ChatAttachmentInput };
+
+/** An addAttachments or pickAttachments batch once it settles; a cancelled file is in none of the lists. */
+export interface AttachmentUploadResult extends AddAttachmentsResult {
+  failed: FailedAttachmentUpload[];
+}
+
+/** One file of a batch on its way to the host; `sentBytes` counts what the host has acknowledged. */
+export type AttachmentUploadFile = {
+  name: string;
+  totalBytes: number;
+  sentBytes: number;
+  state: 'queued' | 'uploading' | 'done';
+};
+
+/**
+ * Where one addAttachments or pickAttachments batch stands, sent whole on each change. `files`
+ * keeps the batch's order, which is also the index cancelAttachmentUpload takes.
+ */
+export type AttachmentUploadProgress = { batchId: string; files: AttachmentUploadFile[] };
 
 /**
  * An image in the thread, as the image context menu names it to main.
@@ -773,6 +800,9 @@ export interface ChatChildWaiting {
   summary?: string;
 }
 
+/** Marks a prompt the renderer drew before main stored it; main assigns the real id. */
+export const OPTIMISTIC_ID_PREFIX = 'pending-';
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
@@ -878,6 +908,8 @@ export interface ChatMessage {
   childReport?: ChatChildReport;
   /** The child this settled report is from. Set even when `childReport` is withheld from a hosted parent. */
   reportedChildId?: string;
+  /** A notice the startup sweep left about work the host stopped under; see host/recovery/startupSweep. */
+  hostStopped?: true;
   /**
    * Set with `system` on the notice a spawned session leaves when it starts waiting on the user,
    * so the thread can fold every notice from one child into its live card (ChildSessionCards).
@@ -1051,6 +1083,23 @@ export function canSpawnDeeper(session: { origin?: Pick<ChatSessionOrigin, 'dept
  */
 export function orchestratesAgents(session: Pick<ChatSessionMeta, 'orchestrate' | 'origin'>): boolean {
   return session.orchestrate === true && canSpawnDeeper(session);
+}
+
+/**
+ * Whether this session is an orchestrator, for surfaces that present it as one (Agent View, the
+ * sidebar). Unlike `orchestrate`, which expires with the launch, and the live roster, which empties
+ * as agents are archived, `orchestrator` lasts until the user turns Orchestrate off.
+ */
+export function isOrchestratorSession(session: Pick<ChatSessionMeta, 'orchestrate' | 'orchestrator'>): boolean {
+  return session.orchestrate === true || session.orchestrator === true;
+}
+
+/** A user's per-session override of the sidebar's orchestrator label; 'auto' clears it. */
+export type OrchestratorLabel = 'auto' | 'on' | 'off';
+export type OrchestratorLabelOverride = Exclude<OrchestratorLabel, 'auto'>;
+
+export function isOrchestratorLabel(value: unknown): value is OrchestratorLabel {
+  return value === 'auto' || value === 'on' || value === 'off';
 }
 
 /** Fails closed: a malformed `local:` id still counts as local so it never falls onto the hosted path. */
@@ -1520,6 +1569,16 @@ interface ChatSessionMeta {
    * a session it spawns, and like 'full' approval it lasts one run of the app (SessionStore).
    */
   orchestrate?: boolean;
+  /**
+   * The user made this session an orchestrator: set with `orchestrate` and cleared only when they
+   * turn it off, so it outlives both the launch and the agents. Read it through isOrchestratorSession.
+   */
+  orchestrator?: boolean;
+  /**
+   * The user's override of the sidebar's orchestrator label (orchestratorLabels): 'on' or 'off' wins
+   * over the automatic rule, absent follows it. Display only: it never turns Orchestrate on or off.
+   */
+  orchestratorLabel?: OrchestratorLabelOverride;
   /** Set when the agent spawned this session rather than the user starting it. */
   origin?: ChatSessionOrigin;
   /** Set on a session imported from Claude; see ChatImportOrigin. */
@@ -1547,6 +1606,11 @@ export function normalizeSessionTitle(text: string): string {
 }
 
 export interface ChatSessionSummary extends ChatSessionMeta {
+  /**
+   * The host the renderer listed this session from. Stamped by the client when a row arrives
+   * (renderer/src/host/sessionDirectory.ts); a host never sends it. Absent means the local host.
+   */
+  hostId?: string;
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
@@ -1633,7 +1697,17 @@ export type ModelPhase =
   { kind: 'waiting' } | { kind: 'thinking' } | { kind: 'responding' } | { kind: 'writing-tool'; name: string };
 
 /** A newer context notice of the same kind replaces the older one for a conversation. */
-export type ContextNoticeKind = 'context-size' | 'no-tools' | 'run-budget';
+export const CONTEXT_NOTICE_KINDS = ['context-size', 'no-tools', 'run-budget'] as const;
+export type ContextNoticeKind = (typeof CONTEXT_NOTICE_KINDS)[number];
+
+/**
+ * The kinds that are state rather than a turn's passing message: the host withdraws them with
+ * context-notice-cleared and returns those in force from session/get (ContextNotices).
+ */
+export const HELD_CONTEXT_NOTICE_KINDS: readonly ContextNoticeKind[] = ['run-budget'];
+
+/** A held context notice still in force for a session. */
+export type ActiveContextNotice = { kind: ContextNoticeKind; message: string };
 
 /**
  * Where a client stands in one session's event stream. `epoch` names the host process lifetime
@@ -1782,6 +1856,13 @@ export interface ChatSessionStatusEvent {
    * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
    */
   background?: SessionBackgroundJobs;
+  /**
+   * Turns this session has finished since the host started, rising by one per turn whatever its
+   * outcome. Absent before the first. A client reacts to it rising rather than to `status`
+   * moving, which a queued run of turns can skip and a missed push can hide. A host restart starts
+   * it again from zero.
+   */
+  settledTurns?: number;
 }
 
 /** A session's running wake-on-exit background commands, as the Tavern shows them. */
@@ -1821,14 +1902,6 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
-}
-
-/** An edit of a sent prompt; see ChatService.editMessage. */
-export interface EditMessageRequest {
-  sessionId: string;
-  /** The persisted id of the user message being replaced. */
-  messageId: string;
-  text: string;
 }
 
 /**
@@ -2338,6 +2411,17 @@ export const SERVER_CREDENTIALS_STOP = 'server_credentials';
  */
 export const RUN_BUDGET_STOP = 'run_budget_exhausted';
 
+/**
+ * The stop reason of a turn the host was not running to finish: it stopped (crashed, was killed,
+ * or the machine went down) while the turn was in flight, and the startup sweep
+ * (host/recovery/startupSweep) marked it. Resumable: only settled replies are stored, so the
+ * transcript ends on the user's prompt or on a complete round, as an expired session's does.
+ */
+export const HOST_STOPPED_STOP = 'host_stopped';
+
+/** How a turn stopped with HOST_STOPPED_STOP reads wherever it is shown. */
+export const HOST_STOPPED_LABEL = 'Interrupted: the host stopped';
+
 /** What raising a run budget did: how many paused sessions it continued, or why it was refused. */
 export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; error: string };
 
@@ -2347,5 +2431,10 @@ export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; 
  * budget-stopped one does, or on the user's own prompt.
  */
 export function isResumableStop(reason?: string): boolean {
-  return isTurnBudgetStop(reason) || reason === SESSION_EXPIRED_STOP || reason === RUN_BUDGET_STOP;
+  return (
+    isTurnBudgetStop(reason) ||
+    reason === SESSION_EXPIRED_STOP ||
+    reason === RUN_BUDGET_STOP ||
+    reason === HOST_STOPPED_STOP
+  );
 }

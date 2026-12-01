@@ -228,6 +228,20 @@ describe('AI advisory link', () => {
   });
 });
 
+describe('plan filter', () => {
+  it('accepts the subscription plans', () => {
+    expect(USERS_SEARCH_PARSERS.plan('paid')).toBe('paid');
+    expect(USERS_SEARCH_PARSERS.plan('comped')).toBe('comped');
+    expect(USERS_SEARCH_PARSERS.plan('free')).toBe('free');
+  });
+
+  it('opens an old level link or stored view as the matching plan, and drops the levels with none', () => {
+    expect(usersViewFromSearch({ plan: 'PaidUser' })).toMatchObject({ plan: 'paid' });
+    expect(migrateStoredUsersParams({ plan: 'DemoUser' }).plan).toBe('free');
+    expect(USERS_SEARCH_PARSERS.plan('VIPUser')).toBeUndefined();
+  });
+});
+
 describe('admin role filter', () => {
   const ROLE_ID = '0123456789ABCDEF01234567';
 
@@ -243,6 +257,25 @@ describe('admin role filter', () => {
     expect(view).toMatchObject({ adminRole: ROLE_ID.toLowerCase() });
     expect(countActiveFilters(view!)).toBe(1);
     expect(CLEARED_FILTER_PARAMS).toHaveProperty('adminRole', undefined);
+  });
+});
+
+describe('signup client filter', () => {
+  const CLIENT_ID = 'b4m_my_app_0011aabb';
+
+  it('accepts only a client-id shaped value, trimmed', () => {
+    expect(USERS_SEARCH_PARSERS.signupClient(` ${CLIENT_ID} `)).toBe(CLIENT_ID);
+    expect(USERS_SEARCH_PARSERS.signupClient('bad id')).toBeUndefined();
+    expect(USERS_SEARCH_PARSERS.signupClient(42)).toBeUndefined();
+  });
+
+  it('round-trips through the URL and counts as one filter', () => {
+    const search = usersTabLinkSearch({ signupClient: CLIENT_ID });
+    expect(search).toMatchObject({ tab: 'users', signupClient: CLIENT_ID });
+    const view = usersViewFromSearch(search);
+    expect(view).toMatchObject({ signupClient: CLIENT_ID });
+    expect(countActiveFilters(view!)).toBe(1);
+    expect(CLEARED_FILTER_PARAMS).toHaveProperty('signupClient', undefined);
   });
 });
 

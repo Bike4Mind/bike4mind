@@ -35,6 +35,7 @@ const user = vi.hoisted(() => ({ current: { id: 'owner1' } as { id: string; isAd
 const navigateSpy = vi.hoisted(() => vi.fn());
 const seats = vi.hoisted(() => ({ current: { currentSeats: 1, maxSeats: 5, pendingSeats: 0, availableSeats: 4 } }));
 const libraryRender = vi.hoisted(() => vi.fn());
+const spacesFlag = vi.hoisted(() => ({ enabled: false }));
 vi.mock('@client/app/components/organizations/OrganizationLibrarySection', () => ({
   default: () => {
     libraryRender();
@@ -87,6 +88,12 @@ vi.mock('@client/app/components/organizations/OrgApiKeysSection', () => ({ defau
 vi.mock('@client/app/components/organizations/OrgMemberApiKeysSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationAuditSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrgDomainsTab', () => ({ default: () => null }));
+vi.mock('@client/app/components/organizations/OrgSpacesTab', () => ({
+  default: () => <div data-testid="org-spaces-tab-stub" />,
+}));
+vi.mock('@client/app/hooks/useSpacesEnabled', () => ({
+  useSpacesEnabled: () => ({ enabled: spacesFlag.enabled, ready: true }),
+}));
 
 // A real i18next over en.json, so assertions pin the wording, plurals and interpolation users get.
 const i18n = vi.hoisted(() => ({ t: (key: string): string => key }));
@@ -262,6 +269,43 @@ describe('organization detail page - ?tab= deep link', () => {
 
     expect(selectedTabName()).toBe('Overview');
     expect(screen.queryByRole('tab', { name: 'Domains' })).toBeNull();
+  });
+
+  describe('Spaces tab', () => {
+    beforeEach(() => {
+      spacesFlag.enabled = true;
+    });
+    afterEach(() => {
+      spacesFlag.enabled = false;
+    });
+
+    it('opens ?tab=spaces for the owner when Spaces is enabled', () => {
+      searchParams.current = { tab: 'spaces' };
+
+      renderThroughLoad();
+
+      expect(selectedTabName()).toBe('Spaces');
+    });
+
+    it('falls back to Overview on ?tab=spaces for a plain member', () => {
+      searchParams.current = { tab: 'spaces' };
+      user.current = { id: 'manager2' };
+
+      renderThroughLoad();
+
+      expect(selectedTabName()).toBe('Overview');
+      expect(screen.queryByRole('tab', { name: 'Spaces' })).toBeNull();
+    });
+
+    it('hides the rail entry and falls back to Overview when Spaces is disabled', () => {
+      spacesFlag.enabled = false;
+      searchParams.current = { tab: 'spaces' };
+
+      renderThroughLoad();
+
+      expect(selectedTabName()).toBe('Overview');
+      expect(screen.queryByRole('tab', { name: 'Spaces' })).toBeNull();
+    });
   });
 
   it('refuses Settings to a member whose only claim is update on the sharing ACL', () => {

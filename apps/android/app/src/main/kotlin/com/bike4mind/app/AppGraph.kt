@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import com.bike4mind.app.calendar.BusyBlockPermissionStore
+import com.bike4mind.app.calendar.BusyBlockSyncWorker
+import com.bike4mind.app.calendar.CalendarBusyBlockReader
 import com.bike4mind.app.capture.MediaAudioRecorder
 import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.push.AgentRunNotifications
@@ -12,6 +15,7 @@ import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
 import com.bike4mind.app.storage.KeystoreTokenStore
 import com.bike4mind.client.apis.AIApi
 import com.bike4mind.client.apis.AccountApi
+import com.bike4mind.client.apis.ArtifactsApi
 import com.bike4mind.client.apis.SessionsApi
 import com.bike4mind.client.models.GetClientConfigResponse200
 import com.bike4mind.kit.account.AccountDeletionController
@@ -33,6 +37,10 @@ import com.bike4mind.kit.capture.ComposerAttachments
 import com.bike4mind.kit.capture.TranscriptionWire
 import com.bike4mind.kit.capture.TurnSender
 import com.bike4mind.kit.capture.VoiceDictation
+import com.bike4mind.kit.artifacts.ArtifactDetailController
+import com.bike4mind.kit.artifacts.ArtifactDocuments
+import com.bike4mind.kit.artifacts.ArtifactListController
+import com.bike4mind.kit.artifacts.ArtifactsRepository
 import com.bike4mind.kit.auth.AuthApi
 import com.bike4mind.kit.auth.AuthSession
 import com.bike4mind.kit.auth.AuthorizationRequest
@@ -40,6 +48,9 @@ import com.bike4mind.kit.auth.AuthorizationResult
 import com.bike4mind.kit.auth.OAuthConfiguration
 import com.bike4mind.kit.briefs.BriefController
 import com.bike4mind.kit.briefs.BriefWire
+import com.bike4mind.kit.briefs.BusyBlockBriefController
+import com.bike4mind.kit.briefs.BusyBlockSyncer
+import com.bike4mind.kit.briefs.BusyBlocksWire
 import com.bike4mind.kit.chat.ChatController
 import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
@@ -104,7 +115,13 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         SessionsApi(environment.baseUrl, engine) { transport.install(it) },
         AIApi(environment.baseUrl, engine) { transport.install(it) },
     )
+    private val artifacts = ArtifactsRepository(ArtifactsApi(environment.baseUrl, engine) { transport.install(it) })
     private val briefs = BriefWire(environment, http)
+    private val busyBlocks = BusyBlocksWire(environment, http)
+    val busyBlockPermissions = BusyBlockPermissionStore(appContext)
+
+    /** Pushes calendar busy times while busy-block briefs are on; run on foreground and by calendar/BusyBlockSyncWorker. */
+    val busyBlockSyncer = BusyBlockSyncer(busyBlocks, CalendarBusyBlockReader(appContext, busyBlockPermissions))
     private val media = MediaWire(environment, http)
 
     /** Page 1 of the Studio gallery per filter, kept on disk so the gallery opens stale-first. */
@@ -168,15 +185,26 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     /** [briefId] null shows the latest brief. */
     fun brief(briefId: String?, scope: CoroutineScope) = BriefController(briefs, briefId, scope)
 
+    fun busyBlockBrief(scope: CoroutineScope) =
+        BusyBlockBriefController(busyBlocks, busyBlockSyncer, scope) { enabled -> BusyBlockSyncWorker.follow(appContext, enabled) }
+
+    fun artifactList(scope: CoroutineScope) = ArtifactListController(artifacts, scope)
+
+    fun artifactDetail(id: String, scope: CoroutineScope) = ArtifactDetailController(id, artifacts, scope)
+
+    /** The artifact in the web app, for the types (and the moments) the native viewer cannot draw. */
+    fun artifactFullVersionUrl(id: String): String = ArtifactDocuments.fullVersionUrl(environment, id)
+
     fun mediaGallery(scope: CoroutineScope) = MediaGalleryController(media, mediaFirstPages, scope)
 
     fun mediaDetail(item: MediaItem, scope: CoroutineScope) = MediaDetailController(item, media, scope)
 
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see
-     * this one's gallery, from memory or disk.
+     * this one's gallery, from memory or disk, and its calendar trigger must never write to the next account.
      */
     suspend fun onSessionEnded() {
+        BusyBlockSyncWorker.endSession(appContext, busyBlockSyncer::reset)
         capture.discardAll()
         mediaFirstPages.invalidate()
         mediaImages.clear()

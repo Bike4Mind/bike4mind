@@ -10,7 +10,10 @@ import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { onAuthStateChanged, registerAuth } from './auth';
-import { registerChat } from './chat';
+import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
+import { registerHostConnections } from './host/registerHostConnections';
+import { registerSshHosts } from './host/remote/registerSshHosts';
+import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
@@ -191,7 +194,7 @@ void app.whenReady().then(async () => {
   // After ready, not before: safeStorage is only usable once the app is ready, and the vault
   // asks it whether encryption is available on its first access.
   const auth = registerAuth();
-  registerSessionHandoff(auth);
+  registerSessionHandoff(auth, app.getPath('userData'));
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
@@ -218,21 +221,41 @@ void app.whenReady().then(async () => {
     capabilityLedger,
     respondToApproval,
     store: sessions,
-  } = registerChat(auth, {
-    sessionClosed: sessionId => terminals.killSession(sessionId),
-    releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
-    observeStream: event => {
-      fleet.observe(event);
-      watch.observeStream(event);
-    },
-    observeSessionStatus: event => {
-      needsYou.observe(event);
-      watch.observeStatus(event);
-    },
-    cancelModelPull: key => models.stop(key),
-    pinnedProjectors: () => models.pinnedProjectors(),
-    catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
-      models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+    host,
+  } = registerChat(
+    auth,
+    { version: currentVersion(), onAuthStateChanged },
+    {
+      sessionClosed: sessionId => terminals.killSession(sessionId),
+      releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
+      observeStream: event => {
+        fleet.observe(event);
+        watch.observeStream(event);
+      },
+      observeSessionStatus: event => {
+        needsYou.observe(event);
+        watch.observeStatus(event);
+      },
+      cancelModelPull: key => models.stop(key),
+      pinnedProjectors: () => models.pinnedProjectors(),
+      catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
+        models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+    }
+  );
+  const hostConnections = registerHostConnections(host, {
+    auth,
+    onAuthStateChanged,
+    version: currentVersion(),
+    signals: electronSystemSignals(),
+    attachments: { shrink: shrinkImage, pickFiles: pickAttachmentFiles },
+  });
+  const sshHosts = registerSshHosts(hostConnections, {
+    dataDirectory: app.getPath('userData'),
+    version: currentVersion(),
+    artifactSource: app.isPackaged
+      ? { packaged: true, resourcesPath: process.resourcesPath }
+      : { packaged: false, appPath: app.getAppPath() },
+    log: message => host.logger.warn(message),
   });
   const models = registerModels(
     modelServers,
@@ -396,6 +419,8 @@ void app.whenReady().then(async () => {
     fleet.dispose();
     models.dispose();
     chat.dispose();
+    sshHosts.dispose();
+    hostConnections.dispose();
     stopModelServers();
     claudeImport.dispose();
     pullRequests.dispose();

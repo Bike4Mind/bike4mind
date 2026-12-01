@@ -194,7 +194,7 @@ export default function AddExistingFilesModal({ lake, open, onClose }: AddExisti
       subtitle={t(
         isDraft ? 'file_browser.add_existing_subtitle_draft' : 'file_browser.add_existing_subtitle',
         isDraft
-          ? "Pick files you already have. Files already in this lake are shown but can't be added again. This lake is a draft - added files won't ground answers until it is published."
+          ? "Pick files you already have. Files already in this lake are shown but can't be added again. This lake is a draft - added files won't ground answers until it goes live."
           : "Pick files you already have. Files already in this lake are shown but can't be added again."
       )}
       buttonLabel={t('file_browser.add_existing_title', 'Add existing files')}

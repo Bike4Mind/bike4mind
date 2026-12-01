@@ -13,6 +13,7 @@ import {
   PublishSkillListingRequestSchema,
   RescanSkillVersionResponseSchema,
   SKILL_MARKET_IMPORT_ERROR_CODES,
+  SKILL_MARKET_SUBMIT_ERROR_CODES,
   SkillListingDetailQuerySchema,
   SkillListingDetailSchema,
   SkillListingIdParamSchema,
@@ -46,6 +47,10 @@ const SCAN_NOTE =
 const SkillMarketImportConflictSchema = ApiErrorSchema.extend({
   errorCode: z.enum(SKILL_MARKET_IMPORT_ERROR_CODES).optional(),
   suggested_name: z.string().optional().describe('With `name_taken`: a free name to retry with.'),
+});
+
+const SkillMarketSubmitConflictSchema = ApiErrorSchema.extend({
+  errorCode: z.enum(SKILL_MARKET_SUBMIT_ERROR_CODES).optional(),
 });
 
 export const listSkillMarketListingsContract = defineEndpoint({
@@ -187,7 +192,9 @@ export const submitSkillMarketListingVersionContract = defineEndpoint({
   operationId: 'submitSkillMarketListingVersion',
   summary: 'Submit a new version of a Skill Market listing',
   description:
-    `Submits the source skill's current content as the listing's next version. ${SCAN_NOTE} The body is ` + 'optional.',
+    `Submits the source skill's current content as the listing's next version. With \`from_skill_id\`, an ` +
+    "administrator of the listing's organization or Space submits their own imported copy instead. " +
+    `${SCAN_NOTE} The body is optional.`,
   tags: ['Skills'],
   auth: 'apiKeyOrJwt',
   scopes: WRITE_SCOPES,
@@ -202,11 +209,17 @@ export const submitSkillMarketListingVersionContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     403: {
-      description: `${WRITE_FORBIDDEN} Only the author can submit, and only while still in the organization.`,
+      description: `${WRITE_FORBIDDEN} The author can submit, and so can an administrator of an Organization or Space listing's audience (with \`from_skill_id\`). Both must still belong to it.`,
       schema: ScopeForbiddenErrorSchema,
     },
     404: { description: 'The listing, or the skill it was published from, no longer exists.', schema: ApiErrorSchema },
-    409: { description: 'The listing is withdrawn or delisted.', schema: ApiErrorSchema },
+    409: {
+      description:
+        'The listing is withdrawn or delisted. `stale_base`: the live version was submitted by someone else and ' +
+        "is not the one this submission was based on. `pending_by_other`: another person's version is waiting " +
+        'for review. Retry either with `overwrite: true` once the caller has confirmed.',
+      schema: SkillMarketSubmitConflictSchema,
+    },
     429: { description: SUBMIT_429, schema: ApiErrorSchema },
   },
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },

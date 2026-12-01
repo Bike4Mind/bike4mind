@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => {
   const state: Record<string, unknown> = {
     tools: [],
     toolMode: 'smart',
-    isQuestMasterEnabled: false,
     isAgentsEnabled: false,
     agentMode: { enabled: false, source: 'toggle' },
     isLatticeEnabled: false,
@@ -120,6 +119,21 @@ describe('ToolsSection - Functions row', () => {
     expect(within(row(container)!).getByText('Functions')).toBeTruthy();
     expect(within(row(container)!).getByText('beam_deflection (verified), pipe_flow (unverified)')).toBeTruthy();
     expect(toggle(container)!.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('says what the platform label means when an offered tool carries it', () => {
+    mocks.functions.on = true;
+    mocks.functions.list = [
+      { slug: 'beam_deflection', status: 'live', trustLabel: 'platform' },
+      { slug: 'pipe_flow', status: 'live', trustLabel: 'unverified' },
+    ];
+    const { container } = render(<ToolsSection />, { wrapper: Wrapper });
+
+    expect(
+      within(row(container)!).getByText(
+        'beam_deflection (platform), pipe_flow (unverified). Platform: curated and checked by Bike4Mind.'
+      )
+    ).toBeTruthy();
   });
 
   it('names the first 20 live tools and counts the rest, with the cap in its detail', () => {

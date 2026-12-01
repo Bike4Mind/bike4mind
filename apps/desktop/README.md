@@ -60,8 +60,8 @@ Desktop version and whether it was an installed build or a development run.
 | `pnpm dev`            | Dev server + Electron, with HMR                    |
 | `pnpm build`          | Bundles main, preload and renderer into `out/`     |
 | `pnpm start`          | Launches Electron against an existing `out/` build |
-| `pnpm typecheck`      | `tsc` over both tsconfig projects                  |
-| `pnpm typecheck:fast` | `tsgo`, falling back to `tsc`                      |
+| `pnpm typecheck`      | `tsgo` over both tsconfig projects                 |
+| `pnpm typecheck:tsc`  | `tsc` over both tsconfig projects                  |
 | `pnpm test`           | vitest                                             |
 | `pnpm package`        | Installers for the host platform, into `release/`  |
 
@@ -621,6 +621,14 @@ are inert while unsigned and are what notarization will require, and the entitle
 the ones this app actually needs (JIT, and spawning unsigned child processes for shell
 commands and MCP servers).
 
+The app also ships the Node.js runtime for its local host (`resources/node-runtime/`), one
+official nodejs.org build per platform/arch, pinned with its SHA-256 in `node-runtime.json`.
+Packaging downloads the build for the target it packs into a cache keyed by that hash
+(`B4M_NODE_RUNTIME_CACHE`, default `~/.cache/b4m-desktop/node-runtime`), checks the hash on
+every use, and fails for a target with no pin: `pnpm package:mac` with no arch also packs x64,
+which is not pinned, so pass `--arm64` (linux-arm64 is not pinned either). On macOS that binary is signed with
+`build/entitlements.node.plist` (JIT only) rather than the app's entitlements.
+
 Notarization is the one thing not enabled by default, because `notarize: true` without
 credentials is a hard build failure rather than a warning. Turn it on per invocation:
 
@@ -773,18 +781,30 @@ removed on quit. A spare left behind by a crash is recognized by its git metadat
 `HEAD`; one that has been changed, or that the app does not own, is left alone and no spare is
 made.
 
-**Deleting a session can also remove its worktree and branch.** The delete confirmation offers
-this only for an app-created checkout under `.b4m/worktrees` on a `b4m/` branch. It defaults on
-only when no other conversation (including archived ones) uses the directory or branch, the
-checkout has no uncommitted or untracked files, and its commits are preserved in its upstream
-or base branch. Ordinary ignored files do not prevent removal; nested worktrees and folders
-used by other conversations are kept. Running conversations must stop first; unsafe checkouts
-show the reason and are kept. Cleanup stops background processes, waits for terminal shells
-to exit and closes the browser, then rechecks safety and uses `git worktree remove` and
-`git branch -d`, without force. A shell that cannot be stopped keeps its checkout. New workspace
-bindings wait until cleanup finishes. Git refusals are shown in the dialog; the conversation is
-kept so you can retry or delete it without cleanup. Archiving, imported-session deletion and
-the agent's `session_delete` tool keep their worktrees.
+**Deleting a session removes its worktree by default.** The delete confirmation offers this
+only for an app-created checkout under `.b4m/worktrees` on a `b4m/` branch, and the option starts
+ticked whenever the checkout is removable. A clean checkout whose commits are preserved in its
+upstream or base branch goes with its branch, through `git worktree remove` and `git branch -d`.
+A checkout with uncommitted, untracked or ignored files (an ignored `node_modules` aside) is
+force-removed and its branch kept, and one whose commits are not proven pushed or merged keeps
+its branch too, so no commit is lost; the dialog names what is discarded or kept before you
+confirm. A checkout another conversation uses (including archived ones), one containing another
+worktree, a running conversation and a workspace being prepared all keep it, with the reason
+shown. Cleanup stops background processes, waits for terminal shells to exit and closes the
+browser, then rechecks everything. A shell that cannot be stopped keeps its checkout. New
+workspace bindings wait until cleanup finishes. Git refusals are shown in the dialog; the
+conversation is kept so you can retry or delete it without cleanup. Only the Electron dialog may
+discard files: the host protocol's `session/delete` still removes a safe checkout alone.
+Archiving, imported-session deletion and the agent's `session_delete` tool keep their worktrees.
+
+**A session with nested sessions can be deleted with them.** Its confirmation offers "Delete this
+session", after which the nested sessions move to the top level, or "Delete N sessions", which
+deletes them deepest first and the parent last. The dialog checks each nested session's own
+worktree and lists what it discards or keeps; only those it listed as removable go. A checkout a
+nested session shares with the parent counts as removable once they are deleted together; one shared between two nested sessions, rather
+than with the parent, is kept. A
+delete that fails part way stops there and shows the error; the sessions already deleted stay
+deleted.
 
 ### Starting a session in a worktree
 
@@ -929,7 +949,7 @@ derived state - signed out, awaiting approval (with the user code to display), s
 one of the two blocked states below - and there is deliberately no IPC channel that returns a
 token.
 
-- **Client id.** This app registers as `b4m-desktop`. One `DeviceFlowClient` is constructed
+- **Client id.** This app registers as `b4m-desktop` (the headless host signs in as `b4m-host`). One `DeviceFlowClient` is constructed
   with it and serves both `/api/oauth/device/initiate` and `/api/oauth/device/token`, because
   the token endpoint rejects a device code whose stored `clientId` differs from the redeeming
   `client_id` (RFC 8628 s3.4).
@@ -1211,7 +1231,10 @@ ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.
 
-The approval card's "Allow in this chat" remembers consent for this conversation.
+The approval card's "Allow in this chat" remembers consent for this conversation; it is
+kept with the conversation across restarts and dropped when the conversation is deleted.
+For a shell command Desktop cannot follow, it also covers the same command with its variables
+spelled another way (`$X` or `${X}`), in the same folder; any other change asks again.
 "Always allow" saves the displayed allow rules in Settings -> Permissions, and also
 answers waiting cards those rules cover. For web fetches, both buttons cover every site;
 the saved rule is `WebFetch`.

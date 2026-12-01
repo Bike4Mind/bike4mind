@@ -1,4 +1,5 @@
 import { ApiKeyStatus } from '@bike4mind/common';
+import { signupClientIdMatch } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import {
   RISK_BAND,
@@ -20,7 +21,7 @@ export function organizationNamesOf(filter: AdminUsersFilter): string[] | null {
   return names.filter(name => name !== UNASSIGNED_ORGANIZATION);
 }
 
-const OBJECT_ID = /^[0-9a-f]{24}$/i;
+export const OBJECT_ID = /^[0-9a-f]{24}$/i;
 // toProviderEndUserId output: what an LLM provider names in a safety notice about one of our users.
 export const PROVIDER_END_USER_ID = /^[0-9a-f]{64}$/i;
 
@@ -76,10 +77,20 @@ export type AdminUsersQueryContext = {
   acquisitionUserIds?: string[];
   /** The platform account behind a searched provider id that names a platform key's end user. */
   platformEndUserOwnerIds?: string[];
+  /** Paid and Comped users (planUserIds in adminUserPlans.ts); required when the filter sets `plan`. */
+  planUserIds?: { paid: string[]; comped: string[] };
 };
 
 type ResolvedIdsKey =
   'verdictUserIds' | 'activeUserIds' | 'funnelStepUserIds' | 'aiAbuseUserIds' | 'acquisitionUserIds';
+
+function planCondition(plan: NonNullable<AdminUsersFilter['plan']>, context: AdminUsersQueryContext): Condition {
+  if (!context.planUserIds) throw new Error('plan needs planUserIds in the query context');
+  const { paid, comped } = context.planUserIds;
+  const toIds = (ids: string[]) => ids.filter(id => OBJECT_ID.test(id)).map(context.toObjectId);
+  if (plan === 'free') return { _id: { $nin: toIds([...paid, ...comped]) } };
+  return { _id: { $in: toIds(plan === 'paid' ? paid : comped) } };
+}
 
 function resolvedIdsCondition(context: AdminUsersQueryContext, key: ResolvedIdsKey, filterKey: string): Condition {
   const ids = context[key];
@@ -89,7 +100,7 @@ function resolvedIdsCondition(context: AdminUsersQueryContext, key: ResolvedIdsK
 
 /**
  * The `$match` for a filter. Every condition is on a User field, so it also serves `find()` callers.
- * `hasApiKey`, `verdict`, the active window, `funnelStep` and the acquisition row match `_id` against ids
+ * `hasApiKey`, `plan`, `verdict`, the active window, `funnelStep` and the acquisition row match `_id` against ids
  * resolved up front rather than a per-user `$lookup`: the lookup cost one subquery per filtered user,
  * and the DocumentDB converter dropped its `status` condition.
  */
@@ -109,7 +120,7 @@ export function buildAdminUsersMatch(filter: AdminUsersFilter, context: AdminUse
     });
   }
   if (filter.status) conditions.push(STATUS_CONDITIONS[filter.status]);
-  if (filter.plan) conditions.push({ level: filter.plan });
+  if (filter.plan) conditions.push(planCondition(filter.plan, context));
   if (filter.emailDomain) {
     // The domain or a subdomain of it: `@mail.example.com` matches example.com, `@notexample.com` does not.
     conditions.push({ email: { $regex: `@(?:[^@]+\\.)?${escapeRegex(filter.emailDomain)}$`, $options: 'i' } });
@@ -149,6 +160,7 @@ export function buildAdminUsersMatch(filter: AdminUsersFilter, context: AdminUse
     );
   }
   if (filter.adminRole) conditions.push({ adminRoleIds: context.toObjectId(filter.adminRole) });
+  if (filter.signupClient) conditions.push(signupClientIdMatch(filter.signupClient));
   return conditions.length > 0 ? { $and: conditions } : {};
 }
 

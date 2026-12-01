@@ -9,6 +9,7 @@ import {
   Brain,
   BookMarked,
   BookOpen,
+  Boxes,
   Building2,
   ChartColumn,
   ChartLine,
@@ -157,6 +158,7 @@ export enum AdminTab {
   SpendExplorer = 82,
   SpendMonitor = 83,
   TextModerationReview = 84,
+  Spaces = 85,
 }
 
 /**
@@ -184,6 +186,8 @@ export type SidebarItem = {
   badge?: SidebarBadge;
   /** The count a delegated admin sees in place of `badge`. */
   delegateBadge?: AdminActionCountKey;
+  /** A copy shown in the Pinned group: it never renders active or carries a badge, its home row does. */
+  pinned?: boolean;
 };
 
 /** A link to a contributed admin page (a premium route that is not an `AdminTab`); see adminContributedPages.ts. */
@@ -248,6 +252,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     items: [
       { Icon: Users, tab: AdminTab.Users, label: 'Users', testid: 'admin-users-tab-btn' },
       { Icon: Building2, tab: AdminTab.Organizations, label: 'Organizations', testid: 'admin-organizations-tab-btn' },
+      { Icon: Boxes, tab: AdminTab.Spaces, label: 'Spaces', testid: 'admin-spaces-tab-btn' },
       {
         Icon: Inbox,
         tab: AdminTab.Waitlist,

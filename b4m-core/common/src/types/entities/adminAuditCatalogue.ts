@@ -147,6 +147,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   // Target the member, not the org, so the entry reaches the user's Admin log; organizationId names the org.
   'org.member.added': { category: 'org', severity: 'notice', write: 'strict' },
   'org.member.removed': { category: 'org', severity: 'notice', write: 'strict' },
+  'space.member.removed': { category: 'org', severity: 'notice', write: 'strict' },
+  'space.deleted': { category: 'org', severity: 'notice', write: 'strict' },
   'org.member.content_reassigned': { category: 'org', severity: 'notice', write: 'strict' },
   'org.member.role_changed': { category: 'org', severity: 'notice', write: 'strict' },
   'org.api_key.created': { category: 'access', severity: 'notice', write: 'strict' },
@@ -187,6 +189,10 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'oauth_client.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'oauth_client.activated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'oauth_client.deactivated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'oauth_client.role_added': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'oauth_client.role_removed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'oauth_client.role_assigned': { category: 'access', severity: 'notice', write: 'bestEffort' },
+  'oauth_client.role_unassigned': { category: 'access', severity: 'notice', write: 'bestEffort' },
   'system_health.test_run': { category: 'settings', severity: 'info', write: 'bestEffort' },
 
   'user.email.verified': { category: 'identity', severity: 'info', write: 'bestEffort' },
@@ -467,6 +473,12 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'audit.unreviewed': { category: 'support', severity: 'info', write: 'bestEffort' },
 
   'model_hub.curated.imported': { category: 'settings', severity: 'critical', write: 'strict' },
+  // The `platform` trust label on a person's callable function (pages/api/admin/callable-functions).
+  'callable_function.platform.marked': { category: 'settings', severity: 'notice', write: 'strict' },
+  'callable_function.platform.cleared': { category: 'settings', severity: 'notice', write: 'strict' },
+  // Offering a marked function to every signed-in person, set and withdrawn on the same route.
+  'callable_function.audience.set': { category: 'settings', severity: 'notice', write: 'strict' },
+  'callable_function.audience.cleared': { category: 'settings', severity: 'notice', write: 'strict' },
 
   // Two-person approvals (apps/client/server/admin/approvals). executed/failed are bestEffort because
   // the gated action has already run (or failed) when they are written; the record keeps the outcome.

@@ -12,7 +12,11 @@ import {
   type ModelInfo,
 } from '@bike4mind/common';
 import { stripToolDependentMessages } from './toolPairingUtils';
-import { OutputBudgetExhaustedError, StreamEndedWithoutFinishError } from './llmEmptyTurnErrors';
+import {
+  HiddenReasoningOnlyEmptyError,
+  OutputBudgetExhaustedError,
+  StreamEndedWithoutFinishError,
+} from './llmEmptyTurnErrors';
 import { appendCacheInclusiveTurn, cachedTokensFromUsage, splitCacheInclusiveInput } from './cacheInclusiveUsage';
 import OpenAI from 'openai';
 import { providerFetchOptions } from './providerDispatcher';
@@ -107,6 +111,26 @@ export class KimiBackend implements ICompletionBackend {
           "Moonshot's Kimi K3 flagship. 1M context with native vision, tool use, and selectable reasoning effort (low/high/max). Always reasons - effort sets depth, not whether.",
       },
       {
+        id: ChatModels.KIMI_K3_1_PRO,
+        type: 'text' as const,
+        name: 'Kimi K3.1 Pro',
+        backend: ModelBackend.Kimi,
+        contextWindow: 1048576,
+        max_tokens: 131072,
+        can_stream: true,
+        pricing: {
+          // $2 / 1M in, $10 / 1M out, $0.20 / 1M cache read, $2 / 1M cache write.
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.2 / 1000000, cache_write: 2 / 1000000 },
+        },
+        can_think: true,
+        supportsVision: true,
+        supportsTools: true,
+        supportsImageVariation: false,
+        releaseDate: '2026-10-23',
+        description:
+          "Moonshot's Kimi K3.1 Pro. 1M context with native vision, tool use, and selectable reasoning effort (low/high/max), priced below K3.",
+      },
+      {
         id: ChatModels.KIMI_K2_7_CODE,
         type: 'text' as const,
         name: 'Kimi K2.7 Code',
@@ -171,38 +195,6 @@ export class KimiBackend implements ICompletionBackend {
         trainingCutoff: '2025-01-01',
         description:
           "Moonshot's multimodal workhorse for agent loops, coding, and visual context. Thinking can be turned off on this one, unlike the K2.7 code models.",
-      },
-      {
-        id: ChatModels.KIMI_K2_5,
-        type: 'text' as const,
-        name: 'Kimi K2.5',
-        backend: ModelBackend.Kimi,
-        contextWindow: 262144,
-        max_tokens: 131072,
-        can_stream: true,
-        pricing: {
-          // $0.60 / 1M in, $3 / 1M out, $0.10 / 1M cache read.
-          262144: { input: 0.6 / 1000000, output: 3 / 1000000, cache_read: 0.1 / 1000000 },
-        },
-        can_think: true,
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        releaseDate: '2026-01-01',
-        trainingCutoff: '2025-01-01',
-        // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves this
-        // id. A past deprecationDate hides it from the picker, but hiding alone
-        // strands a session whose pinned lastUsedModel still names it - the
-        // lookup misses and the run dies with "Invalid LLM backend specified"
-        // before the fallback loop can rescue it. `replacedBy` is what redirects
-        // that pin, through the catalog overlay in resolveDeprecatedModelId; its
-        // DEPRECATED_MODEL_MAP entry covers the same hop before this row is
-        // seeded. The two Bedrock-served Kimi ids are on AWS's lifecycle and are
-        // unaffected.
-        deprecationDate: '2026-08-31',
-        replacedBy: ChatModels.KIMI_K2_6,
-        description:
-          'The previous-generation Kimi, still the cheapest of the family. Superseded by K2.6 on quality at a modest price increase.',
       },
     ];
   }
@@ -344,6 +336,7 @@ export class KimiBackend implements ICompletionBackend {
       // is wrapped into streamedText too, so a guard keyed there cannot tell a
       // budget-exhausted reasoning turn from an answered one.
       let sawProse = false;
+      let sawReasoning = false;
 
       if (!response.choices || response.choices.length === 0) {
         throw new Error('No choices returned from the Moonshot API');
@@ -361,6 +354,7 @@ export class KimiBackend implements ICompletionBackend {
         // hypothetical for Kimi - the k2.7-code ids cannot turn thinking off, and
         // they are the agentic models most likely to call something.
         const reasoningContent = (c.message as any).reasoning_content as string | undefined;
+        if (reasoningContent) sawReasoning = true;
 
         if (!retrySignal && c.message.tool_calls && c.message.tool_calls.length > 0) {
           for (const toolCall of c.message.tool_calls) {
@@ -589,6 +583,14 @@ export class KimiBackend implements ICompletionBackend {
       if (!sawProse && toolsUsed.length === 0) {
         const finish = response.choices[0]?.finish_reason;
         if (finish === 'length') throw new OutputBudgetExhaustedError('Moonshot', model);
+        // Not the capped round (tools stripped at maxToolCalls), whose empty is deterministic.
+        if (sawReasoning && finish !== undefined && toolCallCount < maxToolCalls) {
+          throw new HiddenReasoningOnlyEmptyError(
+            'Moonshot',
+            model,
+            `Moonshot returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${finish}).`
+          );
+        }
         throw new Error(`Moonshot returned no content for ${model} (finish_reason: ${finish ?? 'unknown'}).`);
       }
 
@@ -724,6 +726,15 @@ export class KimiBackend implements ICompletionBackend {
       // An aborted stream also ends with no finish reason; that is a stop, not a dropped stream to retry.
       if (streamFinishReason === undefined && !options.abortSignal?.aborted) {
         throw new StreamEndedWithoutFinishError('Moonshot', model);
+      }
+      // A finished turn only (an aborted one has no finish reason), and not the capped round (tools
+      // stripped at maxToolCalls), whose empty is deterministic.
+      if (streamedReasoning && streamFinishReason !== undefined && toolCallCount < maxToolCalls) {
+        throw new HiddenReasoningOnlyEmptyError(
+          'Moonshot',
+          model,
+          `Moonshot returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${streamFinishReason}).`
+        );
       }
       throw new Error(`Moonshot returned no content for ${model} (finish_reason: ${streamFinishReason ?? 'unknown'}).`);
     }

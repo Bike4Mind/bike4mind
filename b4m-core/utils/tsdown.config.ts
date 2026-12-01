@@ -21,6 +21,8 @@ export default defineConfig({
     // Server-only product cutout (jimp): pads a source for the matte model and lays its alpha onto the original.
     'src/imageCutout.ts',
     'src/llm/backend.ts',
+    // Own entry so the Next server instrumentation registers the process error handlers without the utils barrel.
+    'src/lambdaErrorHandler.ts',
     'src/escapeRegex.ts',
     'src/escapeHtml.ts',
     'src/safeObjectKey.ts',
@@ -38,6 +40,7 @@ export default defineConfig({
     // database repositories, migration scripts) import it without dragging the whole utils
     // barrel - which reaches artifactParser and other modules - into their graph or tests.
     'src/security/index.ts',
+    'src/security/testing.ts',
     // Kind-agnostic provider interface, registry and errors shared by videoProviders and musicProviders. Own entry
     // so a music job can import the shared error classes without pulling in the video adapters.
     'src/generationProviders/index.ts',

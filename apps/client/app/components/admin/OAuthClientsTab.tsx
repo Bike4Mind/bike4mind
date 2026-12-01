@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Alert,
   Box,
@@ -11,6 +12,7 @@ import {
   FormLabel,
   IconButton,
   Input,
+  Link,
   MenuItem,
   Option,
   Select,
@@ -40,7 +42,10 @@ import {
   type UpdateOAuthClientInput,
 } from '@bike4mind/common';
 import {
+  OAUTH_CLIENTS_QUERY_KEY as QUERY_KEY,
+  OAUTH_CLIENT_STATS_QUERY_KEY,
   fetchOAuthClients,
+  fetchOAuthClientStats,
   createOAuthClient,
   updateOAuthClient,
   rotateOAuthClientSecret,
@@ -63,8 +68,9 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
-
-const QUERY_KEY = 'admin-oauth-clients';
+import { OAuthClientRolesSection } from './OAuthClientRolesSection';
+import { AdminPermissionAction, useFullAdminOnlyReason } from './shared/MissingPermission';
+import { usersTabLinkSearch } from './Users/usersTabSearch';
 
 type FederatedForm = {
   enabled: boolean;
@@ -218,8 +224,9 @@ export const validateUnpaidLimit = (field: UnpaidLimitField, text: string): stri
 const unpaidLimitsFromForm = (form: UnpaidLimitsForm): OAuthClientUnpaidAccountLimits | null => {
   const limits: Partial<OAuthClientUnpaidAccountLimits> = {};
   for (const field of UNPAID_LIMIT_FIELDS) {
-    if (validateUnpaidLimit(field, form[field.formKey])) return null;
-    limits[field.key] = parseLimitText(form[field.formKey]) ?? 0;
+    const value = parseLimitText(form[field.formKey]);
+    if (value === null || validateUnpaidLimit(field, form[field.formKey])) return null;
+    limits[field.key] = value;
   }
   return limits as OAuthClientUnpaidAccountLimits;
 };
@@ -394,9 +401,9 @@ function UnpaidAccountsToggle({
     <FormControl orientation="horizontal" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
       <Box>
         <FormLabel>{UNPAID_ACCOUNTS_LABEL}</FormLabel>
-        <FormHelperText sx={{ mt: 0 }}>
-          Under the paid-only API key switch, keys from this app&apos;s AI-token exchange work for accounts without a
-          paid plan. Off keeps this app paid-only.
+        <FormHelperText sx={{ mt: 0 }} data-testid={`${testid}-helper`}>
+          Keys from this app&apos;s AI-token exchange work for accounts without a paid plan. Off requires a paid plan or
+          purchased credits for this app&apos;s keys under the open and paid API key settings.
         </FormHelperText>
       </Box>
       <Switch
@@ -519,10 +526,14 @@ function UnpaidAccountLimitsFields({
                       </Typography>
                     }
                   />
-                  {(error || globalValue !== undefined) && (
-                    <FormHelperText>
-                      {error ?? (globalValue === 0 ? 'Global: no limit' : `Global: ${formatCount(globalValue ?? 0)}`)}
-                    </FormHelperText>
+                  {error ? (
+                    <FormHelperText>{error}</FormHelperText>
+                  ) : (
+                    globalValue !== undefined && (
+                      <FormHelperText>
+                        {globalValue === 0 ? 'Global: no limit' : `Global: ${formatCount(globalValue)}`}
+                      </FormHelperText>
+                    )
                   )}
                   {field.formKey === 'tpm' && (
                     <FormHelperText>
@@ -614,6 +625,12 @@ function SecretModal({
   );
 }
 
+const UsageDash = () => (
+  <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
+    {'\u2014'}
+  </Typography>
+);
+
 /** DataTable hides `[data-row-actions]` until the row is hovered or focused, so the copy button appears on hover. */
 function ClientIdCell({ clientId }: { clientId: string }) {
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
@@ -647,24 +664,39 @@ function ClientRowMenu({
   onEdit,
   onRotate,
   onViewUsage,
+  onManageRoles,
+  writeBlocked,
 }: {
   client: OAuthClientView;
   onEdit: () => void;
   onRotate: () => void;
   onViewUsage: () => void;
+  onManageRoles: () => void;
+  writeBlocked: string | null;
 }) {
   return (
     <RowActionsMenu testId={`oauth-client-actions-${client.clientId}`} ariaLabel={`Actions for ${client.name}`}>
-      <MenuItem onClick={onEdit} data-testid={`oauth-client-edit-${client.clientId}`}>
-        Edit client
+      <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+        {disabled => (
+          <MenuItem disabled={disabled} onClick={onEdit} data-testid={`oauth-client-edit-${client.clientId}`}>
+            Edit client
+          </MenuItem>
+        )}
+      </AdminPermissionAction>
+      <MenuItem onClick={onManageRoles} data-testid={`oauth-client-roles-${client.clientId}`}>
+        Manage roles
       </MenuItem>
       <MenuItem onClick={onViewUsage} data-testid={`oauth-client-usage-${client.clientId}`}>
         View usage
       </MenuItem>
       {isConfidential(client) && (
-        <MenuItem onClick={onRotate} data-testid={`oauth-client-rotate-${client.clientId}`}>
-          Rotate secret
-        </MenuItem>
+        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+          {disabled => (
+            <MenuItem disabled={disabled} onClick={onRotate} data-testid={`oauth-client-rotate-${client.clientId}`}>
+              Rotate secret
+            </MenuItem>
+          )}
+        </AdminPermissionAction>
       )}
     </RowActionsMenu>
   );
@@ -672,6 +704,8 @@ function ClientRowMenu({
 
 export default function OAuthClientsTab() {
   const queryClient = useQueryClient();
+  const writeBlocked = useFullAdminOnlyReason();
+  const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(emptyCreateForm);
   const [formError, setFormError] = useState<string | null>(null);
@@ -684,6 +718,7 @@ export default function OAuthClientsTab() {
   } | null>(null);
   const [rotateTarget, setRotateTarget] = useState<OAuthClientView | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<OAuthClientView | null>(null);
+  const [rolesTarget, setRolesTarget] = useState<OAuthClientView | null>(null);
   // The secret is held in state and in the create/rotate mutation result; both are cleared when the modal closes (gcTime 0).
   const [secretResult, setSecretResult] = useState<{ result: OAuthClientWithSecret; rotated: boolean } | null>(null);
 
@@ -694,6 +729,11 @@ export default function OAuthClientsTab() {
     error: listError,
     refetch,
   } = useQuery({ queryKey: [QUERY_KEY], queryFn: fetchOAuthClients });
+  // Separate from the list so a stats failure never breaks the tab; it shows dashes instead.
+  const { data: usage, isError: usageFailed } = useQuery({
+    queryKey: [OAUTH_CLIENT_STATS_QUERY_KEY],
+    queryFn: fetchOAuthClientStats,
+  });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
 
   const createMutation = useMutation({
@@ -789,8 +829,7 @@ export default function OAuthClientsTab() {
     editForm.unpaidLimits.enabled &&
     UNPAID_LIMIT_FIELDS.some(f => validateUnpaidLimit(f, editForm.unpaidLimits[f.formKey]));
 
-  const saveEdit = () => {
-    if (!editTarget || !editForm) return;
+  const saveEdit = (editTarget: OAuthClientView, editForm: EditForm) => {
     setFormError(null);
     const payload = buildEditPayload(editTarget, editForm);
     if (Object.keys(payload).length === 0) return setEditTarget(null);
@@ -844,6 +883,45 @@ export default function OAuthClientsTab() {
       render: client => <ClientIdCell clientId={client.clientId} />,
     },
     {
+      id: 'signups',
+      label: 'Sign-ups (7d / 30d)',
+      width: '8.5rem',
+      render: client => {
+        const counts = usage?.[client.clientId];
+        if (usageFailed || !counts) return <UsageDash />;
+        return (
+          <Link
+            component="button"
+            type="button"
+            level="body-sm"
+            onClick={() =>
+              navigate({
+                to: '/admin',
+                search: usersTabLinkSearch({ signupClient: client.clientId, signedUp: 'month' }),
+              })
+            }
+            data-testid={`oauth-client-signups-link-${client.clientId}`}
+          >
+            {`${counts.signups7d} / ${counts.signups30d}`}
+          </Link>
+        );
+      },
+    },
+    {
+      id: 'activeUsers',
+      label: 'Active users (7d / 30d)',
+      width: '8.5rem',
+      render: client => {
+        const counts = usage?.[client.clientId];
+        if (usageFailed || !counts) return <UsageDash />;
+        return (
+          <Typography level="body-sm" data-testid={`oauth-client-active-users-${client.clientId}`}>
+            {`${counts.activeUsers7d} / ${counts.activeUsers30d}`}
+          </Typography>
+        );
+      },
+    },
+    {
       id: 'type',
       label: 'Type',
       width: '8rem',
@@ -892,15 +970,19 @@ export default function OAuthClientsTab() {
       label: 'Active',
       width: '5rem',
       render: client => (
-        <Switch
-          size="sm"
-          checked={client.isActive}
-          disabled={activeMutation.isPending && activeMutation.variables?.client.id === client.id}
-          onChange={() =>
-            client.isActive ? setDeactivateTarget(client) : activeMutation.mutate({ client, isActive: true })
-          }
-          slotProps={{ input: { 'data-testid': `oauth-client-toggle-${client.clientId}` } }}
-        />
+        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+          {disabled => (
+            <Switch
+              size="sm"
+              checked={client.isActive}
+              disabled={disabled || (activeMutation.isPending && activeMutation.variables?.client.id === client.id)}
+              onChange={() =>
+                client.isActive ? setDeactivateTarget(client) : activeMutation.mutate({ client, isActive: true })
+              }
+              slotProps={{ input: { 'data-testid': `oauth-client-toggle-${client.clientId}` } }}
+            />
+          )}
+        </AdminPermissionAction>
       ),
     },
     {
@@ -921,12 +1003,22 @@ export default function OAuthClientsTab() {
         title="OAuth clients"
         count={isPending || (isError && clients.length === 0) ? undefined : clients.length}
         description={
-          'Apps registered to use "Sign in with Bike4Mind". Each client authenticates at the token endpoint with its secret, and may only redirect to its registered URIs (exact match).'
+          'Apps registered to use "Sign in with Bike4Mind". Each client authenticates at the token endpoint with its secret, and may only redirect to its registered URIs (exact match). Active users counts people who signed in through the app since sign-in tracking began, so it includes existing accounts.'
         }
         actions={
-          <Button size="sm" startDecorator={<AddIcon />} onClick={openCreate} data-testid="oauth-client-add-btn">
-            Register client
-          </Button>
+          <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+            {disabled => (
+              <Button
+                size="sm"
+                startDecorator={<AddIcon />}
+                disabled={disabled}
+                onClick={openCreate}
+                data-testid="oauth-client-add-btn"
+              >
+                Register client
+              </Button>
+            )}
+          </AdminPermissionAction>
         }
       />
 
@@ -954,15 +1046,20 @@ export default function OAuthClientsTab() {
               title="No OAuth clients registered yet"
               description="Register an app to let it offer Sign in with Bike4Mind."
               action={
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  startDecorator={<AddIcon />}
-                  onClick={openCreate}
-                  data-testid="oauth-clients-empty-add-btn"
-                >
-                  Register client
-                </Button>
+                <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+                  {disabled => (
+                    <Button
+                      size="sm"
+                      variant="outlined"
+                      startDecorator={<AddIcon />}
+                      disabled={disabled}
+                      onClick={openCreate}
+                      data-testid="oauth-clients-empty-add-btn"
+                    >
+                      Register client
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               }
             />
           </Box>
@@ -972,18 +1069,24 @@ export default function OAuthClientsTab() {
             client={client}
             onEdit={() => openEdit(client)}
             onRotate={() => setRotateTarget(client)}
+            onManageRoles={() => setRolesTarget(client)}
+            writeBlocked={writeBlocked}
             onViewUsage={() => {
               useCreditAnalysisStore.getState().openSideApps(client.clientId);
               useAdminModal.getState().setActiveTab(AdminTab.CreditAnalytics);
             }}
           />
         )}
-        // Fixed columns total 59.5rem; redirect URIs take the rest and truncate. Below 68rem the table
+        // Fixed columns total 76.5rem; redirect URIs take the rest and truncate. Below 85rem the table
         // scrolls sideways inside its frame.
-        minWidth="68rem"
+        minWidth="85rem"
         maxHeight="none"
         pagination={false}
       />
+
+      {rolesTarget && (
+        <OAuthClientRolesSection key={rolesTarget.id} client={rolesTarget} onClose={() => setRolesTarget(null)} />
+      )}
 
       <AdminDialog
         open={createOpen}
@@ -1238,14 +1341,16 @@ export default function OAuthClientsTab() {
             >
               Cancel
             </Button>
-            <Button
-              loading={editMutation.isPending}
-              disabled={unpaidLimitsInvalid}
-              onClick={saveEdit}
-              data-testid="oauth-client-edit-save-btn"
-            >
-              Save changes
-            </Button>
+            {editTarget && editForm && (
+              <Button
+                loading={editMutation.isPending}
+                disabled={unpaidLimitsInvalid}
+                onClick={() => saveEdit(editTarget, editForm)}
+                data-testid="oauth-client-edit-save-btn"
+              >
+                Save changes
+              </Button>
+            )}
           </Stack>
         </DialogContent>
       </AdminDialog>
@@ -1301,53 +1406,53 @@ export default function OAuthClientsTab() {
       </AdminDialog>
 
       {/* Both endpoints are audited but take no reason, so the dialogs collect one without sending it. */}
-      <ActionDialog
-        open={!!rotateTarget}
-        onClose={() => setRotateTarget(null)}
-        title="Rotate client secret"
-        description={
-          <>
-            Generate a new secret for <b>{rotateTarget?.name}</b>? The current secret stops working immediately, so the
-            app cannot sign users in until it is updated with the new one.
-          </>
-        }
-        reasonPresets={ADMIN_REASON_PRESETS.oauthClientRotate}
-        reasonAudited={false}
-        tone="danger"
-        confirmLabel="Rotate secret"
-        pending={rotateMutation.isPending}
-        onConfirm={() => {
-          if (rotateTarget) rotateMutation.mutate(rotateTarget);
-        }}
-        data-testid="oauth-client-rotate-modal"
-        testIds={{ confirm: 'oauth-client-rotate-confirm-btn' }}
-      />
+      {rotateTarget && (
+        <ActionDialog
+          open
+          onClose={() => setRotateTarget(null)}
+          title="Rotate client secret"
+          description={
+            <>
+              Generate a new secret for <b>{rotateTarget.name}</b>? The current secret stops working immediately, so the
+              app cannot sign users in until it is updated with the new one.
+            </>
+          }
+          reasonPresets={ADMIN_REASON_PRESETS.oauthClientRotate}
+          reasonAudited={false}
+          tone="danger"
+          confirmLabel="Rotate secret"
+          pending={rotateMutation.isPending}
+          onConfirm={() => rotateMutation.mutate(rotateTarget)}
+          data-testid="oauth-client-rotate-modal"
+          testIds={{ confirm: 'oauth-client-rotate-confirm-btn' }}
+        />
+      )}
 
-      <ActionDialog
-        open={!!deactivateTarget}
-        onClose={() => setDeactivateTarget(null)}
-        title="Deactivate client"
-        description={
-          <>
-            Deactivate <b>{deactivateTarget?.name}</b>? It can no longer start sign-ins or exchange codes for tokens
-            until it is reactivated.{' '}
-            {deactivateTarget?.clientType === 'first-party'
-              ? 'Sessions it already created are not ended.'
-              : 'Access tokens it already issued stay valid until they expire.'}{' '}
-            Nothing is deleted.
-          </>
-        }
-        reasonPresets={ADMIN_REASON_PRESETS.oauthClientDeactivate}
-        reasonAudited={false}
-        tone="danger"
-        confirmLabel="Deactivate client"
-        pending={activeMutation.isPending}
-        onConfirm={() => {
-          if (deactivateTarget) activeMutation.mutate({ client: deactivateTarget, isActive: false });
-        }}
-        data-testid="oauth-client-deactivate-modal"
-        testIds={{ confirm: 'oauth-client-deactivate-confirm-btn' }}
-      />
+      {deactivateTarget && (
+        <ActionDialog
+          open
+          onClose={() => setDeactivateTarget(null)}
+          title="Deactivate client"
+          description={
+            <>
+              Deactivate <b>{deactivateTarget.name}</b>? It can no longer start sign-ins or exchange codes for tokens
+              until it is reactivated.{' '}
+              {deactivateTarget.clientType === 'first-party'
+                ? 'Sessions it already created are not ended.'
+                : 'Access tokens it already issued stay valid until they expire.'}{' '}
+              Nothing is deleted.
+            </>
+          }
+          reasonPresets={ADMIN_REASON_PRESETS.oauthClientDeactivate}
+          reasonAudited={false}
+          tone="danger"
+          confirmLabel="Deactivate client"
+          pending={activeMutation.isPending}
+          onConfirm={() => activeMutation.mutate({ client: deactivateTarget, isActive: false })}
+          data-testid="oauth-client-deactivate-modal"
+          testIds={{ confirm: 'oauth-client-deactivate-confirm-btn' }}
+        />
+      )}
 
       {secretResult && (
         <SecretModal

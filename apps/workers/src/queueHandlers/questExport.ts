@@ -78,7 +78,7 @@ const QueuePayload = z.union([
 type ExportStatus = 'assembling' | 'downloading_images' | 'summarizing' | 'zipping' | 'completed' | 'failed';
 
 // Summary generation constants
-const SUMMARY_MODEL = ChatModels.CLAUDE_4_5_HAIKU_BEDROCK;
+const SUMMARY_MODEL = ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 const SUMMARY_MAX_INPUT_CHARS = 100000; // ~25K tokens - enough for most content
 const SUMMARY_MAX_TOKENS = 2000; // Output limit for summary
 const SUMMARY_TIMEOUT_MS = 60000; // 1 minute timeout

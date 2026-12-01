@@ -1,20 +1,18 @@
 // The chat IPC registrations, one describe per module, kept in one file because every test file pays its own import and setup.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IpcMain } from 'electron';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { ComposerDraftStore } from './ComposerDraftStore';
 import { registerComposerDraftsIpc, SESSION_ID_MAX_LENGTH } from './composerDraftsIpc';
-import { registerGenerationIpc } from './generationIpc';
-import { SessionStore } from './SessionStore';
 import { registerHistoryIpc } from './historyIpc';
 import { LocalContextPreference } from './LocalContextPreference';
 import { registerLocalContextIpc } from './localContextIpc';
 import { inheritancePolicy } from '@shared/orchestration';
 import { registerOrchestrationIpc } from './orchestrationIpc';
-import type { ChatSession, ChatSessionExportResult, ChatSessionSummary, CreateCodeSessionResult } from '@shared/chat';
+import type { ChatSession, ChatSessionExportResult, ChatSessionSummary } from '@shared/chat';
 import { registerSessionCreateIpc, type SessionCreation } from './sessionCreateIpc';
 import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
@@ -85,54 +83,6 @@ describe('composerDraftsIpc', () => {
       expect(store.all()).toEqual({ s1: 'hey' });
       // Once a draft is stored, later keystrokes skip the lookup.
       expect(lookups).toBe(1);
-    });
-  });
-});
-
-describe('generationIpc', () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(directory => rm(directory, { recursive: true, force: true })));
-  });
-
-  async function setup() {
-    const directory = await mkdtemp(join(tmpdir(), 'b4m-generation-ipc-'));
-    roots.push(directory);
-    const store = new SessionStore(directory, 'test-model');
-    const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    registerGenerationIpc(
-      {
-        handle: (channel: string, listener: (...args: never[]) => unknown) =>
-          void handlers.set(channel, listener as never),
-      },
-      { setSessionGeneration: (id, generation) => store.setGeneration(id, generation) }
-    );
-    const set = (...args: unknown[]) => handlers.get(IPC_CHANNELS.chatSetSessionGeneration)?.({ sender: {} }, ...args);
-    const session = await store.create();
-    await store.setGeneration(session.id, { temperature: 0.4, topK: 40 });
-    return { store, set, id: session.id };
-  }
-
-  describe('registerGenerationIpc', () => {
-    it('stores a valid set and clears on an empty one', async () => {
-      const { store, set, id } = await setup();
-      expect(await set(id, { topP: 0.9 })).toMatchObject({ id, generation: { topP: 0.9 } });
-      await set(id, {});
-      expect((await store.get(id))?.generation).toBeUndefined();
-    });
-
-    it.each([null, 'hot', { temperature: 50 }, { topK: 1e9 }, { temperature: 0.2, topP: '0.9' }, { temperatur: 0.5 }])(
-      'leaves the stored overrides alone for %j',
-      async generation => {
-        const { store, set, id } = await setup();
-        expect(await set(id, generation)).toBeNull();
-        expect((await store.get(id))?.generation).toEqual({ temperature: 0.4, topK: 40 });
-      }
-    );
-
-    it('answers null for a session id that is not a string', async () => {
-      const { set } = await setup();
-      expect(await set(42, { topP: 0.9 })).toBeNull();
     });
   });
 });
@@ -265,7 +215,6 @@ describe('orchestrationIpc', () => {
       setRolePolicy: vi.fn(async () => inheritancePolicy()),
       actOnTask: vi.fn(),
       listTaskDecisions: vi.fn(async () => []),
-      answerTaskDecision: vi.fn(async () => undefined),
     };
     registerOrchestrationIpc(
       {
@@ -293,36 +242,6 @@ describe('orchestrationIpc', () => {
     ).toThrow(/worker/);
     expect(service.actOnTask).toHaveBeenCalledTimes(1);
   });
-
-  it('bounds decision answers at the renderer boundary', async () => {
-    const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    const service = {
-      getRolePolicy: vi.fn(async () => inheritancePolicy()),
-      setRolePolicy: vi.fn(async () => inheritancePolicy()),
-      actOnTask: vi.fn(),
-      listTaskDecisions: vi.fn(async () => []),
-      answerTaskDecision: vi.fn(async () => undefined),
-    };
-    registerOrchestrationIpc(
-      { handle: (channel, listener) => void handlers.set(channel, listener as (...args: unknown[]) => unknown) },
-      service
-    );
-    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({}, ...args);
-    const id = 'f3708bc5-9424-4d0c-8a18-41f166cb43a1';
-    await call(IPC_CHANNELS.chatAnswerTaskDecision, id, 'd1', {
-      status: 'answered',
-      answers: [{ selected: ['Stack'] }],
-    });
-    expect(service.answerTaskDecision).toHaveBeenLastCalledWith(id, 'd1', {
-      status: 'answered',
-      answers: [{ selected: ['Stack'] }],
-    });
-    await call(IPC_CHANNELS.chatAnswerTaskDecision, id, 'd1', { status: 'skipped' });
-    expect(service.answerTaskDecision).toHaveBeenLastCalledWith(id, 'd1', { status: 'skipped' });
-    expect(() => call(IPC_CHANNELS.chatAnswerTaskDecision, id, 'd1', { status: 'cancelled' })).toThrow();
-    expect(() => call(IPC_CHANNELS.chatAnswerTaskDecision, '../x', 'd1', { status: 'skipped' })).toThrow();
-    expect(service.answerTaskDecision).toHaveBeenCalledTimes(2);
-  });
 });
 
 describe('sessionCreateIpc', () => {
@@ -332,9 +251,7 @@ describe('sessionCreateIpc', () => {
   function setup(overrides: Partial<SessionCreation> = {}) {
     const creation: SessionCreation = {
       createSession: vi.fn(() => Promise.resolve(created)),
-      createCodeSession: vi.fn((): Promise<CreateCodeSessionResult> => Promise.resolve({ ok: true, session: created })),
       place: vi.fn(() => Promise.resolve({ sections: placed, failed: false })),
-      rememberFolder: vi.fn(),
       ...overrides,
     };
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
@@ -361,33 +278,12 @@ describe('sessionCreateIpc', () => {
       expect(creation.place).toHaveBeenCalledWith('fresh', 's1');
     });
 
-    it('files a new Code session in the requested section and answers the sidebar state', async () => {
-      const { creation, call } = setup();
-
-      await expect(call(IPC_CHANNELS.chatCreateCodeSession, { sectionId: 's1' })).resolves.toEqual({
-        ok: true,
-        session: created,
-        sidebarSections: placed,
-      });
-
-      expect(creation.place).toHaveBeenCalledWith('fresh', 's1');
-    });
-
     it('creates a Chat session without a section when none is asked for', async () => {
       const { creation, call } = setup();
 
       await call(IPC_CHANNELS.chatCreateSession);
 
       expect(creation.place).toHaveBeenCalledWith('fresh', undefined);
-    });
-
-    it('passes a refused Code session through and files nothing', async () => {
-      const refusal: CreateCodeSessionResult = { ok: false, error: 'no worktree' };
-      const { creation, call } = setup({ createCodeSession: vi.fn(() => Promise.resolve(refusal)) });
-
-      await expect(call(IPC_CHANNELS.chatCreateCodeSession, { sectionId: 's1' })).resolves.toEqual(refusal);
-
-      expect(creation.place).not.toHaveBeenCalled();
     });
 
     it('still answers the session when its section could not be saved', async () => {

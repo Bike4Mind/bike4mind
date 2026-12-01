@@ -6,6 +6,7 @@ import {
   type BriefDraftReply,
   type BriefItem,
   type DelegationStatus,
+  type PushNotificationCategory,
   type StoredBriefDecision,
 } from '@bike4mind/common';
 
@@ -56,6 +57,13 @@ export type BriefDelegation = {
   result: string | null;
 };
 
+/** An approved follow-up reminder that has come due; listed verbatim, never passed through the model. */
+export type BriefReminder = {
+  briefId: string;
+  decisionId: string;
+  text: string;
+};
+
 /**
  * Obligations repeat in every brief until due, so they get at most half of `happened` and cannot crowd
  * triaged emails and delegations out of it for the whole lead window.
@@ -80,6 +88,7 @@ export type BriefActivity = {
   questions: BriefQuestion[];
   emails: BriefEmail[];
   delegations: BriefDelegation[];
+  reminders: BriefReminder[];
   obligations: BriefObligation[];
 };
 
@@ -105,6 +114,10 @@ const clip = (text: string, limit: number): string => {
 };
 
 export const hasActivity = (activity: BriefActivity): boolean =>
+  hasModelActivity(activity) || activity.reminders.length > 0;
+
+/** Activity the model is asked to summarize; due reminders alone are listed without a model call. */
+export const hasModelActivity = (activity: BriefActivity): boolean =>
   activity.runs.length > 0 ||
   activity.approvals.length > 0 ||
   activity.questions.length > 0 ||
@@ -116,6 +129,18 @@ export const hasActivity = (activity: BriefActivity): boolean =>
 export const emptyBrief = (): ComposedBrief => ({
   headline: 'Nothing new since your last brief.',
   happened: [],
+  handled: [],
+  decisions: [],
+});
+
+const reminderItems = (activity: BriefActivity): UnnumberedItem[] =>
+  activity.reminders.map(reminder => ({ text: `Reminder: ${reminder.text.replace(/^remind me:\s*/i, '')}` }));
+
+/** A brief whose only news is due reminders. */
+export const reminderBrief = (activity: BriefActivity): ComposedBrief => ({
+  headline:
+    activity.reminders.length === 1 ? 'You have a reminder.' : `You have ${activity.reminders.length} reminders.`,
+  happened: toItems('h', reminderItems(activity), []),
   handled: [],
   decisions: [],
 });
@@ -317,6 +342,8 @@ export function assembleBrief(reply: string, activity: BriefActivity): ComposedB
     happened: toItems(
       'h',
       [
+        // Reminders lead: the loader caps them at the section size, so the model can never push one out.
+        ...reminderItems(activity),
         ...activity.obligations.slice(0, BRIEF_OBLIGATION_LIMIT).map(obligationItem),
         ...emailsOfKind(activity, 'fyi').map(emailItem),
         ...delegationsOf(activity, ['pending', 'failed']).map(delegationItem),
@@ -394,4 +421,31 @@ export function briefPushContent(
     if (asked) return { body: `Your agent asks: ${asked}`, briefAction: action };
   }
   return { body: briefPushBody(brief) };
+}
+
+/**
+ * The push categories a busy-block brief reports, which sendPush checks against the user's interruption
+ * feedback. Decisions count as approval_needed and every non-run section as brief_ready, so neither can be held.
+ * Only a terminal completed or failed run is teachable; any other status (in flight, paused at a gate, awaiting
+ * permission, aborted) counts as brief_ready so it never lets the push be held.
+ */
+export function blockBriefPushCategories(brief: ComposedBrief, activity: BriefActivity): PushNotificationCategory[] {
+  const categories = new Set<PushNotificationCategory>();
+  for (const run of activity.runs) {
+    if (run.status === 'completed') categories.add('agent_completed');
+    else if (run.status === 'failed') categories.add('agent_failed');
+    else categories.add('brief_ready');
+  }
+  if (brief.decisions.length > 0 || activity.approvals.length > 0 || activity.questions.length > 0) {
+    categories.add('approval_needed');
+  }
+  if (
+    activity.emails.length > 0 ||
+    activity.delegations.length > 0 ||
+    activity.reminders.length > 0 ||
+    activity.obligations.length > 0
+  ) {
+    categories.add('brief_ready');
+  }
+  return [...categories];
 }

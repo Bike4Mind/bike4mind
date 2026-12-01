@@ -78,6 +78,8 @@ vi.mock('@bike4mind/services/llm', async () => {
 });
 
 const mockFindCompletionRun = vi.hoisted(() => vi.fn());
+const mockRaiseRunBudget = vi.hoisted(() => vi.fn());
+const mockCreateCompletionRun = vi.hoisted(() => vi.fn());
 const mockFindActiveFreeze = vi.hoisted(() => vi.fn());
 const mockRecordPlatformEndUser = vi.hoisted(() => vi.fn());
 const mockConnectDB = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -92,7 +94,11 @@ vi.mock('@bike4mind/database', () => ({
   usageEventRepository: { record: vi.fn() },
   organizationRepository: {},
   cacheRepository: {},
-  completionRunRepository: { findById: mockFindCompletionRun },
+  completionRunRepository: {
+    findById: mockFindCompletionRun,
+    raiseBudget: mockRaiseRunBudget,
+    create: mockCreateCompletionRun,
+  },
   spendFreezeRepository: { findActiveForSubject: mockFindActiveFreeze },
   User: {},
   userApiKeyRepository: { findById: vi.fn().mockResolvedValue({ id: 'key-1', name: 'cli' }) },
@@ -364,6 +370,41 @@ describe('JWT rate limiting', () => {
     expect(res.headers.get('retry-after')).toBe('3600');
     expect(body.errorCode).toBe(DAILY_FREE_LIMIT_REACHED_ERROR_CODE);
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
+  });
+});
+
+describe('free-tier daily credit headers', () => {
+  it('sends the allowance headers with the stream', async () => {
+    mockCheckFreeTierDailySpendCap.mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    const res = await post();
+    await res.text();
+    expect(res.headers.get('x-daily-credits-limit')).toBe('2500');
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('640');
+    expect(res.headers.get('x-daily-credits-reset')).toBe(String(Date.parse('2026-11-25T00:00:00.000Z') / 1000));
+  });
+
+  it('sends the refusal headers on a daily cap 429', async () => {
+    mockCheckFreeTierDailySpendCap.mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free usage limit reached.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+        retryAfter: 3600,
+        rateLimitHeaders: { 'X-Daily-Credits-Limit': 2500, 'X-Daily-Credits-Remaining': 0 },
+      })
+    );
+    const res = await post();
+    const body = await expectJsonError(res, 429);
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('0');
+    expect(body).not.toHaveProperty('rateLimitHeaders');
+  });
+
+  it('sends no allowance headers when the cap does not apply', async () => {
+    const res = await post();
+    await res.text();
+    expect(res.headers.get('x-daily-credits-remaining')).toBeNull();
   });
 });
 
@@ -1515,6 +1556,28 @@ describe('POST /api/ai/v1/completions - run attribution', () => {
     expect(res.status).toBe(200);
     expect(mockFindCompletionRun).toHaveBeenCalledWith(RUN_ID);
     expect(mockExecuteCompletion).toHaveBeenCalledWith(expect.objectContaining({ run: RUN }));
+  });
+
+  // Only POST /api/v1/completion-runs/{runId}/budget raises a run budget; a completion only draws on it.
+  it('never changes a run budget from a worker completion, whatever root session or budget it names', async () => {
+    mockFindCompletionRun.mockResolvedValueOnce(storedRun({ rootSessionId: 'root-a', budgetCredits: 500 }));
+
+    const res = await post({
+      ...COMPLETION,
+      sessionId: 'root-b',
+      rootSessionId: 'root-b',
+      budgetCredits: 1_000_000,
+      run: { ...RUN, budgetCredits: 1_000_000, rootSessionId: 'root-b' },
+    });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    expect(mockRaiseRunBudget).not.toHaveBeenCalled();
+    expect(mockCreateCompletionRun).not.toHaveBeenCalled();
+    const [completion] = mockExecuteCompletion.mock.calls.at(-1) as [Record<string, unknown>];
+    expect(completion.run).toEqual(RUN);
+    expect(completion).not.toHaveProperty('budgetCredits');
+    expect(completion).not.toHaveProperty('rootSessionId');
   });
 
   it('rejects evaluation attribution without a verified run before provider execution', async () => {

@@ -434,9 +434,8 @@ export const shouldAdoptIdentifyToken = (heldToken: string | null | undefined): 
  * everything else survives. A schema `default` is written at save time, so defaulted fields
  * normally arrive; one with no default, like `platformEmailAddress`, does not.
  *
- * The server additionally strips stripeCustomerId and resetPasswordToken from `users` pushes (see
- * resolveFieldLimits), which merging preserves as well. `password` is deliberately not in that
- * list: it is `select: false` in UserModel, so it never reaches the store in the first place.
+ * The server additionally strips the secret fields (USER_SECRET_FIELDS and the secret sub-paths of
+ * the integration objects) from `users` pushes (see resolveFieldLimits), which merging preserves as well.
  *
  * `existing` may be null (no user yet), in which case the pushed document is adopted as-is.
  * Exported for unit testing.
@@ -498,7 +497,10 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
             // was revoked server-side (password reset / MFA change / unlink) -
             // drop the token and force re-auth. See shouldRevokeForTokenVersion
             // for why a legacy (version-less) token is NOT exempted.
-            if (shouldRevokeForTokenVersion({ accessToken, userTokenVersion: data.tokenVersion })) {
+            // Read at push time rather than captured: an accessToken dependency would re-create this
+            // callback on every refresh and resubscribe the users collection each time.
+            const currentToken = useAccessToken.getState().accessToken;
+            if (shouldRevokeForTokenVersion({ accessToken: currentToken, userTokenVersion: data.tokenVersion })) {
               // Session revoked server-side. markSessionRevoked() clears every token
               // (including the impersonation return tokens, so an admin's stashed return
               // credential can't survive a hard revocation) and stamps expiredReason:
@@ -523,7 +525,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
           }
         }
       },
-      [setCurrentUser, userId, accessToken]
+      [setCurrentUser, userId]
     ),
     { fetchInitialData: true }
   );

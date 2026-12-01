@@ -28,6 +28,7 @@ import {
   canRestoreListing,
   canReviewListing,
   canSeeListing,
+  canMaintainListing,
   isSelfApproved,
   loadMarketSettings,
   marketVisibilityFilter,
@@ -125,9 +126,46 @@ describe('isSelfApproved', () => {
     expect(isSelfApproved({ reviewStatus: 'approved', reviewerUserId: 'u2' }, 'u1')).toBe(false);
   });
 
+  it('compares the reviewer to the submitter when one is recorded', () => {
+    const v = { reviewStatus: 'approved', reviewerUserId: 'm1', submittedByUserId: 'm1' } as const;
+    expect(isSelfApproved(v, 'author')).toBe(true);
+    expect(isSelfApproved({ ...v, reviewerUserId: 'author' }, 'author')).toBe(false);
+  });
+
   it('is false for an auto-approved or unreviewed version', () => {
     expect(isSelfApproved({ reviewStatus: 'auto_approved' }, 'u1')).toBe(false);
     expect(isSelfApproved({ reviewStatus: 'auto_approved', reviewerUserId: 'u1' }, 'u1')).toBe(false);
+  });
+});
+
+describe('canMaintainListing', () => {
+  const listing = (over: Partial<ISkillListing>) =>
+    ({ authorUserId: 'author', visibility: 'space', spaceId: 'sp1', organizationId: 'org1', ...over }) as ISkillListing;
+  const admin = { orgIds: ['org1'], spaceIds: ['sp1'] };
+  const none = { orgIds: [], spaceIds: [] };
+
+  it('always allows the author', () => {
+    for (const visibility of ['public', 'unlisted', 'organization', 'space'] as const) {
+      expect(canMaintainListing('author', listing({ visibility }), none)).toBe(true);
+    }
+  });
+
+  it('allows an administrator of the Space or organization audience', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'space' }), admin)).toBe(true);
+    expect(canMaintainListing('u2', listing({ visibility: 'organization' }), admin)).toBe(true);
+  });
+
+  it('refuses members, administrators of another audience, and super-admins', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'space' }), none)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'space', spaceId: 'sp2' }), admin)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'organization', organizationId: 'org2' }), admin)).toBe(
+      false
+    );
+  });
+
+  it('keeps public and unlisted listings author-only', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'public' }), admin)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'unlisted' }), admin)).toBe(false);
   });
 });
 

@@ -56,8 +56,7 @@ export const LIVE_STRIPE_SUBSCRIPTION_REMOVE_MESSAGE =
 
 /**
  * The minimum a client-side row must expose for the display pickers below.
- * `source` is optional because it only reaches the client as a leaked field of the
- * repository row, and rows written before that field existed read back without it.
+ * `source` is optional because rows written before that field existed read back without it.
  */
 type DisplayableSubscription = {
   status: Stripe.Subscription.Status;
@@ -183,6 +182,12 @@ export interface ISubscription {
   paymentFailureNotifiedInvoiceIds?: string[];
   /** When the owner was emailed that dunning cancelled the subscription; the once-only claim. */
   nonPaymentCancelNotifiedAt?: Date;
+  /**
+   * Once-only claims for the confirm-payment and unpaid notices, newest last and capped.
+   * Confirm-payment is `payment_action_required:<invoiceId>`, so a later invoice still sends;
+   * unpaid is `unpaid:<subscriptionId>`, released when the subscription recovers.
+   */
+  billingNoticeKeys?: string[];
   /**
    * Mirror of the Stripe subscription, written through `stripeMirrorFields` (./stripeMirror.ts)
    * by every path that syncs from a Stripe subscription object. Absent on admin grants and on
@@ -329,4 +334,9 @@ export interface ISubscriptionRepository extends BaseRepository<ISubscription & 
   claimNonPaymentCancelNotice(subscriptionId: string): Promise<boolean>;
 
   releaseNonPaymentCancelNotice(subscriptionId: string): Promise<void>;
+
+  /** Same contract as claimPaymentFailureNotice, for a notice identified by `key` (see `billingNoticeKeys`). */
+  claimBillingNotice(subscriptionId: string, key: string): Promise<boolean>;
+
+  releaseBillingNotice(subscriptionId: string, key: string): Promise<void>;
 }
