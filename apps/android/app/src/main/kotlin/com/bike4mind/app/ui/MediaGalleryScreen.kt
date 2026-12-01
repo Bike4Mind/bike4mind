@@ -94,10 +94,17 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    /** A finished generation opens like a gallery file; a lapsed URL is re-signed by the detail controller. */
+    /**
+     * A finished generation opens like a gallery file: the gallery's own entry when the refresh has it (the job's
+     * URL names the storage key, not the file), else one built from the job. A lapsed URL is re-signed by the detail.
+     */
     fun openResult(generation: TrackedGeneration) {
         val fileId = generation.resultFileId ?: return
         val url = generation.resultUrl ?: return
+        controller.state.value.items.firstOrNull { it.id == fileId }?.let {
+            open(it)
+            return
+        }
         open(
             MediaItem(
                 id = fileId,
