@@ -11,8 +11,13 @@ function gitHead(cwd: string): string | undefined {
 
 /**
  * The commit being deployed, stamped on every Function so dead-letter triage can tell which code
- * failed and whether a fix has shipped since. 'unknown' when the deploy runs outside a git checkout.
+ * failed and whether a fix has shipped since. The deployer's B4M_DEPLOYED_REVISION wins: it names
+ * the core commit even when the deploy checkout carries more on top. 'unknown' when neither is a commit.
  */
-export function resolveDeployCommit(root: string, readHead: (cwd: string) => string | undefined = gitHead): string {
-  return parseDeployCommit(readHead(root)) ?? 'unknown';
+export function resolveDeployCommit(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+  readHead: (cwd: string) => string | undefined = gitHead
+): string {
+  return parseDeployCommit(env.B4M_DEPLOYED_REVISION) ?? parseDeployCommit(readHead(root)) ?? 'unknown';
 }

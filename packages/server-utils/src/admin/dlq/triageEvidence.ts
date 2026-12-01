@@ -9,10 +9,10 @@ import {
 import { parseDeployCommit } from '@bike4mind/server-utils/utils/deployCommit';
 
 const COMMIT_RELATION_TEXT: Record<NonNullable<DlqTriageEvidence['commitRelation']>, string> = {
-  'same-commit': 'The consumer is still running the commit that failed.',
+  'same-commit': 'When triaged, the consumer was still running the commit that failed.',
   'different-commit':
-    'The consumer has been redeployed from a different commit since the failure; a redeploy alone does not show a fix.',
-  unknown: 'Whether the consumer still runs the commit that failed is unknown.',
+    'When triaged, the consumer had been redeployed from a different commit; a redeploy alone does not show a fix.',
+  unknown: 'Whether the consumer still runs the commit that failed was unknown when triaged.',
 };
 
 export async function sampleDlqConsumerLogs(

@@ -80,11 +80,11 @@ describe('privacy-safe triage evidence', () => {
       consumerCommit,
     });
     it.each([
-      [failed, failed, 'same-commit', 'still running the commit that failed'],
+      [failed, failed, 'same-commit', 'was still running the commit that failed'],
       [failed, 'b'.repeat(40), 'different-commit', 'a redeploy alone does not show a fix'],
-      [failed, undefined, 'unknown', 'is unknown'],
-      ['unknown', failed, 'unknown', 'is unknown'],
-      [undefined, failed, 'unknown', 'is unknown'],
+      [failed, undefined, 'unknown', 'was unknown when triaged'],
+      ['unknown', failed, 'unknown', 'was unknown when triaged'],
+      [undefined, failed, 'unknown', 'was unknown when triaged'],
     ])('failed on %s, running %s is %s', (consumerCommit, runningCommit, relation, draft) => {
       const evidence = buildDlqTriageEvidence({ ...base, failure: bug(consumerCommit), runningCommit });
       expect(evidence.commitRelation).toBe(relation);
