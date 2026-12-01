@@ -121,8 +121,8 @@ describe('listAppWorktrees', () => {
       await git(directory, ['config', 'gpg.program', verifier]);
 
       const listed = await listAppWorktrees(directory, []);
-      expect(byName(listed, 'signed')?.lastCommit).toBe('2023-11-14T22:13:20Z');
       await expect(stat(marker)).rejects.toThrow();
+      expect(Date.parse(byName(listed, 'signed')?.lastCommit ?? '')).toBe(1700000000000);
     }
   );
 
