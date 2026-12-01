@@ -35,7 +35,8 @@ export function stepTargetsDialog(step: TutorialStep, dialog: Element): boolean 
   }
 }
 
-const FOCUSABLE =
+/** Tab stops inside the coach card; the card's Tab wrap in CoachMark.tsx and the dialog bridge here share it. */
+export const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const tabStops = (region: HTMLElement): HTMLElement[] =>

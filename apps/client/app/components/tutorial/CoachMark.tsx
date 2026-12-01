@@ -14,7 +14,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
-import { bridgeDialogFocus, topModalDialog } from './dialogFocus';
+import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -24,8 +24,6 @@ const EDGE = 16;
 const DOCK = EDGE * 1.5;
 const GAP = 12;
 const RING_PAD = 6;
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 // How long after a step starts the card keeps re-revealing an anchor the page moves out of view (a reply
 // laid out late, a list re-measuring), and how still the layout must be before it looks again.
 const SETTLE_MS = 2000;
