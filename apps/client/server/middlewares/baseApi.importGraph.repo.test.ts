@@ -3,9 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Every API route loads baseApi.ts, so its static import graph is the floor of every cold start.
- * Walks value imports from it through local files, the client aliases, @bike4mind/server-utils and
- * the b4m-core packages (source), and pins what must stay out. @bike4mind/database is not followed.
+ * Every API route loads baseApi.ts, so its import graph is the floor of every cold start. Walks value
+ * imports and top-level require()/import() calls through local files, the client aliases,
+ * @bike4mind/server-utils and the b4m-core packages (source), and pins what must stay out of them.
+ * @bike4mind/database is not followed: its models still load the utils root, so these checks cover
+ * only the code outside that package.
  */
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
@@ -104,6 +106,16 @@ function resolveSpecifier(spec: string, fromFile: string): Resolution {
 // An import/export clause holds no `=`, parens or quotes, which keeps `export const x = ...` out.
 const STATEMENT = /^[ \t]*(?:import|export)\s+([^;=()'"]*?)\s*from\s*['"]([^'"]+)['"]/gm;
 const SIDE_EFFECT = /^[ \t]*import\s*['"]([^'"]+)['"]/gm;
+// A require()/import() in an unindented statement runs as the module loads; one inside a function is lazy.
+const TOP_LEVEL_CALL =
+  /^(?:export\s+)?(?:(?:const|let|var)\s+[^=;]+=\s*)?(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)/gm;
+// Strings are matched too, so a `//` or `/*` inside one is not taken for a comment.
+const STRING_OR_COMMENT = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+// Comments become their newlines only, so the code after a block comment keeps its line start.
+function stripComments(source: string): string {
+  return source.replace(STRING_OR_COMMENT, token => (token.startsWith('/') ? token.replace(/[^\n]/g, '') : token));
+}
 
 // tsc and SWC erase type-only imports, so they load nothing at runtime.
 function isTypeOnly(clause: string): boolean {
@@ -118,13 +130,11 @@ function isTypeOnly(clause: string): boolean {
 }
 
 function specifiersOf(file: string): string[] {
-  const source = fs
-    .readFileSync(file, 'utf8')
-    .replace(/^\s*\/\*[\s\S]*?\*\//gm, '')
-    .replace(/^\s*\/\/.*$/gm, '');
+  const source = stripComments(fs.readFileSync(file, 'utf8'));
   const specs: string[] = [];
   for (const match of source.matchAll(STATEMENT)) if (!isTypeOnly(match[1].trim())) specs.push(match[2]);
   for (const match of source.matchAll(SIDE_EFFECT)) specs.push(match[1]);
+  for (const match of source.matchAll(TOP_LEVEL_CALL)) specs.push(match[1]);
   return specs;
 }
 
@@ -155,7 +165,7 @@ function walk(entry: string): Closure {
 
 const describeChain = (chain: string[] | undefined) => (chain ? `\n  ${chain.join('\n  -> ')}` : '');
 
-describe('baseApi cold-start import graph', () => {
+describe('baseApi import graph outside @bike4mind/database', () => {
   const closure = walk('apps/client/server/middlewares/baseApi.ts');
 
   it('still sees the JWT strategy, so the walk itself is intact', () => {
@@ -164,7 +174,7 @@ describe('baseApi cold-start import graph', () => {
     expect(closure.packages.has('@bike4mind/database')).toBe(true);
   });
 
-  it.each(FORBIDDEN_ROOTS)('does not import the %s root barrel', root => {
+  it.each(FORBIDDEN_ROOTS)('imports no %s root barrel', root => {
     const chain = closure.packages.get(root);
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
@@ -184,5 +194,19 @@ describe('baseApi cold-start import graph', () => {
     expect(providers.packages.has('passport-google-oauth20')).toBe(true);
     expect(providers.packages.has('@node-saml/passport-saml')).toBe(true);
     expect(providers.files.has(path.join(CLIENT, 'server/utils/auth/verifyCallback.ts'))).toBe(true);
+  });
+});
+
+describe('/api/sessions import graph outside @bike4mind/database', () => {
+  const closure = walk('apps/client/pages/api/sessions/index.ts');
+
+  it('still reaches baseApi and the session search', () => {
+    expect(closure.files.has(path.join(CLIENT, 'server/middlewares/baseApi.ts'))).toBe(true);
+    expect(closure.files.has(path.join(CORE, 'services/src/sessionService/searchOwn.ts'))).toBe(true);
+  });
+
+  it('imports no @bike4mind/services root barrel', () => {
+    const chain = closure.packages.get('@bike4mind/services');
+    expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
 });
