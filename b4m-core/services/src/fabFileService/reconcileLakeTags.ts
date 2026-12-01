@@ -320,8 +320,11 @@ export const reconcileLakeTags = async (
       allowedPrefixArmJoins.push(j);
       continue;
     }
-    if (!dropRefusedPrefixArmJoins)
-      throw new BadRequestError('You do not have permission to add files to this data lake');
+    if (!dropRefusedPrefixArmJoins) {
+      throw new BadRequestError(
+        `You do not have permission to add files to this data lake via tag "${j.signalTags[0]}"`
+      );
+    }
     for (const name of j.signalTags) refusedSignalTags.add(name);
   }
   if (refusedSignalTags.size > 0) {
