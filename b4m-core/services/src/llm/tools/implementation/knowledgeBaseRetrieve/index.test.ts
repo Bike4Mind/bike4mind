@@ -2058,4 +2058,85 @@ describe('retrieve_knowledge_content reads a range of a long document', () => {
 
     expect(out).toContain('Slide 1: body of slide 1');
   });
+
+  it('finds a slide marker the chunker split across two chunks', async () => {
+    // The chunker splits on whitespace, so `Slide 3:` can end one chunk as `Slide` and open the next as `3:`.
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'one '.repeat(50).trim()} Slide` },
+      { id: 'c2', text: `2: ${'two '.repeat(50).trim()} Slide 3:` },
+      { id: 'c3', text: `${'three '.repeat(50).trim()}` },
+    ];
+
+    const fromThree = await run(ctxFor(rows), { start_slide: 3 });
+    expect(fromThree).toContain('Slides: 3-3 of 3');
+    expect(fromThree).toContain('three three');
+    expect(fromThree).not.toContain('two two');
+
+    // Budget met inside the first chunk, so slides 2 and 3 are only counted, across the same seams.
+    const head = await run(ctxFor(rows), { max_chars: 100 });
+    expect(head).toContain('Slides: 1-1 of 3');
+  });
+
+  it('does not read a marker inside a longer word at the chunk-seam rescan', async () => {
+    // `PowerSlide 9: ` sits where the seam rescan begins; matched from there, its lookbehind saw a
+    // string start rather than the `r` before it.
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'a'.repeat(100)} PowerSlide 9: abcdefg` },
+      { id: 'c2', text: 'Slide 2: last slide' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 2 });
+
+    expect(out).toContain('Slides: 2-2 of 2');
+  });
+
+  it('starts at the next slide when the requested one has no text', async () => {
+    const rows = [{ id: 'c1', text: 'Slide 1: alphaword\n\nSlide 3: gammaword' }];
+
+    const out = await run(ctxFor(rows), { start_slide: 2 });
+
+    expect(out).toContain('Slides: 3-3 of 3');
+    expect(out).toContain('gammaword');
+    expect(out).not.toContain('alphaword');
+  });
+
+  it('does not offer the slide it is already inside as the place to continue', async () => {
+    const rows = [
+      { id: 'c1', text: `Slide 1: ${'big '.repeat(5000).trim()}` },
+      { id: 'c2', text: 'Slide 2: small' },
+    ];
+
+    const out = await run(ctxFor(rows), { start_slide: 1, max_chars: 1000 });
+
+    expect(out).toContain('Slides: 1-1 of 2');
+    expect(out).toContain('More follows: call again with file_id and offset=1000');
+    expect(out).not.toContain('start_slide=1');
+  });
+
+  it('refuses an offset past the cap without reading any chunk', async () => {
+    const ctx = ctxFor(deckRows);
+    const out = await run(ctx, { offset: 1_000_001 });
+
+    expect(out).toContain('Offset 1000001 is beyond 1000000');
+    expect(
+      (ctx.db.fabfilechunks as { findTextsByFabFileId: ReturnType<typeof vi.fn> }).findTextsByFabFileId
+    ).not.toHaveBeenCalled();
+  });
+
+  it('treats an empty page after an exactly full one as the end of the file', async () => {
+    // 50 chunks is exactly one page, so the walk learns it is done only from the empty page after it.
+    const rows = Array.from({ length: 50 }, (_, i) => ({ id: `c${String(i).padStart(3, '0')}`, text: 'x'.repeat(9) }));
+    const pdf = { fileName: 'Notes.pdf', mimeType: 'application/pdf' };
+
+    const past = await run(ctxFor(rows, pdf), { offset: 600 });
+    expect(past).toContain('Offset 600 is past the end');
+    expect(past).toContain('which has 499 characters');
+
+    const ctx = ctxFor(rows, pdf);
+    const whole = await run(ctx, {});
+    expect(whole).toContain('Chunks: 50 | Characters: 499');
+    expect(
+      (ctx.db.fabfilechunks as { countByFabFileId: ReturnType<typeof vi.fn> }).countByFabFileId
+    ).not.toHaveBeenCalled();
+  });
 });

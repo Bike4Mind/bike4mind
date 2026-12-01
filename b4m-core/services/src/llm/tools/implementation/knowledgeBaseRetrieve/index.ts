@@ -49,30 +49,62 @@ const ABSOLUTE_MAX_CHARS = 16000;
 const KB_RETRIEVE_CHUNK_PAGE_SIZE = 50;
 const KB_RETRIEVE_MAX_CHUNK_PAGES = 200;
 
-// Slide decks are chunked from `Slide N: <text>` lines (see extractPptxSlideTexts in fab-pipeline).
-const SLIDE_MARKER_RE = /(?<=^|\s)Slide (\d+): /g;
+// Furthest character position a ranged read may start from. Reaching it means hydrating every chunk
+// before it, so it bounds the walk a single call can ask for.
+const MAX_RANGE_OFFSET = 1_000_000;
+
+// Slide decks are chunked from `Slide N: <text>` lines (see extractPptxSlideTexts in fab-pipeline,
+// which also defuses the same shape inside slide text). `\s` rather than a space: the chunker splits
+// on whitespace, so a marker can straddle two chunks, which this reader joins with '\n'.
+const SLIDE_MARKER_RE = /(?<=^|\s)Slide\s(\d+):\s/g;
+// Longer than any marker plus the whitespace before it, so a marker cut by a chunk seam is rescanned.
+const SLIDE_MARKER_TAIL = 32;
 
 interface SlideMarker {
   at: number;
+  end: number;
   slide: number;
 }
 
+/** Markers at or after `from`, matched against the whole text so the lookbehind sees the real preceding character. */
 function slideMarkersIn(text: string, from = 0): SlideMarker[] {
+  const re = new RegExp(SLIDE_MARKER_RE);
+  re.lastIndex = from;
   const markers: SlideMarker[] = [];
-  for (const m of text.slice(from).matchAll(SLIDE_MARKER_RE)) {
-    markers.push({ at: from + (m.index ?? 0), slide: Number(m[1]) });
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    markers.push({ at: m.index, end: m.index + m[0].length, slide: Number(m[1]) });
   }
   return markers;
 }
 
-/** The first and last slide a `[start, end)` window of deck text touches, or undefined if it holds none. */
-function slideSpan(markers: SlideMarker[], start: number, end: number): { first: number; last: number } | undefined {
+/**
+ * Slide numbers first completed by `text`, read as the continuation of earlier text whose tail is
+ * `carry`. Returns the carry for the next call, so a marker split across two reads counts once.
+ */
+function slidesAfter(carry: string, text: string): { slides: number[]; carry: string } {
+  const joined = carry ? `${carry}\n${text}` : text;
+  const slides = slideMarkersIn(joined)
+    .filter(m => m.end > carry.length)
+    .map(m => m.slide);
+  return { slides, carry: joined.slice(-SLIDE_MARKER_TAIL) };
+}
+
+/**
+ * The first and last slide a `[start, end)` window of deck text touches, or undefined if it holds none.
+ * `lastAt` is where the last slide begins, so a caller can tell whether it began inside the window.
+ */
+function slideSpan(
+  markers: SlideMarker[],
+  start: number,
+  end: number
+): { first: number; last: number; lastAt: number } | undefined {
   const touched = markers.filter(m => m.at < end);
   const before = touched.filter(m => m.at <= start).at(-1);
   const inside = touched.filter(m => m.at > start);
   const first = before ?? inside[0];
   if (!first) return undefined;
-  return { first: first.slide, last: (inside.at(-1) ?? first).slide };
+  const last = inside.at(-1) ?? first;
+  return { first: first.slide, last: last.slide, lastAt: last.at };
 }
 
 /**
@@ -417,19 +449,24 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             if (ranged && startSlide !== undefined && !isDeck) {
               return rangeMiss(`${rangeLabel} is not a slide deck, so start_slide does not apply. Use offset instead.`);
             }
+            const offsetStart = Math.max(0, Math.floor(offset ?? 0));
+            if (ranged && startSlide === undefined && offsetStart > MAX_RANGE_OFFSET) {
+              return rangeMiss(
+                `Offset ${offsetStart} is beyond ${MAX_RANGE_OFFSET}, the furthest position this tool reads from.`
+              );
+            }
             // `joined` mirrors the chunks joined by '\n', so offsets index the same text a reader sees.
             let joined = '';
-            let windowStart: number | undefined = !ranged
-              ? 0
-              : startSlide === undefined
-                ? Math.max(0, Math.floor(offset ?? 0))
-                : undefined;
+            let windowStart: number | undefined = !ranged ? 0 : startSlide === undefined ? offsetStart : undefined;
             const markers: SlideMarker[] = [];
             // Slide numbers past the delivered window: they count toward the total only.
             const unreadSlides: number[] = [];
+            let unreadCarry = '';
             let chunksRead = 0;
             let cursor: string | undefined;
             let hitPageCap = false;
+            // A start_slide search that passed MAX_RANGE_OFFSET without finding its slide.
+            let searchCapped = false;
             // Set only on the short-page exit, which PROVES the walk reached the end of the file: unlike
             // the vector reader, findTextsByFabFileId applies no filter, so a partial page means there is
             // nothing left. That makes the count query below redundant on the common path.
@@ -439,7 +476,10 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 limit: KB_RETRIEVE_CHUNK_PAGE_SIZE,
                 afterChunkId: cursor,
               });
-              if (rows.length === 0) break;
+              if (rows.length === 0) {
+                exhausted = true;
+                break;
+              }
               // Set AFTER the fetch and the empty-break, so a last page that turns out to hold nothing
               // does not leave the flag standing. It reads as "the cap is what stopped a walk that had
               // more to read", which is the only thing the label below may claim. Setting it before the
@@ -461,15 +501,20 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 chunksRead++;
                 lastRead = row;
                 // Re-scan a short tail too, so a marker split across the chunk boundary is still found.
-                const scanFrom = Math.max(0, joined.length - 16);
+                const scanFrom = Math.max(0, joined.length - SLIDE_MARKER_TAIL);
                 joined += (chunksRead > 1 ? '\n' : '') + row.text;
                 if (isDeck) {
                   for (const m of slideMarkersIn(joined, scanFrom)) {
                     if (!markers.length || m.at > markers[markers.length - 1].at) markers.push(m);
                   }
                 }
-                if (windowStart === undefined) {
-                  windowStart = markers.find(m => m.slide === startSlide)?.at;
+                // `>=`: a slide with no text has no marker, so asking for it starts at the next one.
+                if (windowStart === undefined && startSlide !== undefined) {
+                  windowStart = markers.find(m => m.slide >= startSlide)?.at;
+                }
+                if (windowStart === undefined && joined.length > MAX_RANGE_OFFSET) {
+                  searchCapped = true;
+                  break;
                 }
                 if (windowStart !== undefined && joined.length >= windowStart + remainingBudget) {
                   budgetMet = true;
@@ -477,9 +522,16 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 }
               }
               if (budgetMet && isDeck) {
+                unreadCarry = joined.slice(-SLIDE_MARKER_TAIL);
                 for (const row of rows.slice(rows.indexOf(lastRead) + 1)) {
-                  for (const m of slideMarkersIn(row.text)) unreadSlides.push(m.slide);
+                  const scan = slidesAfter(unreadCarry, row.text);
+                  unreadSlides.push(...scan.slides);
+                  unreadCarry = scan.carry;
                 }
+              }
+              if (searchCapped) {
+                hitPageCap = false;
+                break;
               }
               if (budgetMet) {
                 hitPageCap = false;
@@ -515,7 +567,9 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
                 if (scanCursor !== undefined && !(nextCursor > scanCursor)) break;
                 scanCursor = nextCursor;
                 for (const row of rows) {
-                  for (const m of slideMarkersIn(row.text)) unreadSlides.push(m.slide);
+                  const scan = slidesAfter(unreadCarry, row.text);
+                  unreadSlides.push(...scan.slides);
+                  unreadCarry = scan.carry;
                 }
                 if (rows.length < KB_RETRIEVE_CHUNK_PAGE_SIZE) {
                   deckTotalKnown = true;
@@ -527,14 +581,18 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
 
             if (ranged && windowStart === undefined) {
               return rangeMiss(
-                slideCount > 0
-                  ? `Slide ${startSlide} is out of range for ${rangeLabel}: it has ${slideCount} slides. Retry with start_slide between 1 and ${slideCount}.`
-                  : `Slide ${startSlide} was not found in ${rangeLabel}. Use offset instead.`
+                searchCapped
+                  ? `Slide ${startSlide} was not found in the first ${MAX_RANGE_OFFSET} characters of ${rangeLabel}, which is as far as this tool reads.`
+                  : slideCount > 0
+                    ? `Slide ${startSlide} is out of range for ${rangeLabel}: it has ${slideCount} slides. Retry with start_slide between 1 and ${slideCount}.`
+                    : `Slide ${startSlide} was not found in ${rangeLabel}. Use offset instead.`
               );
             }
-            if (ranged && windowStart !== undefined && windowStart >= joined.length && exhausted) {
+            if (ranged && windowStart !== undefined && windowStart >= joined.length) {
               return rangeMiss(
-                `Offset ${windowStart} is past the end of ${rangeLabel}, which has ${joined.length} characters. Retry with an offset below ${joined.length}.`
+                exhausted
+                  ? `Offset ${windowStart} is past the end of ${rangeLabel}, which has ${joined.length} characters. Retry with an offset below ${joined.length}.`
+                  : `Offset ${windowStart} is past the first ${joined.length} characters of ${rangeLabel}, which is as far as this tool reads.`
               );
             }
 
@@ -573,7 +631,9 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
             if (start > 0 || moreFollows) {
               rangeLines += `Range: characters ${start}-${end}`;
               if (moreFollows) {
-                const resume = span ? `start_slide=${span.last} or offset=${end}` : `offset=${end}`;
+                // Only a slide that began inside this window: restarting the one it began in would re-read it.
+                const resume =
+                  span && span.lastAt > start ? `start_slide=${span.last} or offset=${end}` : `offset=${end}`;
                 rangeLines += `. More follows: call again with file_id and ${resume}`;
               }
               rangeLines += '\n';
@@ -885,6 +945,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               description:
                 'With file_id only: character position to start from (default 0), per a prior "More follows" line.',
               minimum: 0,
+              maximum: MAX_RANGE_OFFSET,
             },
             start_slide: {
               type: 'number',

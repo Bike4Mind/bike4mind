@@ -226,18 +226,92 @@ const extractSlideRunTexts = (xml: string): string[] => {
   return texts;
 };
 
+const PPTX_SLIDE_PATH_RE = /^ppt\/slides\/slide\d+\.xml$/;
+const PPTX_PRESENTATION_PATH = 'ppt/presentation.xml';
+const PPTX_PRESENTATION_RELS_PATH = 'ppt/_rels/presentation.xml.rels';
+const MAX_PPTX_INDEX_XML_BYTES = 1024 * 1024;
+
+// The attribute text of each `<tag ...>` in `xml`, found with indexOf so a tag that never closes
+// costs one pass rather than a rescan per occurrence. Also matches longer tag names sharing the prefix.
+function openTagBodies(xml: string, tag: string): string[] {
+  const bodies: string[] = [];
+  let i = xml.indexOf(tag);
+  while (i !== -1) {
+    const end = xml.indexOf('>', i);
+    if (end === -1) break;
+    bodies.push(xml.slice(i + tag.length, end));
+    i = xml.indexOf(tag, end);
+  }
+  return bodies;
+}
+
+// A double-quoted attribute's value from a tag body, matched on the whole name (`id` never matches `r:id`).
+function xmlAttr(tagBody: string, name: string): string | undefined {
+  const parts = tagBody.split('"');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const before = parts[i];
+    if (before.endsWith(`${name}=`) && /\s/.test(before.charAt(before.length - name.length - 2))) {
+      return parts[i + 1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Slide part paths in the order ppt/presentation.xml lists them, or [] when that list is missing or
+ * unreadable. Best-effort, like readOoxmlDocumentDate: a bad index part only loses the order.
+ */
+async function readPresentationSlideOrder(zip: JSZip, logger: Pick<Logger, 'warn'>): Promise<string[]> {
+  const presEntry = zip.files[PPTX_PRESENTATION_PATH];
+  const relsEntry = zip.files[PPTX_PRESENTATION_RELS_PATH];
+  if (!presEntry || !relsEntry) return [];
+  try {
+    const pres = await readZipEntryBounded(presEntry as unknown as BoundedZipEntry, MAX_PPTX_INDEX_XML_BYTES);
+    const rels = await readZipEntryBounded(relsEntry as unknown as BoundedZipEntry, MAX_PPTX_INDEX_XML_BYTES);
+    if (!pres.ok || !rels.ok) {
+      logger.warn(`PPTX slide list exceeded ${MAX_PPTX_INDEX_XML_BYTES} bytes; slides ordered by file name`);
+      return [];
+    }
+    const targets = new Map<string, string>();
+    for (const body of openTagBodies(rels.text, '<Relationship')) {
+      const id = xmlAttr(body, 'Id');
+      const target = xmlAttr(body, 'Target');
+      if (id && target) targets.set(id, target.startsWith('/') ? target.slice(1) : `ppt/${target}`);
+    }
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const body of openTagBodies(pres.text, '<p:sldId')) {
+      const rId = xmlAttr(body, 'r:id');
+      const path = rId ? targets.get(rId) : undefined;
+      if (path && PPTX_SLIDE_PATH_RE.test(path) && zip.files[path] && !seen.has(path)) {
+        seen.add(path);
+        order.push(path);
+      }
+    }
+    return order;
+  } catch (error) {
+    logger.warn(`Could not read the PPTX slide list; slides ordered by file name: ${(error as Error).message}`);
+    return [];
+  }
+}
+
 /**
  * Text of each slide in a .pptx, in slide order, as `Slide N: <text>`. Slides with no text are
  * omitted. Shared by the chunker and the attach-time reader so both number slides the same way.
  */
 export async function extractPptxSlideTexts(zip: JSZip, logger: Pick<Logger, 'warn'>): Promise<string[]> {
-  const allSlidePaths = Object.keys(zip.files)
-    .filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+  const byFileName = Object.keys(zip.files)
+    .filter(p => PPTX_SLIDE_PATH_RE.test(p))
     .sort((a, b) => {
       const na = parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
       const nb = parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
       return na - nb;
     });
+  // File names keep their original numbers when slides are reordered; the deck's order is the
+  // presentation's slide list. Slides it does not list go last rather than being dropped.
+  const listed = await readPresentationSlideOrder(zip, logger);
+  const listedSet = new Set(listed);
+  const allSlidePaths = [...listed, ...byFileName.filter(p => !listedSet.has(p))];
   const slidePaths = allSlidePaths.slice(0, MAX_PPTX_SLIDES);
   if (allSlidePaths.length > slidePaths.length) {
     logger.warn(`PPTX declares ${allSlidePaths.length} slides; only the first ${MAX_PPTX_SLIDES} are chunked`);
@@ -278,7 +352,10 @@ export async function extractPptxSlideTexts(zip: JSZip, logger: Pick<Logger, 'wa
       .map(r => decodeXmlEntities(r))
       .join(' ')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      // Slide text of the marker's own shape would read as a slide boundary downstream (see
+      // SLIDE_MARKER_RE in the retrieve_knowledge_content tool), so it loses the colon's adjacency.
+      .replace(/Slide (\d+):/g, 'Slide $1 :');
     if (text) {
       // Truncate rather than push whole, so one text-heavy slide cannot overshoot the cap.
       const kept = text.slice(0, MAX_EXTRACTED_TEXT_CHARS - totalTextChars);
