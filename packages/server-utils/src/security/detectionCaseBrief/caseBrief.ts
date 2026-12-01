@@ -200,11 +200,17 @@ const NAME_TEXT = {
 } as const;
 
 function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseAction {
-  const userIds = scope.map(input => input.account.userId);
   const domains = new Set(scope.map(input => input.emailDomain));
   const [domain] = domains;
-  if (domains.size === 1 && domain && scope.every(input => input.account.shape.disposableDomain)) {
-    return { kind: 'block_domain', domain, userIds };
+  // Already suspended or deleted accounts need no action; a domain with none left active falls through to none.
+  const activeIds = scope.filter(input => input.account.status === 'active').map(input => input.account.userId);
+  if (
+    domains.size === 1 &&
+    domain &&
+    activeIds.length > 0 &&
+    scope.every(input => input.account.shape.disposableDomain)
+  ) {
+    return { kind: 'block_domain', domain, userIds: activeIds };
   }
   // Only accounts with evidence of their own: a linked sibling with neither stays visible, unrecommended.
   const suspend = scope

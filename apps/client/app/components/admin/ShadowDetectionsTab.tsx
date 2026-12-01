@@ -47,6 +47,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
+  EMPTY_ADMIN_REASON,
   AdminPermissionAction,
   AiSuggestion,
   ADMIN_REASON_PRESETS,
@@ -985,8 +986,12 @@ const advisorySuggestion = (
 const CAPPED_GROUP_HINT = 'This group was cut to its stored cap, so it cannot be saved as a watch.';
 
 // Choices are keyed by the row they were made for, so "Save and next" starts the next row blank while
-// the reason draft (inside ActionDialog) carries over.
+// a reason the admin typed (inside ActionDialog) carries over; see ReasonOrigin for a brief's own text.
 type RowChoice<T> = { rowId: string; value: T } | null;
+
+// Where the reason draft came from, so only a brief's own text is ever replaced or cleared.
+type ReasonOrigin =
+  { origin: 'empty' } | { origin: 'admin' } | { origin: 'brief'; rowId: string; verdict: ShadowDetectionVerdict };
 
 const VerdictDialog: React.FC<VerdictDialogProps> = ({
   row,
@@ -1014,8 +1019,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     [row.id, setVerdictChoice]
   );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
-  const [briefSeededRowId, setBriefSeededRowId] = useState<string | null>(null);
-  const [reasonEditedRowId, setReasonEditedRowId] = useState<string | null>(null);
+  const [briefVerdictChoice, setBriefVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
+  const [reasonOrigin, setReasonOrigin] = useState<ReasonOrigin>(
+    initialReason ? { origin: 'admin' } : { origin: 'empty' }
+  );
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
   // request names the assessment and the server records the decision.
   const [aiOriginChoice, setAiOriginChoice] = useState<RowChoice<{ overrideReason?: AiOverrideReason }>>(
@@ -1034,20 +1041,30 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
   const verdictTouched = verdictChoice?.rowId === row.id;
-  // Seeds on open, or when the briefs land later while the admin has not yet picked or typed anything.
-  if (
-    briefPrefill &&
-    briefPrefill.recommendedVerdict !== null &&
-    briefSeededRowId !== row.id &&
-    !verdictTouched &&
-    reasonEditedRowId !== row.id
-  ) {
-    setBriefSeededRowId(row.id);
-    setReasonSeed(caseBriefReason(briefPrefill));
+  const seedReason = (next: ReasonOrigin, draft: AdminReasonDraft) => {
+    setReasonOrigin(next);
+    setReasonSeed(draft);
     setFormKey(key => key + 1);
+  };
+  // A brief seeds this row only while its recommendation agrees with any verdict the admin picked.
+  const seedableVerdict =
+    briefPrefill?.recommendedVerdict && (!verdictTouched || verdictChoice.value === briefPrefill.recommendedVerdict)
+      ? briefPrefill.recommendedVerdict
+      : null;
+  const seededForThisRow = reasonOrigin.origin === 'brief' && reasonOrigin.rowId === row.id;
+  const seedStale =
+    reasonOrigin.origin === 'brief' &&
+    (!seededForThisRow || (verdictTouched && verdictChoice.value !== reasonOrigin.verdict));
+  // Typed text is never touched. A brief's own text follows the row and the verdict: re-seeded for the
+  // next row's brief, cleared when there is none or the admin grades against it. Late briefs seed too.
+  if (briefPrefill && seedableVerdict && (reasonOrigin.origin === 'empty' || seedStale)) {
+    seedReason({ origin: 'brief', rowId: row.id, verdict: seedableVerdict }, caseBriefReason(briefPrefill));
+    if (!verdictTouched) setBriefVerdictChoice({ rowId: row.id, value: seedableVerdict });
+  } else if (seedStale) {
+    seedReason({ origin: 'empty' }, EMPTY_ADMIN_REASON);
   }
-  const briefVerdict = briefSeededRowId === row.id ? (briefPrefill?.recommendedVerdict ?? null) : null;
-  const verdict = verdictTouched ? verdictChoice.value : briefVerdict;
+  // The brief's verdict stays picked once seeded, even after the admin rewrites the reason.
+  const verdict = verdictTouched ? verdictChoice.value : forRow(briefVerdictChoice);
   const conflict = forRow(conflictChoice);
   const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
     rowId: row.id,
@@ -1134,7 +1151,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
       initialReason={reasonSeed}
       formKey={formKey}
-      onReasonEdit={() => setReasonEditedRowId(row.id)}
+      onReasonEdit={() => setReasonOrigin({ origin: 'admin' })}
       reasonMaxRows={brief ? 6 : undefined}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
@@ -1263,8 +1280,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
           onAccept={proposed => {
             pickVerdict(proposed);
             setAiOriginChoice({ rowId: row.id, value: {} });
-            setReasonSeed(ACCEPTED_AI_REASON);
-            setFormKey(key => key + 1);
+            seedReason({ origin: 'admin' }, ACCEPTED_AI_REASON);
           }}
           onOverride={overrideReason => {
             setVerdictChoice({ rowId: row.id, value: null });

@@ -16,7 +16,7 @@ type Spec = {
   minutesAfter: number;
   spent?: number;
   grant?: number | null;
-  status?: 'active' | 'suspended';
+  status?: 'active' | 'suspended' | 'deleted';
   devices?: string[];
   ip?: string | null;
   asn?: number | null;
@@ -157,6 +157,27 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
     expect(brief.reasons.find(reason => reason.key === 'disposable_domain')?.text).toBe(
       'Disposable email domain (mailinator.com) on 2 accounts'
     );
+  });
+
+  it('blocks a disposable domain for its active accounts only', () => {
+    const disposable = (id: string, email: string, minutesAfter: number, status?: 'suspended' | 'deleted') =>
+      account({ id, email, username: `user_${id}`, name: `Person-${id}`, minutesAfter, devices: [DEVICE], status });
+    const brief = build([
+      disposable('a', 'hovibo1043@mailinator.com', 0),
+      disposable('b', 'mevel98854@mailinator.com', 4, 'suspended'),
+      disposable('c', 'kawepo2210@mailinator.com', 6, 'deleted'),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'block_domain', domain: 'mailinator.com', userIds: ['a'] });
+  });
+
+  it('recommends nothing for a disposable domain with no active account left', () => {
+    const gone = (id: string, email: string, minutesAfter: number, status: 'suspended' | 'deleted') =>
+      account({ id, email, username: `user_${id}`, name: `Person-${id}`, minutesAfter, devices: [DEVICE], status });
+    const brief = build([
+      gone('a', 'hovibo1043@mailinator.com', 0, 'suspended'),
+      gone('b', 'mevel98854@mailinator.com', 4, 'deleted'),
+    ]);
+    expect(brief.recommendedAction).toEqual({ kind: 'none' });
   });
 
   it('suspends only the accounts that are still active', () => {
