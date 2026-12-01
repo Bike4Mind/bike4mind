@@ -62,6 +62,8 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(null) },
   cacheRepository: {
     claimDedup: vi.fn().mockResolvedValue({ claimed: true }),
+    casUpdateDedup: vi.fn().mockResolvedValue(true),
+    readDedup: vi.fn().mockResolvedValue(null),
     incrementCounterConditional: h.incrementCounter,
     decrementCounter: vi.fn(),
   },
@@ -118,6 +120,8 @@ const autoAlert = (requestId: string) => ({
 });
 
 beforeEach(() => {
+  vi.mocked(cacheRepository.casUpdateDedup).mockReset().mockResolvedValue(true);
+  vi.mocked(cacheRepository.readDedup).mockReset().mockResolvedValue(null);
   h.dedup.mockReset().mockReturnValue({ isDuplicate: false, isRegression: false });
   h.incrementCounter.mockReset().mockResolvedValue({ success: true, count: 1 });
   h.checkAndAlert.mockReset().mockResolvedValue(true);
@@ -273,4 +277,142 @@ describe('telemetry alert reservation compensation and independent notifications
       expect(cacheRepository.claimDedup).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('owned telemetry fingerprint retries', () => {
+  let stored: Record<string, unknown> | undefined;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stored = undefined;
+    vi.mocked(recoverTelemetryAccounting).mockResolvedValue(undefined);
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue({ modelId: 'analysis-model' });
+    vi.mocked(generateLLMAnalysis)
+      .mockReset()
+      .mockResolvedValue(h.analysis as never);
+    h.createTelemetryIssue.mockReset().mockResolvedValue({ status: 'created', issue: { html_url: 'u' } });
+    vi.mocked(cacheRepository.claimDedup).mockImplementation(async (_key, data) => {
+      if (stored) return { claimed: false, existingData: { ...stored } };
+      stored = { ...data };
+      return { claimed: true };
+    });
+    vi.mocked(cacheRepository.casUpdateDedup).mockImplementation(async (_key, field, owner, data) => {
+      if (stored?.[field] !== owner) return false;
+      stored = { ...data };
+      return true;
+    });
+    vi.mocked(cacheRepository.readDedup).mockImplementation(async () => stored ?? null);
+  });
+
+  const withSlack = () => {
+    const base = autoAlert(QUEST_ID);
+    return { ...base, alertConfig: { ...base.alertConfig, slackWorkspaceId: 'workspace', slackChannelId: 'channel' } };
+  };
+
+  it('retries the same event after fatal analysis rather than acknowledging the failed fingerprint', async () => {
+    const error = new Error('settlement pending');
+    error.name = 'PlatformCompletionAccountingError';
+    vi.mocked(generateLLMAnalysis).mockRejectedValueOnce(error);
+    await expect(run(withSlack())).rejects.toBe(error);
+    expect(stored).toMatchObject({ state: 'retryable', executionId: 'event' });
+    const previousOwner = stored!.ownerToken;
+    await expect(run(withSlack())).resolves.toBeUndefined();
+    expect(stored).toMatchObject({ state: 'completed' });
+    expect(stored!.ownerToken).not.toBe(previousOwner);
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+    expect(h.checkAndAlert).toHaveBeenCalledOnce();
+    expect(cacheRepository.claimDedup).toHaveBeenCalledWith(
+      'telemetry-issue-claim:fp',
+      expect.objectContaining({ ownerToken: expect.any(String), executionId: 'event' }),
+      300_000
+    );
+    await run(withSlack());
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+    expect(h.checkAndAlert).toHaveBeenCalledOnce();
+  });
+
+  it('does not acknowledge a concurrently running delivery of the same event', async () => {
+    let release: (() => void) | undefined;
+    vi.mocked(generateLLMAnalysis).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = () => resolve(h.analysis as never);
+        })
+    );
+    const first = run(autoAlert(QUEST_ID));
+    await vi.waitFor(() => expect(generateLLMAnalysis).toHaveBeenCalledOnce());
+    await expect(run(autoAlert(QUEST_ID))).rejects.toThrow('already running');
+    release!();
+    await first;
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+  });
+
+  it('allows only one retry claimant and never completes a replacement owner', async () => {
+    stored = { executionId: 'event', ownerToken: 'previous-owner', state: 'retryable' };
+    const results = await Promise.allSettled([run(autoAlert(QUEST_ID)), run(autoAlert(QUEST_ID))]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+    stored = undefined;
+    h.createTelemetryIssue.mockImplementationOnce(async () => {
+      stored = { executionId: 'other-event', ownerToken: 'replacement', state: 'running' };
+      return { status: 'created', issue: { html_url: 'u' } };
+    });
+    await expect(run(autoAlert(QUEST_ID))).rejects.toThrow('completion claim was lost');
+    expect(stored).toMatchObject({ ownerToken: 'replacement', state: 'running' });
+  });
+
+  it('retains the original failure and retries until a failed marker write can be recovered', async () => {
+    const error = new Error('settlement pending');
+    error.name = 'PlatformCompletionAccountingError';
+    vi.mocked(generateLLMAnalysis).mockRejectedValueOnce(error);
+    vi.mocked(cacheRepository.casUpdateDedup).mockRejectedValueOnce(new Error('cache unavailable'));
+    await expect(run(autoAlert(QUEST_ID))).rejects.toBe(error);
+    expect(stored).toMatchObject({ state: 'running' });
+    await expect(run(autoAlert(QUEST_ID))).rejects.toThrow('already running');
+    stored = undefined;
+    await expect(run(autoAlert(QUEST_ID))).resolves.toBeUndefined();
+  });
+
+  it('preserves completed state after a lost completion acknowledgment', async () => {
+    const cas = vi.mocked(cacheRepository.casUpdateDedup).getMockImplementation()!;
+    vi.mocked(cacheRepository.casUpdateDedup).mockImplementationOnce(async (...args) => {
+      await cas(...args);
+      throw new Error('completion acknowledgment lost');
+    });
+    await expect(run(withSlack())).rejects.toThrow('completion acknowledgment lost');
+    expect(stored).toMatchObject({ state: 'completed' });
+    await expect(run(withSlack())).resolves.toBeUndefined();
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+    expect(h.checkAndAlert).toHaveBeenCalledOnce();
+  });
+
+  it('preserves unrelated-event fingerprint suppression', async () => {
+    stored = { executionId: 'another-event', ownerToken: 'other-owner', state: 'running' };
+    await expect(run(withSlack())).resolves.toBeUndefined();
+    expect(generateLLMAnalysis).not.toHaveBeenCalled();
+    expect(h.createTelemetryIssue).not.toHaveBeenCalled();
+    expect(h.checkAndAlert).not.toHaveBeenCalled();
+  });
+  it('cannot reopen a completion that commits after compensation reads the running state', async () => {
+    let lateCompletion: (() => void) | undefined;
+    const cas = vi.mocked(cacheRepository.casUpdateDedup).getMockImplementation()!;
+    vi.mocked(cacheRepository.casUpdateDedup).mockImplementationOnce(async (...args) => {
+      lateCompletion = () => {
+        stored = { ...args[3] };
+      };
+      throw new Error('completion acknowledgment lost');
+    });
+    vi.mocked(cacheRepository.readDedup).mockImplementationOnce(async () => {
+      const before = { ...stored };
+      lateCompletion!();
+      return before;
+    });
+    await expect(run(withSlack())).rejects.toThrow('completion acknowledgment lost');
+    expect(stored).toMatchObject({ state: 'completed' });
+    expect(cacheRepository.casUpdateDedup).toHaveBeenCalledTimes(2);
+    vi.mocked(cacheRepository.casUpdateDedup).mockImplementation(cas);
+    await expect(run(withSlack())).resolves.toBeUndefined();
+    expect(h.createTelemetryIssue).toHaveBeenCalledOnce();
+    expect(h.checkAndAlert).toHaveBeenCalledOnce();
+  });
 });

@@ -20,7 +20,10 @@ vi.mock('../services/githubService', () => ({
 vi.mock('@bike4mind/database', () => ({
   Quest: { updateOne: vi.fn().mockResolvedValue({}) },
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(null) },
-  cacheRepository: { claimDedup: vi.fn().mockResolvedValue({ claimed: true }) },
+  cacheRepository: {
+    claimDedup: vi.fn().mockResolvedValue({ claimed: true }),
+    readDedup: vi.fn().mockResolvedValue(null),
+  },
 }));
 
 vi.mock('../services/telemetryFingerprint', () => ({
@@ -513,6 +516,61 @@ describe('createTelemetryIssue', () => {
     });
 
     expect(result.status).toBe('duplicate');
+    expect(mockGithubService.createIssue).not.toHaveBeenCalled();
+  });
+
+  it('reuses only a verified running fingerprint claim without trying to claim it again', async () => {
+    mockedCacheRepo.readDedup.mockResolvedValueOnce({
+      ownerToken: 'owner',
+      executionId: 'execution',
+      state: 'running',
+    });
+    const result = await createTelemetryIssue({
+      telemetry: createTestTelemetry(),
+      repository: 'test/repo',
+      sourcePrefix: 'auto',
+      logger: createMockLogger(),
+      skipDedup: true,
+      fingerprintClaim: { ownerToken: 'owner', executionId: 'execution' },
+    });
+    expect(result.status).toBe('created');
+    expect(mockedCacheRepo.claimDedup).not.toHaveBeenCalled();
+    expect(mockGithubService.createIssue).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    null,
+    { ownerToken: 'other', executionId: 'execution', state: 'running' },
+    { ownerToken: 'owner', executionId: 'other', state: 'running' },
+    { ownerToken: 'owner', executionId: 'execution', state: 'completed' },
+  ])('refuses an invalid preclaimed owner without independent fail-open admission', async existing => {
+    mockedCacheRepo.readDedup.mockResolvedValueOnce(existing);
+    await expect(
+      createTelemetryIssue({
+        telemetry: createTestTelemetry(),
+        repository: 'test/repo',
+        sourcePrefix: 'auto',
+        logger: createMockLogger(),
+        skipDedup: true,
+        fingerprintClaim: { ownerToken: 'owner', executionId: 'execution' },
+      })
+    ).rejects.toThrow('claim ownership was lost');
+    expect(mockedCacheRepo.claimDedup).not.toHaveBeenCalled();
+    expect(mockGithubService.createIssue).not.toHaveBeenCalled();
+  });
+
+  it('propagates preclaimed storage failures rather than falling through to creation', async () => {
+    mockedCacheRepo.readDedup.mockRejectedValueOnce(new Error('claim lookup failed'));
+    await expect(
+      createTelemetryIssue({
+        telemetry: createTestTelemetry(),
+        repository: 'test/repo',
+        sourcePrefix: 'auto',
+        logger: createMockLogger(),
+        skipDedup: true,
+        fingerprintClaim: { ownerToken: 'owner', executionId: 'execution' },
+      })
+    ).rejects.toThrow('claim lookup failed');
     expect(mockGithubService.createIssue).not.toHaveBeenCalled();
   });
 

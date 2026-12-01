@@ -48,6 +48,7 @@ import {
 
 export interface CreateTelemetryIssueOptions {
   accounting?: PlatformCompletionAccountingContext;
+  fingerprintClaim?: { ownerToken: string; executionId: string };
   /** The telemetry data for the anomaly. */
   telemetry: ContextTelemetry;
   /** GitHub repository in owner/repo format. */
@@ -466,23 +467,34 @@ export async function createTelemetryIssue(options: CreateTelemetryIssueOptions)
   // click racing the auto-create Lambda). Short TTL; if claim fails, another
   // request is already handling this fingerprint.
   const claimKey = `telemetry-issue-claim:${fingerprint}`;
-  try {
-    const claimResult = await cacheRepository.claimDedup(claimKey, { claimedAt: Date.now() }, 300);
-    if (!claimResult.claimed) {
-      logger.info('Another request is already creating an issue for this fingerprint, treating as duplicate');
-      return {
-        status: 'duplicate',
-        existingIssue: {
-          number: 0,
-          html_url: `https://github.com/${repository}/issues`,
-        },
-      };
+  if (options.fingerprintClaim) {
+    const existing = await cacheRepository.readDedup(claimKey);
+    if (
+      existing?.ownerToken !== options.fingerprintClaim.ownerToken ||
+      existing?.executionId !== options.fingerprintClaim.executionId ||
+      existing?.state !== 'running'
+    ) {
+      throw new Error('Telemetry fingerprint claim ownership was lost');
     }
-  } catch (claimErr) {
-    // If claim check fails, proceed anyway - better to risk a duplicate than to block creation
-    logger.warn('Failed to check issue creation claim, proceeding', {
-      error: claimErr instanceof Error ? claimErr.message : claimErr,
-    });
+  } else {
+    try {
+      const claimResult = await cacheRepository.claimDedup(claimKey, { claimedAt: Date.now() }, 300);
+      if (!claimResult.claimed) {
+        logger.info('Another request is already creating an issue for this fingerprint, treating as duplicate');
+        return {
+          status: 'duplicate',
+          existingIssue: {
+            number: 0,
+            html_url: `https://github.com/${repository}/issues`,
+          },
+        };
+      }
+    } catch (claimErr) {
+      // If claim check fails, proceed anyway - better to risk a duplicate than to block creation
+      logger.warn('Failed to check issue creation claim, proceeding', {
+        error: claimErr instanceof Error ? claimErr.message : claimErr,
+      });
+    }
   }
 
   // 14. Create the issue
