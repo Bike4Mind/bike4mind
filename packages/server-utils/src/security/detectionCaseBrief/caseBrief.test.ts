@@ -77,9 +77,8 @@ describe('buildDetectionCaseBrief: reviewed abuse cases', () => {
     expect(brief.conclusion).toBe('likely_abuse');
     expect(brief.recommendedVerdict).toBe('confirmed_abuse');
     expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['a', 'b'] });
-    expect(keys(brief)).toEqual(
-      expect.arrayContaining(['shared_device', 'random_plus_tags', 'close_signups', 'distinct_names'])
-    );
+    expect(keys(brief)).toEqual(expect.arrayContaining(['shared_device', 'random_plus_tags', 'close_signups']));
+    expect(keys(brief)).not.toContain('distinct_names');
     expect(brief.reasons.find(reason => reason.key === 'close_signups')?.text).toBe('Signed up 2 minutes apart');
   });
 
@@ -562,6 +561,46 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
     expect(keys(brief)).toEqual(expect.arrayContaining(['common_device', 'alias_domain']));
     expect(keys(brief)).not.toContain('shared_device');
     expect(brief.members.every(member => !member.sharesDevice)).toBe(true);
+  });
+
+  it('leaves a name match out of the reasons of an abuse brief', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a+k3x9qz7w2m@gmail.com',
+        username: 'user_a',
+        name: 'Person-A One',
+        minutesAfter: 0,
+        devices: [DEVICE],
+      }),
+      account({
+        id: 'b',
+        email: 'user-b+p8d2mv5t1x@gmail.com',
+        username: 'user_b',
+        name: 'Person-A Two',
+        minutesAfter: 2,
+        devices: [DEVICE],
+      }),
+    ]);
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(keys(brief)).not.toContain('same_first_name');
+    expect(keys(brief)).not.toContain('same_name');
+  });
+
+  it('keeps a name match as context when the brief needs review', () => {
+    const brief = build([
+      account({
+        id: 'a',
+        email: 'user-a@example.test',
+        username: 'user_a',
+        name: 'Person-A One',
+        minutesAfter: 0,
+        spent: 1500,
+      }),
+      account({ id: 'b', email: 'user-b@example.test', username: 'user_b', name: 'Person-A Two', minutesAfter: 2 }),
+    ]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toContain('same_first_name');
   });
 
   it('recommends suspending only the linked accounts with a marker or a drained grant', () => {

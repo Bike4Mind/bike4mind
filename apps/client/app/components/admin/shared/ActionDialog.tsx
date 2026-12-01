@@ -71,6 +71,8 @@ export type ActionDialogProps = {
   formKey?: string | number;
   /** Called when the admin edits the reason, so a caller re-seeding it later can leave typed text alone. */
   onReasonEdit?: () => void;
+  /** Rows the reason note grows to before it scrolls (ReasonPicker default 4). */
+  reasonMaxRows?: number;
   /** Derived ids: `<id>-reason-input`, `<id>-confirm-btn`, `<id>-cancel-btn`, `<id>-hint`, `<id>-typed-input`. */
   'data-testid': string;
   /** Overrides individual derived ids where an existing test or page object depends on them. */
@@ -107,6 +109,7 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   cancelStopsWrite = false,
   initialReason = EMPTY_ADMIN_REASON,
   onReasonEdit,
+  reasonMaxRows,
   'data-testid': testId,
   testIds = {},
 }) => {
@@ -194,6 +197,7 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
               disabled={busy}
               audited={reasonAudited}
               minLength={reasonMinLength}
+              maxRows={reasonMaxRows}
               data-testid={testIds.reason ?? `${testId}-reason-input`}
             />
           )}

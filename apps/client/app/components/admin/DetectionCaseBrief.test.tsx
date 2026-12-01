@@ -24,7 +24,13 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-import { DetectionCaseBriefSection, caseBriefReason, recommendationText } from './DetectionCaseBrief';
+import {
+  CONCLUSION_DISPLAY,
+  DetectionCaseBriefSection,
+  PREFILL_REASON_MAX_LENGTH,
+  caseBriefReason,
+  recommendationText,
+} from './DetectionCaseBrief';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
@@ -100,12 +106,30 @@ describe('DetectionCaseBriefSection', () => {
     );
     expect(named.textContent).toContain('ho***@mailinator.com');
     expect(named.textContent).toContain('Shared device');
-    expect(within(named).getByTestId(`detection-case-brief-spent-${NAMED}`).textContent).toBe('1,831 of 2,000');
+    const spent = within(named).getByTestId(`detection-case-brief-spent-${NAMED}`);
+    expect(within(spent).getByText('1,831')).toBeTruthy();
+    expect(within(spent).getByText('of 2,000')).toBeTruthy();
+    expect(within(named).getByTestId(`detection-case-brief-gap-${NAMED}`).textContent).toBe('+4 min');
 
     const peer = screen.getByTestId(`detection-case-brief-account-${PEER}`);
     expect(peer.textContent).toContain('me***@mailinator.com');
     expect(peer.textContent).toContain('Same IP, same window');
     expect(peer.textContent).toContain('Suspended');
+  });
+
+  it('keeps a masked address on one line, whole in its title, with no separate gap column', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    const link = screen.getByTestId(`detection-case-brief-user-link-${NAMED}`);
+    expect(link.getAttribute('title')).toBe('ho***@mailinator.com');
+    const headers = within(screen.getByTestId('detection-case-brief-accounts'))
+      .getAllByRole('columnheader')
+      .map(header => header.textContent);
+    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'API keys', 'Status']);
+  });
+
+  it('renders the reasons as a bulleted list', () => {
+    render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reasons').tagName).toBe('UL');
   });
 
   it('shows the user id and dashes for an account without facts', () => {
@@ -134,12 +158,41 @@ describe('recommendationText', () => {
 });
 
 describe('caseBriefReason', () => {
-  it('builds a reason from the conclusion and the bullets, within the shared maximum', () => {
+  it('builds a reason from the conclusion and the top reasons', () => {
     expect(caseBriefReason(brief)).toEqual({
       preset: null,
       note: 'Case brief: Likely abuse. 2 accounts signed in from the same device; Disposable email domain (mailinator.com) on 2 accounts.',
     });
-    const long = { ...brief, reasons: Array.from({ length: 40 }, () => brief.reasons[1]) };
-    expect(caseBriefReason(long).note.length).toBe(500);
+  });
+
+  it('keeps at most three reasons and stays compact', () => {
+    const many = {
+      ...brief,
+      reasons: [
+        { key: 'shared_device' as const, text: 'Shared device' },
+        { key: 'random_plus_tags' as const, text: 'Random plus-tag on 2 accounts' },
+        { key: 'close_signups' as const, text: 'Signed up 2 minutes apart' },
+        { key: 'little_spend' as const, text: 'Little spend' },
+      ],
+    };
+    expect(caseBriefReason(many).note).toBe(
+      'Case brief: Likely abuse. Shared device; Random plus-tag on 2 accounts; Signed up 2 minutes apart.'
+    );
+    const long = {
+      ...brief,
+      reasons: Array.from({ length: 3 }, () => ({ ...brief.reasons[1], text: 'x'.repeat(90) })),
+    };
+    expect(caseBriefReason(long).note.length).toBeLessThanOrEqual(PREFILL_REASON_MAX_LENGTH);
+    expect(caseBriefReason(long).note).toBe(`Case brief: Likely abuse. ${'x'.repeat(90)}.`);
+  });
+});
+
+describe('CONCLUSION_DISPLAY', () => {
+  it('labels every conclusion in the same "Likely ..." / "Needs review" register', () => {
+    expect(Object.values(CONCLUSION_DISPLAY).map(display => display.label)).toEqual([
+      'Likely abuse',
+      'Likely legitimate',
+      'Needs review',
+    ]);
   });
 });

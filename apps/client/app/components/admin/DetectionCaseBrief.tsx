@@ -1,8 +1,7 @@
 import React from 'react';
-import { Stack, Tooltip, Typography } from '@mui/joy';
+import { List, ListItem, Stack, Tooltip, Typography } from '@mui/joy';
 import { Link } from '@tanstack/react-router';
 import {
-  ADMIN_ACTION_REASON_MAX_LENGTH,
   type DetectionCaseAction,
   type DetectionCaseBrief,
   type DetectionCaseConclusion,
@@ -22,7 +21,7 @@ import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, 
 export const CONCLUSION_DISPLAY: Record<DetectionCaseConclusion, { label: string; tone: AdminStatusTone }> = {
   likely_abuse: { label: 'Likely abuse', tone: 'bad' },
   likely_legitimate: { label: 'Likely legitimate', tone: 'good' },
-  needs_review: { label: 'Needs a look', tone: 'warn' },
+  needs_review: { label: 'Needs review', tone: 'warn' },
 };
 
 const VERDICT_LABELS: Record<NonNullable<DetectionCaseBrief['recommendedVerdict']>, string> = {
@@ -58,14 +57,21 @@ export const recommendationText = (brief: DetectionCaseBrief): string =>
     ? 'Recommended: review the accounts below before grading'
     : `Recommended: ${VERDICT_LABELS[brief.recommendedVerdict]} -> ${actionText(brief.recommendedAction)}`;
 
-/** The reason a brief prefills: its conclusion and reasons, within the shared reason maximum. */
-export const caseBriefReason = (brief: DetectionCaseBrief): AdminReasonDraft => ({
-  preset: null,
-  note: `Case brief: ${CONCLUSION_DISPLAY[brief.conclusion].label}. ${brief.reasons.map(reason => reason.text).join('; ')}.`.slice(
-    0,
-    ADMIN_ACTION_REASON_MAX_LENGTH
-  ),
-});
+const PREFILL_REASON_COUNT = 3;
+/** Short enough to show whole in the reason field and in its "Recorded in the audit log as" line. */
+export const PREFILL_REASON_MAX_LENGTH = 200;
+
+/**
+ * The reason a brief prefills: its conclusion and up to its top three reasons, dropping trailing
+ * reasons that would push it past PREFILL_REASON_MAX_LENGTH. The dialog shows the full brief above.
+ */
+export const caseBriefReason = (brief: DetectionCaseBrief): AdminReasonDraft => {
+  const head = `Case brief: ${CONCLUSION_DISPLAY[brief.conclusion].label}.`;
+  const compose = (texts: readonly string[]) => (texts.length > 0 ? `${head} ${texts.join('; ')}.` : head);
+  const texts = brief.reasons.slice(0, PREFILL_REASON_COUNT).map(reason => reason.text);
+  while (texts.length > 1 && compose(texts).length > PREFILL_REASON_MAX_LENGTH) texts.pop();
+  return { preset: null, note: compose(texts).slice(0, PREFILL_REASON_MAX_LENGTH) };
+};
 
 export const CaseBriefChip: React.FC<{ brief: DetectionCaseBrief; testId: string }> = ({ brief, testId }) => (
   <StatusChip
@@ -113,22 +119,23 @@ const credits = (value: number) => Math.round(value).toLocaleString();
 
 const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[] => [
   {
+    // Truncates rather than wraps: a masked address broken mid-domain is unreadable. The title keeps it whole.
     id: 'account',
     label: 'Account',
-    wrap: true,
     render: ({ member, account }) => (
       <Stack sx={{ minWidth: 0 }}>
         <Link
           to="/admin/users/$userId"
           params={{ userId: member.userId }}
           data-testid={`detection-case-brief-user-link-${member.userId}`}
-          style={{ textDecoration: 'none' }}
+          title={account?.maskedEmail ?? member.userId}
+          style={{ textDecoration: 'none', minWidth: 0 }}
         >
-          <Typography level="body-sm" sx={{ color: 'admin.link', overflowWrap: 'anywhere' }}>
+          <Typography level="body-sm" noWrap sx={{ color: 'admin.link' }}>
             {account?.maskedEmail ?? member.userId}
           </Typography>
         </Link>
-        <Typography level="body-xs" sx={muted}>
+        <Typography level="body-xs" noWrap sx={muted}>
           {[
             account?.username,
             member.role === 'peer' ? 'Same IP, same window' : null,
@@ -141,39 +148,52 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     ),
   },
   {
+    // The gap to the nearest other signup sits under the time, so the table fits the dialog unscrolled.
     id: 'signedUp',
     label: 'Signed up',
-    width: '7rem',
-    render: ({ account }) => {
+    width: '6.5rem',
+    wrap: true,
+    render: ({ member, account }) => {
       if (!account?.signedUpAt) return <Dash />;
       const date = new Date(account.signedUpAt);
       return (
-        <Tooltip title={formatUtc(date)}>
-          <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm" noWrap>
-            {relativeTime(date, now)}
-          </Typography>
-        </Tooltip>
+        <Stack>
+          <Tooltip title={formatUtc(date)}>
+            <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm" noWrap>
+              {relativeTime(date, now)}
+            </Typography>
+          </Tooltip>
+          {member.gapMinutes !== null && (
+            <Typography
+              level="body-xs"
+              noWrap
+              sx={muted}
+              title="Minutes to the nearest other signup in this case"
+              data-testid={`detection-case-brief-gap-${member.userId}`}
+            >
+              +{member.gapMinutes.toLocaleString()} min
+            </Typography>
+          )}
+        </Stack>
       );
     },
   },
   {
-    id: 'gap',
-    label: 'Gap (min)',
-    numeric: true,
-    width: '5.5rem',
-    render: ({ member }) => (member.gapMinutes === null ? <Dash /> : member.gapMinutes.toLocaleString()),
-  },
-  {
     id: 'spent',
-    label: 'Spent 30d (credits)',
+    label: 'Spent 30d',
     numeric: true,
-    width: '8.5rem',
+    wrapHeader: true,
+    width: '5.5rem',
     render: ({ account }) =>
       account ? (
-        <span data-testid={`detection-case-brief-spent-${account.userId}`}>
-          {credits(account.spent30d)}
-          {account.grantCredits ? ` of ${credits(account.grantCredits)}` : ''}
-        </span>
+        <Stack data-testid={`detection-case-brief-spent-${account.userId}`}>
+          <Typography level="body-sm">{credits(account.spent30d)}</Typography>
+          {account.grantCredits ? (
+            <Typography level="body-xs" sx={muted}>
+              of {credits(account.grantCredits)}
+            </Typography>
+          ) : null}
+        </Stack>
       ) : (
         <Dash />
       ),
@@ -182,13 +202,14 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     id: 'keys',
     label: 'API keys',
     numeric: true,
-    width: '5rem',
+    wrapHeader: true,
+    width: '4rem',
     render: ({ account }) => (account ? account.activeApiKeys.toLocaleString() : <Dash />),
   },
   {
     id: 'status',
     label: 'Status',
-    width: '7rem',
+    width: '6.5rem',
     render: ({ account }) =>
       account ? (
         <StatusChip tone={STATUS_DISPLAY[account.status].tone} label={STATUS_DISPLAY[account.status].label} />
@@ -213,18 +234,18 @@ export const DetectionCaseBriefSection: React.FC<{
         <Typography level="title-sm">Case brief</Typography>
         <CaseBriefChip brief={brief} testId="detection-case-brief-conclusion" />
       </Stack>
-      <Stack component="ul" gap={0.25} sx={{ m: 0, pl: 2.5 }} data-testid="detection-case-brief-reasons">
+      <List
+        marker="disc"
+        size="sm"
+        sx={{ py: 0, '--ListItem-minHeight': '1.5rem' }}
+        data-testid="detection-case-brief-reasons"
+      >
         {brief.reasons.map(reason => (
-          <Typography
-            key={reason.key}
-            component="li"
-            level="body-sm"
-            data-testid={`detection-case-brief-reason-${reason.key}`}
-          >
-            {reason.text}
-          </Typography>
+          <ListItem key={reason.key} data-testid={`detection-case-brief-reason-${reason.key}`}>
+            <Typography level="body-sm">{reason.text}</Typography>
+          </ListItem>
         ))}
-      </Stack>
+      </List>
       {lines.length > 0 && (
         <DataTable
           rows={lines}
@@ -235,7 +256,7 @@ export const DetectionCaseBriefSection: React.FC<{
           pagination={false}
           testId="detection-case-brief-accounts"
           rowTestId={line => `detection-case-brief-account-${line.member.userId}`}
-          minWidth="40rem"
+          minWidth="28rem"
         />
       )}
       <Typography level="body-sm" sx={{ color: 'admin.ink' }} data-testid="detection-case-brief-recommendation">

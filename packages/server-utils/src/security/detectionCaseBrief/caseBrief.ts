@@ -258,7 +258,8 @@ export function buildDetectionCaseBrief(
       return parse({
         conclusion: 'likely_abuse',
         headline: `${plural(linked.length, 'account')} on one device; ${marker}`,
-        reasons: [device, ...evidence.reasons, ...context, spend.reason],
+        // A name match is a same-person signal; listed under abuse it would read as evidence for it.
+        reasons: [device, ...evidence.reasons, ...(close ? [close] : []), spend.reason],
         members,
         recommendedAction: abuseAction(linked),
       });

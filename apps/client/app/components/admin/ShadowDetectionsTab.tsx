@@ -1135,6 +1135,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       initialReason={reasonSeed}
       formKey={formKey}
       onReasonEdit={() => setReasonEditedRowId(row.id)}
+      reasonMaxRows={brief ? 6 : undefined}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
       pending={pending}
