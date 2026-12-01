@@ -778,6 +778,28 @@ describe('planLifecycle typed transitions', () => {
 
     expect(result.suggestions[0]).toMatchObject({ modelId: 'gpt-5', replacedBy: 'gpt-6', source: 'heuristic' });
   });
+
+  it('never names a successor that shares only the vendor word with a multi-word family', () => {
+    const view = new Map([active('gpt-5-codex'), active('gpt-4.1')]);
+    const signals = planLifecycleSignals({
+      contributions: [
+        provider('openai', [
+          { modelId: 'gpt-5-codex', patch: { lifecycle: { status: 'deprecated' } }, lifecycleEvidence: 'typed' },
+        ]),
+      ],
+    });
+    const result = plan({
+      catalogPlan: catalogPlan(signals.contributions, view),
+      base: view,
+      docs: signals.docs,
+      ratesInForce: rates({ 'gpt-5-codex': [2e-6, 8e-6], 'gpt-4.1': [1e-6, 4e-6] }),
+    });
+
+    const named = [...result.suggestions, ...result.transitions].filter(
+      entry => entry.modelId === 'gpt-5-codex' && 'replacedBy' in entry && entry.replacedBy
+    );
+    expect(named).toEqual([]);
+  });
 });
 
 describe('planLifecycle provider-page sunsets', () => {
