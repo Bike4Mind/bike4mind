@@ -32,7 +32,6 @@ describe('hideFromSettingsList', () => {
         'prReportRepo',
         'prReportWebhookUrl',
         'releaseNotesConfig',
-        'secopsTriageConfig',
         'sreAgentConfig',
       ].sort()
     );
