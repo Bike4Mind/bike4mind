@@ -22,6 +22,8 @@ const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
     answerCost: { modelName: 'Claude Sonnet 5.5', creditsPerAnswer: 54 } as ModelAnswerCost | null,
     serverSettings: [{ settingName: 'enforceCredits', settingValue: true }] as unknown[],
     adminSettings: undefined as unknown[] | undefined,
+    sessionsFailed: false,
+    adminSettingsFailed: false,
   },
   sendPrompt: vi.fn(() => Promise.resolve(true)),
   setChatInputValue: vi.fn(),
@@ -44,6 +46,7 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
     data: { pages: [{ data: state.sessions }] },
     isSuccess: state.isSuccess,
     isFetching: state.isFetching,
+    isError: state.sessionsFailed,
   }),
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({
@@ -52,7 +55,7 @@ vi.mock('@client/app/hooks/data/settings', () => ({
     if (key === 'signupUnlockPaymentHoldHours') return state.paymentHoldHours;
     return undefined;
   },
-  useSettingsFromServer: () => ({ data: state.adminSettings }),
+  useSettingsFromServer: () => ({ data: state.adminSettings, isError: state.adminSettingsFailed }),
 }));
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useServerSettings: () => ({ serverSettings: state.serverSettings }),
@@ -101,6 +104,8 @@ describe('NewUserWelcome', () => {
     state.answerCost = { modelName: 'Claude Sonnet 5.5', creditsPerAnswer: 54 };
     state.serverSettings = [{ settingName: 'enforceCredits', settingValue: true }];
     state.adminSettings = undefined;
+    state.sessionsFailed = false;
+    state.adminSettingsFailed = false;
     useTutorialPicker.setState({ welcomeDeciding: false });
     sendPrompt.mockClear();
     setChatInputValue.mockClear();
@@ -325,6 +330,23 @@ describe('NewUserWelcome', () => {
       expect(deciding()).toBe(true);
 
       state.serverSettings = state.adminSettings;
+      rerender(tree());
+      expect(deciding()).toBe(false);
+    });
+
+    it('lets go when the notebooks or the admin settings fail to load', () => {
+      state.isSuccess = false;
+      state.sessionsFailed = true;
+      const { rerender } = render(tree());
+      expect(deciding()).toBe(false);
+
+      state.isSuccess = true;
+      state.sessionsFailed = false;
+      state.serverSettings = [];
+      rerender(tree());
+      expect(deciding()).toBe(true);
+
+      state.adminSettingsFailed = true;
       rerender(tree());
       expect(deciding()).toBe(false);
     });

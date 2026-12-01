@@ -47,8 +47,8 @@ function readDismissed(userId: string | undefined): boolean {
 const NewUserWelcome = () => {
   const { currentUser } = useUser();
   const userId = currentUser?.id;
-  const { data: sessions, isSuccess, isFetching } = useGetOwnSessions('');
-  const { data: adminSettings } = useSettingsFromServer();
+  const { data: sessions, isSuccess, isFetching, isError: sessionsFailed } = useGetOwnSessions('');
+  const { data: adminSettings, isError: adminSettingsFailed } = useSettingsFromServer();
   const { serverSettings } = useServerSettings();
   const setWelcomeDeciding = useTutorialPicker(s => s.setWelcomeDeciding);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
@@ -104,9 +104,11 @@ const NewUserWelcome = () => {
   };
   const show = shouldShowNewUserWelcome(gate);
   // The tour offer reads the admin settings from context, which folds them in a commit after the query lands.
+  // A failed load settles it too, so What's New is not held for the whole visit.
   const deciding = isNewUserWelcomeDeciding({
     ...gate,
-    adminSettingsLanded: serverSettings.length > 0 || adminSettings?.length === 0,
+    sessionsLoaded: gate.sessionsLoaded || sessionsFailed,
+    adminSettingsLanded: serverSettings.length > 0 || adminSettings?.length === 0 || adminSettingsFailed,
   });
   // A layout effect, like the offer's own claim, so it lands before What's New's passive effect in the same commit.
   useLayoutEffect(() => {
