@@ -647,9 +647,11 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     return result.modifiedCount;
   }
   /** Ids come from `project.sessionIds`, declared `[{ type: String }]` - see usableObjectIds. */
-  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean }) {
+  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean; includeTemporary?: boolean }) {
     const query = this.sessionModel.find({ _id: { $in: usableObjectIds(ids, 'SessionModel.findAllByIds') } });
-    return options?.includeDeleted ? query.setOptions({ includeDeleted: true }) : query;
+    if (options?.includeDeleted) query.setOptions({ includeDeleted: true });
+    if (options?.includeTemporary) query.setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true });
+    return query;
   }
 
   /**

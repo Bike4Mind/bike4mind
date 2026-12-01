@@ -34,13 +34,16 @@ export const GENERATED_MEDIA_KEY_RE = /^[^/\\\x00-\x1f\x7f]{1,256}$/;
 export const isGeneratedContentKey = (key: unknown): key is string =>
   typeof key === 'string' && GENERATED_MEDIA_KEY_RE.test(key);
 
-// Keys some LIVE notebook other than the deleted ones, or some LIVE file, still references.
+// Keys some LIVE notebook other than the deleted ones, or some LIVE file, still references. Live
+// temporary sessions count: only their own cleanup may release their media.
 async function findRetainedKeys(keys: string[], deleted: Set<string>): Promise<Set<string>> {
   const sessionsByKey = await questRepository.findSessionIdsByMediaKeys(keys);
   const otherIds = new Set<string>();
   for (const ids of sessionsByKey.values()) for (const id of ids) if (!deleted.has(id)) otherIds.add(id);
   const liveIds = new Set(
-    otherIds.size > 0 ? (await sessionRepository.findAllByIds([...otherIds])).map(s => String(s._id)) : []
+    otherIds.size > 0
+      ? (await sessionRepository.findAllByIds([...otherIds], { includeTemporary: true })).map(s => String(s._id))
+      : []
   );
   const retained = new Set<string>();
   for (const [key, ids] of sessionsByKey) if (ids.some(id => liveIds.has(id))) retained.add(key);
@@ -53,7 +56,9 @@ export async function findLiveRetainedKeys(keys: string[]): Promise<Set<string>>
   const sessionsByKey = await questRepository.findLiveSessionIdsByMediaKeys(keys);
   const sessionIds = new Set([...sessionsByKey.values()].flat());
   const liveIds = new Set(
-    sessionIds.size > 0 ? (await sessionRepository.findAllByIds([...sessionIds])).map(s => String(s._id)) : []
+    sessionIds.size > 0
+      ? (await sessionRepository.findAllByIds([...sessionIds], { includeTemporary: true })).map(s => String(s._id))
+      : []
   );
   const retained = await findFileRetainedKeys(keys);
   for (const [key, ids] of sessionsByKey) if (ids.some(id => liveIds.has(id))) retained.add(key);
