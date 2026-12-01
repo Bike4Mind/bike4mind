@@ -10,6 +10,7 @@ import {
   FeatureOperation,
   FeatureOperationCoverage,
   Quest,
+  generationJobRepository,
   markFeatureCoverage,
   recordFeatureAttempt,
   recordFeatureOutcome,
@@ -93,5 +94,18 @@ export async function settleFeatureOperationFromJob(job: IGenerationJobDocument,
     });
   } catch (error) {
     logger.warn('[feature-operations] failed to settle a job operation', { jobId: job.id, error });
+  }
+}
+
+/**
+ * Settle from jobs created before their attempt row was written: a job whose terminal handling ran first found no row
+ * to settle, and nothing settles it again. Jobs still running settle through the terminal hook as usual.
+ */
+export async function settleFeatureOperationFromJobs(jobIds: string[], logger: Logger): Promise<void> {
+  try {
+    const jobs = await Promise.all(jobIds.map(id => generationJobRepository.findById(id)));
+    for (const job of jobs) if (job) await settleFeatureOperationFromJob(job, logger);
+  } catch (error) {
+    logger.warn('[feature-operations] failed to settle job operations', { error });
   }
 }

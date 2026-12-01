@@ -8,6 +8,7 @@ import {
   FeatureRelease,
   Quest,
   UsageEvent,
+  generationJobRepository,
   recordFeatureAttempt,
   recordFeatureOutcome,
 } from '@bike4mind/database';
@@ -16,6 +17,7 @@ import type { Logger } from '@bike4mind/observability';
 import {
   recordFeatureOperationAttempt,
   settleFeatureOperationFromJob,
+  settleFeatureOperationFromJobs,
   settleFeatureOperationFromQuest,
 } from '@bike4mind/server-utils/analytics/featureOperations';
 import { loadActiveUsers, POPULATION_USER_LIMIT } from './featureReleases';
@@ -313,6 +315,22 @@ describe('feature operation telemetry', () => {
       logger
     );
     expect((await FeatureOperation.findOne().lean())?.outcome).toBe('succeeded');
+  });
+
+  it('settles from jobs that finished before the attempt row existed', async () => {
+    const early = imageJob('failed', { error: { code: 'provider_error', message: '' } });
+    await settleFeatureOperationFromJob(early, logger);
+    await operation('image-quest', '2026-06-10', { feature: 'image_generation', outcomeSource: 'jobs' });
+    expect((await FeatureOperation.findOne().lean())?.outcome).toBeUndefined();
+    const findById = vi
+      .spyOn(generationJobRepository, 'findById')
+      .mockImplementation(async id => (id === early.id ? early : null));
+    await settleFeatureOperationFromJobs([early.id, 'missing-job'], logger);
+    findById.mockRestore();
+    expect(await FeatureOperation.findOne().lean()).toMatchObject({
+      outcome: 'failed',
+      outcomeReason: 'provider_error',
+    });
   });
 
   it('reports attempts and outcomes only for fully covered periods, by audience and client', async () => {

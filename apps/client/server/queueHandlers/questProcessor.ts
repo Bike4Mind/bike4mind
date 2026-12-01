@@ -399,6 +399,7 @@ export async function processQuest(
         ...(frozen ? { errorCode: SPEND_FROZEN_ERROR_CODE } : {}),
       });
       await liveActivity.end('failed');
+      await settleFeatureOperationFromQuest(params.questId, logger);
       return;
     }
 
