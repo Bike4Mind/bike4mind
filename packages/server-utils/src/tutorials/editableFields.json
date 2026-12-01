@@ -164,5 +164,24 @@
       "title",
       "body"
     ]
+  },
+  "deep-research": {
+    "deep-research-toggle": [
+      "title",
+      "body"
+    ],
+    "deep-research-ask": [
+      "title",
+      "body",
+      "prompt"
+    ],
+    "deep-research-read": [
+      "title",
+      "body"
+    ],
+    "deep-research-done": [
+      "title",
+      "body"
+    ]
   }
 }
