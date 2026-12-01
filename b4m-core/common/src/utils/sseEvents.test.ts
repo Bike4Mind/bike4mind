@@ -219,6 +219,21 @@ describe('buildSSEEvent', () => {
     expect(e.tools).toEqual([{ name: 'web_search', arguments: '{}', id: 't1' }]);
     expect(serializeSSEEvent(e)).not.toContain('returnValue');
   });
+
+  it("streams a Gemini call's thought_signature so a client-run tool loop can echo it back", () => {
+    const e = buildSSEEvent([''], {
+      toolsUsed: [
+        { name: 'find_places', arguments: '{"q":"austin"}', id: 't1', thought_signature: 'c2ln' },
+        { name: 'get_time', arguments: '{}', id: 't2' },
+      ],
+    });
+    expect(e.tools).toEqual([
+      { name: 'find_places', arguments: '{"q":"austin"}', id: 't1', thought_signature: 'c2ln' },
+      { name: 'get_time', arguments: '{}', id: 't2' },
+    ]);
+    expect(e.tools?.[1]).not.toHaveProperty('thought_signature');
+    expect(CompletionStreamEventSchema.parse(e)).toEqual(e);
+  });
 });
 
 describe('toolStarted', () => {
