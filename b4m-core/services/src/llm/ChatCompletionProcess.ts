@@ -25,6 +25,7 @@ import {
   QueryComplexityType,
   getTextModelCost,
   getTurnsCost,
+  turnPricingInstants,
   PAID_PLAN_ENTITLEMENT_KEY,
   buildUsagePriceStamp,
   DEFAULT_PROMPT_CACHE_TTL,
@@ -1114,6 +1115,8 @@ export interface ReservationUsage {
   cacheCreationInputTokens?: number;
   /** The share of cacheCreationInputTokens written at the 1-hour TTL, which is priced higher. */
   cacheWrite1hInputTokens?: number;
+  /** When the usage ran, for a model with off-peak pricing; absent, it bills the list rate. */
+  pricedAt?: readonly Date[];
 }
 
 /**
@@ -5839,8 +5842,8 @@ export class ChatCompletionProcess {
       let transitionMode = 'replace';
       let rapidReplyContent = '';
 
+      const modelInferenceStartTime = Date.now();
       try {
-        const modelInferenceStartTime = Date.now();
         // The live array the backend mutates (recordToolResult stamps results in place), so it
         // still holds the final tool result at post_process when no callback followed it.
         let echoToolsUsed: ToolsUsedEntry[] = [];
@@ -7163,6 +7166,8 @@ export class ChatCompletionProcess {
                 actualTokenUsage.cacheWrite1hInputTokens,
                 cacheTtlForSettlement
               );
+        // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
+        const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
@@ -7174,7 +7179,8 @@ export class ChatCompletionProcess {
                   cacheReadInputTokens,
                   cacheCreationInputTokens,
                   settledInputTokens + cacheReadInputTokens + cacheCreationInputTokens,
-                  cacheWrite1hInputTokens
+                  cacheWrite1hInputTokens,
+                  inferenceSpan
                 )
             : getTextModelCost(
                 pricedModel,
@@ -7183,7 +7189,9 @@ export class ChatCompletionProcess {
                 cacheReadInputTokens,
                 0,
                 // The local estimate is one whole prompt; the cache discount above must not lower its tier.
-                localInputTokens
+                localInputTokens,
+                0,
+                inferenceSpan
               );
         const estimatedCost = turnCostOn(currentModel);
         const chargedCost = turnCostOn(this.ledgerModel(currentModel));
@@ -7406,6 +7414,7 @@ export class ChatCompletionProcess {
               : localInputTokens,
             localEstimate: !hasProviderUsage,
             cacheWrite1hTokens: cacheWrite1hInputTokens,
+            at: inferenceSpan,
           });
 
           // Dual-write usage event: ties frozen COGS to credits debited
@@ -8357,7 +8366,8 @@ export class ChatCompletionProcess {
           usage.cacheReadInputTokens ?? 0,
           usage.cacheCreationInputTokens ?? 0,
           undefined,
-          usage.cacheWrite1hInputTokens ?? 0
+          usage.cacheWrite1hInputTokens ?? 0,
+          usage.pricedAt
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
@@ -8433,6 +8443,7 @@ export class ChatCompletionProcess {
           ...buildUsagePriceStamp(usage.modelInfo, {
             tierBasisTokens: usage.inputTokens,
             cacheWrite1hTokens: usage.cacheWrite1hInputTokens,
+            at: usage.pricedAt,
           }),
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
@@ -8538,6 +8549,13 @@ export class ChatCompletionProcess {
     );
     const toolCredits = this.chargedToolCredits();
     if (outputTokens === 0 && toolCredits === 0) return;
+    // Each reported turn ran at its own instants and output streamed past them ran until now; one
+    // untimed turn leaves the whole usage at the list rate.
+    const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
+    const pricedAt =
+      turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
+        ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
+        : undefined;
     const usage: ReservationUsage =
       reportedInput > basis.inputTokens
         ? {
@@ -8553,8 +8571,14 @@ export class ChatCompletionProcess {
                   reported.cacheWrite1hInputTokens,
                   basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
                 ),
+            ...(pricedAt ? { pricedAt } : {}),
           }
-        : { modelInfo: basis.modelInfo, inputTokens: basis.inputTokens, outputTokens };
+        : {
+            modelInfo: basis.modelInfo,
+            inputTokens: basis.inputTokens,
+            outputTokens,
+            ...(pricedAt ? { pricedAt } : {}),
+          };
     if (quest.promptMeta) {
       quest.promptMeta.functionCalls = settleToolCallCredits(
         this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),

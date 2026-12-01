@@ -12,6 +12,7 @@ import {
 } from '@bike4mind/common';
 import { decryptAtRest } from '@bike4mind/utils/security';
 import { softDeletePlugin } from '../../../utils/mongo';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -122,8 +123,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
    * releasing it cannot block the slot forever; the conditional update keeps one winner.
    */
   async claimOnce(settingName: string, claimId: string, staleAfterMs?: number): Promise<boolean> {
-    // autoIndex builds lazily; the unique settingName index must exist before two upserts can race.
-    await this.model.init();
+    await assertUniqueIndexes(this.model, [{ settingName: 1 }]);
     const now = new Date();
     try {
       const res = await this.model.updateOne(

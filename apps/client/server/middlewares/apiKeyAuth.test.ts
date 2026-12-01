@@ -36,14 +36,10 @@ const {
 vi.mock('@bike4mind/server-utils/auth/sideAppRefusal', () => ({ recordSideAppRefusal: recordSideAppRefusalMock }));
 vi.mock('@server/organizations/orgApiKeyReach', () => ({ resolveOrgApiKeyReach: resolveOrgApiKeyReachMock }));
 
-vi.mock('@bike4mind/services', async importOriginal => ({
-  // Real `userService.accountBlockReasons` drives the account-state gate; the rest of the barrel
-  // loads alongside it (its db deps are mocked here).
-  ...(await importOriginal<typeof import('@bike4mind/services')>()),
-  userApiKeyService: {
-    validateUserApiKey: validateUserApiKeyMock,
-    findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
-  },
+// The real accountBlockReasons (services/userService/accountState) drives the account-state gate.
+vi.mock('@bike4mind/services/userApiKeyService/validate', () => ({
+  validateUserApiKey: validateUserApiKeyMock,
+  findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 vi.mock('@bike4mind/database', () => ({ User: { findById: findByIdMock } }));

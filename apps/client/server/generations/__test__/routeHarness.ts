@@ -64,16 +64,10 @@ export const orgAccessMock = async (orig: ImportOriginal) => ({
   resolveBillingOrgId: (...a: unknown[]) => h.resolveBillingOrgId(...a),
 });
 
-export const servicesMock = async (orig: ImportOriginal) => {
-  const actual = await orig<ModuleExports>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => h.validate(...a),
-    },
-  };
-};
+export const validateApiKeyMock = async (orig: ImportOriginal) => ({
+  ...(await orig<ModuleExports>()),
+  validateUserApiKey: (...a: unknown[]) => h.validate(...a),
+});
 
 export const videoJobsServiceMock = async (orig: ImportOriginal) => ({
   ...(await orig<ModuleExports>()),

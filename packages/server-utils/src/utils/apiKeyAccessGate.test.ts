@@ -22,7 +22,7 @@ vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: { findByClientIds },
   organizationRepository: { findPlanHolderOrgIds },
 }));
-vi.mock('@bike4mind/utils', async () => {
+vi.mock('@bike4mind/utils/settings', async () => {
   const { getSettingsValue } = await import('../../../../b4m-core/utils/src/settings');
   return { getSettingsMap: getSettingsMapMock, getSettingsValue };
 });

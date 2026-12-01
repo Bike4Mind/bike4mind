@@ -48,10 +48,10 @@ vi.mock('@bike4mind/server-utils/middlewares/apiKeyScopeGate', async importOrigi
       actual.isLegacyApiKey(createdAt, now, { cutoff: SIMULATED_CUTOFF, endsAt: null }),
   };
 });
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return { ...actual, userApiKeyService: { validateUserApiKey: validateUserApiKeyMock } };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  validateUserApiKey: validateUserApiKeyMock,
+}));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: findUserMock },

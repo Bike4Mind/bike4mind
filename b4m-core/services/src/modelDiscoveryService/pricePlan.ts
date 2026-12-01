@@ -135,6 +135,12 @@ export interface PricePlanInput {
    * on. Unset writes none.
    */
   adapterLadders?: ReadonlyMap<string, Readonly<Record<string, IModelPriceTier>>>;
+  /**
+   * Models whose adapter literal discounts its row off-peak (adapterScheduledModelIds). Their row
+   * must hold the build's peak rate (adapterTiers), and a feed quotes one flat price that may be
+   * either, so no feed price is written for them.
+   */
+  scheduledModelIds?: ReadonlySet<string>;
   /** modelDiscoveryPriceBandPct: the largest move, in percent, applied unattended. */
   bandPct: number;
   runStartedAt: Date;
@@ -262,6 +268,29 @@ export function planPriceWrites(input: PricePlanInput): PricePlan {
         );
       } else {
         skip(modelId, 'operator-owned');
+      }
+      continue;
+    }
+
+    // A model billed on an off-peak schedule keeps the build's peak rate in its row, since a flat quote
+    // cannot say which rate it is. A row that left the build's rate is flagged; the literal-row pass
+    // below rewrites it when automation wrote it.
+    if (input.scheduledModelIds?.has(modelId)) {
+      const buildTier = input.adapterTiers?.get(modelId);
+      if (
+        currentTier &&
+        buildTier &&
+        diverges(tierAsPrice(currentTier), tierAsPrice(buildTier), PRICE_AGREEMENT_TOLERANCE)
+      ) {
+        flag(
+          'scheduled-pricing',
+          tierAsPrice(buildTier),
+          `the row in force ${describe(tierAsPrice(currentTier))} differs from this build's peak rate ` +
+            `${describe(tierAsPrice(buildTier))}; this model bills on an off-peak schedule, so ` +
+            `${valueSources.join('+')} ${describe(proposed)} cannot reprice it and only a build can`
+        );
+      } else {
+        skip(modelId, 'scheduled-pricing');
       }
       continue;
     }
@@ -410,12 +439,18 @@ export function planPriceWrites(input: PricePlanInput): PricePlan {
   // other owner wrote. Only a write-mode discovery run refreshes it: the seeder
   // keeps any row at or after its generatedAt, and the row is stamped with the
   // run's start, so report and off modes leave a stale copy in force.
+  //
+  // A scheduled model's row must hold the build's peak rate, so any automation row of one that
+  // stopped matching it is rewritten too, whichever source wrote it.
   const plannedIds = new Set(rows.map(row => row.modelId));
   for (const modelId of [...(input.adapterLadders?.keys() ?? [])].sort()) {
     const ladder = input.adapterLadders?.get(modelId);
     if (!ladder || !input.knownModelIds.has(modelId) || plannedIds.has(modelId)) continue;
     const held = inForce.get(modelId);
-    if (held && (!isAdapterLiteralRow(held) || ladderMatches(held, ladder))) continue;
+    const tracksBuild = (row: IModelPrice) =>
+      isAdapterLiteralRow(row) ||
+      (input.scheduledModelIds?.has(modelId) === true && classifyPriceRow(row) === 'automation');
+    if (held && (!tracksBuild(held) || ladderMatches(held, ladder))) continue;
     rows.push({
       modelId,
       unit: 'per_token',

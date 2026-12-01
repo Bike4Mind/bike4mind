@@ -1,5 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model } from 'mongoose';
+import { assertUniqueIndexes } from '../../utils/uniqueIndexes';
 
 export interface ICreditGrantIdentityClaim {
   identityDigest: string;
@@ -24,24 +25,6 @@ export const CreditGrantIdentityClaim: mongoose.Model<ICreditGrantIdentityClaim>
   (mongoose.models.CreditGrantIdentityClaim as mongoose.Model<ICreditGrantIdentityClaim> | undefined) ??
   model<ICreditGrantIdentityClaim>('CreditGrantIdentityClaim', CreditGrantIdentityClaimSchema);
 
-async function assertUniqueIndexes(): Promise<void> {
-  const indexes = await CreditGrantIdentityClaim.collection.listIndexes().toArray();
-  if (indexes.some(index => index.expireAfterSeconds !== undefined)) {
-    throw new Error('Credit grant identity claims must not expire');
-  }
-  for (const field of ['identityDigest', 'ownerId', 'transactionId']) {
-    const present = indexes.some(
-      index =>
-        index.unique === true &&
-        index.sparse !== true &&
-        !index.partialFilterExpression &&
-        Object.keys(index.key).length === 1 &&
-        index.key[field] === 1
-    );
-    if (!present) throw new Error('Credit grant identity claim indexes are not ready');
-  }
-}
-
 /**
  * Persistence only: callers must validate identity evidence before claiming, and post through an
  * idempotent grant engine afterward. Use one stable transactionId across reasons and variants.
@@ -55,10 +38,9 @@ export async function claimCreditGrantIdentity(claim: ICreditGrantIdentityClaim)
     transactionId: claim.transactionId,
   };
   await new CreditGrantIdentityClaim(binding).validate();
-  // init() creates the collection so listIndexes works on a fresh database; with autoIndex off it
-  // does not build the indexes, so uniqueness is still verified explicitly.
-  await CreditGrantIdentityClaim.init();
-  await assertUniqueIndexes();
+  await assertUniqueIndexes(CreditGrantIdentityClaim, [{ identityDigest: 1 }, { ownerId: 1 }, { transactionId: 1 }], {
+    forbidTtl: true,
+  });
   try {
     await CreditGrantIdentityClaim.create(binding);
     return true;

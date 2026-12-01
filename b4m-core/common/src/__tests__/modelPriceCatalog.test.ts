@@ -54,6 +54,17 @@ describe('applyModelPriceCatalog', () => {
     expect(priced.pricing[200_000]).toEqual({ input: 2 / 1_000_000, output: 8 / 1_000_000 });
   });
 
+  it('keeps the adapter off-peak schedule over a repriced row, which is then the peak rate', () => {
+    const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+    const [priced] = applyModelPriceCatalog(
+      [model('gpt-x', { offPeak })],
+      [row('gpt-x')],
+      new Date('2026-07-15T00:00:00Z')
+    );
+    expect(priced.pricing[200_000]).toEqual({ input: 2 / 1_000_000, output: 8 / 1_000_000 });
+    expect(priced.offPeak).toEqual(offPeak);
+  });
+
   it('leaves a model on its adapter literal when no row exists', () => {
     const [unpriced] = applyModelPriceCatalog([model('gpt-x')], [], new Date());
     expect(unpriced.pricing[200_000].input).toBe(10 / 1_000_000);

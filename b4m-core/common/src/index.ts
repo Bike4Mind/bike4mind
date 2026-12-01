@@ -19,6 +19,7 @@ export * from './apikey';
 export * from './agentQuest';
 export * from './briefcasePromptResolution';
 export * from './models';
+export * from './offPeakPricing';
 export * from './modelPriceCatalog';
 export * from './usagePriceStamp';
 export * from './creditLotAssignment';
