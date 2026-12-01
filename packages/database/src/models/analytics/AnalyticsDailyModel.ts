@@ -34,6 +34,21 @@ export interface IAnalyticsDailyInternal {
   requestsBySource: Record<string, number>;
 }
 
+/** Country bucket for a user whose country is not known (never an ISO code, so it cannot collide). */
+export const ANALYTICS_UNKNOWN_COUNTRY = 'unknown';
+
+/**
+ * Counts by country (ISO 3166-1 alpha-2, or ANALYTICS_UNKNOWN_COUNTRY), over the same population as the
+ * top-level counts, so each map sums to its top-level counterpart. Country rule: analytics/countryRollup.ts
+ * in @bike4mind/server-utils.
+ */
+export interface IAnalyticsDailyByCountry {
+  /** MAU ending on this day, by each user's country as of the end of the day; sums to `mau`. */
+  mau: Record<string, number>;
+  /** The day's signup cohort by country; sums to `signups.legit` and `signups.suspected`. */
+  signups: Record<string, { legit: number; suspected: number }>;
+}
+
 /** One row per UTC day: platform-wide activity and signup totals derived from analytics_user_days. */
 export interface IAnalyticsDaily {
   day: string; // YYYY-MM-DD (UTC)
@@ -48,6 +63,8 @@ export interface IAnalyticsDaily {
   creditsConsumed: number;
   /** Absent on rows rolled up before internal counts were recorded; re-run the backfill with --force to fill it. */
   internal?: IAnalyticsDailyInternal;
+  /** Absent on rows rolled up before country counts were recorded; re-run the backfill with --force to fill it. */
+  byCountry?: IAnalyticsDailyByCountry;
   computedAt: Date;
 }
 
@@ -101,6 +118,16 @@ const AnalyticsDailySchema = new Schema<IAnalyticsDailyDocument>(
           windowComplete: { type: Boolean, required: true, default: false },
           userIds: { type: [String], default: [] },
           requestsBySource: { type: Schema.Types.Mixed, default: {} },
+        },
+        { _id: false, minimize: false }
+      ),
+      required: false,
+    },
+    byCountry: {
+      type: new Schema(
+        {
+          mau: { type: Schema.Types.Mixed, default: {} },
+          signups: { type: Schema.Types.Mixed, default: {} },
         },
         { _id: false, minimize: false }
       ),
