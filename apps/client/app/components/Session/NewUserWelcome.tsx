@@ -7,7 +7,7 @@ import { useGetOwnSessions } from '@client/app/hooks/data/sessions';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useSignupGrantCredits } from '@client/app/hooks/useSignupGrantCredits';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
-import { useSelectedModelAnswerCost } from '@client/app/hooks/useSelectedModelAnswerCost';
+import { useSelectedModelCreditEstimate } from '@client/app/hooks/useSelectedModelCreditEstimate';
 import { formatAnswersEstimate } from '@client/app/utils/creditEstimate';
 import useChatActions from '@client/app/hooks/useChatActions';
 import { useChatInput } from '@client/app/hooks/useChatInput';
@@ -44,7 +44,7 @@ const NewUserWelcome = () => {
   const initialGrantCredits = useSignupGrantCredits();
   const balance = useEffectiveCredits();
   const liveBalance = useEffectiveCredits({ live: true });
-  const answerCost = useSelectedModelAnswerCost();
+  const creditEstimate = useSelectedModelCreditEstimate();
   const sendPrompt = useChatActions(s => s.sendPrompt);
   const setChatInputValue = useChatInput(s => s.setChatInputValue);
   const requestFocus = useChatInput(s => s.requestFocus);
@@ -115,7 +115,7 @@ const NewUserWelcome = () => {
     : balance;
   const answersEstimate =
     creditsLine && !(awaitingVerification && currentUser?.signupGrant)
-      ? formatAnswersEstimate(estimateCredits, answerCost)
+      ? formatAnswersEstimate(estimateCredits, creditEstimate?.answer ?? null, creditEstimate?.admissionCredits ?? 0)
       : null;
 
   return (

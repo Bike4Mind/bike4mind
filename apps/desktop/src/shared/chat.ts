@@ -11,7 +11,13 @@ import type { RootPolicy, ModelSelection, WorkerTask } from './orchestration';
  */
 
 import type { GithubRef } from './githubRefs';
-import type { GenerationJobState, PlanProgress, PromptCacheTtl, ValidationViolation } from '@bike4mind/common';
+import type {
+  GenerationJobState,
+  OffPeakPricing,
+  PlanProgress,
+  PromptCacheTtl,
+  ValidationViolation,
+} from '@bike4mind/common';
 import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-settings';
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
@@ -335,6 +341,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'chat-allowance' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
+  | { kind: 'floor'; reason: string }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
@@ -605,7 +613,30 @@ export interface ChatArtifactSummary {
   type: string;
   /** ISO timestamp from the server row. */
   createdAt: string;
+  /** ISO timestamp; equal to createdAt on a row never edited. */
+  updatedAt: string;
   description?: string;
+  /** Made by a desktop client (tagged `desktop`, see ArtifactPublisher) or anywhere else. */
+  origin: ChatArtifactOrigin;
+  /** The server's current version number, when the row carries one. */
+  currentVersion?: number;
+  /** The local session a desktop artifact was made in, from `metadata.desktopSessionId`. */
+  desktopSessionId?: string;
+}
+
+export type ChatArtifactOrigin = 'desktop' | 'web';
+
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+
+/** One page of the account's artifacts; every field is optional and narrows the server query. */
+export interface ChatArtifactListQuery {
+  offset?: number;
+  limit?: number;
+  search?: string;
+  type?: string;
+  origin?: ChatArtifactOrigin;
+  sortBy?: ChatArtifactSortBy;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /**
@@ -613,13 +644,43 @@ export interface ChatArtifactSummary {
  *
  * `error` set means the library could not be READ - offline, signed out, server error - and
  * says nothing about what is stored. An empty list with no error is the other case: the server
- * answered and this account has no desktop artifact yet. The panel distinguishes them, because
- * "try again" is only useful advice for the first.
+ * answered and nothing matches. The place distinguishes them, because "try again" is only useful
+ * advice for the first.
  */
 export interface ChatArtifactLibrary {
   artifacts: ChatArtifactSummary[];
   /** Total matching rows on the server, which may exceed what `artifacts` holds. */
   total: number;
+  /** Whether a later page exists past this one. */
+  hasMore: boolean;
+  error?: string;
+}
+
+/** How many artifacts the account has per origin, for the place's sidebar. */
+export interface ChatArtifactCounts {
+  all: number;
+  desktop: number;
+  web: number;
+  error?: string;
+}
+
+export interface ChatArtifactVersionSummary {
+  version: number;
+  /** ISO timestamp. */
+  createdAt: string;
+  versionTag?: string;
+  changeDescription?: string;
+}
+
+/** The answer to `listArtifactVersions`, newest first. */
+export interface ChatArtifactVersions {
+  versions: ChatArtifactVersionSummary[];
+  error?: string;
+}
+
+/** The answer to `readArtifactVersion`: one version's body, or why it could not be fetched. */
+export interface ChatArtifactVersionContent {
+  version?: { version: number; content: string; createdAt: string };
   error?: string;
 }
 
@@ -1224,6 +1285,8 @@ export interface ChatModelOption {
   disabled?: boolean;
   /** USD per token by context tier, as the server's catalog publishes it. Absent when unpriced. */
   pricing?: Record<number, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+  /** The server's time-of-day discount on `pricing` (ModelInfo.offPeak), which then holds the peak rates. */
+  offPeak?: OffPeakPricing;
   /** The generation settings this model takes, built in main; see shared/generation.ts. */
   controls?: ModelControls;
   /** An Ollama model's weights blob sha256, from /api/show; ties a copy under another name to its curated build. */

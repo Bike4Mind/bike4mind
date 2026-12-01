@@ -132,7 +132,6 @@ export * from './DataLakeResearchTypes';
 export * from './LakeMembershipDecisionTypes';
 export * from './LakeSkippedFileTypes';
 export * from './SreTypes';
-export * from './SecopsTriageTypes';
 export * from './MarketingReportTypes';
 export * from './BriefcasePromptTypes';
 export * from './ImageGenerationTemplateTypes';

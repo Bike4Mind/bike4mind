@@ -14,7 +14,7 @@ The System Health tab provides a diagnostic dashboard for monitoring the configu
 The System Health page displays cards for each major service category:
 
 - **Email Configuration** -- SMTP/SES email delivery status
-- **Database Configuration** -- MongoDB/DocumentDB connection health
+- **Database Configuration** -- MongoDB connection health
 - **OAuth Providers** -- Authentication provider connectivity (Google, GitHub, Okta)
 
 A manual **Refresh** button is available in the header to force an immediate status check.
@@ -67,11 +67,9 @@ The system provides specific troubleshooting guidance for common email errors:
 
 The database card shows:
 
-- **Database Type** -- MongoDB or DocumentDB
+- **Database Type** -- MongoAtlas, or MongoDB on a self-host deployment
 - **Connection Status** -- Connected or Disconnected
 - **Ready State** -- Disconnected (0), Connected (1), Connecting (2), or Disconnecting (3)
-
-When DocumentDB is detected, an informational alert reminds administrators to set `MAIN_DB_TYPE=DocumentDB` to disable retryable writes.
 
 ### Test Connection
 
@@ -144,7 +142,7 @@ The bottom of the page includes a help card with general troubleshooting tips:
 - Check the fork setup documentation for required environment variables
 - Use `./for-env <stage> npx sst secret list` to see configured secrets
 - For email issues, verify SMTP credentials and DNS records (SPF, DKIM, DMARC)
-- For database issues, ensure MongoDB/DocumentDB connection strings are correct
+- For database issues, ensure the MongoDB connection string is correct
 
 ## Best Practices
 

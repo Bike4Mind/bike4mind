@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   failures: vi.fn(),
   readiness: vi.fn(),
   attempt: vi.fn(),
+  consumer: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
@@ -19,6 +20,10 @@ vi.mock('@bike4mind/utils', () => ({ getSettingsMap: vi.fn(), getSettingsValue: 
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
   getDlqByLabel: () => ({ label: 'fixture', sourceQueue: 'source', replay: 'safe' }),
   getSourceQueueUrl: () => 'https://example.test/source',
+}));
+vi.mock('@bike4mind/server-utils/utils/dlqConsumerLogs', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/dlqConsumerLogs')>()),
+  resolveConsumerLogs: h.consumer,
 }));
 vi.mock('../ai/readiness', () => ({ getAdminAiClassReadiness: h.readiness }));
 vi.mock('../ai/telemetry', () => ({ recordAdminAiAttempt: h.attempt }));
@@ -49,6 +54,39 @@ describe('DLQ triage orchestration', () => {
     h.create.mockImplementation(async value => ({ ...value, id: 'suggestion-1', status: 'pending' }));
     h.latest.mockImplementation(async () => h.create.mock.results[0]?.value ?? null);
     vi.mocked(sampleDlqConsumerLogs).mockResolvedValue({ status: 'unavailable', sampledEvents: 0 });
+    h.consumer.mockResolvedValue(null);
+  });
+  it('compares the failing commit with the commit the consumer runs now', async () => {
+    h.failures.mockResolvedValue([
+      { category: 'bug', failedAt: new Date('2026-01-01'), consumerVersion: '$LATEST', consumerCommit: 'a'.repeat(40) },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'b'.repeat(40),
+      resolvedAt: new Date('2026-01-02').getTime(),
+    });
+    const suggestion = await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
+    expect(suggestion?.proposedAction).toMatchObject({
+      facts: { failedCommit: 'a'.repeat(40), runningCommit: 'b'.repeat(40), commitRelation: 'different-commit' },
+    });
+  });
+  it('does not trust a cached consumer read taken before the failure', async () => {
+    h.failures.mockResolvedValue([
+      { category: 'bug', failedAt: new Date('2026-01-02'), consumerVersion: '$LATEST', consumerCommit: 'a'.repeat(40) },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'b'.repeat(40),
+      resolvedAt: new Date('2026-01-01').getTime(),
+    });
+    const suggestion = await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
+    expect(suggestion?.proposedAction).toMatchObject({
+      facts: { runningCommit: 'unknown', commitRelation: 'unknown' },
+    });
   });
   it('stores one explanation per stable message input and records zero-cost telemetry', async () => {
     const first = await triageDlqMessage('fixture', 'm1');

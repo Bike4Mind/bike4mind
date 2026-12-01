@@ -149,6 +149,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(actual.agentExecutionRepository, 'markComplete').mockImplementation((...args) => mockMarkComplete(...args));
   vi.spyOn(actual.agentExecutionRepository, 'incrementCreditsUsed').mockResolvedValue(undefined as never);
   vi.spyOn(actual.agentExecutionRepository, 'markFailed').mockImplementation((...args) => mockMarkFailed(...args));
+  vi.spyOn(actual.agentExecutionRepository, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await mockMarkFailed(...args);
+    return true;
+  });
   vi.spyOn(actual.agentExecutionRepository, 'markAborted').mockImplementation((...args) => mockMarkAborted(...args));
   vi.spyOn(actual.agentExecutionRepository, 'checkAbortFlag').mockImplementation((...args) =>
     mockCheckAbortFlag(...args)
@@ -246,6 +250,34 @@ describe('processSubagentDispatch spend freeze', () => {
 
     expect(mockMarkFailed).toHaveBeenCalledWith('child-1', { message: frozenMessage, timedOut: false });
     expect(mockMarkAborted).not.toHaveBeenCalled();
+  });
+
+  describe('failure write retry', () => {
+    const networkError = Object.assign(new Error('connection reset'), { name: 'MongoNetworkError' });
+    const frozenWrites = () => mockMarkFailed.mock.calls.filter(([, err]) => err?.message === frozenMessage);
+
+    beforeEach(() => {
+      mockFindActiveFreeze.mockResolvedValue(frozenKey);
+    });
+
+    it('retries a socket-level failure write while the Lambda has time left', async () => {
+      mockMarkFailed.mockRejectedValueOnce(networkError);
+      const { handler } = await import('./agentExecutor');
+
+      await handler(dagNodeDispatchEvent(), ctx);
+
+      expect(frozenWrites()).toHaveLength(2);
+    });
+
+    it('does not retry once the remaining time is under the cleanup budget', async () => {
+      mockMarkFailed.mockRejectedValueOnce(networkError);
+      const { handler } = await import('./agentExecutor');
+      const { MARK_FAILED_MIN_REMAINING_MS } = await import('./agentExecutor.failureCleanup');
+
+      await handler(dagNodeDispatchEvent(), { getRemainingTimeInMillis: () => MARK_FAILED_MIN_REMAINING_MS } as never);
+
+      expect(frozenWrites()).toHaveLength(1);
+    });
   });
 
   it('checks the run user, the billed organization and the key', async () => {

@@ -139,9 +139,11 @@ describe('check-contract-gate.sh', () => {
     expect(fs.statSync(GUARD).mode & 0o111).toBeGreaterThan(0);
   });
 
-  it('is wired in .github/workflows/ci.yml', () => {
+  it('is wired into CI through scripts/repo-guards.sh', () => {
     const ci = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
-    expect(ci).toMatch(/bash\s+scripts\/check-contract-gate\.sh/);
+    const guards = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'repo-guards.sh'), 'utf8');
+    expect(ci).toMatch(/bash\s+scripts\/repo-guards\.sh/);
+    expect(guards).toMatch(/^check \S+ bash scripts\/check-contract-gate\.sh$/m);
   });
 
   it('exits 0 and reports OK when there are no violations', () => {

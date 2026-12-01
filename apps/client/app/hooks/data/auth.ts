@@ -23,7 +23,7 @@ import {
   TurnstileError,
   turnstileFailureMessage,
 } from '@client/app/utils/turnstile';
-import type { ServerConfigPublic } from '@pages/api/settings/serverConfigPublic';
+import { publicConfigQuery } from './clientConfig';
 import type { TurnstileClientFailure } from '@pages/api/turnstile/client-failure';
 
 interface LoginError {
@@ -155,11 +155,7 @@ export async function solveTurnstileIfRequired(
   queryClient: QueryClient,
   action: TurnstileAction
 ): Promise<string | undefined> {
-  const config = await queryClient.fetchQuery({
-    queryKey: ['server-config-public'],
-    queryFn: async () => (await api.get<ServerConfigPublic>('/api/settings/serverConfigPublic')).data,
-    staleTime: 1000 * 60 * 5,
-  });
+  const config = await queryClient.fetchQuery(publicConfigQuery);
   if (!config?.turnstileSiteKey) return undefined;
   return solveTurnstile(config.turnstileSiteKey, action);
 }

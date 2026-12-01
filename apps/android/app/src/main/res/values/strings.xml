@@ -110,6 +110,35 @@
     <string name="media_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="media_error_unplayable">The link to this file expired.</string>
     <string name="media_error_server">The server could not load your media (HTTP %1$d).</string>
+    <!-- Media detail: Share / Save (kit MediaExportController) -->
+    <string name="media_export_share">Share</string>
+    <string name="media_export_save">Save</string>
+    <string name="media_export_save_gallery">Save to gallery</string>
+    <string name="media_export_save_folder">Save to folder</string>
+    <string name="media_export_preparing">Preparing the file&#8230;</string>
+    <string name="media_export_saved_gallery">Saved to your gallery.</string>
+    <string name="media_export_saved_folder">Saved.</string>
+    <string name="media_export_not_available">This file is still being processed. Try again in a moment.</string>
+    <string name="media_export_no_space">Your device is out of space. Free some up and try again.</string>
+    <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
+    <string name="media_export_dismiss">Dismiss</string>
+    <!-- Media detail: lineage chips (kit Lineage.kt) -->
+    <string name="lineage_made_from">Made from</string>
+    <string name="lineage_made_into">Made into</string>
+    <string name="lineage_private_file">Private file</string>
+    <string name="lineage_role_other_file">File</string>
+    <string name="lineage_chip">%1$s &#183; %2$s</string>
+    <string name="lineage_role_first_frame">Start frame</string>
+    <string name="lineage_role_last_frame">End frame</string>
+    <string name="lineage_role_reference">Reference</string>
+    <string name="lineage_role_style">Style</string>
+    <string name="lineage_role_extend_of">Extended from</string>
+    <string name="lineage_role_variation_of">Variation of</string>
+    <string name="lineage_role_edit_source">Edited from</string>
+    <string name="lineage_role_mask">Mask</string>
+    <string name="lineage_role_scene_video">Picture</string>
+    <string name="lineage_role_scene_audio">Soundtrack</string>
+    <string name="lineage_role_scene_cover">Cover art</string>
 
     <string name="brief_title">Brief</string>
     <string name="brief_load_failed">Couldn\'t load the brief</string>
@@ -117,7 +146,7 @@
     <string name="brief_empty_body">Your assistant can summarize what happened, what it handled and what needs you.</string>
     <string name="brief_compose">Compose a brief</string>
     <string name="brief_timed_out_title">Still working on it</string>
-    <string name="brief_timed_out_body">This is taking longer than usual. Refresh to check again.</string>
+    <string name="brief_timed_out_body">This is taking longer than usual. Pull down to check again.</string>
     <string name="brief_composing">Putting your brief together</string>
     <string name="brief_failed_title">The brief didn\'t finish</string>
     <string name="brief_failed_body">Something went wrong while putting it together.</string>

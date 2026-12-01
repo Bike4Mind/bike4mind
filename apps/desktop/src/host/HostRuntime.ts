@@ -539,6 +539,10 @@ export class HostRuntime {
     return this.service.listModels(force);
   }
 
+  listWebChatModels(force: boolean) {
+    return this.service.listWebChatModels(force);
+  }
+
   queuedMessages(sessionId: string) {
     return this.service.queuedMessages(sessionId);
   }

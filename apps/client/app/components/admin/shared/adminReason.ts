@@ -58,6 +58,8 @@ export const ADMIN_REASON_PRESETS = {
   productAccess: ['Pilot or partner access', 'Plan change', 'Support request'],
   systemMessage: ['Account notice', 'Support follow-up', 'Policy warning'],
   rolePermissionsChange: ['Role scope updated for new duties', 'Role change on the team', 'Least-privilege cleanup'],
+  featureReleaseRecord: ['Feature launched', 'Rollout or eligibility changed', 'Backfilling history'],
+  featureReleaseRemove: ['Recorded in error', 'Duplicate entry', 'Wrong date or eligibility'],
   permissionsChange: ['Joined the support rotation', 'Role change on the team', 'Access no longer needed'],
   roleChange: ['Joined the admin team', 'Left the admin team', 'Temporary on-call access'],
   subscriptionGrant: ['Pilot or partner access', 'Billing correction', 'Goodwill grant', 'Internal testing'],

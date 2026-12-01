@@ -14,6 +14,9 @@ import {
  * no error, no log, just a wrong or missing answer, or a turn billed twice.
  */
 
+// Every DeepSeek turn carries its send and usage times for off-peak billing.
+const TIMED = { startedAt: expect.any(Number), finishedAt: expect.any(Number) };
+
 type Choice = {
   index: number;
   message: Record<string, unknown>;
@@ -292,8 +295,8 @@ describe('DeepSeekBackend reasoning capture', () => {
     expect(info.outputTokens).toBe(50);
     // Each request is tiered on its own prompt, so the per-request split survives too.
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
   });
 
@@ -339,8 +342,8 @@ describe('DeepSeekBackend reasoning capture', () => {
 
     expect(info.stopReason).toBe('tool_use');
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
   });
 
@@ -363,7 +366,7 @@ describe('DeepSeekBackend reasoning capture', () => {
       await runTurn(backend, ChatModels.DEEPSEEK_FLASH, { tools: searchTool(vi.fn()), executeTools: false })
     ).at(-1)!.info;
 
-    expect(info.turnUsage).toEqual([{ inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 }]);
+    expect(info.turnUsage).toEqual([{ inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED }]);
   });
 
   it('does not fire the empty guard for a turn that legitimately only called a tool', async () => {
@@ -451,8 +454,8 @@ describe('DeepSeekBackend streaming reasoning', () => {
     const info = (await runStream(backend, ChatModels.DEEPSEEK_FLASH, { tools: searchTool(toolFn) })).at(-1)!.info;
 
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
     expect(info.inputTokens).toBe(260);
     expect(info.cacheReadInputTokens).toBe(140);

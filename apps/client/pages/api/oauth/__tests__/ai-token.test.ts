@@ -8,6 +8,8 @@ import { createMocks } from 'node-mocks-http';
 
 const h = vi.hoisted(() => ({
   verifyClientSecret: vi.fn(),
+  findByClientId: vi.fn(async () => ({ clientId: 'client-1' })),
+  revokeIfNotDisabled: vi.fn(),
   findById: vi.fn(),
   findByUserId: vi.fn(),
   verifyFederatedIdToken: vi.fn(),
@@ -37,8 +39,8 @@ vi.mock('@bike4mind/database', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrement },
 }));
 vi.mock('@bike4mind/database/auth', () => ({
-  oauthClientRepository: { verifyClientSecret: h.verifyClientSecret },
-  userApiKeyRepository: { findByUserId: h.findByUserId },
+  oauthClientRepository: { verifyClientSecret: h.verifyClientSecret, findByClientId: h.findByClientId },
+  userApiKeyRepository: { findByUserId: h.findByUserId, revokeIfNotDisabled: h.revokeIfNotDisabled },
   userRepository: { findById: h.findById },
   UserApiKeyAuditLog: { create: h.auditCreate },
 }));
@@ -372,5 +374,52 @@ describe('POST /api/oauth/ai-token functions scopes', () => {
     const res = await run({ scope: 'ai:generate embed:chat' });
     expect(res._getStatusCode()).toBe(403);
     expect(res._getJSONData()).toMatchObject({ error: 'invalid_scope' });
+  });
+});
+
+describe('POST /api/oauth/ai-token spoke guardrails', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.verifyClientSecret.mockResolvedValue({ ...CLIENT, name: 'App' });
+    h.tryIncrement.mockResolvedValue({ success: true });
+    h.verifyFederatedIdToken.mockResolvedValue({ b4mUserId: 'user-1' });
+    h.checkFederatedGrant.mockResolvedValue(null);
+    h.isApiKeyAccessAllowed.mockResolvedValue(true);
+    h.getActiveSubscriptions.mockResolvedValue([]);
+    h.findById.mockResolvedValue({ id: 'user-1', aupAcceptedVersion: 'v1' });
+    h.findByUserId.mockResolvedValue([]);
+    h.createExchangeKey.mockResolvedValue({ id: 'key-1', key: 'raw-key' });
+  });
+
+  it('revokes the key it just minted, and never returns it, when the client was deactivated mid-mint', async () => {
+    h.findByClientId.mockResolvedValueOnce(null);
+
+    const res = await run();
+
+    expect(res._getStatusCode()).toBe(401);
+    expect(res._getJSONData()).toMatchObject({ error: 'invalid_client' });
+    expect(res._getData()).not.toContain('raw-key');
+    expect(h.findByClientId).toHaveBeenCalledWith('client-1');
+    expect(h.revokeIfNotDisabled).toHaveBeenCalledWith('key-1', 'user-1', 'OAuth client deactivated');
+    expect(h.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it.each(['admin:*', 'rewards:grant'])(
+    'never mints the credit-granting %s scope, even when registered',
+    async scope => {
+      h.verifyClientSecret.mockResolvedValue({ ...CLIENT, allowedScopes: ['ai:generate', scope] });
+      const res = await run({ scope: `ai:generate ${scope}` });
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({ error: 'invalid_scope' });
+      expect(h.createExchangeKey).not.toHaveBeenCalled();
+    }
+  );
+
+  it('returns the key while the client is still active', async () => {
+    const res = await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().api_key).toBe('raw-key');
+    expect(h.revokeIfNotDisabled).not.toHaveBeenCalled();
   });
 });

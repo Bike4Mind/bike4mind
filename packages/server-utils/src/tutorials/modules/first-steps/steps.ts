@@ -52,7 +52,9 @@ export const FIRST_STEPS_STEPS: TutorialStep[] = [
   {
     id: 'first-steps-notebooks',
     type: 'point',
-    anchor: 'notebook-list-item',
+    anchor: 'sidenav-item-session-btn',
+    // The tour's own notebook is the open one; a favorite listed above it shares the anchor's test id.
+    anchorScope: '[data-testid="notebook-list-item"] [data-current-notebook="true"]',
     placement: 'right',
     // Keeps the card off the answer it is pointing away from; with the chat taken, it settles in the side menu.
     avoid: '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response"]',

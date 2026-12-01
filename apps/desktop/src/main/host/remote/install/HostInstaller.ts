@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { HostInstallFailure, HostInstallProgress } from '@shared/hostConnection';
+import type { HostInstallFailure } from '@shared/hostConnection';
 import { failureForExit, type ProcessSpec } from '../processTransport';
 import type { HostArtifact } from './hostArtifact';
+import type { HostInstallDriver, InstallStepProgress } from './hostInstallDriver';
 import { installBlocker, parseHostProbe, type HostProbe } from './hostProbe';
 import { activateScript, INSTALL_PREFIX, installScript, PROBE_SCRIPT, STOP_DAEMON_SCRIPT } from './remoteScripts';
 import { runRemoteScript, type RemoteScriptResult } from './remoteShell';
@@ -35,8 +36,7 @@ export type HostInstallerOptions = {
   lockWaitSeconds?: number;
 };
 
-/** Phases install() reports; the caller reports preparing, probing, restarting and the outcome. */
-export type InstallStepProgress = Extract<HostInstallProgress, { phase: 'uploading' | 'verifying' | 'activating' }>;
+export type { InstallStepProgress } from './hostInstallDriver';
 
 const BASE64_LINE = 76;
 /** The codes an install script reports before failing for a reason of its own. */
@@ -70,7 +70,7 @@ function sshFailure(result: RemoteScriptResult, label: string): HostInstallFailu
  * running work: callers (HostProvisioner) serialize calls per host and choose when a daemon may
  * be stopped. A second Desktop installing to the same machine is kept out by the remote lock.
  */
-export class HostInstaller {
+export class HostInstaller implements HostInstallDriver {
   private readonly timeouts: HostInstallerTimeouts;
   private readonly newToken: () => string;
 
@@ -143,6 +143,11 @@ export class HostInstaller {
       lockWaitSeconds: this.options.lockWaitSeconds,
     });
     await this.runInstallStep(alias, script, onProgress, false);
+  }
+
+  /** The remote rule: the machine's system, a missing tar, and the Node.js its login shell finds. */
+  installBlocker(probe: HostProbe, alias: string): HostInstallFailure | null {
+    return installBlocker(probe, alias);
   }
 
   /** The probed node path; rejects for a machine the probe shows cannot run the host program. */

@@ -1,4 +1,5 @@
-import { hasDeveloperUserTag, type CoreTutorialVisibility } from '@bike4mind/common';
+import { hasDeveloperUserTag, type CoreTutorialVisibility, type SettingKey } from '@bike4mind/common';
+import { isFeatureEnabled } from '../middlewares/featureFlag';
 import { userHasEntitlement, type EntitlementUser } from '../entitlements/index';
 
 /**
@@ -20,4 +21,10 @@ export async function filterCoreTutorialsVisibleTo<T extends { visibility: CoreT
 ): Promise<T[]> {
   const visible = await Promise.all(tutorials.map(t => coreTutorialVisibleTo(user, t.visibility)));
   return tutorials.filter((_, i) => visible[i]);
+}
+
+/** Whether every product surface a tutorial requires is switched on. Admins get no bypass: the surface is off for them too. */
+export async function coreTutorialAvailable(requires: readonly SettingKey[] | undefined): Promise<boolean> {
+  if (!requires?.length) return true;
+  return (await Promise.all(requires.map(key => isFeatureEnabled(key)))).every(Boolean);
 }
