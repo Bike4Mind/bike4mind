@@ -245,7 +245,7 @@ describe('verifyWsAccessToken session liveness', () => {
   });
 
   it('fails closed when the session lookup throws', async () => {
-    mockFindBySid.mockRejectedValue(new Error('db down'));
+    mockFindBySid.mockRejectedValueOnce(new Error('db down')).mockRejectedValueOnce(new Error('db down'));
     await expect(verifyWsAccessToken('token-123')).rejects.toThrow('db down');
     await expect(verifyWsAccessTokenClaims('token-123')).rejects.toThrow('db down');
   });
