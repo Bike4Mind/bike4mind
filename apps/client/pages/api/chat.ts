@@ -377,7 +377,11 @@ async function handleChat(
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    );
+    ).catch(async (error: unknown) => {
+      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
+      throw error;
+    });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).

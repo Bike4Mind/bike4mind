@@ -28,8 +28,9 @@ vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics: mockEm
 // server doesn't drag in the whole world and so we can assert it's invoked on a valid 202.
 const mockProcessQuest = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@server/queueHandlers/questProcessor', () => ({ processQuest: mockProcessQuest }));
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
-  settleFeatureOperationFromQuest: vi.fn(),
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
 }));
 
 // The session turns route has its own suite (external/turnsRoute.test.ts); its import chain builds
@@ -431,6 +432,13 @@ describe('ChatCompletion /process', () => {
     await vi.waitFor(() => expect(mockEmitMetrics).toHaveBeenCalledTimes(1));
     expect(mockCategorizeToolError).toHaveBeenCalledWith('a raw string failure');
     await vi.waitFor(() => expect(mockQuestSettleIfUnfinished).toHaveBeenCalledTimes(1));
+  });
+
+  it('still settles the feature operation when the quest write fails', async () => {
+    mockProcessQuest.mockRejectedValueOnce(new Error('boom'));
+    mockQuestSettleIfUnfinished.mockRejectedValueOnce(new Error('write failed'));
+    await post(VALID_BODY, { authorization: AUTH });
+    await vi.waitFor(() => expect(mockSettleFeatureOperation).toHaveBeenCalledWith('q1', expect.anything()));
   });
 
   it('leaves the processor-persisted reply alone when the quest is already settled', async () => {

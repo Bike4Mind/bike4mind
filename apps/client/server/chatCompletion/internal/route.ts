@@ -93,7 +93,6 @@ export async function handleQuestProcessingFailure(
     if (!settled) {
       logger.info('Quest already settled by the processor; kept its own error reply', { questId });
     }
-    await settleFeatureOperationFromQuest(questId, logger);
   } catch (updateErr) {
     logger.error('Failed to mark quest stopped after processing error', {
       error: updateErr instanceof Error ? updateErr.message : String(updateErr),
@@ -101,6 +100,8 @@ export async function handleQuestProcessingFailure(
       err: updateErr,
     });
   }
+  // Outside the try: the processor may have settled the quest itself even when the write above failed.
+  await settleFeatureOperationFromQuest(questId, logger);
 }
 
 /**
