@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTutorialHost } from '../hostBase';
 import { tutorialProgressKey } from '../tutorialKeys';
@@ -73,6 +74,8 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
     }
     void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
     void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    // The start issues the module's sample file, or lifts the user's copy to the top of Recent, server-side.
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
     const { sessionId, version, revision } = started;
     store.getState().begin({ moduleId, sessionId, stepId: tutorial.steps[0].id, version, revision });
     const opening = openingPromptOf(tutorial);

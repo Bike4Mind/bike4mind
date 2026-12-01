@@ -57,13 +57,15 @@ const savedWalk = {
 const started = { sessionId: 'new', version: 1, revision: 0 };
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 
-const renderLauncher = () => {
+const renderLauncherWithClient = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useCoreTutorialLauncher([firstSteps]), { wrapper }).result;
+  return { client, launcher: renderHook(() => useCoreTutorialLauncher([firstSteps]), { wrapper }).result };
 };
+
+const renderLauncher = () => renderLauncherWithClient().launcher;
 
 beforeEach(() => {
   transport.start.mockResolvedValue(started);
@@ -86,6 +88,25 @@ describe('useCoreTutorialLauncher', () => {
     });
     expect(transport.start).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'new' } });
+  });
+
+  it("refreshes the File Browser after a start, which issues or lifts the module's sample file", async () => {
+    const { client, launcher } = renderLauncherWithClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await act(async () => {
+      await launcher.current.start('first-steps');
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['fabFiles'] });
+  });
+
+  it('leaves the File Browser alone when the start fails', async () => {
+    transport.start.mockRejectedValue(new Error('Network Error'));
+    const { client, launcher } = renderLauncherWithClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await act(async () => {
+      await launcher.current.start('first-steps');
+    });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['fabFiles'] });
   });
 
   it('marks a walk as launching from the click until the notebook opens', async () => {
