@@ -6,7 +6,12 @@ import {
   type AdminAiSuggestionItem,
   type DlqTriageEvidence,
 } from '@bike4mind/common';
-import { adminAiSuggestionRepository, adminSettingsRepository, dlqFailureRepository } from '@bike4mind/database';
+import {
+  adminAiSuggestionRepository,
+  adminSettingsRepository,
+  dlqFailureRepository,
+  dlqFixLinkRepository,
+} from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { getDlqByLabel, getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
@@ -15,6 +20,8 @@ import { getAdminAiClassReadiness } from '../ai/readiness';
 import { recordAdminAiAttempt } from '../ai/telemetry';
 import { DLQ_TRIAGE_POLICY_VERSION, recommendDlqAction } from './triagePolicy';
 import { buildDlqTriageEvidence, sampleDlqConsumerLogs, refreshDlqExpiry } from './triageEvidence';
+import { recordedFailureSignature } from './failureSignature';
+import { verifyFixLink } from './fixVerification';
 
 export const dlqTriageEntityId = (queueLabel: string, messageId: string) => `${queueLabel}:${messageId}`;
 
@@ -26,6 +33,8 @@ function decisionHash(action: string, evidence: DlqTriageEvidence) {
         failurePresent: evidence.failureSource === 'recorded',
         failureCategory: evidence.failureCategory,
         consumerVersion: evidence.consumerVersion,
+        // A verified fix is a new decision input; an unchanged or absent one keeps prior decisions.
+        ...(evidence.fixVerification === 'unavailable' ? {} : { fixVerification: evidence.fixVerification }),
         failedAt: evidence.failedAt ?? null,
         sentTimestamp: evidence.sentTimestamp ?? null,
         retentionSeconds: evidence.retentionSeconds ?? null,
@@ -137,11 +146,24 @@ export async function triageDlqMessage(
     queueLabel,
     failure,
   });
+  const fixLink = failure
+    ? await dlqFixLinkRepository.find(failure.queueLabel, recordedFailureSignature(failure)).catch(() => {
+        Logger.warn('[DLQ Triage] Could not load the attached fix');
+        return undefined;
+      })
+    : null;
+  // As with failures: a failed read cannot establish that no fix is attached.
+  if (fixLink === undefined) return null;
+  const runningCommit = failure
+    ? await runningConsumerCommit(facts.sourceQueueUrl, facts.logFallbackDeadline)
+    : undefined;
   const evidence = buildDlqTriageEvidence({
     ...facts,
     failure,
     owner: entry.owner,
-    runningCommit: failure ? await runningConsumerCommit(facts.sourceQueueUrl, facts.logFallbackDeadline) : undefined,
+    runningCommit,
+    fixPr: fixLink,
+    fixVerification: await verifyFixLink(fixLink, runningCommit),
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),

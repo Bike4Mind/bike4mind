@@ -7,6 +7,16 @@ import {
   settleWithinBudget,
 } from '@bike4mind/server-utils/utils/dlqConsumerLogs';
 import { parseDeployCommit } from '@bike4mind/server-utils/utils/deployCommit';
+import { recordedFailureSignature } from './failureSignature';
+import type { FixPr } from './fixVerification';
+
+const FIX_RELATION_TEXT: Record<DlqTriageEvidence['fixVerification'], string> = {
+  unavailable: 'Fix relationship: unavailable; no fix PR is attached.',
+  unverified:
+    'Fix relationship: unverified; the attached fix PR is not merged into the commit the consumer runs, or that could not be checked.',
+  verified:
+    'Fix relationship: verified; the attached fix PR is merged and the consumer runs a commit that contains it.',
+};
 
 const COMMIT_RELATION_TEXT: Record<NonNullable<DlqTriageEvidence['commitRelation']>, string> = {
   'same-commit': 'When triaged, the consumer was still running the commit that failed.',
@@ -59,6 +69,8 @@ export function buildDlqTriageEvidence(input: {
   owner?: string;
   /** The commit the queue's consumer is deployed from now, when it can be resolved. */
   runningCommit?: string;
+  fixPr?: FixPr | null;
+  fixVerification?: DlqTriageEvidence['fixVerification'];
   logFallback: DlqTriageEvidence['logFallback'];
   now?: number;
 }): DlqTriageEvidence {
@@ -88,6 +100,7 @@ export function buildDlqTriageEvidence(input: {
       : failedCommit === runningCommit
         ? 'same-commit'
         : 'different-commit';
+  const fixVerification = input.fixPr ? (input.fixVerification ?? 'unverified') : 'unavailable';
   return {
     coverage: 'partial-sqs-sample',
     failureSource: input.failure ? 'recorded' : 'unavailable',
@@ -102,7 +115,9 @@ export function buildDlqTriageEvidence(input: {
     failedCommit,
     runningCommit,
     commitRelation,
-    fixVerification: 'unavailable',
+    failureSignature: input.failure ? recordedFailureSignature(input.failure) : undefined,
+    fixPr: input.fixPr ? { repository: input.fixPr.repository, pullNumber: input.fixPr.pullNumber } : null,
+    fixVerification,
     entityContext: input.entityPresent ? 'present-id-withheld' : 'unavailable',
     owner: input.owner ?? null,
     expiry: {
@@ -123,7 +138,7 @@ export function buildDlqTriageEvidence(input: {
       category === 'bug'
         ? {
             title: 'Investigate a recorded dead-letter consumer failure',
-            body: `Recorded category: bug. Immutable consumer version: ${consumerVersion}. Failed on commit: ${failedCommit}. ${COMMIT_RELATION_TEXT[commitRelation]} Fix relationship: unavailable. Coverage: partial SQS sample. Confirm the same deployed consumer version and a merged/deployed fix before replay. No message bodies, raw errors, entity IDs or logs are included.`,
+            body: `Recorded category: bug. Immutable consumer version: ${consumerVersion}. Failed on commit: ${failedCommit}. ${COMMIT_RELATION_TEXT[commitRelation]} ${FIX_RELATION_TEXT[fixVerification]} Coverage: partial SQS sample. Confirm the same deployed consumer version and a merged/deployed fix before replay. No message bodies, raw errors, entity IDs or logs are included.`,
           }
         : null,
   };

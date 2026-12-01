@@ -144,6 +144,7 @@ describe('DLQ triage decisions', () => {
     expect(evidence).toHaveTextContent('Registered owner: Accounts');
     expect(evidence).toHaveTextContent(`Failed on commit ${'a'.repeat(12)}; consumer ran ${'a'.repeat(12)}`);
     expect(evidence).toHaveTextContent('Still on the commit that failed when triaged.');
+    expect(evidence).toHaveTextContent('Fix verification: unavailable, no fix PR attached.');
     expect(evidence).toHaveTextContent('no fix has been verified');
     expect(screen.getByTestId('dlq-triage-draft-m1')).toHaveTextContent('Fix relationship unavailable');
     expect(screen.queryByTestId('dlq-triage-approve-m1')).not.toBeInTheDocument();
