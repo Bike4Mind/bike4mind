@@ -29,6 +29,7 @@ import RestoreIcon from '@mui/icons-material/Restore';
 import ReplayIcon from '@mui/icons-material/Replay';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
   buildTagTree,
   getNodeAtPath,
@@ -39,6 +40,7 @@ import TreeRowLabel from '@client/app/components/datalake/TreeRowLabel';
 import LakeOwnerIcon from '@client/app/components/datalake/LakeOwnerIcon';
 import LakeDraftChip from '@client/app/components/datalake/LakeDraftChip';
 import { isDraftLake } from '@client/app/components/datalake/lakeVisibility';
+import { groupLakesByAccess, lakeAccessReasonTooltip } from '@client/app/components/datalake/lakeAccessGroups';
 import DataLakeTreeView, {
   UNCATEGORIZED_KEY,
   type DataLakeTreeChrome,
@@ -218,6 +220,8 @@ export default function ManagerNav({
     );
   }, [lakes, searchQuery, sortBy, lakeCount]);
 
+  const lakeGroups = useMemo(() => groupLakesByAccess(filteredLakes), [filteredLakes]);
+
   // The sidebar search also narrows the lifecycle lists; undefined stays undefined so the
   // sections keep their loading skeleton.
   const filterByName = <T extends { name: string }>(list: T[] | undefined): T[] | undefined => {
@@ -275,6 +279,161 @@ export default function ManagerNav({
       </ListItemButton>
     </ListItem>
   );
+
+  const renderLakeRow = (lake: ManagerLake) => {
+    const count = lakeCount(lake);
+    const reasonTooltip = lakeAccessReasonTooltip(lake.accessReason);
+    const taxonomyBatch = taxonomyBatchByLakeId.get(lake.id);
+    return (
+      <ListItem key={lake.id}>
+        <ListItemButton
+          onClick={() => selectLake(lake)}
+          data-testid={`datalake-manager-lake-${lake.id}`}
+          // pr aligns the count chip with the section headers' chevrons. The
+          // chips are flexShrink: 0, so they wrap onto a second line instead of
+          // squeezing the name down to a few characters.
+          sx={{ ...treeRowSx(hoverBg), pr: '12px', flexWrap: 'wrap', rowGap: '2px', py: '2px' }}
+        >
+          <FolderOutlinedIcon
+            sx={{
+              fontSize: 16,
+              color: inkFor(hueForBranch(prefixSegments(lake.fileTagPrefix)[0] ?? '', []), isDark),
+              flexShrink: 0,
+            }}
+          />
+          <ListItemContent
+            // 24px = the 16px folder icon + the 8px treeRowSx gap; keep in sync with both, or a
+            // long name fills the line and wraps the icon above it.
+            sx={{ flex: '1 1 auto', maxWidth: 'calc(100% - 24px)' }}
+          >
+            <Tooltip title={lake.name} size="sm" placement="top-start">
+              <Typography noWrap sx={rowTypographySx} data-testid={`datalake-manager-lake-name-${lake.id}`}>
+                {lake.name}
+              </Typography>
+            </Tooltip>
+          </ListItemContent>
+          {isDraftLake(lake) && <LakeDraftChip testId={`datalake-manager-draft-chip-${lake.id}`} />}
+          {/* Owner marker in the LIST itself, not just the detail pane: the
+              row otherwise shows only a name, so an admin (who sees every
+              tenant's lakes, even private) can't tell whose is whose without
+              opening each one. The owner name is already on the row, so this
+              costs no extra request. */}
+          {lake.isOwn === false && <LakeOwnerIcon lake={lake} testId={`datalake-manager-owner-icon-${lake.id}`} />}
+          {reasonTooltip && (
+            <Tooltip title={reasonTooltip} size="sm">
+              <InfoOutlinedIcon
+                aria-label={reasonTooltip}
+                data-testid={`datalake-manager-reason-${lake.id}`}
+                sx={{ fontSize: 14, color: 'text.tertiary', flexShrink: 0 }}
+              />
+            </Tooltip>
+          )}
+          {/* Background AI-tag suggestion gates (progress, review, failed) -
+              an independent clock from ingest, so these can appear well
+              after the lake's files are already fully uploaded/searchable.
+              Adding or removing a taxonomyStatus gate anywhere in this
+              block means revisiting SLOT_PRIORITY in
+              manager/taxonomySlot.ts, whose order is argued from which
+              statuses these gates render. */}
+          {(taxonomyBatch?.taxonomyStatus === 'queued' || taxonomyBatch?.taxonomyStatus === 'analyzing') && (
+            <Tooltip title="Suggesting tags with AI - usually ready in under a minute" size="sm">
+              <AutoAwesomeIcon
+                data-testid={`datalake-manager-taxonomy-progress-${lake.id}`}
+                sx={{ fontSize: 14, color: 'primary.400', flexShrink: 0 }}
+              />
+            </Tooltip>
+          )}
+          {taxonomyBatch?.taxonomyStatus === 'ready' && (
+            <Tooltip title="AI tag suggestions ready - click to review" size="sm">
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="success"
+                data-testid={`datalake-manager-taxonomy-review-${lake.id}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  onReviewTaxonomy(taxonomyBatch.id);
+                }}
+                sx={{ '--IconButton-size': '22px', flexShrink: 0 }}
+              >
+                <AutoAwesomeIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+          {taxonomyBatch?.taxonomyStatus === 'failed' && (
+            <Tooltip title="AI tagging failed - click to view" size="sm">
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="warning"
+                data-testid={`datalake-manager-taxonomy-failed-${lake.id}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  onReviewTaxonomy(taxonomyBatch.id);
+                }}
+                sx={{ '--IconButton-size': '22px', flexShrink: 0 }}
+              >
+                <ErrorOutlineIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+          {/* The acquisition queue's only discovery surface (#1671). Server sends it
+              ONLY for lakes this caller can manage, and omits it at zero - so the
+              row is unchanged for everyone with nothing to review, and a reviewer
+              never has to open a lake to find out whether work is waiting. */}
+          {!!lake.pendingProposalCount && (
+            <Tooltip
+              title={`${lake.pendingProposalCount} ${
+                lake.pendingProposalCount === 1 ? 'source is' : 'sources are'
+              } waiting for your review`}
+              size="sm"
+            >
+              <Chip
+                size="sm"
+                variant="soft"
+                color="primary"
+                sx={COUNT_CHIP_SX}
+                data-testid={`datalake-manager-pending-proposals-${lake.id}`}
+                slotProps={{
+                  action: {
+                    'aria-labelledby': undefined,
+                    'aria-label': `Review ${sourceCount(lake.pendingProposalCount)} in ${lake.name}`,
+                    'data-testid': `datalake-manager-review-proposals-${lake.id}`,
+                  },
+                }}
+                onClick={(e: MouseEvent) => {
+                  e.stopPropagation();
+                  onReviewProposals(lake.id);
+                }}
+              >
+                {`${sourceCount(lake.pendingProposalCount)} to review`}
+              </Chip>
+            </Tooltip>
+          )}
+          {typeof count === 'number' && (
+            <Chip size="sm" variant="soft" color="neutral" sx={COUNT_CHIP_SX}>
+              {count}
+            </Chip>
+          )}
+          {/* Connector-fed lakes only: a curated lake is the norm, so badging
+              every one of them would be noise. */}
+          {lake.origin === 'connector-fed' && (
+            <Tooltip title="A connector adds content to this lake" size="sm">
+              <Chip
+                size="sm"
+                variant="soft"
+                color="neutral"
+                sx={COUNT_CHIP_SX}
+                data-testid={`datalake-manager-origin-${lake.id}`}
+              >
+                Connector-fed
+              </Chip>
+            </Tooltip>
+          )}
+        </ListItemButton>
+      </ListItem>
+    );
+  };
 
   // Chrome for the in-lake DataLakeTreeView instance: the manager's own toolbar/back row/rows,
   // carried verbatim from the pre-fold-in JSX below (now render props instead of inline JSX).
@@ -434,158 +593,23 @@ export default function ManagerNav({
                   <List size="sm" sx={TREE_LIST_SX}>
                     {filteredLakes.length === 0 ? (
                       <EmptyHint text={searchQuery ? 'No matches' : 'No data lakes yet'} />
+                    ) : lakeGroups ? (
+                      lakeGroups.map(group => (
+                        <Box key={group.key} component="li" sx={{ listStyle: 'none' }}>
+                          <Typography
+                            level="body-xs"
+                            data-testid={`datalake-manager-group-${group.key}`}
+                            sx={{ px: '8px', pt: '8px', pb: '2px', fontWeight: 600, color: 'text.tertiary' }}
+                          >
+                            {group.label}
+                          </Typography>
+                          <List size="sm" sx={TREE_LIST_SX} data-testid={`datalake-manager-group-list-${group.key}`}>
+                            {group.lakes.map(renderLakeRow)}
+                          </List>
+                        </Box>
+                      ))
                     ) : (
-                      filteredLakes.map(lake => {
-                        const count = lakeCount(lake);
-                        const taxonomyBatch = taxonomyBatchByLakeId.get(lake.id);
-                        return (
-                          <ListItem key={lake.id}>
-                            <ListItemButton
-                              onClick={() => selectLake(lake)}
-                              data-testid={`datalake-manager-lake-${lake.id}`}
-                              // pr aligns the count chip with the section headers' chevrons. The
-                              // chips are flexShrink: 0, so they wrap onto a second line instead of
-                              // squeezing the name down to a few characters.
-                              sx={{ ...treeRowSx(hoverBg), pr: '12px', flexWrap: 'wrap', rowGap: '2px', py: '2px' }}
-                            >
-                              <FolderOutlinedIcon
-                                sx={{
-                                  fontSize: 16,
-                                  color: inkFor(hueForBranch(prefixSegments(lake.fileTagPrefix)[0] ?? '', []), isDark),
-                                  flexShrink: 0,
-                                }}
-                              />
-                              <ListItemContent
-                                // 24px = the 16px folder icon + the 8px treeRowSx gap; keep in sync with both, or a
-                                // long name fills the line and wraps the icon above it.
-                                sx={{ flex: '1 1 auto', maxWidth: 'calc(100% - 24px)' }}
-                              >
-                                <Tooltip title={lake.name} size="sm" placement="top-start">
-                                  <Typography
-                                    noWrap
-                                    sx={rowTypographySx}
-                                    data-testid={`datalake-manager-lake-name-${lake.id}`}
-                                  >
-                                    {lake.name}
-                                  </Typography>
-                                </Tooltip>
-                              </ListItemContent>
-                              {isDraftLake(lake) && <LakeDraftChip testId={`datalake-manager-draft-chip-${lake.id}`} />}
-                              {/* Owner marker in the LIST itself, not just the detail pane: the
-                                  row otherwise shows only a name, so an admin (who sees every
-                                  tenant's lakes, even private) can't tell whose is whose without
-                                  opening each one. The owner name is already on the row, so this
-                                  costs no extra request. */}
-                              {lake.isOwn === false && (
-                                <LakeOwnerIcon lake={lake} testId={`datalake-manager-owner-icon-${lake.id}`} />
-                              )}
-                              {/* Background AI-tag suggestion gates (progress, review, failed) -
-                                  an independent clock from ingest, so these can appear well
-                                  after the lake's files are already fully uploaded/searchable.
-                                  Adding or removing a taxonomyStatus gate anywhere in this
-                                  block means revisiting SLOT_PRIORITY in
-                                  manager/taxonomySlot.ts, whose order is argued from which
-                                  statuses these gates render. */}
-                              {(taxonomyBatch?.taxonomyStatus === 'queued' ||
-                                taxonomyBatch?.taxonomyStatus === 'analyzing') && (
-                                <Tooltip title="Suggesting tags with AI - usually ready in under a minute" size="sm">
-                                  <AutoAwesomeIcon
-                                    data-testid={`datalake-manager-taxonomy-progress-${lake.id}`}
-                                    sx={{ fontSize: 14, color: 'primary.400', flexShrink: 0 }}
-                                  />
-                                </Tooltip>
-                              )}
-                              {taxonomyBatch?.taxonomyStatus === 'ready' && (
-                                <Tooltip title="AI tag suggestions ready - click to review" size="sm">
-                                  <IconButton
-                                    size="sm"
-                                    variant="plain"
-                                    color="success"
-                                    data-testid={`datalake-manager-taxonomy-review-${lake.id}`}
-                                    onClick={e => {
-                                      e.stopPropagation();
-                                      onReviewTaxonomy(taxonomyBatch.id);
-                                    }}
-                                    sx={{ '--IconButton-size': '22px', flexShrink: 0 }}
-                                  >
-                                    <AutoAwesomeIcon sx={{ fontSize: 14 }} />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                              {taxonomyBatch?.taxonomyStatus === 'failed' && (
-                                <Tooltip title="AI tagging failed - click to view" size="sm">
-                                  <IconButton
-                                    size="sm"
-                                    variant="plain"
-                                    color="warning"
-                                    data-testid={`datalake-manager-taxonomy-failed-${lake.id}`}
-                                    onClick={e => {
-                                      e.stopPropagation();
-                                      onReviewTaxonomy(taxonomyBatch.id);
-                                    }}
-                                    sx={{ '--IconButton-size': '22px', flexShrink: 0 }}
-                                  >
-                                    <ErrorOutlineIcon sx={{ fontSize: 14 }} />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                              {/* The acquisition queue's only discovery surface (#1671). Server sends it
-                                  ONLY for lakes this caller can manage, and omits it at zero - so the
-                                  row is unchanged for everyone with nothing to review, and a reviewer
-                                  never has to open a lake to find out whether work is waiting. */}
-                              {!!lake.pendingProposalCount && (
-                                <Tooltip
-                                  title={`${lake.pendingProposalCount} ${
-                                    lake.pendingProposalCount === 1 ? 'source is' : 'sources are'
-                                  } waiting for your review`}
-                                  size="sm"
-                                >
-                                  <Chip
-                                    size="sm"
-                                    variant="soft"
-                                    color="primary"
-                                    sx={COUNT_CHIP_SX}
-                                    data-testid={`datalake-manager-pending-proposals-${lake.id}`}
-                                    slotProps={{
-                                      action: {
-                                        'aria-labelledby': undefined,
-                                        'aria-label': `Review ${sourceCount(lake.pendingProposalCount)} in ${lake.name}`,
-                                        'data-testid': `datalake-manager-review-proposals-${lake.id}`,
-                                      },
-                                    }}
-                                    onClick={(e: MouseEvent) => {
-                                      e.stopPropagation();
-                                      onReviewProposals(lake.id);
-                                    }}
-                                  >
-                                    {`${sourceCount(lake.pendingProposalCount)} to review`}
-                                  </Chip>
-                                </Tooltip>
-                              )}
-                              {typeof count === 'number' && (
-                                <Chip size="sm" variant="soft" color="neutral" sx={COUNT_CHIP_SX}>
-                                  {count}
-                                </Chip>
-                              )}
-                              {/* Connector-fed lakes only: a curated lake is the norm, so badging
-                                  every one of them would be noise. */}
-                              {lake.origin === 'connector-fed' && (
-                                <Tooltip title="A connector adds content to this lake" size="sm">
-                                  <Chip
-                                    size="sm"
-                                    variant="soft"
-                                    color="neutral"
-                                    sx={COUNT_CHIP_SX}
-                                    data-testid={`datalake-manager-origin-${lake.id}`}
-                                  >
-                                    Connector-fed
-                                  </Chip>
-                                </Tooltip>
-                              )}
-                            </ListItemButton>
-                          </ListItem>
-                        );
-                      })
+                      filteredLakes.map(renderLakeRow)
                     )}
                   </List>
                 ))}

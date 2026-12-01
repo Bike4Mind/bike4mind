@@ -459,3 +459,97 @@ describe('ManagerNav responsive width', () => {
     expect(css).toMatch(/@media[^{]*min-width[^{]*\{[^}]*width:\s*280px/);
   });
 });
+
+describe('ManagerNav access groups', () => {
+  const groupedLakes = [
+    makeLake({ id: 'own', name: 'Own', accessReason: 'owner' }),
+    makeLake({ id: 'managed', name: 'Managed', accessReason: 'manager' }),
+    makeLake({ id: 'org', name: 'Org', accessReason: 'organization' }),
+    makeLake({ id: 'granted', name: 'Granted', accessReason: 'shared' }),
+    makeLake({ id: 'tagged', name: 'Tagged', accessReason: 'tag' }),
+    makeLake({ id: 'followed', name: 'Followed', accessReason: 'followed' }),
+  ];
+  const rowIdsIn = (groupKey: string) =>
+    Array.from(
+      screen
+        .getByTestId(`datalake-manager-group-list-${groupKey}`)
+        .querySelectorAll('[data-testid^="datalake-manager-lake-name-"]')
+    ).map(el => el.getAttribute('data-testid')?.replace('datalake-manager-lake-name-', ''));
+
+  it('groups lakes into My lakes, Shared with me and Following by accessReason', () => {
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('datalake-manager-group-mine')).toHaveTextContent('My lakes');
+    expect(screen.getByTestId('datalake-manager-group-shared')).toHaveTextContent('Shared with me');
+    expect(screen.getByTestId('datalake-manager-group-following')).toHaveTextContent('Following');
+    expect(screen.queryByTestId('datalake-manager-group-public')).toBeNull();
+    expect(rowIdsIn('mine').sort()).toEqual(['managed', 'own']);
+    expect(rowIdsIn('shared').sort()).toEqual(['granted', 'org', 'tagged']);
+    expect(rowIdsIn('following')).toEqual(['followed']);
+  });
+
+  it('explains each shared lake with a reason tooltip', async () => {
+    const user = userEvent.setup();
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('datalake-manager-reason-org')).toHaveAttribute(
+      'aria-label',
+      'Shared through your organization'
+    );
+    expect(screen.getByTestId('datalake-manager-reason-granted')).toHaveAttribute('aria-label', 'Shared with you');
+    expect(screen.getByTestId('datalake-manager-reason-tagged')).toHaveAttribute(
+      'aria-label',
+      'You hold its access tag'
+    );
+    expect(screen.queryByTestId('datalake-manager-reason-own')).toBeNull();
+    expect(screen.queryByTestId('datalake-manager-reason-followed')).toBeNull();
+
+    await user.hover(screen.getByTestId('datalake-manager-reason-org'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Shared through your organization');
+  });
+
+  it('puts unfollowed public lakes under Public while the follow setting is off', () => {
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[
+            makeLake({ id: 'own', name: 'Own', accessReason: 'owner' }),
+            makeLake({ id: 'pub', name: 'Pub', accessReason: 'public' }),
+          ]}
+        />
+      </TestWrapper>
+    );
+
+    expect(rowIdsIn('public')).toEqual(['pub']);
+  });
+
+  it('stays flat for the admin list, which carries no accessReason, and for a single group', () => {
+    const { unmount } = render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: 'a' }), makeLake({ id: 'b', isOwn: false })]} />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+    expect(screen.getByTestId('datalake-manager-lake-a')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[makeLake({ id: 'a', accessReason: 'owner' }), makeLake({ id: 'b', accessReason: 'manager' })]}
+        />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+  });
+});

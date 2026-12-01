@@ -322,6 +322,23 @@ describe('DataLakeLakePicker', () => {
     expect(screen.getByTestId('datalake-lake-picker-group-owner:u-dana')).not.toHaveTextContent('(');
   });
 
+  it('groups by access reason, like the manager nav, when the list carries one', () => {
+    renderPicker({
+      lakes: [
+        lake({ id: 'f', name: 'Followed', isOwn: false, ownerDisplayName: 'Zed', accessReason: 'followed' }),
+        lake({ id: 'o', name: 'Org lake', isOwn: false, ownerDisplayName: 'Dana', accessReason: 'organization' }),
+        lake({ id: 'a', name: 'Mine', accessReason: 'owner' }),
+      ],
+    });
+    openMenu();
+
+    const order = screen
+      .getAllByTestId(/^datalake-lake-picker-(group-.+|lake-[a-z])$/)
+      .map(el => el.getAttribute('data-testid')?.replace('datalake-lake-picker-', ''));
+    expect(order).toEqual(['group-mine', 'lake-a', 'group-shared', 'lake-o', 'group-following', 'lake-f']);
+    expect(screen.getByTestId('datalake-lake-picker-group-following')).toHaveTextContent('Following');
+  });
+
   it('separates two owners who share a display name, telling them apart by username', () => {
     renderPicker({
       lakes: [

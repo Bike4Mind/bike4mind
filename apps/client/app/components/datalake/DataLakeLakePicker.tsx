@@ -26,6 +26,7 @@ import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/No
 import { useDataLakeSurface } from '@client/app/components/datalake/surfaceTokens';
 import { isDraftLake, lakeVisibilityLabelShort } from '@client/app/components/datalake/lakeVisibility';
 import LakeOwnerIcon from '@client/app/components/datalake/LakeOwnerIcon';
+import { groupLakesByAccess } from '@client/app/components/datalake/lakeAccessGroups';
 import LakeDraftChip from '@client/app/components/datalake/LakeDraftChip';
 import { isUnsearchable, UnsearchableLakeIcon } from '@client/app/components/datalake/lakeRetrievability';
 import type { RetrievabilityLabeledDataLake } from '@bike4mind/common';
@@ -263,7 +264,8 @@ export default function DataLakeLakePicker({
     return lakes.filter(l => l.name.toLowerCase().includes(q) || l.fileTagPrefix.toLowerCase().includes(q));
   }, [lakes, deferredQuery]);
 
-  const groups = useMemo(() => groupLakesByOwner(filtered), [filtered]);
+  // Same access groups as the manager nav; the admin list carries no accessReason and keeps owner groups.
+  const groups = useMemo<LakeGroup[]>(() => groupLakesByAccess(filtered) ?? groupLakesByOwner(filtered), [filtered]);
 
   const showSearch = (lakes?.length ?? 0) >= SEARCH_THRESHOLD || !!onCreate || !!onDiscover;
   const leaveFor = (action: () => void) => {
