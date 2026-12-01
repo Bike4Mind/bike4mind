@@ -1,4 +1,5 @@
-import { userApiKeyService, userService } from '@bike4mind/services';
+import { validateUserApiKey } from '@bike4mind/services/userApiKeyService/validate';
+import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { User } from '@bike4mind/database';
 import {
@@ -112,11 +113,7 @@ export const apiKeyAuth = (
       const startTime = Date.now();
       const endpointPath = resolveRouteTemplate(req);
 
-      const validation = await userApiKeyService.validateUserApiKey(
-        apiKey,
-        { db: { userApiKeys: userApiKeyRepository } },
-        { recordUse }
-      );
+      const validation = await validateUserApiKey(apiKey, { db: { userApiKeys: userApiKeyRepository } }, { recordUse });
 
       if (!validation.isValid) {
         const failIp = getClientIp(req);
@@ -200,7 +197,7 @@ export const apiKeyAuth = (
       }
 
       const user = await User.findById(validation.userId);
-      const blockReasons = user ? userService.accountBlockReasons(user) : ['ownerNotFound'];
+      const blockReasons = user ? accountBlockReasons(user) : ['ownerNotFound'];
       if (blockReasons.length > 0) {
         req.logger?.warn('API key rejected: owner account blocked', {
           keyHash: hashApiKeyForLogging(apiKey),

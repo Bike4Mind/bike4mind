@@ -35,8 +35,8 @@ vi.mock('@bike4mind/server-utils/utils/orgAccess', async orig =>
   (await import('@server/generations/__test__/routeHarness')).orgAccessMock(orig)
 );
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('@bike4mind/services', async orig =>
-  (await import('@server/generations/__test__/routeHarness')).servicesMock(orig)
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).validateApiKeyMock(orig)
 );
 vi.mock('@bike4mind/database', async orig =>
   (await import('@server/generations/__test__/routeHarness')).databaseMock(orig)

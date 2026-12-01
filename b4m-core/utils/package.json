@@ -120,6 +120,26 @@
         "default": "./dist/lambdaErrorHandler.cjs"
       }
     },
+    "./settings": {
+      "import": {
+        "types": "./dist/settings.d.mts",
+        "default": "./dist/settings.mjs"
+      },
+      "require": {
+        "types": "./dist/settings.d.cts",
+        "default": "./dist/settings.cjs"
+      }
+    },
+    "./analytics": {
+      "import": {
+        "types": "./dist/analytics.d.mts",
+        "default": "./dist/analytics.mjs"
+      },
+      "require": {
+        "types": "./dist/analytics.d.cts",
+        "default": "./dist/analytics.cjs"
+      }
+    },
     "./escapeRegex": {
       "import": {
         "types": "./dist/escapeRegex.d.mts",

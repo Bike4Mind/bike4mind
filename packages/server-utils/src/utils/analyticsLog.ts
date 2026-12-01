@@ -1,7 +1,10 @@
 import { IUserDocument, WithOrgRef, IOrganizationDocument, ICounterLog, OrganizationEvents } from '@bike4mind/common';
 import { mongoose, Ability, User, UserActivityCounter, CounterLog } from '@bike4mind/database';
-import { counterService } from '@bike4mind/services';
-import { isValidEnumValue } from '@bike4mind/utils';
+import {
+  incrementUserCounter,
+  type AddUserCounterParameters,
+} from '@bike4mind/services/countersService/incrementUserCounter';
+import { isValidEnumValue } from '@bike4mind/utils/analytics';
 import { Logger, type ILogger } from '@bike4mind/observability';
 import { ANALYTICS_EVENTS, AnalyticsEventPayloads, AnalyticsEvents } from '../types/analytics/index';
 import { recordOrganizationAuditEventSafe } from './organizationAudit';
@@ -41,7 +44,7 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
   // If called from within an existing withTransaction context, transactionAsyncLocalStorage
   // automatically propagates the ambient session to these writes. If called standalone,
   // they execute as independent atomic operations.
-  await counterService.incrementUserCounter(
+  await incrementUserCounter(
     event.userId!,
     { action: event.type, metadata: event.metadata, increment: event.counterValue },
     {
@@ -60,11 +63,7 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
           },
         },
         userActivityCounters: {
-          upsertByUserIdAndAction: async (
-            userId: string,
-            action: string,
-            data: Partial<counterService.AddUserCounterParameters>
-          ) => {
+          upsertByUserIdAndAction: async (userId: string, action: string, data: Partial<AddUserCounterParameters>) => {
             // Build update operations
             const updateOps: any = { $inc: { count: data.increment ?? 1 } };
 

@@ -7,7 +7,7 @@ import {
   type IAdminSettingsRepository,
   type ModelInfo,
 } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 import { resolveSuccessorChain } from '@bike4mind/llm-adapters';
 

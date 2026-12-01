@@ -1,6 +1,6 @@
 import { hasAdminPermission } from '@bike4mind/common';
 import { User } from '@bike4mind/database';
-import { userService } from '@bike4mind/services';
+import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
 import { resolveRoleAdminPermissions } from './adminRoles';
 
 /**
@@ -13,7 +13,7 @@ import { resolveRoleAdminPermissions } from './adminRoles';
 export async function isImpersonatorAuthorized(adminId: string): Promise<boolean> {
   const admin = await User.findById(adminId);
   if (!admin || admin.isSystem) return false;
-  if (userService.accountBlockReasons(admin).length > 0) return false;
+  if (accountBlockReasons(admin).length > 0) return false;
   await resolveRoleAdminPermissions(admin);
   return hasAdminPermission(admin, 'users:impersonate');
 }

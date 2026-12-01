@@ -1,7 +1,7 @@
 import { isMfaForcedForUser, type IUserDocument } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
-import { mfaService } from '@bike4mind/services';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { isMfaEnforcementExempt, userHasMFAConfigured } from '@bike4mind/auth/mfaService/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { requiresOrganizationMfaEnrollment } from './organizationMfa';
 
 /**
@@ -63,7 +63,7 @@ export async function isMfaEnrollmentOwed(
   user: IUserDocument,
   { impersonatedBy }: { impersonatedBy?: unknown } = {}
 ): Promise<boolean> {
-  if (impersonatedBy || mfaService.isMfaEnforcementExempt(user) || mfaService.userHasMFAConfigured(user)) {
+  if (impersonatedBy || isMfaEnforcementExempt(user) || userHasMFAConfigured(user)) {
     return false;
   }
   return isMfaForcedForUser(user) || isMfaEnrollmentRequired(user);

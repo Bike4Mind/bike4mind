@@ -330,6 +330,36 @@
         "default": "./dist/userService/accountState.cjs"
       }
     },
+    "./userApiKeyService/validate": {
+      "import": {
+        "types": "./dist/userApiKeyService/validate.d.mts",
+        "default": "./dist/userApiKeyService/validate.mjs"
+      },
+      "require": {
+        "types": "./dist/userApiKeyService/validate.d.cts",
+        "default": "./dist/userApiKeyService/validate.cjs"
+      }
+    },
+    "./userApiKeyService/trust": {
+      "import": {
+        "types": "./dist/userApiKeyService/trust.d.mts",
+        "default": "./dist/userApiKeyService/trust.mjs"
+      },
+      "require": {
+        "types": "./dist/userApiKeyService/trust.d.cts",
+        "default": "./dist/userApiKeyService/trust.cjs"
+      }
+    },
+    "./countersService/incrementUserCounter": {
+      "import": {
+        "types": "./dist/countersService/incrementUserCounter.d.mts",
+        "default": "./dist/countersService/incrementUserCounter.mjs"
+      },
+      "require": {
+        "types": "./dist/countersService/incrementUserCounter.d.cts",
+        "default": "./dist/countersService/incrementUserCounter.cjs"
+      }
+    },
     "./llm/modelAdmission": {
       "import": {
         "types": "./dist/llm/modelAdmission.d.mts",

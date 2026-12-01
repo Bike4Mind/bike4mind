@@ -18,7 +18,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isPassportStrategyRegistered } from '@server/auth/passportStrategyRegistry';
 import { Request } from 'express';
-import passport from 'passport';
+import passport from '@server/auth/passportProviders';
 import { z } from 'zod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { logAuthAudit } from '@server/utils/authAudit';
