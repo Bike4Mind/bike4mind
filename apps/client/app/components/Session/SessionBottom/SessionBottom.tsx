@@ -98,6 +98,7 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { isModelLocked } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
@@ -614,7 +615,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
         data-testid="session-composer-notes"
         sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
       >
-        {affordableOffer.show && (
+        {affordableOffer.show && !isModelLocked(currentSession) && (
           <AffordableModelOffer
             enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
             models={modelInfo ?? []}
