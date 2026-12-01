@@ -101,6 +101,11 @@ export interface ModelCatalogDeps {
   getApiClient(): AuthenticatedApiClient | null;
   /** Cache identity: switching environments must not show the previous server's models. */
   getEnvironmentUrl(): string;
+  /**
+   * The signed-in account, when known. Lists read per caller (`/api/v1/models`) are keyed by it as well,
+   * so another account on the same server never sees the previous one's list.
+   */
+  getUserId?(): string | null | undefined;
   /** The cached hosted list changed without a list() call, after the reasoning read landed late. */
   changed?(): void;
 }
@@ -133,9 +138,9 @@ export class ModelCatalog {
 
   private videoCache: { environmentUrl: string; models: VideoModel[]; expiresAt: number } | null = null;
 
-  private publicRowsRead: { environmentUrl: string; rows: Promise<unknown[] | null> } | null = null;
+  private publicRowsRead: { caller: string; rows: Promise<unknown[] | null> } | null = null;
 
-  private webChatCache: { environmentUrl: string; models: ChatModelOption[]; expiresAt: number } | null = null;
+  private webChatCache: { caller: string; models: ChatModelOption[]; expiresAt: number } | null = null;
 
   constructor(
     private readonly deps: ModelCatalogDeps,
@@ -242,14 +247,19 @@ export class ModelCatalog {
    * starts both, so a read already on its way for this environment is joined rather than repeated.
    */
   private publicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
-    const environmentUrl = this.deps.getEnvironmentUrl();
+    const caller = this.callerKey();
     const inFlight = this.publicRowsRead;
-    if (inFlight?.environmentUrl === environmentUrl) return inFlight.rows;
+    if (inFlight?.caller === caller) return inFlight.rows;
     const rows = this.readPublicModelRows(api, purpose).finally(() => {
       if (this.publicRowsRead?.rows === rows) this.publicRowsRead = null;
     });
-    this.publicRowsRead = { environmentUrl, rows };
+    this.publicRowsRead = { caller, rows };
     return rows;
+  }
+
+  /** Identity of a per-caller list: the environment and the account signed in to it. */
+  private callerKey(): string {
+    return `${this.deps.getEnvironmentUrl()}\n${this.deps.getUserId?.() ?? ''}`;
   }
 
   private async readPublicModelRows(api: AuthenticatedApiClient, purpose: string): Promise<unknown[] | null> {
@@ -282,14 +292,14 @@ export class ModelCatalog {
   /**
    * What the picker offers in a chat synced with the web: the server's own list for this caller (see
    * selectWebChatModels), with this device's models listed after it as unavailable. Cached per
-   * environment like `list`; a failed or empty read is not cached, for the same reason.
+   * environment and account, and never answered from cache while signed out; a failed or empty read
+   * is not cached, for the same reason as `list`.
    */
   async listWebChat(force = false): Promise<ChatModelCatalog> {
     const api = this.deps.getApiClient();
-    const environmentUrl = this.deps.getEnvironmentUrl();
+    const caller = this.callerKey();
     const entry = this.webChatCache;
-    const hit =
-      !force && entry?.environmentUrl === environmentUrl && Date.now() < entry.expiresAt ? entry.models : null;
+    const hit = !force && api && entry?.caller === caller && Date.now() < entry.expiresAt ? entry.models : null;
     const [local, rows] = await Promise.all([
       this.listLocal(),
       api && !hit ? this.publicModelRows(api, 'web chat models') : null,
@@ -306,9 +316,9 @@ export class ModelCatalog {
         error: rows ? 'This server offers no models for this chat.' : 'Could not load the model list from this server.',
       };
     }
-    // Only a read for the environment still selected is kept; one that changed meanwhile is answered but not cached.
-    if (environmentUrl === this.deps.getEnvironmentUrl()) {
-      this.webChatCache = { environmentUrl, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
+    // Only a read for the caller still signed in is kept; one that changed meanwhile is answered but not cached.
+    if (caller === this.callerKey()) {
+      this.webChatCache = { caller, models, expiresAt: Date.now() + WEB_CHAT_TTL_MS };
     }
     return { models: [...models, ...unavailable] };
   }

@@ -135,6 +135,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       logger,
       getApiClient: () => auth.getApiClient(),
       getEnvironmentUrl: () => auth.getState().environment.url,
+      getUserId: () => auth.getState().user?.id ?? null,
       ...(options.models.changed ? { changed: options.models.changed } : {}),
     },
     options.models.local

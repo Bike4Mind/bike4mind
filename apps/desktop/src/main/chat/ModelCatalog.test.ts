@@ -774,6 +774,7 @@ describe('ModelCatalog.listWebChat', () => {
   const textRow = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, type: 'text', ...extra });
   let environmentUrl: string;
   let signedIn: boolean;
+  let userId: string;
   let get: Mock<(path: string, config?: { params?: { cursor?: string } }) => Promise<unknown>>;
   let local: { models: Mock<() => Promise<{ id: string; name: string }[]>> };
   let catalog: ModelCatalog;
@@ -781,6 +782,7 @@ describe('ModelCatalog.listWebChat', () => {
   beforeEach(() => {
     environmentUrl = 'http://localhost:3000';
     signedIn = true;
+    userId = 'user-a';
     get = vi.fn().mockResolvedValue({
       data: [textRow('gpt-5'), textRow('o3-mini', { supports_tools: false })],
       next_cursor: null,
@@ -791,6 +793,7 @@ describe('ModelCatalog.listWebChat', () => {
         logger: { debug: vi.fn(), warn: vi.fn() },
         getApiClient: () => (signedIn ? ({ get } as unknown as AuthenticatedApiClient) : null),
         getEnvironmentUrl: () => environmentUrl,
+        getUserId: () => (signedIn ? userId : null),
       },
       local as never
     );
@@ -837,6 +840,38 @@ describe('ModelCatalog.listWebChat', () => {
     environmentUrl = 'https://other.test';
     await catalog.listWebChat();
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not serve another account on the same server its list', async () => {
+    await catalog.listWebChat();
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    userId = 'user-b';
+    const { models } = await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+  });
+
+  it('does not join a read another account started', async () => {
+    let finishFirst!: (page: unknown) => void;
+    get.mockReturnValueOnce(new Promise(done => (finishFirst = done)));
+    const first = catalog.listWebChat();
+    userId = 'user-b';
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    const second = await catalog.listWebChat();
+    finishFirst({ data: [textRow('gpt-5')], next_cursor: null });
+    await first;
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(second.models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+    // The first account's read landed after the switch, so it is not what the next read is served.
+    expect((await catalog.listWebChat()).models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+  });
+
+  it('asks the user to sign in, rather than serving the cached list, once signed out', async () => {
+    await catalog.listWebChat();
+    signedIn = false;
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBe('Sign in to see the models this chat can use.');
+    expect(models.map(model => model.id)).toEqual(['local:ollama:qwen']);
   });
 
   it('forgets the cached list on request', async () => {
