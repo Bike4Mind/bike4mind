@@ -98,6 +98,8 @@ const migration: MigrationFile = {
   // but the order that matters is enforced in up(): the check must be applied in an earlier run.
   id: 20261125121820,
   name: 'drop legacy quest plan collections',
+  rerunSafe:
+    'Every step filters on what is still present and a missing collection is skipped, so a rerun finishes what is left.',
 
   up: async ctx => {
     const startedAt = ctx?.startedAt ?? new Date();
