@@ -21,7 +21,7 @@ The admin panel is organized as a full-screen view with three main areas:
 
 ## Keyboard commands
 
-On the admin page or a user profile, press Cmd/Ctrl+K to open **Admin commands**. Use ArrowUp and ArrowDown to select a command, Enter to run it, and Escape to close the palette. You can navigate to Users, Organizations, settings or the audit log, or paste a user ID to open its profile. **Open Help Center** opens the existing help panel; `?` now shows the shortcut list instead. Use the Users or Organizations page search for name and email lookup.
+On the admin page or a user profile, press Cmd/Ctrl+K to open **Admin commands**. Use ArrowUp and ArrowDown to select a command, Enter to run it, and Escape to close the palette. You can navigate to Users, Organizations, settings or the audit log, or paste a user ID to open its profile. Type a setting's name, key or words from its description to jump to that setting on the Settings tab. **Open Help Center** opens the existing help panel; `?` now shows the shortcut list instead. Use the Users or Organizations page search for name and email lookup.
 
 | Key        | Action                                                                                                      |
 | ---------- | ----------------------------------------------------------------------------------------------------------- |
