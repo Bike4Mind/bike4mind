@@ -1,5 +1,5 @@
 import React from 'react';
-import { List, ListItem, Stack, Tooltip, Typography } from '@mui/joy';
+import { Box, Chip, List, ListItem, Stack, Tooltip, Typography } from '@mui/joy';
 import { Link } from '@tanstack/react-router';
 import {
   type DetectionCaseAction,
@@ -117,6 +117,30 @@ const Dash: React.FC = () => <Typography sx={muted}>-</Typography>;
 
 const credits = (value: number) => Math.round(value).toLocaleString();
 
+const shrinkingText = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
+
+/**
+ * A masked address on one line where only the masked local part gives way: the domain is the evidence
+ * (disposable, alias, shared company domain), so it never truncates.
+ */
+const MaskedAddress: React.FC<{ value: string; userId: string }> = ({ value, userId }) => {
+  const at = value.lastIndexOf('@');
+  const local = at > 0 ? value.slice(0, at) : value;
+  const domain = at > 0 ? value.slice(at) : '';
+  return (
+    <Box component="span" sx={{ display: 'flex', minWidth: 0, whiteSpace: 'nowrap' }}>
+      <Box component="span" sx={shrinkingText}>
+        {local}
+      </Box>
+      {domain && (
+        <Box component="span" sx={{ flexShrink: 0 }} data-testid={`detection-case-brief-domain-${userId}`}>
+          {domain}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[] => [
   {
     // Truncates rather than wraps: a masked address broken mid-domain is unreadable. The title keeps it whole.
@@ -129,21 +153,27 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
           params={{ userId: member.userId }}
           data-testid={`detection-case-brief-user-link-${member.userId}`}
           title={account?.maskedEmail ?? member.userId}
-          style={{ textDecoration: 'none', minWidth: 0 }}
+          style={{ textDecoration: 'none', minWidth: 0, display: 'block' }}
         >
-          <Typography level="body-sm" noWrap sx={{ color: 'admin.link' }}>
-            {account?.maskedEmail ?? member.userId}
+          <Typography level="body-sm" component="span" sx={{ color: 'admin.link', display: 'block' }}>
+            <MaskedAddress value={account?.maskedEmail ?? member.userId} userId={member.userId} />
           </Typography>
         </Link>
-        <Typography level="body-xs" noWrap sx={muted}>
-          {[
-            account?.username,
-            member.role === 'peer' ? 'Same IP, same window' : null,
-            member.sharesDevice ? 'Shared device' : null,
-          ]
-            .filter(Boolean)
-            .join(' / ')}
-        </Typography>
+        <Stack direction="row" gap={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+          <Typography level="body-xs" sx={{ ...muted, ...shrinkingText }}>
+            {[account?.username, member.role === 'peer' ? 'Same IP, same window' : null].filter(Boolean).join(' / ')}
+          </Typography>
+          {member.sharesDevice && (
+            <Chip
+              size="sm"
+              variant="soft"
+              sx={{ flexShrink: 0 }}
+              data-testid={`detection-case-brief-shared-device-${member.userId}`}
+            >
+              Shared device
+            </Chip>
+          )}
+        </Stack>
       </Stack>
     ),
   },
@@ -200,9 +230,8 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
   },
   {
     id: 'keys',
-    label: 'API keys',
+    label: 'Keys',
     numeric: true,
-    wrapHeader: true,
     width: '4rem',
     render: ({ account }) => (account ? account.activeApiKeys.toLocaleString() : <Dash />),
   },

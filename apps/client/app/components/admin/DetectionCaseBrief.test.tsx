@@ -124,7 +124,12 @@ describe('DetectionCaseBriefSection', () => {
     const headers = within(screen.getByTestId('detection-case-brief-accounts'))
       .getAllByRole('columnheader')
       .map(header => header.textContent);
-    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'API keys', 'Status']);
+    expect(headers).toEqual(['Account', 'Signed up', 'Spent 30d', 'Keys', 'Status']);
+    const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
+    expect(domain.textContent).toBe('@mailinator.com');
+    expect(getComputedStyle(domain).flexShrink).toBe('0');
+    expect(domain.previousElementSibling?.textContent).toBe('ho***');
+    expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
   });
 
   it('renders the reasons as a bulleted list', () => {
