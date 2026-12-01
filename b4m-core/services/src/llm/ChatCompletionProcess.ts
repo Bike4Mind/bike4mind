@@ -8572,7 +8572,12 @@ export class ChatCompletionProcess {
                 ),
             ...(pricedAt ? { pricedAt } : {}),
           }
-        : { modelInfo: basis.modelInfo, inputTokens: basis.inputTokens, outputTokens };
+        : {
+            modelInfo: basis.modelInfo,
+            inputTokens: basis.inputTokens,
+            outputTokens,
+            ...(pricedAt ? { pricedAt } : {}),
+          };
     if (quest.promptMeta) {
       quest.promptMeta.functionCalls = settleToolCallCredits(
         this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),
