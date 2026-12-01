@@ -5,6 +5,7 @@ import type { ICompletionBackend } from '@bike4mind/llm-adapters';
 import { createPlatformAttribution, type PlatformAccounting } from './platformAccounting';
 import {
   PlatformCompletionAccountingError,
+  createPlatformProviderCallId,
   PlatformCompletionMeter,
   isPlatformCompletionAccountingError,
   type PlatformCompletionAccountingContext,
@@ -62,6 +63,18 @@ function harness(operation: 'secops_triage' | 'sre_diagnosis' = 'secops_triage')
 afterEach(() => vi.useRealTimers());
 
 describe('semantic platform completion metering', () => {
+  it.each([
+    ['execution', 'secops_triage', 'finding:abc'],
+    ['image-execution', 'image_prompt_resolution', 'resolve'],
+    ['unicode-identity', 'sre_diagnosis', 'health'],
+  ] as const)('keeps the pure identity helper byte-identical for %s/%s/%s', (executionId, operation, key) => {
+    expect(createPlatformProviderCallId({ executionId, operation }, key)).toBe(
+      createHash('sha256')
+        .update(executionId + ':' + operation + ':' + key)
+        .digest('hex')
+    );
+  });
+
   it('keeps finding and health identities stable when unrelated work changes their order', async () => {
     const first = harness();
     await first.meter.complete(first.backend, model, messages, {}, first.onText, 'finding:abc');
