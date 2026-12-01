@@ -171,4 +171,37 @@ describe('DLQ triage decisions', () => {
     );
     expect(screen.getByTestId('dlq-triage-m1')).toHaveTextContent('Authorized');
   });
+  it('omits the commit line when no failure was recorded', async () => {
+    h.get.mockResolvedValue({
+      data: {
+        suggestion: {
+          id: 'a'.repeat(24),
+          verdict: 'investigate',
+          actionClass: 'review-required',
+          status: 'pending',
+          reasons: [],
+          proposedAction: {
+            facts: {
+              coverage: 'partial-sqs-sample',
+              failureSource: 'unavailable',
+              failureCategory: 'unknown',
+              consumerVersion: 'unknown',
+              failedCommit: 'unknown',
+              runningCommit: 'unknown',
+              commitRelation: 'unknown',
+              fixVerification: 'unavailable',
+              entityContext: 'unavailable',
+              owner: null,
+              expiry: { status: 'unavailable', estimatedExpiresAt: null, explanation: 'Unavailable.' },
+              logFallback: { status: 'unavailable', sampledEvents: 0 },
+              issueDraft: null,
+            },
+          },
+        },
+      },
+    });
+    setup();
+    await screen.findByTestId('dlq-triage-evidence-m1');
+    expect(screen.queryByTestId('dlq-triage-commit-m1')).not.toBeInTheDocument();
+  });
 });

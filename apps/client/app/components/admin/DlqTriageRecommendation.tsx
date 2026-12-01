@@ -143,7 +143,7 @@ export function DlqTriageRecommendation({ queueLabel, messageId }: { queueLabel:
               Partial SQS sample; not an inventory. Failure: {FAILURE_SOURCE_LABEL[evidence.failureSource]}. Consumer
               version: {evidence.consumerVersion}. Fix verification: unavailable.
             </Typography>
-            {evidence.commitRelation && (
+            {evidence.failureSource === 'recorded' && evidence.commitRelation && (
               <Typography level="body-xs" data-testid={`dlq-triage-commit-${messageId}`}>
                 Failed on commit {shortCommit(evidence.failedCommit)}; consumer ran{' '}
                 {shortCommit(evidence.runningCommit)}. {COMMIT_RELATION_LABEL[evidence.commitRelation]}
