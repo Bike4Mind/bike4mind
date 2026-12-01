@@ -16,11 +16,6 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: mockFindById },
   authSessionRepository: { findBySid: mockFindSession },
 }));
-vi.mock('@bike4mind/services', () => ({
-  isTokenVersionCurrent: (payloadVersion?: number, userVersion?: number) =>
-    (payloadVersion ?? 0) === (userVersion ?? 0),
-  isTokenTypeAcceptable: (tokenType: unknown, expected: string) => tokenType === undefined || tokenType === expected,
-}));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({
   assertAccountStateUsable: mockAssertAccountStateUsable,
 }));
