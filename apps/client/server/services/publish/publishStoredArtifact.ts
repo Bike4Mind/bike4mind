@@ -36,10 +36,10 @@ import { consumePublishAction } from './publishRateLimit';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
 import { resolveVisibility } from './resolveVisibility';
 import {
-  buildReactArtifactBundle,
   ReactArtifactTranspileError,
   UnsupportedReactDependencyError,
-} from './transpileReactArtifact';
+} from '@bike4mind/server-utils/services/publish/reactArtifactErrors';
+import { buildReactArtifactBundle } from '@bike4mind/server-utils/services/publish/reactBundleRunner';
 import type { PublishUser } from './checkScopePermission';
 
 /**

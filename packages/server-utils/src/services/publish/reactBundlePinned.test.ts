@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { buildReactArtifactBundle } from './transpileReactArtifact';
+
+// The fixtures carry absolute blessed-script URLs; PUBLISH_HOST reads SERVER_DOMAIN at module load.
+vi.hoisted(() => {
+  process.env.SERVER_DOMAIN ??= 'bike4mind.com';
+});
+
+const { buildReactArtifactBundle } = await import('./transpileReactArtifact');
 
 // Single-file publish output pinned byte for byte, so multi-file support cannot drift it. The
 // fixtures were captured before multi-file publish existed; regenerate only for an intended change.

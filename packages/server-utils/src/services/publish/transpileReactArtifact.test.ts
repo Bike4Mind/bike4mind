@@ -10,9 +10,9 @@ import {
   UnsupportedReactDependencyError,
   ReactArtifactTranspileError,
 } from './transpileReactArtifact';
-import { validateBundle, __testing } from '@bike4mind/server-utils/services/publish/validateBundle';
+import { validateBundle, __testing } from './validateBundle';
 import { PUBLISH_REACT_DEP_SCRIPTS } from '@bike4mind/common';
-import { OPTIONAL_DEP_CDN, LUCIDE_WRAPPER_FN } from '@client/app/utils/reactArtifactDeps';
+import { OPTIONAL_DEP_CDN, LUCIDE_WRAPPER_FN } from '../../app/utils/reactArtifactDeps';
 
 const COUNTER = `import { useState } from 'react';
 function Counter() {
@@ -561,7 +561,7 @@ describe('one-specifier-per-line lucide-react imports of any size', () => {
 
 describe('rewriteImportsToRequire ESM survivor backstop', () => {
   afterEach(() => {
-    vi.doUnmock('@client/app/utils/importStatements');
+    vi.doUnmock('@bike4mind/utils/importStatements');
     vi.resetModules();
   });
 
@@ -589,9 +589,9 @@ describe('rewriteImportsToRequire ESM survivor backstop', () => {
 
   it('throws when a rewritable import survives, which only a gap in the scanner can produce', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));
@@ -603,9 +603,9 @@ describe('rewriteImportsToRequire ESM survivor backstop', () => {
 
   it('catches a survivor indented with whitespace that is neither a space nor a tab', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));
@@ -621,9 +621,9 @@ describe('rewriteImportsToRequire ESM survivor backstop', () => {
 
   it('reports the surviving statement, not just the first line of the file', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));
@@ -635,9 +635,9 @@ describe('rewriteImportsToRequire ESM survivor backstop', () => {
 
   it('skips import text inside a template or comment but still throws for a real survivor after it', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));
@@ -652,9 +652,9 @@ describe('rewriteImportsToRequire ESM survivor backstop', () => {
 
   it('is blind to a non-line-initial survivor - a documented, narrow gap', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));
@@ -1170,7 +1170,7 @@ describe('unwrapDefaultExport differential vs the original anchored export regex
 
 describe('findSurvivingEsmImport resumes past the clause terminator, not past the quote scan', () => {
   afterEach(() => {
-    vi.doUnmock('@client/app/utils/importStatements');
+    vi.doUnmock('@bike4mind/utils/importStatements');
     vi.resetModules();
   });
 
@@ -1184,9 +1184,9 @@ describe('findSurvivingEsmImport resumes past the clause terminator, not past th
 
   it('reports the survivor on the line after an unterminated quote', async () => {
     vi.resetModules();
-    vi.doMock('@client/app/utils/importStatements', async () => ({
-      ...(await vi.importActual<typeof import('@client/app/utils/importStatements')>(
-        '@client/app/utils/importStatements'
+    vi.doMock('@bike4mind/utils/importStatements', async () => ({
+      ...(await vi.importActual<typeof import('@bike4mind/utils/importStatements')>(
+        '@bike4mind/utils/importStatements'
       )),
       scanImportStatements: () => [],
     }));

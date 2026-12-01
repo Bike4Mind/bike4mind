@@ -1,12 +1,12 @@
 import vm from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { moduleBaseName } from './importStatements';
+import { moduleBaseName } from '@bike4mind/utils/importStatements';
 import {
   ARTIFACT_MODULE_RUNTIME_FACTORY_SRC,
   createArtifactModuleResolver,
   type ArtifactModuleFactory,
   type ArtifactModuleRuntime,
-} from './reactArtifactModules';
+} from '@bike4mind/server-utils/app/utils/reactArtifactModules';
 
 // Runs the serialized source the way the sandbox and published bundles do: in a context with
 // nothing but JS built-ins and no string code generation.
