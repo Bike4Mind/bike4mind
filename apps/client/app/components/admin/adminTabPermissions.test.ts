@@ -139,8 +139,9 @@ function declaredRequirement(route: string, method: string): AdminPermissionRequ
   return NAMED_REQUIREMENTS[value];
 }
 
-// The requests each tab makes, as `METHOD route-file`. A delegate holding only the tab's mapped
-// permission must pass every one, or the tab would open onto a 403.
+// The routes each tab loads, plus a sample of its writes, as `METHOD route-file`. A delegate holding
+// only the tab's mapped permission must pass every one, or the tab would open onto a 403.
+// declaredRequirement ignores fullAdminMethods, so the identity-provider POST and PUT must stay out.
 const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
   [
     AdminTab.SystemHealth,
