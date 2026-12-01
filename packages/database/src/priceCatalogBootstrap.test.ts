@@ -138,9 +138,49 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(seedModelPrices).toHaveBeenCalledTimes(1);
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
     expect(logWarn).toHaveBeenCalledWith(
-      expect.stringContaining('[modelCatalog] unique index is missing'),
+      '[modelCatalog] unique index is missing; skipping the catalog seed',
       expect.objectContaining({ error: expect.any(Error) })
     );
+  });
+
+  it('retries a skipped seed on the next connect, warning once while the index stays missing', async () => {
+    assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+
+    vi.resetModules();
+    const bootstrap = await import('./priceCatalogBootstrap');
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(assertUniqueIndexes.mock.calls.filter(([model]) => model === ModelCatalog)).toHaveLength(2);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
+
+    assertUniqueIndexes.mockResolvedValue(undefined);
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+    expect(seedModelPrices).toHaveBeenCalledTimes(3);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
+
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('seedModelCatalogs seeds again after the attempt in flight and resolves to the catalog result', async () => {
+    assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+
+    vi.resetModules();
+    const bootstrap = await import('./priceCatalogBootstrap');
+    await bootstrap.connectDB('mongodb://x');
+    assertUniqueIndexes.mockResolvedValue(undefined);
+
+    await expect(bootstrap.seedModelCatalogs()).resolves.toBe(true);
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
   });
 
   it('skips the price seed without its unique index', async () => {
@@ -153,7 +193,7 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
     expect(seedModelPrices).not.toHaveBeenCalled();
     expect(logWarn).toHaveBeenCalledWith(
-      expect.stringContaining('[modelPriceCatalog] unique index is missing'),
+      '[modelPriceCatalog] unique index is missing; skipping the price seed',
       expect.objectContaining({ error: expect.any(Error) })
     );
   });
@@ -168,9 +208,14 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
     expect(seedModelPrices).toHaveBeenCalledTimes(1);
     expect(logWarn).toHaveBeenCalledWith(
-      expect.stringContaining('[dataLake]'),
+      expect.stringContaining('[dataLake] unique index is missing; concurrent lake creates'),
       expect.objectContaining({ error: expect.any(Error) })
     );
+    expect(logWarn).not.toHaveBeenCalledWith(expect.stringContaining('skipping'), expect.anything());
+
+    await connectDB('mongodb://x');
+    await flushSeeding();
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('does not reject the connect when fire-and-forget seeding fails', async () => {
