@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { Request } from 'express';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { CampaignWatchModel, User, campaignWatchRepository } from '@bike4mind/database';
+import { CampaignWatchModel, UniqueIndexMissingError, User, campaignWatchRepository } from '@bike4mind/database';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -93,6 +93,18 @@ describe('persistent campaign watches', () => {
       'administrator session'
     );
     expect(await CampaignWatchModel.countDocuments()).toBe(0);
+  });
+
+  it('refuses to create a watch before the unique cohort index exists, and writes nothing', async () => {
+    await CampaignWatchModel.collection.dropIndexes();
+    // A fresh init() promise makes the guard look at the collection again.
+    (CampaignWatchModel as unknown as { $init?: Promise<unknown> }).$init = undefined;
+    try {
+      await expect(createCampaignWatch(request(), input)).rejects.toThrow(UniqueIndexMissingError);
+      expect(await CampaignWatchModel.countDocuments()).toBe(0);
+    } finally {
+      await CampaignWatchModel.createIndexes();
+    }
   });
 
   it('rolls back the watch when its required audit write fails', async () => {

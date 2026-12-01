@@ -2,6 +2,7 @@ import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 
 export const LAKE_CONNECTOR_CLAIM_KINDS = ['github', 'googleDrive'] as const;
 export type LakeConnectorClaimKind = (typeof LAKE_CONNECTOR_CLAIM_KINDS)[number];
@@ -60,8 +61,8 @@ class LakeConnectorClaimRepository extends BaseRepository<ILakeConnectorClaimDoc
    * failed insert and the read.
    */
   async tryAcquire(claim: Omit<ILakeConnectorClaim, 'claimedAt'>): Promise<LakeConnectorClaimResult> {
-    // autoIndex builds lazily; the unique index must exist before the first insert or two can land.
-    await this.model.init();
+    // Without the unique indexes two inserts for one lake both land.
+    await assertUniqueIndexes(this.model, [{ lakeId: 1 }, { connectionId: 1 }]);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await this.model.create({ ...claim, claimedAt: new Date() });

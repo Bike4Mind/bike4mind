@@ -7,6 +7,7 @@ import {
   FeatureOperationCoverage,
   FeatureRelease,
   Quest,
+  UniqueIndexMissingError,
   UsageEvent,
   generationJobRepository,
   recordFeatureAttempt,
@@ -69,6 +70,8 @@ const seed = (requestId: string, at: string, extra: Record<string, unknown> = {}
 beforeAll(async () => {
   mongo = await createMongoServer();
   await mongoose.connect(mongo.getUri(), { autoIndex: false });
+  // Every deployment has these; recording an attempt refuses to run without them.
+  await Promise.all([FeatureOperation.createIndexes(), FeatureOperationCoverage.createIndexes()]);
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -239,6 +242,32 @@ const imageJob = (state: IGenerationJobDocument['state'], extra: Partial<IGenera
   }) as unknown as IGenerationJobDocument;
 
 describe('feature operation telemetry', () => {
+  it('records no attempt before the unique operation index exists', async () => {
+    vi.mocked(logger.warn).mockClear();
+    await FeatureOperation.collection.dropIndexes();
+    // A fresh init() promise makes the guard look at the collection again.
+    (FeatureOperation as unknown as { $init?: Promise<unknown> }).$init = undefined;
+    try {
+      await recordFeatureOperationAttempt(
+        {
+          feature: 'chat',
+          operationId: 'before-index',
+          userId: String(ids.external),
+          client: 'cli',
+          outcomeSource: 'quest',
+        },
+        logger
+      );
+      expect(await FeatureOperation.countDocuments()).toBe(0);
+      expect(logger.warn).toHaveBeenCalledWith(
+        '[feature-operations] failed to record an attempt',
+        expect.objectContaining({ error: expect.any(UniqueIndexMissingError) })
+      );
+    } finally {
+      await FeatureOperation.createIndexes();
+    }
+  });
+
   it('counts a retry as one operation, clears its outcome until it settles, and ignores unrecorded operations', async () => {
     const input = {
       feature: 'chat' as const,

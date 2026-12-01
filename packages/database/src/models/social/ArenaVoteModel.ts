@@ -1,6 +1,7 @@
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { ArenaChoice, ArenaGoldRecord, ArenaRejectReason, IMongoDocument } from '@bike4mind/common';
+import { assertUniqueIndexes } from '../../utils/uniqueIndexes';
 
 export type ArenaVoteStatus = 'served' | 'voted';
 
@@ -103,8 +104,8 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
     swapped: boolean;
     isGold: boolean;
   }): Promise<IArenaVoteDocument | null> {
-    // autoIndex builds lazily; the partial unique index must exist before the first insert.
-    await this.model.init();
+    // The duplicate key from the partial unique index is what returns null for an outstanding pair.
+    await assertUniqueIndexes(this.model, [{ userId: 1 }, { userId: 1, pairId: 1 }]);
     try {
       const created = await this.model.create({
         ...data,
