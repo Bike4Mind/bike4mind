@@ -56,7 +56,7 @@ const processIdentity = randomUUID();
 export function effectiveEvaluationArms(model: ChatModelOption) {
   const supported = supportsDeferredTools(model);
   return [
-    { name: 'reference', deferred: false, ttl: '5m' as const, compact: false, skip: false },
+    { name: 'reference', deferred: false, startSetMaxTokens: 0, ttl: '5m' as const, compact: false, skip: false },
     {
       name: 'deferred-zero',
       deferred: supported,
@@ -77,11 +77,19 @@ export function effectiveEvaluationArms(model: ChatModelOption) {
     {
       name: 'ttl-only',
       deferred: false,
+      startSetMaxTokens: 0,
       ttl: model.supportsOneHourCache ? ('1h' as const) : ('5m' as const),
       compact: false,
       skip: !model.supportsOneHourCache,
     },
-    { name: 'compaction-only', deferred: false, ttl: '5m' as const, compact: true, skip: false },
+    {
+      name: 'compaction-only',
+      deferred: false,
+      startSetMaxTokens: 0,
+      ttl: '5m' as const,
+      compact: true,
+      skip: false,
+    },
   ];
 }
 
@@ -286,7 +294,7 @@ export async function runLiveEvaluation(
           logger,
           queue: new MessageQueue(() => {}),
           userInstructionsRoot: join(fixture, 'instructions'),
-          deferredTools: arm.deferred ? { startSetMaxTokens: arm.startSetMaxTokens ?? 0 } : undefined,
+          deferredTools: arm.deferred ? { startSetMaxTokens: arm.startSetMaxTokens } : undefined,
           turnLimits: { rounds: EVALUATION_LIMITS.rounds },
           getApiClient: () => api,
           getEnvironmentUrl: () => auth.getState().environment.url,
