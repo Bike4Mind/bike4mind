@@ -195,42 +195,28 @@ export async function listModals(filter?: any) {
   }
 }
 
+const isModalId = (v: string | undefined): v is string => !!v && /^[0-9a-fA-F]{24}$/.test(v);
+
+const MAX_DELETE_CANDIDATES = 10;
+
+async function findModalCandidates(modalId: string | undefined, title: unknown, limit: number) {
+  if (isModalId(modalId)) {
+    const modal = await ModalModel.findById(modalId);
+    return modal ? [modal] : [];
+  }
+  if (!title && !modalId) return [];
+
+  // `title` is untyped model output (can be a number or boolean); escapeRegex needs a string.
+  const searchTerm = String(title || modalId);
+  // Escape: the term is tool/LLM-supplied, and raw metacharacters can cause catastrophic backtracking.
+  const re = new RegExp(escapeRegex(searchTerm), 'i');
+  // Title or textMessage (for banners)
+  return ModalModel.find({ $or: [{ title: re }, { textMessage: re }] }, null, { limit });
+}
+
 export async function updateModal(modalId: string | undefined, params: any, actorUserId: string) {
   try {
-    let modal;
-
-    // If modalId is provided, use it directly
-    if (modalId && modalId.match(/^[0-9a-fA-F]{24}$/)) {
-      modal = await ModalModel.findById(modalId);
-    }
-    // If title is provided but not modalId, try to find by title
-    else if (params.title || modalId) {
-      // `params` is untyped model output, so the term can arrive as a number or boolean.
-      // `new RegExp` used to coerce it; `escapeRegex` would throw, so coerce explicitly.
-      const searchTerm = String(params.title || modalId);
-      // Escape before building the $regex operand: searchTerm is tool/LLM-supplied, and raw
-      // metacharacters would let it manipulate the query or trigger catastrophic backtracking.
-      const searchPattern = escapeRegex(searchTerm);
-      // Try to find by title or textMessage (for banners)
-      modal = await ModalModel.findOne({
-        $or: [{ title: new RegExp(searchPattern, 'i') }, { textMessage: new RegExp(searchPattern, 'i') }],
-      });
-
-      if (!modal) {
-        // If exact match fails, try to find partial match
-        const allModals = await ModalModel.find({}).lean();
-        modal = allModals.find(
-          m =>
-            (m.title && m.title.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            (m.textMessage && m.textMessage.toLowerCase().includes(searchTerm.toLowerCase()))
-        );
-
-        if (modal) {
-          // Convert back to mongoose document for update
-          modal = await ModalModel.findById(modal._id);
-        }
-      }
-    }
+    const modal = (await findModalCandidates(modalId, params.title, 1))[0];
 
     if (!modal) {
       return {
@@ -337,13 +323,38 @@ export async function updateModal(modalId: string | undefined, params: any, acto
   }
 }
 
-export async function deleteModal(modalId: string | undefined) {
-  if (!modalId) {
+export async function deleteModal(modalId: string | undefined, params?: { title?: unknown }) {
+  if (!modalId && !params?.title) {
     return { success: false, error: 'Modal ID required for deletion' };
   }
 
   try {
-    const modal = await ModalModel.findByIdAndDelete(modalId);
+    // One past the cap, so a truncated list is detected rather than tiebroken.
+    let candidates = await findModalCandidates(modalId, params?.title, MAX_DELETE_CANDIDATES + 1);
+    const term = String(params?.title || modalId);
+
+    // A title-based delete needs exactly one exact match; a contains-match alone is too loose to delete.
+    if (!isModalId(modalId) && candidates.length > 0) {
+      const norm = (v?: string | null) => (v ?? '').trim().toLowerCase();
+      const exact = candidates.filter(m => norm(m.title) === norm(term) || norm(m.textMessage) === norm(term));
+      if (exact.length !== 1 || candidates.length > MAX_DELETE_CANDIDATES) {
+        return {
+          success: false,
+          error:
+            candidates.length > 1
+              ? `Multiple modals match "${term}"; specify one by ID`
+              : `No modal matches "${term}" exactly; specify one by ID`,
+          data: {
+            candidates: candidates
+              .slice(0, MAX_DELETE_CANDIDATES)
+              .map(m => ({ id: m._id, title: m.title || m.textMessage })),
+          },
+        };
+      }
+      candidates = exact;
+    }
+
+    const modal = candidates[0] && (await ModalModel.findByIdAndDelete(candidates[0]._id));
 
     if (!modal) {
       return { success: false, error: 'Modal not found' };

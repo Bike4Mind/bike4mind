@@ -32,7 +32,7 @@
     "import-polaris-data": "pnpm --filter scripts import-polaris-data",
     "lint": "NODE_OPTIONS='--max-old-space-size=8192' eslint .",
     "lint:check": "NODE_OPTIONS='--max-old-space-size=8192' eslint . --quiet --cache --cache-location node_modules/.cache/eslint/",
-    "lint:ci": "NODE_OPTIONS='--max-old-space-size=8192' eslint . --quiet",
+    "lint:ci": "node scripts/lint-ci.mjs",
     "lint:check:files": "NODE_OPTIONS='--max-old-space-size=8192' eslint --quiet --cache --cache-location node_modules/.cache/eslint/",
     "lint:md": "markdownlint '**/*.md' '**/*.mdx' --ignore node_modules",
     "lint:md:fix": "markdownlint '**/*.md' '**/*.mdx' --ignore node_modules --fix",
