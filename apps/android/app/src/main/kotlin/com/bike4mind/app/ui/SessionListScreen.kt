@@ -1,7 +1,6 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +16,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +44,8 @@ data class SessionListState(
     val sessions: List<SessionSummary> = emptyList(),
     val nextCursor: String? = null,
     val loading: Boolean = false,
+    /** A load of the first page is in flight (a pull, or the first load); a next page is [loading] alone. */
+    val refreshing: Boolean = false,
     /** The server message of a failed load, if it sent one; the screen shows a generic one otherwise. */
     val error: String? = null,
     val loadFailed: Boolean = false,
@@ -94,7 +96,7 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun load(cursor: String?) {
         if (state.value.loading) return
-        mutableState.update { it.copy(loading = true, error = null, loadFailed = false) }
+        mutableState.update { it.copy(loading = true, refreshing = cursor == null, error = null, loadFailed = false) }
         viewModelScope.launch {
             try {
                 val page = graph.sessions.list(cursor)
@@ -103,14 +105,15 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
                         sessions = if (cursor == null) page.sessions else it.sessions + page.sessions,
                         nextCursor = page.nextCursor,
                         loading = false,
+                        refreshing = false,
                     )
                 }
             } catch (upgrade: UpgradeRequiredException) {
-                mutableState.update { it.copy(loading = false) }
+                mutableState.update { it.copy(loading = false, refreshing = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mutableState.update { it.copy(loading = false, error = failure.message, loadFailed = true) }
+                mutableState.update { it.copy(loading = false, refreshing = false, error = failure.message, loadFailed = true) }
             }
         }
     }
@@ -141,7 +144,6 @@ fun SessionListScreen(
                         TextButton(onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn")) { Text(stringResource(R.string.sessions_artifacts)) }
                     }
                     TextButton(onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn")) { Text(stringResource(R.string.sessions_studio)) }
-                    TextButton(onClick = model::refresh) { Text(stringResource(R.string.action_refresh)) }
                     TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn")) { Text(stringResource(R.string.sessions_settings)) }
                 },
             )
@@ -150,7 +152,12 @@ fun SessionListScreen(
             ExtendedFloatingActionButton(onClick = onNewChat, modifier = Modifier.testTag("sessions-new-conversation-btn")) { Text(stringResource(R.string.sessions_new_chat)) }
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // An empty list shows the centered spinner below instead of the pull indicator.
+        PullToRefreshBox(
+            isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
+            onRefresh = model::refresh,
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("sessions-pull-refresh"),
+        ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {
                 item(key = "pending-shares") { PendingShares(graph) }
                 state.defaultModel?.let { defaultModel ->
