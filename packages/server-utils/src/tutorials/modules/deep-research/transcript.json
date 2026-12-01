@@ -6,10 +6,10 @@
       "topic": "Solar and wind power for a small town",
       "depth": 2,
       "completed": true,
-      "completedSteps": 6,
-      "totalExpectedSteps": 6,
+      "completedSteps": 12,
+      "totalExpectedSteps": 12,
       "startTime": 1767225600000,
-      "endTime": 1767225720000,
+      "endTime": 1767225684000,
       "nextSearchQueries": [],
       "findings": [
         {
@@ -28,30 +28,86 @@
       "activities": [
         {
           "type": "search",
+          "status": "pending",
+          "message": "Searching with Web search for: \"solar and wind power for a small town\"",
+          "timestamp": "2026-01-01T00:00:02Z",
+          "depth": 1
+        },
+        {
+          "type": "search",
           "status": "complete",
-          "message": "Searching for solar and wind comparisons for small towns",
-          "timestamp": "2026-01-01T00:00:05Z",
+          "message": "Web search found 3 results for: \"solar and wind power for a small town\"",
+          "timestamp": "2026-01-01T00:00:08Z",
+          "depth": 1
+        },
+        {
+          "type": "extract",
+          "status": "pending",
+          "message": "Extracting content from https://example.org/solar-basics",
+          "timestamp": "2026-01-01T00:00:12Z",
           "depth": 1
         },
         {
           "type": "extract",
           "status": "complete",
-          "message": "Reading sources on site requirements and upkeep",
+          "message": "Successfully extracted content from https://example.org/solar-basics",
           "timestamp": "2026-01-01T00:00:20Z",
           "depth": 1
         },
         {
+          "type": "extract",
+          "status": "pending",
+          "message": "Extracting content from https://example.org/wind-basics",
+          "timestamp": "2026-01-01T00:00:26Z",
+          "depth": 1
+        },
+        {
+          "type": "extract",
+          "status": "complete",
+          "message": "Successfully extracted content from https://example.org/wind-basics",
+          "timestamp": "2026-01-01T00:00:34Z",
+          "depth": 1
+        },
+        {
+          "type": "extract",
+          "status": "pending",
+          "message": "Extracting content from https://example.org/hybrid-grids",
+          "timestamp": "2026-01-01T00:00:40Z",
+          "depth": 1
+        },
+        {
+          "type": "extract",
+          "status": "complete",
+          "message": "Successfully extracted content from https://example.org/hybrid-grids",
+          "timestamp": "2026-01-01T00:00:48Z",
+          "depth": 1
+        },
+        {
+          "type": "analyze",
+          "status": "pending",
+          "message": "Analyzing findings",
+          "timestamp": "2026-01-01T00:00:54Z",
+          "depth": 2
+        },
+        {
           "type": "analyze",
           "status": "complete",
-          "message": "Comparing cost, land use and grid fit",
-          "timestamp": "2026-01-01T00:00:45Z",
+          "message": "Solar suits steady sunshine and rooftop space, wind suits open breezy sites, and a mix smooths supply.",
+          "timestamp": "2026-01-01T00:01:04Z",
+          "depth": 2
+        },
+        {
+          "type": "synthesis",
+          "status": "pending",
+          "message": "Synthesizing research findings into comprehensive report",
+          "timestamp": "2026-01-01T00:01:06Z",
           "depth": 2
         },
         {
           "type": "synthesis",
           "status": "complete",
-          "message": "Writing the report",
-          "timestamp": "2026-01-01T00:00:80Z",
+          "message": "Research completed",
+          "timestamp": "2026-01-01T00:01:24Z",
           "depth": 2
         }
       ],
