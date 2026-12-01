@@ -3,8 +3,10 @@
 // app's resources as `host/` (see electron-builder.yml). The manifest is read back by
 // src/main/host/remote/install/hostArtifact.ts; its shape must stay in sync with that schema.
 //
-// electron-builder runs this file as its beforePack hook, so the host is built with the exact
-// version electron-builder stamps into the app. An unpackaged Desktop runs `build` on demand.
+// before-pack.cjs runs buildHostArtifact as electron-builder's beforePack hook, so the host is built
+// with the exact version electron-builder stamps into the app, and the manifest names the Node
+// runtime packed beside it (node-runtime.cjs). An unpackaged Desktop runs `build` on demand, with
+// no runtime and so no `node` entry.
 
 const { Buffer } = require('node:buffer');
 const { spawnSync } = require('node:child_process');
@@ -104,12 +106,31 @@ function packTarball(root, files) {
   return gzipSync(Buffer.concat(parts), { level: 9 });
 }
 
+/** The manifest's `node` entry: the pinned Node build the app ships for its local host. */
+function requireNodeRuntime(node) {
+  const { version, platform, archiveSha256, binarySha256 } = node ?? {};
+  const isSha256 = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  if (
+    typeof version !== 'string' ||
+    !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) ||
+    typeof platform !== 'string' ||
+    !/^[a-z0-9]+-[a-z0-9]+$/.test(platform) ||
+    !isSha256(archiveSha256) ||
+    !isSha256(binarySha256)
+  ) {
+    throw new Error(`Not a Node runtime entry: ${JSON.stringify(node)}`);
+  }
+  return { version, platform, archiveSha256, binarySha256 };
+}
+
 /**
  * Packs a built host directory into `outDir` as `b4m-host.tar.gz` and `manifest.json`, replacing
- * whatever was there. Returns the manifest.
+ * whatever was there. Returns the manifest. `node`, when given, is recorded as the manifest's `node`
+ * entry; installs on remote hosts ignore it, since those run their own Node.
  */
-function packHostArtifact({ sourceDir, version, outDir }) {
+function packHostArtifact({ sourceDir, version, outDir, node }) {
   requireVersion(version);
+  const nodeRuntime = node === undefined ? undefined : requireNodeRuntime(node);
   const files = listFiles(sourceDir);
   if (!files.includes(ENTRY_FILE)) throw new Error(`${sourceDir} has no ${ENTRY_FILE}; build the host first`);
   const tarball = packTarball(sourceDir, files);
@@ -123,6 +144,7 @@ function packHostArtifact({ sourceDir, version, outDir }) {
       sha256: createHash('sha256').update(tarball).digest('hex'),
     },
     files: files.map(path => ({ path, size: statSync(join(sourceDir, path)).size })),
+    ...(nodeRuntime === undefined ? {} : { node: nodeRuntime }),
   };
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -144,17 +166,10 @@ function buildHost(version) {
   if (result.status !== 0) throw new Error(`Building the host program failed (vite exited ${result.status})`);
 }
 
-/** Builds the host at `version` and packs it into `out/host-artifact`. */
-function buildHostArtifact(version, { build = buildHost, pack = packHostArtifact } = {}) {
+/** Builds the host at `version` and packs it into `out/host-artifact`, naming `node` if given. */
+function buildHostArtifact(version, { node, build = buildHost, pack = packHostArtifact } = {}) {
   build(version);
-  return pack({ sourceDir: HOST_BUILD_DIR, version, outDir: ARTIFACT_DIR });
-}
-
-/** electron-builder's beforePack: the host always carries the version being packaged. */
-async function beforePack(context, build = buildHostArtifact) {
-  const { version } = context.packager.appInfo;
-  const manifest = build(version);
-  console.log(`  - host program ${manifest.version} packed (${manifest.tarball.size} bytes)`);
+  return pack({ sourceDir: HOST_BUILD_DIR, version, outDir: ARTIFACT_DIR, node });
 }
 
 if (require.main === module) {
@@ -172,8 +187,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  default: beforePack,
-  beforePack,
   buildHostArtifact,
   packHostArtifact,
   requireVersion,
