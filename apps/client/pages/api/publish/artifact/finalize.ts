@@ -290,7 +290,13 @@ const handler = baseApi({
       v1ArtifactId?: string;
     } | null>();
 
-  if (previous && !mayRepublishSlug(previous.ownerId, publishUser)) {
+  if (
+    previous &&
+    !(await mayRepublishSlug(
+      { ownerId: previous.ownerId, tier: manifest.tier, scopeId: manifest.scopeId },
+      publishUser
+    ))
+  ) {
     return res.status(403).json({ error: 'Only the owner can republish this slug', code: SLUG_OWNED_BY_OTHER });
   }
   if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)

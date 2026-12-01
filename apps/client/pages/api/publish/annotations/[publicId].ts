@@ -7,6 +7,7 @@ import {
   CreateAnnotationRequestSchema,
   type CommentPolicy,
   type ListAnnotationsResponse,
+  type PublishScopeTier,
   type PublishVisibility,
 } from '@bike4mind/common';
 import {
@@ -42,6 +43,7 @@ interface ArtifactGateLean {
   publicId: string;
   visibility: PublishVisibility;
   ownerId: string;
+  tier: PublishScopeTier;
   scopeId: string;
   commentPolicy: CommentPolicy;
   sha256Index?: string;
@@ -54,7 +56,7 @@ interface ArtifactGateLean {
 
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('publicId visibility ownerId scopeId commentPolicy sha256Index accessGate')
+    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate')
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
