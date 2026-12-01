@@ -507,7 +507,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
-  // counts toward the quota below, and a kept index.html is carried over from it. Best-effort: nothing to archive on a first promote / missing prior.
+  // counts toward the quota below, and a kept index.html is carried over from it. Best-effort:
+  // nothing to archive on a first promote / missing prior.
   const canonicalPrefix = buildPublishS3KeyPrefix(manifest.tier, manifest.scopeId, manifest.slug);
   const priorIndex = previous?.sha256Index
     ? await downloadPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage).catch(() => null)
