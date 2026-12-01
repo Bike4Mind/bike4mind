@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, GlobalStyles, Stack, Typography } from '@mui/joy';
 import { useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useChatInput } from '@client/app/hooks/useChatInput';
-import { markedTurn, samePrompt, type TutorialCardSide, type TutorialStep } from '@bike4mind/common';
+import { markedTurn, samePrompt, type TutorialCardSide } from '@bike4mind/common';
 import { useAgentModeCue } from './agentMode';
-import { stepTargetsDialog, topModalDialog } from './dialogFocus';
+import { dialogInTheWay } from './dialogFocus';
 import type { TutorialStepProps, TutorialStepRegistry } from './types';
 
 export const SEND_ANCHOR = 'send-message-btn';
@@ -252,12 +252,6 @@ export function AttachStep({ step, sessionId, complete, setAnchor, sheetFileId }
     </>
   );
 }
-
-/** Whether a modal dialog is open that `next` does not point into, so moving on now would leave it behind. */
-const dialogInTheWay = (next: TutorialStep | undefined) => {
-  const dialog = next ? topModalDialog() : null;
-  return Boolean(dialog && next && !stepTargetsDialog(next, dialog));
-};
 
 /**
  * Explains what is on screen; the user moves on when ready. Next waits while a dialog is open that the next step

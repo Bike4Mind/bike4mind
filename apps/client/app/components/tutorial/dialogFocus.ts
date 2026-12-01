@@ -35,6 +35,15 @@ export function stepTargetsDialog(step: TutorialStep, dialog: Element): boolean 
   }
 }
 
+/**
+ * Whether a modal dialog is open that `next` does not point into, so moving on now would leave it behind. A Joy
+ * Drawer (the phone menu, side sheets) is modal too but does not hold the tour back.
+ */
+export function dialogInTheWay(next: TutorialStep | undefined): boolean {
+  const dialog = next ? topModalDialog() : null;
+  return Boolean(dialog && next && !dialog.classList.contains('MuiDrawer-content') && !stepTargetsDialog(next, dialog));
+}
+
 /** Tab stops inside the coach card; the card's Tab wrap in CoachMark.tsx and the dialog bridge here share it. */
 export const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';

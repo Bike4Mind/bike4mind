@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
-import { stepTargetsDialog, topModalDialog } from './dialogFocus';
+import { dialogInTheWay, stepTargetsDialog, topModalDialog } from './dialogFocus';
 
 const mount = (html: string) => {
   document.body.innerHTML = html;
@@ -79,5 +79,37 @@ describe('stepTargetsDialog', () => {
     expect(
       stepTargetsDialog(step({ anchor: 'create-project-submit-btn', anchorScope: '[data-testid=' }), dialog())
     ).toBe(false);
+  });
+});
+
+describe('dialogInTheWay', () => {
+  const next = step({ anchor: 'project-tab-files' });
+
+  it('is true for a modal dialog the next step does not point into', () => {
+    mount(`
+      <button data-testid="project-tab-files"></button>
+      <div role="dialog" aria-modal="true"></div>
+    `);
+    expect(dialogInTheWay(next)).toBe(true);
+    expect(dialogInTheWay(undefined)).toBe(false);
+  });
+
+  it('is false for an open Joy Drawer, which is modal too', () => {
+    mount(`
+      <button data-testid="project-tab-files"></button>
+      <div role="dialog" aria-modal="true" class="MuiDrawer-content"></div>
+    `);
+    expect(dialogInTheWay(next)).toBe(false);
+  });
+
+  it('stays true until a nested dialog the next step points into opens on top', () => {
+    mount(`<div role="dialog" aria-modal="true" data-testid="create"></div>`);
+    const inNested = step({ anchor: 'file-browser-pick' });
+    expect(dialogInTheWay(inNested)).toBe(true);
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<div role="dialog" aria-modal="true"><button data-testid="file-browser-pick"></button></div>`
+    );
+    expect(dialogInTheWay(inNested)).toBe(false);
   });
 });
