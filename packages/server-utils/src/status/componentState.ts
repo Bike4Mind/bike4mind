@@ -1,0 +1,64 @@
+import {
+  stateToVendorIndicator,
+  worstState,
+  type DisplayState,
+  type StatusComponentRuntime,
+} from '@bike4mind/common/status';
+import type { ProbeStateRecord } from './hysteresis';
+import type { StatusProbe } from './registry';
+import { PROBE_STALE_INTERVALS } from './schedule';
+
+export const VENDOR_PROBE_PREFIX = 'vendor.';
+
+export function isVendorProbe(probe: Pick<StatusProbe, 'key'>): boolean {
+  return probe.key.startsWith(VENDOR_PROBE_PREFIX);
+}
+
+/** A probe with no result for three intervals reads unknown; the tick and the projection both call this. */
+export function probeEffectiveState(
+  state: Pick<ProbeStateRecord, 'state' | 'lastResultAt'> | null | undefined,
+  intervalSec: number,
+  now: Date
+): DisplayState {
+  if (!state) return 'unknown';
+  const age = now.getTime() - state.lastResultAt.getTime();
+  return age > PROBE_STALE_INTERVALS * intervalSec * 1000 ? 'unknown' : state.state;
+}
+
+export type ComponentAutomatic = Pick<StatusComponentRuntime, 'automaticState' | 'vendorFeed'>;
+
+export interface ComponentStateInput {
+  componentKey: string;
+  monitoring: 'probed' | 'manual' | 'vendor';
+  probes: readonly Pick<StatusProbe, 'key' | 'componentKey' | 'tier' | 'intervalSec'>[];
+  states: ReadonlyMap<string, Pick<ProbeStateRecord, 'state' | 'lastResultAt'>>;
+  now: Date;
+}
+
+/**
+ * Automatic state of a component, or null when it has no public-tier probe and is manual. Only
+ * public-tier probes count; known states win over unknown ones. Vendor rows read the feed probe
+ * alone, so our own signals never change them.
+ */
+export function computeComponentAutomatic(input: ComponentStateInput): ComponentAutomatic | null {
+  const own = input.probes.filter(probe => probe.componentKey === input.componentKey);
+
+  if (input.monitoring === 'vendor') {
+    const feedProbe = own.find(probe => isVendorProbe(probe) && probe.tier === 'public');
+    if (!feedProbe) return null;
+    const stored = input.states.get(feedProbe.key);
+    if (!stored) return { automaticState: 'unknown', vendorFeed: null };
+    const effective = probeEffectiveState(stored, feedProbe.intervalSec, input.now);
+    return {
+      automaticState: effective,
+      vendorFeed: { indicator: stateToVendorIndicator(effective), checkedAt: stored.lastResultAt },
+    };
+  }
+
+  const publicProbes = own.filter(probe => probe.tier === 'public' && !isVendorProbe(probe));
+  if (publicProbes.length === 0) return null;
+  const states = publicProbes.map(probe =>
+    probeEffectiveState(input.states.get(probe.key), probe.intervalSec, input.now)
+  );
+  return { automaticState: worstState(states) };
+}

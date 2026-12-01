@@ -1,0 +1,228 @@
+import type { StatusGroupDef } from '@bike4mind/common/status';
+import { VENDOR_PROBE_PREFIX } from './componentState';
+import { appHealthProbe } from './probes/appHealth';
+import { completionsHealthProbe } from './probes/completionsHealth';
+import { externalReachabilityProbe } from './probes/externalInput';
+import { createIntegrationProbe } from './probes/integrations';
+import { selfhostWsProbe } from './probes/selfhostWs';
+import { serverStatusProbe } from './probes/serverStatus';
+import { createVendorFeedProbe } from './probes/vendorFeed';
+import {
+  registerCoreStatusContributor,
+  type DeriveContext,
+  type StatusComponentDefinition,
+  type StatusProbe,
+} from './registry';
+import { findVendor, hasFeed, toVendorDoc, type VendorCatalogEntry } from './vendorCatalog';
+
+export const NOT_CONFIGURED_SENTINEL = 'not-configured';
+
+export const CORE_GROUPS: readonly StatusGroupDef[] = [
+  { slug: 'platform', name: 'Platform', order: 1 },
+  { slug: 'integrations', name: 'Integrations', order: 2 },
+  { slug: 'ai-model-providers', name: 'AI model providers', order: 3 },
+];
+
+export const SIGN_IN_STRATEGY_SECRETS: Readonly<Record<string, readonly string[]>> = {
+  google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+  github: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
+  apple: ['APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY'],
+};
+
+/** A secret counts as configured when it is set and is not the placeholder the infra declares. */
+export function isSecretConfigured(value: string | null | undefined): boolean {
+  return typeof value === 'string' && value.trim() !== '' && value !== NOT_CONFIGURED_SENTINEL;
+}
+
+export function configuredSignInStrategies(secrets: Readonly<Record<string, string | null | undefined>>): string[] {
+  return Object.entries(SIGN_IN_STRATEGY_SECRETS)
+    .filter(([, names]) => names.every(name => isSecretConfigured(secrets[name])))
+    .map(([strategy]) => strategy);
+}
+
+const STRATEGY_PATTERN = /^[a-z][a-z0-9-]{1,30}$/;
+
+interface CoreSlot {
+  key: string;
+  name: string;
+  description: string;
+  order: number;
+}
+
+const ALWAYS_PRESENT: readonly CoreSlot[] = [
+  { key: 'web-app', name: 'Web app', description: 'The web application and public API.', order: 100 },
+  { key: 'chat', name: 'Chat', description: 'Conversations and model responses.', order: 200 },
+  { key: 'realtime', name: 'Realtime updates', description: 'Live updates in the app.', order: 300 },
+  { key: 'files', name: 'Files', description: 'File uploads and storage.', order: 400 },
+  { key: 'agents', name: 'Agents', description: 'Agent runs and tools.', order: 500 },
+  { key: 'sign-in', name: 'Sign in', description: 'Signing in to your account.', order: 600 },
+];
+
+const STRATEGY_LABELS: Readonly<Record<string, string>> = { google: 'Google', github: 'GitHub', apple: 'Apple' };
+
+type Definition = StatusComponentDefinition;
+
+function base(
+  slot: Pick<CoreSlot, 'key' | 'name' | 'order'> & { description?: string },
+  extra: Partial<Definition> & Pick<Definition, 'visibility' | 'monitoring' | 'group'>
+): Definition {
+  return {
+    key: slot.key,
+    publicSlug: slot.key,
+    source: 'core',
+    name: slot.name,
+    ...(slot.description === undefined ? {} : { description: slot.description }),
+    order: slot.order,
+    externallyMonitored: false,
+    probeKeys: [],
+    ...extra,
+  };
+}
+
+function vendorRow(
+  key: string,
+  entry: VendorCatalogEntry,
+  group: string,
+  order: number,
+  extraProbeKeys: string[] = []
+): Definition {
+  const feed = hasFeed(entry);
+  const vendor = toVendorDoc(entry);
+  return {
+    key,
+    publicSlug: entry.publicSlug,
+    source: 'core',
+    name: entry.displayName,
+    group,
+    order,
+    visibility: 'admin',
+    monitoring: feed && vendor ? 'vendor' : 'manual',
+    ...(vendor ? { vendor } : {}),
+    externallyMonitored: false,
+    probeKeys: feed && vendor ? [`${VENDOR_PROBE_PREFIX}${entry.key}`, ...extraProbeKeys] : extraProbeKeys,
+  };
+}
+
+function uniq(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+/** Rows that exist for this configuration; contributors add theirs through the registry. */
+export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinition[] {
+  const rows: Definition[] = [];
+
+  for (const slot of ALWAYS_PRESENT) {
+    switch (slot.key) {
+      case 'web-app':
+        rows.push(
+          base(slot, {
+            group: 'platform',
+            visibility: 'public',
+            monitoring: 'probed',
+            externallyMonitored: true,
+            probeKeys: [appHealthProbe.key, serverStatusProbe.key, externalReachabilityProbe.key],
+          })
+        );
+        break;
+      case 'chat':
+        rows.push(
+          base(slot, {
+            group: 'platform',
+            visibility: 'public',
+            monitoring: 'probed',
+            probeKeys: [completionsHealthProbe.key],
+          })
+        );
+        break;
+      case 'realtime':
+        rows.push(
+          base(slot, {
+            group: 'platform',
+            visibility: 'public',
+            monitoring: ctx.selfHost ? 'probed' : 'manual',
+            probeKeys: ctx.selfHost ? [selfhostWsProbe.key] : [],
+          })
+        );
+        break;
+      default:
+        rows.push(base(slot, { group: 'platform', visibility: 'public', monitoring: 'manual' }));
+    }
+  }
+
+  uniq(ctx.signInStrategies)
+    .filter(strategy => STRATEGY_PATTERN.test(strategy))
+    .forEach((strategy, index) => {
+      const key = `sign-in-${strategy}`;
+      rows.push(
+        base(
+          { key, name: `Sign in with ${STRATEGY_LABELS[strategy] ?? strategy}`, order: 601 + index },
+          { group: 'platform', visibility: 'admin', monitoring: 'manual', parentKey: 'sign-in' }
+        )
+      );
+    });
+
+  if (ctx.mediaConfigured) {
+    rows.push(
+      base(
+        { key: 'media', name: 'Media generation', description: 'Image and music generation.', order: 700 },
+        { group: 'platform', visibility: 'admin', monitoring: 'manual' }
+      )
+    );
+  }
+  if (ctx.notificationsConfigured) {
+    rows.push(
+      base(
+        { key: 'notifications', name: 'Notifications', description: 'Email and push notifications.', order: 800 },
+        { group: 'platform', visibility: 'admin', monitoring: 'manual' }
+      )
+    );
+  }
+  if (ctx.billingConfigured) {
+    const payments = findVendor('payments', 'stripe');
+    const paymentsVendor = payments ? toVendorDoc(payments) : null;
+    rows.push(
+      base(
+        { key: 'billing', name: 'Billing', description: 'Subscriptions and payments.', order: 900 },
+        {
+          group: 'platform',
+          visibility: 'admin',
+          monitoring: 'manual',
+          ...(paymentsVendor ? { vendor: paymentsVendor } : {}),
+        }
+      )
+    );
+  }
+
+  uniq(ctx.integrations).forEach((name, index) => {
+    const entry = findVendor('integration', name);
+    if (!entry) return;
+    rows.push(vendorRow(`integration-${name}`, entry, 'integrations', 1000 + index, [`integration.${name}`]));
+  });
+
+  uniq(ctx.modelBackends).forEach((backend, index) => {
+    const entry = findVendor('provider', backend);
+    if (!entry) return;
+    rows.push(vendorRow(`provider-${backend}`, entry, 'ai-model-providers', 2000 + index));
+  });
+
+  return rows;
+}
+
+export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
+  const probes: StatusProbe[] = [appHealthProbe, serverStatusProbe, completionsHealthProbe, externalReachabilityProbe];
+  if (ctx.selfHost) probes.push(selfhostWsProbe);
+
+  for (const name of uniq(ctx.integrations)) {
+    const entry = findVendor('integration', name);
+    if (!entry) continue;
+    probes.push(createIntegrationProbe(name));
+    if (hasFeed(entry)) probes.push(createVendorFeedProbe(entry, `integration-${name}`));
+  }
+  for (const backend of uniq(ctx.modelBackends)) {
+    const entry = findVendor('provider', backend);
+    if (entry && hasFeed(entry)) probes.push(createVendorFeedProbe(entry, `provider-${backend}`));
+  }
+  return probes;
+}
+
+registerCoreStatusContributor({ id: 'core', components: deriveCoreComponents, probes: deriveCoreProbes });
