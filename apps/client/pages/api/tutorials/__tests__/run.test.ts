@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
   quests: [] as { id: string; sessionId: string; prompt: string }[],
   sessions: 0,
   owned: new Set<string>(),
+  requires: undefined as unknown[] | undefined,
+  imageUsable: true,
+  usableAsked: [] as string[],
 }));
 
 vi.mock('@server/middlewares/baseApi', async () => {
@@ -28,7 +31,15 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
 }));
 vi.mock('@bike4mind/server-utils/tutorials/registry', async () => {
   const { FIXTURE_REGISTRY } = await import('@bike4mind/server-utils/tutorials/__tests__/fixture');
-  const CORE_TUTORIALS = [FIXTURE_REGISTRY];
+  // A getter, so a test can swap what the fixture requires.
+  const CORE_TUTORIALS = [
+    {
+      ...FIXTURE_REGISTRY,
+      get requires() {
+        return state.requires;
+      },
+    },
+  ];
   const { compareByCatalogue } = await vi.importActual<typeof import('@bike4mind/server-utils/tutorials/registry')>(
     '@bike4mind/server-utils/tutorials/registry'
   );
@@ -96,6 +107,13 @@ vi.mock('@bike4mind/server-utils/tutorials/coreDeps', () => ({
   }),
 }));
 
+vi.mock('@server/tutorials/usableModel', () => ({
+  tutorialUsableModel: () => async (kind: string) => {
+    state.usableAsked.push(kind);
+    return state.imageUsable;
+  },
+}));
+
 import handler from '../run';
 
 const USER = { id: 'u1', isAdmin: false, tags: [], entitlements: ['fixture:feature'] };
@@ -114,6 +132,28 @@ beforeEach(() => {
   state.quests = [];
   state.sessions = 0;
   state.owned.clear();
+  state.requires = undefined;
+  state.imageUsable = true;
+  state.usableAsked = [];
+});
+
+describe('POST /api/tutorials/run with a usable model required', () => {
+  beforeEach(() => {
+    state.requires = [{ usableModel: 'image' }];
+  });
+
+  it("lists and starts the tutorial when the user's image models include one they can use", async () => {
+    const listed = await post({ action: 'modules' });
+    expect(listed.json.modules.map((m: { id: string }) => m.id)).toEqual(['fixture']);
+    expect(state.usableAsked).toContain('image');
+    expect((await post({ action: 'start', moduleId: 'fixture' })).status).toBe(200);
+  });
+
+  it('hides it, and refuses a start, when the user has no usable image model', async () => {
+    state.imageUsable = false;
+    expect((await post({ action: 'modules' })).json.modules).toEqual([]);
+    expect((await post({ action: 'start', moduleId: 'fixture' })).status).toBe(404);
+  });
 });
 
 describe('POST /api/tutorials/run', () => {

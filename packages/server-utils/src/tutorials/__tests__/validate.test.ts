@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { TutorialModule } from '../types';
-import { csvCells, knownSelectorsOf, unsafeLinkTargets, validateSheet, validateTutorialModule } from '../validate';
+import {
+  csvCells,
+  knownSelectorsOf,
+  MEDIA_MAX_BYTES,
+  unsafeLinkTargets,
+  validateMedia,
+  validateSheet,
+  validateTutorialModule,
+} from '../validate';
 import { CORE_TUTORIAL_CONTENT } from '../content';
 import { FIXTURE_CONTENT } from './fixture';
 
@@ -94,6 +102,49 @@ describe('sheet rules', () => {
   it('accepts a small csv and refuses an oversized one', () => {
     expect(validateSheet({ name: 'a.csv', csv: 'a,b\n1,2\n' })).toEqual([]);
     expect(validateSheet({ name: 'a.csv', csv: 'x'.repeat(70 * 1024) }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('media rules', () => {
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64');
+  const rules = (issues: { rule: string }[]) => issues.map(i => i.rule);
+
+  it('accepts a small png named .png', () => {
+    expect(validateMedia({ name: 'sample.png', mimeType: 'image/png', base64: b64([...PNG, 0]) })).toEqual([]);
+  });
+
+  it('accepts jpeg and webp by their signatures', () => {
+    expect(validateMedia({ name: 'a.jpg', mimeType: 'image/jpeg', base64: b64([0xff, 0xd8, 0xff, 0xe0]) })).toEqual([]);
+    const webp = [0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50];
+    expect(validateMedia({ name: 'a.webp', mimeType: 'image/webp', base64: b64(webp) })).toEqual([]);
+  });
+
+  it('refuses a name that does not end in the type', () => {
+    expect(rules(validateMedia({ name: 'sample.svg', mimeType: 'image/png', base64: b64(PNG) }))).toEqual([
+      'media-name',
+    ]);
+  });
+
+  it('refuses bytes that are not the type they claim', () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+    expect(rules(validateMedia({ name: 'a.png', mimeType: 'image/png', base64: svg }))).toEqual(['media-bytes']);
+  });
+
+  it('refuses something that is not base64', () => {
+    expect(rules(validateMedia({ name: 'a.png', mimeType: 'image/png', base64: 'not base64!' }))).toEqual([
+      'media-bytes',
+    ]);
+  });
+
+  it('refuses a type outside the list', () => {
+    const issues = validateMedia({ name: 'a.svg', mimeType: 'image/svg+xml' as never, base64: b64(PNG) });
+    expect(rules(issues)).toEqual(['media-type']);
+  });
+
+  it('refuses an oversized file', () => {
+    const big = b64([...PNG, ...new Array(MEDIA_MAX_BYTES).fill(0)]);
+    expect(rules(validateMedia({ name: 'a.png', mimeType: 'image/png', base64: big }))).toEqual(['media-size']);
   });
 });
 

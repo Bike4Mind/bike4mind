@@ -50,6 +50,10 @@ export function coreTutorialDepsFor(req: TutorialRequest): TutorialServiceDeps {
       if (!module.sheet) throw new Error(`Tutorial ${module.id} has no sheet`);
       return sheets.ensure(req, { ...module, sheet: module.sheet }, options);
     },
+    ensureMedia: (_userId, module, options) => {
+      if (!module.media) throw new Error(`Tutorial ${module.id} has no media`);
+      return sheets.ensureMedia(req, { ...module, media: module.media }, options);
+    },
     createSession: async module => {
       const name = `${TUTORIAL_SESSION_PREFIX}${module.title}`;
       const { sessionId, asyncPromises } = await getOrCreateSession({

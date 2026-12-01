@@ -12,7 +12,12 @@ import type { FieldMap } from './overrides';
 import { CORE_TUTORIALS, byCoreTutorialRank, resolveCoreTutorial } from './registry';
 import type { TutorialSummary } from './routes/index';
 import { tutorialService } from './service';
-import { coreTutorialAvailable, coreTutorialVisibleTo, filterCoreTutorialsVisibleTo } from './visibility';
+import {
+  coreTutorialAvailable,
+  coreTutorialVisibleTo,
+  filterCoreTutorialsVisibleTo,
+  type UsableModelCheck,
+} from './visibility';
 import type { TutorialModule } from './types';
 import editableFields from './editableFields.json';
 
@@ -33,11 +38,13 @@ export const isCoreAdmin = (req: TutorialRequest) => isFullAdmin(req.user);
 
 /**
  * The service over what this user may run: content that core's registry names, that is switched on there, and
- * that the user may see, on a product surface that is switched on. Everything else is absent, so it answers exactly like an id nobody ever heard of.
+ * that the user may see, on a product surface available to them. Everything else is absent, so it answers exactly
+ * like an id nobody ever heard of. Without `usableModel`, a tutorial that requires a usable model is never available.
  */
-export async function coreServiceFor(req: TutorialRequest) {
+export async function coreServiceFor(req: TutorialRequest, options: { usableModel?: UsableModelCheck } = {}) {
+  const usableModel: UsableModelCheck = options.usableModel ?? (async () => false);
   const seen = await filterCoreTutorialsVisibleTo(req.user!, CORE_TUTORIALS);
-  const available = await Promise.all(seen.map(t => coreTutorialAvailable(t.requires)));
+  const available = await Promise.all(seen.map(t => coreTutorialAvailable(t.requires, { req, usableModel })));
   const visible = new Set(seen.filter((_, i) => available[i]).map(t => t.id));
   const { modules } = await coreContent.resolve();
   return tutorialService({
