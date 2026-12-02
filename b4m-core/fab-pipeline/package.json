@@ -63,6 +63,16 @@
         "types": "./dist/storage/index.d.cts",
         "default": "./dist/storage/index.cjs"
       }
+    },
+    "./chunkTokenLimit": {
+      "import": {
+        "types": "./dist/chunkTokenLimit.d.mts",
+        "default": "./dist/chunkTokenLimit.mjs"
+      },
+      "require": {
+        "types": "./dist/chunkTokenLimit.d.cts",
+        "default": "./dist/chunkTokenLimit.cjs"
+      }
     }
   },
   "files": [

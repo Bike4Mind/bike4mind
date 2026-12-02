@@ -243,6 +243,9 @@ vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
 vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({
   oauthClientRepository: { findByClientId: vi.fn() },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({
+  orgDomainClaimRepository: { findVerifiedJoinableByDomain: vi.fn(async () => null) },
+}));
 vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindAdminRoles(...a) },
 }));

@@ -1,5 +1,4 @@
-import { IProjectRepository } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { IProjectRepository, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const searchProjectsSchema = z.object({

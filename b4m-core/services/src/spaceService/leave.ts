@@ -1,5 +1,4 @@
-import { ConflictError, ISpaceRepository, IUserDocument, isSpaceOwner } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { ConflictError, ISpaceRepository, IUserDocument, isSpaceOwner, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 

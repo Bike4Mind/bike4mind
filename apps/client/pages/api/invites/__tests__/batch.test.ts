@@ -28,6 +28,9 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: any) => 
 const mocks = vi.hoisted(() => ({
   logEvent: vi.fn(),
   findFile: vi.fn(),
+  findGroup: vi.fn(),
+  findSession: () => Promise.resolve({ name: 'Notes' }),
+  findUsers: () => ({ collation: () => ({ lean: () => Promise.resolve([]) }) }),
   createInvite: vi.fn(),
   tryAddWithinLimitFixedWindow: vi.fn(),
   decrementCounter: vi.fn(),
@@ -45,10 +48,10 @@ vi.mock('@bike4mind/database', () => ({
     tryAddWithinLimitFixedWindow: mocks.tryAddWithinLimitFixedWindow,
     decrementCounter: mocks.decrementCounter,
   },
-  User: { find: () => ({ collation: () => ({ lean: () => Promise.resolve([]) }) }) },
+  User: { find: mocks.findUsers },
   FabFile: { findById: mocks.findFile },
-  Group: { findById: vi.fn() },
-  Session: { findById: () => Promise.resolve({ name: 'Notes' }) },
+  Group: { findById: mocks.findGroup },
+  Session: { findById: mocks.findSession },
   Organization: {},
   withTransaction: (fn: any) => fn(),
   fabFileRepository: {},
@@ -58,6 +61,23 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   inviteRepository: {},
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: { findById: mocks.findFile },
+  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: { findById: mocks.findGroup } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: { findById: mocks.findSession },
+  sessionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: { find: mocks.findUsers } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));

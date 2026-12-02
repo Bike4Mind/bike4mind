@@ -59,6 +59,17 @@ vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({
   requestAudioJobCancel: (...a: unknown[]) => mocks.requestAudioJobCancel(...a),
   readAudioJobOutput: (...a: unknown[]) => mocks.readAudioJobOutput(...a),
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/FabFileModel')>()),
+  fabFileRepository: { findById: (...a: unknown[]) => mocks.fabFileFindById(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: {
+    findById: (...a: unknown[]) => mocks.orgFindById(...a),
+    shareable: { findAccessibleById: (...a: unknown[]) => mocks.orgFindAccessibleById(...a) },
+  },
+}));
 vi.mock('@bike4mind/database', () => ({
   fabFileRepository: { findById: (...a: unknown[]) => mocks.fabFileFindById(...a) },
   generationJobRepository: { findById: (...a: unknown[]) => mocks.generationJobFindById(...a) },
@@ -624,7 +635,11 @@ describe('POST /api/ai/sound-effects', () => {
       await promise;
 
       expect(res._getStatusCode()).toBe(200);
-      expect(mocks.resolvePaidCallRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(runBody), undefined);
+      expect(mocks.resolvePaidCallRun).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining(runBody),
+        undefined
+      );
       expect(createInput().run).toEqual(attribution);
       expect(createInput().user.organizationId).toBe('runOrg');
     });

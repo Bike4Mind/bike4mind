@@ -579,6 +579,106 @@
         "types": "./dist/llm/embeddingProviders.d.cts",
         "default": "./dist/llm/embeddingProviders.cjs"
       }
+    },
+    "./settings": {
+      "import": {
+        "types": "./dist/settings/index.d.mts",
+        "default": "./dist/settings/index.mjs"
+      },
+      "require": {
+        "types": "./dist/settings/index.d.cts",
+        "default": "./dist/settings/index.cjs"
+      }
+    },
+    "./organizationService/orgAuthority": {
+      "import": {
+        "types": "./dist/organizationService/orgAuthority.d.mts",
+        "default": "./dist/organizationService/orgAuthority.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/orgAuthority.d.cts",
+        "default": "./dist/organizationService/orgAuthority.cjs"
+      }
+    },
+    "./projectService": {
+      "import": {
+        "types": "./dist/projectService/index.d.mts",
+        "default": "./dist/projectService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/projectService/index.d.cts",
+        "default": "./dist/projectService/index.cjs"
+      }
+    },
+    "./spaceService": {
+      "import": {
+        "types": "./dist/spaceService/index.d.mts",
+        "default": "./dist/spaceService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/spaceService/index.d.cts",
+        "default": "./dist/spaceService/index.cjs"
+      }
+    },
+    "./sharingService": {
+      "import": {
+        "types": "./dist/sharingService/index.d.mts",
+        "default": "./dist/sharingService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/sharingService/index.d.cts",
+        "default": "./dist/sharingService/index.cjs"
+      }
+    },
+    "./userService/disposableEmail": {
+      "import": {
+        "types": "./dist/userService/disposableEmail.d.mts",
+        "default": "./dist/userService/disposableEmail.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/disposableEmail.d.cts",
+        "default": "./dist/userService/disposableEmail.cjs"
+      }
+    },
+    "./generationJobs/apiKey": {
+      "import": {
+        "types": "./dist/generationJobs/apiKey.d.mts",
+        "default": "./dist/generationJobs/apiKey.mjs"
+      },
+      "require": {
+        "types": "./dist/generationJobs/apiKey.d.cts",
+        "default": "./dist/generationJobs/apiKey.cjs"
+      }
+    },
+    "./adminAuditService": {
+      "import": {
+        "types": "./dist/adminAuditService/index.d.mts",
+        "default": "./dist/adminAuditService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/adminAuditService/index.d.cts",
+        "default": "./dist/adminAuditService/index.cjs"
+      }
+    },
+    "./fabFileService/create": {
+      "import": {
+        "types": "./dist/fabFileService/create.d.mts",
+        "default": "./dist/fabFileService/create.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/create.d.cts",
+        "default": "./dist/fabFileService/create.cjs"
+      }
+    },
+    "./fabFileService/delete": {
+      "import": {
+        "types": "./dist/fabFileService/delete.d.mts",
+        "default": "./dist/fabFileService/delete.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/delete.d.cts",
+        "default": "./dist/fabFileService/delete.cjs"
+      }
     }
   },
   "files": [

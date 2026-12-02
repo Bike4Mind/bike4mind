@@ -6,8 +6,13 @@ import type {
   IDataLakeRepository,
   IFallbackLakeSettingsRepository,
 } from '@bike4mind/common';
-import { acceptsConnectorContent, DATA_LAKES, DATALAKE_TAG_PREFIX, normalizeTagPrefix } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
+import {
+  acceptsConnectorContent,
+  DATA_LAKES,
+  DATALAKE_TAG_PREFIX,
+  normalizeTagPrefix,
+  BadRequestError,
+} from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { assertLakeAccess, assertLakeAccessById, assertLakeWritable, isFallbackLake } from './assertLakeAccess';
 import { type LakeAccessLogger } from './resolveLakeReadAccess';

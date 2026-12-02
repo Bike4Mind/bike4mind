@@ -8,20 +8,15 @@ import {
   IUserDocument,
   isLinkOnlyInvite,
 } from '@bike4mind/common';
-import {
-  FabFile,
-  Group,
-  Organization,
-  Session,
-  User,
-  fabFileRepository,
-  sessionRepository,
-  projectRepository,
-  organizationRepository,
-  spaceRepository,
-  inviteRepository,
-} from '@bike4mind/database';
-import { sharingService } from '@bike4mind/services';
+import { FabFile, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { Group } from '@bike4mind/database/models/social/GroupModel';
+import { Organization, organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { inviteRepository } from '@bike4mind/database/models/social/InviteModel';
+import * as sharingService from '@bike4mind/services/sharingService';
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 
