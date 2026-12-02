@@ -15,10 +15,9 @@ const { isFeatureEnabled, setCurrentSession, updateSession, toastError } = vi.ho
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test double for ISessionDocument
 let currentSession: any = { id: 's1', name: 'Chat', forceKnowledgeRetrieval: false };
-let authedSettingsLoaded = true;
 
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
-  useAdminSettingsCache: () => ({ isFeatureEnabled, authedSettingsLoaded }),
+  useAdminSettingsCache: () => ({ isFeatureEnabled }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession, setCurrentSession }),
@@ -35,7 +34,6 @@ describe('DataLakeToggle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     isFeatureEnabled.mockReturnValue(true);
-    authedSettingsLoaded = true;
     currentSession = { id: 's1', name: 'Chat', forceKnowledgeRetrieval: false };
     useDataLakeMode.setState({ enabled: false, seededSessionId: 's1' });
   });
@@ -90,50 +88,5 @@ describe('DataLakeToggle', () => {
     fireEvent.click(screen.getByTestId('datalake-mode-toggle'));
     expect(useDataLakeMode.getState().enabled).toBe(true);
     expect(updateSession).not.toHaveBeenCalled();
-  });
-  describe('before the authed admin settings land', () => {
-    beforeEach(() => {
-      authedSettingsLoaded = false;
-      // EnableDataLakes is not publicSafe: until the authed fetch lands it reads as its default, false.
-      isFeatureEnabled.mockReturnValue(false);
-    });
-
-    it('holds the pill height with a hidden placeholder instead of rendering nothing', () => {
-      wrap(<DataLakeToggle />);
-      const placeholder = screen.getByTestId('datalake-mode-toggle-placeholder');
-      expect(placeholder).toHaveAttribute('aria-hidden', 'true');
-      expect(getComputedStyle(placeholder).height).toBe('32px');
-      expect(screen.queryByTestId('datalake-mode-toggle')).not.toBeInTheDocument();
-    });
-
-    it('swaps the placeholder for the pill once the flag arrives on', () => {
-      const { rerender } = wrap(<DataLakeToggle />);
-      authedSettingsLoaded = true;
-      isFeatureEnabled.mockReturnValue(true);
-      rerender(
-        <CssVarsProvider theme={appTheme}>
-          <DataLakeToggle />
-        </CssVarsProvider>
-      );
-      expect(screen.queryByTestId('datalake-mode-toggle-placeholder')).not.toBeInTheDocument();
-      expect(getComputedStyle(screen.getByTestId('datalake-mode-toggle')).height).toBe('32px');
-    });
-
-    it('drops the placeholder once the flag arrives off', () => {
-      const { container, rerender } = wrap(<DataLakeToggle />);
-      authedSettingsLoaded = true;
-      rerender(
-        <CssVarsProvider theme={appTheme}>
-          <DataLakeToggle />
-        </CssVarsProvider>
-      );
-      expect(container).toBeEmptyDOMElement();
-    });
-
-    it('renders nothing while mode is already on', () => {
-      useDataLakeMode.setState({ enabled: true, seededSessionId: 's1' });
-      const { container } = wrap(<DataLakeToggle />);
-      expect(container).toBeEmptyDOMElement();
-    });
   });
 });

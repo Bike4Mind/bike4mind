@@ -1,4 +1,3 @@
-import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Tooltip from '@mui/joy/Tooltip';
 import WaterOutlinedIcon from '@mui/icons-material/WaterOutlined';
@@ -13,18 +12,12 @@ import useSetDataLakeMode from '@client/app/hooks/useSetDataLakeMode';
  * enables. Rendered in both the main app (SessionTop) and the premium workspace overlay header.
  */
 export default function DataLakeToggle() {
-  const { isFeatureEnabled, authedSettingsLoaded } = useAdminSettingsCache();
+  const { isFeatureEnabled } = useAdminSettingsCache();
   const enabled = useDataLakeMode(s => s.enabled);
   const setMode = useSetDataLakeMode();
 
-  if (enabled) return null;
-  // EnableDataLakes is not publicSafe, so it reads false until the authed settings fetch lands.
-  // Hold the pill's height meanwhile: mounting it late pushed the header row (and the new-chat
-  // splash below it) down 32px after first paint.
-  if (!authedSettingsLoaded) {
-    return <Box aria-hidden data-testid="datalake-mode-toggle-placeholder" sx={{ height: 32, width: 0 }} />;
-  }
   if (!isFeatureEnabled('EnableDataLakes')) return null;
+  if (enabled) return null;
 
   return (
     <Tooltip title="Ground this chat in your Data Lakes" disableInteractive>
