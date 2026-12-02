@@ -59,18 +59,20 @@ export interface LinkedSendRequest {
  * What a synced chat cannot do on the server and so needs a local copy for: a send the server
  * turn cannot run, a rewind of its history, or a Desktop-only capability switched on.
  */
-export type LocalCopyReason =
-  | 'attachment'
-  | 'skill'
-  | 'notes'
-  | 'edit'
-  | 'regenerate'
-  | 'local-model'
-  | 'automated'
-  | 'folder'
-  | 'orchestrate'
-  | 'context'
-  | 'offline';
+export const LOCAL_COPY_REASONS = [
+  'attachment',
+  'skill',
+  'notes',
+  'edit',
+  'regenerate',
+  'local-model',
+  'automated',
+  'folder',
+  'orchestrate',
+  'context',
+  'offline',
+] as const;
+export type LocalCopyReason = (typeof LOCAL_COPY_REASONS)[number];
 
 /**
  * Why this send cannot be a turn of the web session, or null when it can. Only meaningful for a

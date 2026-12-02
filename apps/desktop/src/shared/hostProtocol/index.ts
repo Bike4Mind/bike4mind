@@ -8,6 +8,7 @@ export * from './guards';
 export * from './methodRequirements';
 export * from './methods';
 export * from './payloads';
+export * from './sessionActions';
 export * from './sessionSettings';
 export * from './transport';
 export * from './turnCursor';

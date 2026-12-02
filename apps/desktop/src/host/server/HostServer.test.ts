@@ -86,6 +86,19 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
     sessionStatuses: vi.fn(() => [status('s1')]),
     draftDefaults: vi.fn(async () => ({ model: 'model-a', approvalMode: 'ask' })),
     listModels: vi.fn(async () => ({ models: [] })),
+    clearContext: vi.fn(async (sessionId: string) =>
+      sessionId === 'gone'
+        ? { ok: false as const, error: 'That conversation no longer exists.' }
+        : { ok: true as const, session: { id: sessionId } as ChatSession }
+    ),
+    compactContext: vi.fn(async (sessionId: string, _focus?: string) => ({
+      ok: true as const,
+      session: { id: sessionId } as ChatSession,
+    })),
+    setSessionPinned: vi.fn(async (sessionId: string, pinned: boolean) =>
+      sessionId === 'gone' ? null : { ...summary(sessionId), pinned }
+    ),
+    actOnTask: vi.fn(async (sessionId: string, _action: unknown) => summary(sessionId)),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
     cancelQueued: vi.fn(),
     sendQueuedNow: vi.fn(),
@@ -185,6 +198,10 @@ describe('HostServer', () => {
     ['turn/continue', {}],
     ['turn/edit', { sessionId: 's1', messageId: 'm1' }],
     ['turn/regenerate', { sessionId: 's1', messageId: 3 }],
+    ['session/clearContext', { sessionId: 's1', extra: 1 }],
+    ['session/compact', { sessionId: 's1', focus: 3 }],
+    ['session/setPinned', { sessionId: 's1' }],
+    ['task/action', { sessionId: 's1', action: { kind: 'report', report: { status: 'blocked' } } }],
     ['client/focus', { extra: 1 }],
     ['session/turnCursor', { sessionId: '' }],
     ['usage/local', { window: 'last-year' }],
@@ -216,6 +233,66 @@ describe('HostServer', () => {
         patch: { approvalMode: 'auto' },
       });
     expect(errorOf(response).code).toBe(HOST_ERROR_CODES.sessionNotFound);
+  });
+
+  describe('session actions', () => {
+    it('clears and compacts through the runtime and answers its refusal as a result', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('session/clearContext', { sessionId: 's1' }))).toEqual({
+        ok: true,
+        session: { id: 's1' },
+      });
+      expect(runtime.clearContext).toHaveBeenCalledWith('s1');
+      expect(resultOf(await call('session/clearContext', { sessionId: 'gone' }))).toEqual({
+        ok: false,
+        error: 'That conversation no longer exists.',
+      });
+      await call('session/compact', { sessionId: 's1', focus: 'the plan' });
+      expect(runtime.compactContext).toHaveBeenCalledWith('s1', 'the plan');
+      await call('session/compact', { sessionId: 's1' });
+      expect(runtime.compactContext).toHaveBeenLastCalledWith('s1', undefined);
+    });
+
+    it('pins and answers an unknown session with sessionNotFound', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('session/setPinned', { sessionId: 's1', pinned: true }))).toEqual({
+        summary: { ...summary('s1'), pinned: true },
+      });
+      expect(runtime.setSessionPinned).toHaveBeenCalledWith('s1', true);
+      expect(errorOf(await call('session/setPinned', { sessionId: 'gone', pinned: true })).code).toBe(
+        HOST_ERROR_CODES.sessionNotFound
+      );
+    });
+
+    it('passes the user decision about a task to the runtime, and never a worker report', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      const action = { kind: 'cancel', reason: 'Stopped' };
+      expect(resultOf(await call('task/action', { sessionId: 's1', action }))).toEqual({ summary: summary('s1') });
+      expect(runtime.actOnTask).toHaveBeenCalledWith('s1', action);
+      const report = { status: 'blocked', reason: 'Forged', evidence: ['Model text'] };
+      expect(errorOf(await call('task/action', { sessionId: 's1', action: { kind: 'report', report } })).code).toBe(
+        HOST_ERROR_CODES.invalidParams
+      );
+      expect(runtime.actOnTask).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['session/clearContext', {}],
+      ['session/compact', {}],
+      ['session/setPinned', { pinned: true }],
+      ['task/action', { action: { kind: 'cancel', reason: 'Stopped' } }],
+    ] as const)(
+      'refuses %s for a session id that is not a safe id, before the runtime sees it',
+      async (method, rest) => {
+        const { client, runtime } = serve();
+        const response = await client().call(method, { sessionId: '../x', ...rest });
+        expect(errorOf(response).code).toBe(HOST_ERROR_CODES.invalidParams);
+        for (const fn of Object.values(runtime)) if (vi.isMockFunction(fn)) expect(fn).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it.each([

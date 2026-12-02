@@ -20,7 +20,12 @@ vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
 );
 
-type Wire = { model?: string; messages?: { role: string; content: unknown }[]; tools?: unknown[] };
+type Wire = {
+  model?: string;
+  messages?: { role: string; content: unknown }[];
+  tools?: unknown[];
+  options?: { reasoningEffort?: string };
+};
 
 const HAIKU = 'claude-haiku-4-5-20251001';
 
@@ -198,6 +203,7 @@ describe('ChatService approval judge', () => {
     const [request] = judged;
     expect(request.model).toBe(HAIKU);
     expect(request.tools ?? []).toEqual([]);
+    expect(request.options?.reasoningEffort).toBe('none');
     const body = String(request.messages?.[1]?.content);
     expect(body).toContain('tidy up the repository');
     expect(body).toContain('git frobnicate');

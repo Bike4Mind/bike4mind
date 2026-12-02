@@ -19,6 +19,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'attachments',
   'sessionSettings',
   'turnRevision',
+  'sessionActions',
   'clientRequests',
   'localUsage',
   'turnCursor',

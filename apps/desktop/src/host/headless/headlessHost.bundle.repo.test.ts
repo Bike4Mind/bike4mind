@@ -171,6 +171,7 @@ describePosix('the built b4m-host program', () => {
       'attachments',
       'sessionSettings',
       'turnRevision',
+      'sessionActions',
       'clientRequests',
       'localUsage',
       'turnCursor',
@@ -262,7 +263,10 @@ describePosix('the built b4m-host program', () => {
         }
         cursor = { epoch: cursor.epoch, seq: params.seq };
         const { event } = params;
-        if (event.type === 'start') messages = startReply(messages, event.messageId);
+        if (event.type === 'message') {
+          const arrived = event.message;
+          if (!messages.some(message => message.id === arrived.id)) messages = [...messages, arrived];
+        } else if (event.type === 'start') messages = startReply(messages, event.messageId);
         else messages = messages.map(message => applyLiveEvent(message, event));
         if (event.type === 'done') {
           messages = messages.map(message =>
@@ -278,6 +282,8 @@ describePosix('the built b4m-host program', () => {
         await read();
       },
       pump,
+      /** A fresh read, as opening the session again does. */
+      reread: read,
       messages: () => transcript(messages),
       resyncs: () => resyncs,
       settled: () => !reading,
@@ -481,6 +487,133 @@ describePosix('the built b4m-host program', () => {
     expect(continued).toMatchObject({ ok: false });
     for (const connection of [driver, watcher, late]) connection.child.kill('SIGKILL');
   }, 120_000);
+
+  it('leaves a watching client and one resuming from an old cursor with the host transcript after a clear and a compact', async () => {
+    const driver = connect();
+    const watcher = connect();
+    await initialize(driver);
+    await initialize(watcher);
+    const sessionId = await newSession(driver);
+    await result(driver.request('session/subscribe', { sessionId }));
+    const first = await result<{ messageId: string }>(driver.request('turn/send', { sessionId, text: 'First' }));
+    await finishTurn(driver, sessionId, first.messageId);
+    const view = mirror(watcher, sessionId);
+    await view.open();
+    const oldCursor = (await result<SessionRead>(driver.request('session/get', { sessionId }))).cursor;
+
+    const agree = async (what: string) => {
+      const expected = await hostTranscript(driver, sessionId);
+      await until(() => (view.pump(), JSON.stringify(view.messages()) === JSON.stringify(expected)), what);
+      return expected;
+    };
+
+    const cleared = await result<{ ok: boolean; session?: { messages: ChatMessage[] } }>(
+      driver.request('session/clearContext', { sessionId })
+    );
+    expect(cleared.ok).toBe(true);
+    expect(cleared.session?.messages.at(-1)?.boundary).toEqual({ kind: 'clear' });
+    const afterClear = await agree('equal transcripts after the clear');
+    expect(afterClear).toHaveLength(3);
+    expect(view.resyncs()).toBe(0);
+
+    const second = await result<{ messageId: string }>(driver.request('turn/send', { sessionId, text: 'Second' }));
+    await finishTurn(driver, sessionId, second.messageId);
+    await finishTurn(watcher, sessionId, second.messageId);
+    await view.reread();
+    const beforeCompact = (await result<SessionRead>(driver.request('session/get', { sessionId }))).cursor;
+    const compacted = await result<{ ok: boolean; session?: { messages: ChatMessage[] } }>(
+      driver.request('session/compact', { sessionId, focus: 'the greeting' })
+    );
+    expect(compacted).toMatchObject({ ok: true });
+    expect(compacted.session?.messages.at(-1)?.boundary).toEqual({ kind: 'compact' });
+    const afterCompact = await agree('equal transcripts after the compact');
+    expect(afterCompact.at(-1)?.content).toBe('Hello there.');
+    expect(view.resyncs()).toBe(0);
+
+    // A client reconnecting from a cursor taken before the compact replays its boundary. One from
+    // before the last turn began no longer resolves (a new reply starts a fresh replay window),
+    // so it reads the session again and gets both boundaries from the transcript.
+    const late = connect();
+    await initialize(late);
+    await result(late.request('session/subscribe', { sessionId, after: beforeCompact }));
+    await until(
+      () => sessionEvents(late, sessionId).some(e => e.event.type === 'message'),
+      'the compact boundary replayed to the late client'
+    );
+    const replayed = sessionEvents(late, sessionId).filter(e => e.event.type === 'message');
+    expect(replayed).toHaveLength(1);
+    expect(await hostTranscript(late, sessionId)).toEqual(afterCompact);
+    const stale = connect();
+    await initialize(stale);
+    expect(await stale.request('session/subscribe', { sessionId, after: oldCursor })).toMatchObject({
+      error: { code: HOST_ERROR_CODES.snapshotRequired },
+    });
+    expect(await hostTranscript(stale, sessionId)).toEqual(afterCompact);
+
+    const missing = await driver.request('session/clearContext', { sessionId: 'no-such-session' });
+    expect(missing).toMatchObject({ result: { ok: false } });
+    expect(await driver.request('session/clearContext', { sessionId, extra: 1 })).toMatchObject({
+      error: { code: HOST_ERROR_CODES.invalidParams },
+    });
+    for (const connection of [driver, watcher, late, stale]) connection.child.kill('SIGKILL');
+  }, 120_000);
+
+  it('tells every client of a pin and refuses a task decision on a session with no task', async () => {
+    const first = connect();
+    const second = connect();
+    await initialize(first);
+    await initialize(second);
+    const sessionId = await newSession(first);
+
+    const pinned = await result<{ summary: { id: string; pinned?: boolean } }>(
+      first.request('session/setPinned', { sessionId, pinned: true })
+    );
+    expect(pinned.summary).toMatchObject({ id: sessionId, pinned: true });
+    await until(
+      () =>
+        second.notifications.some(
+          n =>
+            n.method === 'session/summaryChanged' &&
+            (n.params as { summary: { id: string; pinned?: boolean } }).summary.id === sessionId &&
+            (n.params as { summary: { pinned?: boolean } }).summary.pinned === true
+        ),
+      'the pin on the second client'
+    );
+    expect(await first.request('session/setPinned', { sessionId: 'no-such-session', pinned: true })).toMatchObject({
+      error: { code: HOST_ERROR_CODES.sessionNotFound },
+    });
+
+    expect(
+      await first.request('task/action', { sessionId, action: { kind: 'cancel', reason: 'Stopped' } })
+    ).toMatchObject({ error: { message: expect.stringContaining('No structured task') } });
+    const forged = await first.request('task/action', {
+      sessionId,
+      action: { kind: 'report', report: { status: 'blocked', reason: 'Forged', evidence: ['Model text'] } },
+    });
+    expect(forged).toMatchObject({ error: { code: HOST_ERROR_CODES.invalidParams } });
+    first.child.kill('SIGKILL');
+    second.child.kill('SIGKILL');
+  }, 60_000);
+
+  it('still serves a 1.6 client, which uses none of the session actions', async () => {
+    const client = connect();
+    const hello = await result<{ protocol: { major: number; minor: number }; capabilities: string[] }>(
+      client.request('host/initialize', {
+        clientId: 'e2e-16',
+        clientName: 'a 1.6 client',
+        clientVersion: '1',
+        protocol: { major: 1, minor: 6 },
+      })
+    );
+    expect(hello.protocol).toEqual({ major: 1, minor: 6 });
+    expect(hello.capabilities).toContain('sessionActions');
+    const sessionId = await newSession(client);
+    await result(client.request('session/subscribe', { sessionId }));
+    const sent = await result<{ messageId: string }>(client.request('turn/send', { sessionId, text: 'Hi' }));
+    await finishTurn(client, sessionId, sent.messageId);
+    expect(await hostTranscript(client, sessionId)).toHaveLength(2);
+    client.child.kill('SIGKILL');
+  }, 60_000);
 
   it('still serves a 1.3 client', async () => {
     const old = connect();
