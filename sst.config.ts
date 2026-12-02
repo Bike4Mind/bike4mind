@@ -170,6 +170,7 @@ export default $config({
       subscriberFanout,
       scheduleTaskCron,
       allSecrets,
+      contributedSecrets,
       lambdaVpc,
       DEFAULT_LAMBDA_ENVIRONMENT,
       tavernHeartbeatQueue,
@@ -202,6 +203,7 @@ export default $config({
     contributeInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       slackErrorWebhookUrl: secrets.SLACK_ERROR_REPORTING_WEBHOOK_URL,
       // The same WAF log read grant the web function gets, and the web ACL link (undefined on a
@@ -216,6 +218,7 @@ export default $config({
     contributeBobInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       cluster,
       runWorker: bobRunQueueSubscription,
@@ -225,6 +228,7 @@ export default $config({
     contributePiInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       websocketApi,
@@ -250,6 +254,7 @@ export default $config({
     const tavernInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       fabFileBucket,
@@ -277,6 +282,7 @@ export default $config({
     contributeOptiInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       ...(instanceServiceWired
@@ -302,6 +308,7 @@ export default $config({
     const infrastructureContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       contributedQueues,

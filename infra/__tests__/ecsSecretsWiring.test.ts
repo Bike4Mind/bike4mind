@@ -208,6 +208,23 @@ describe('ChatCompletion contributed ECS secrets', () => {
   });
 });
 
+describe('contributed secret delivery', () => {
+  const sstConfig = readFileSync(path.join(REPO_ROOT, 'sst.config.ts'), 'utf8');
+  const generic = readInfra('contributedSecretRouting.ts');
+
+  it('hands every contributeInfra context that receives allSecrets the by-name map', () => {
+    const withAll = [...sstConfig.matchAll(/^\s+allSecrets,$/gm)].length;
+    const withNamed = [...sstConfig.matchAll(/^\s+allSecrets,\n\s+contributedSecrets,$/gm)].length;
+    expect(withAll).toBeGreaterThan(1);
+    expect(withNamed).toBe(withAll);
+  });
+
+  it('routes through generic registries with no package or product names', () => {
+    expect(chatCompletion).toContain('contributedSecretRouting');
+    expect(generic).not.toMatch(/premium|optihashi|overwatch|tavern|sentinel/i);
+  });
+});
+
 describe('Searxng ECS secrets', () => {
   it('delivers the generated secret as a raw env secret instead of plain environment', () => {
     const env = cut(searxngService, '\n    environment: {', '\n    },');

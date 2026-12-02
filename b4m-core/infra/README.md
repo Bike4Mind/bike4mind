@@ -102,6 +102,13 @@ Server code narrows its names with `contributedDlqLabel()` and
 passing them to `getDlqUrl` or `getSourceQueueUrl`; both throw for a dropped or
 undeclared name.
 
+## Contract level
+
+A package may set an integer `contractLevel` (>= 1, default 1) beside `infraResources`.
+Core refuses to evaluate the stage when a package's level is below `REQUIRED_CONTRACT_LEVEL`, so a
+contract change fails at deploy time instead of silently mis-wiring. Packages receive their
+registered secrets by name in the `contributedSecrets` context entry.
+
 ## DLQ registries
 
 `createDlqRegistry` accepts `DlqDescriptor` entries with a non-null source queue.

@@ -1,4 +1,5 @@
 import {
+  assertContractLevels,
   describeDroppedContributions,
   evaluateTier1Secrets,
   formatTier1DeployFailure,
@@ -6,6 +7,7 @@ import {
   type Tier1SecretStatus,
 } from '@bike4mind/infra';
 import {
+  contributedContractLevels,
   contributedInfraResources,
   coreEnvNames,
   coreResourceNames,
@@ -223,6 +225,8 @@ export const secrets = {
   // Set per stage: sst secret set QA_ALARM_SLACK_WEBHOOKS '<json>' --stage <stage>
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
 };
+
+assertContractLevels(contributedContractLevels);
 
 // Without core names, nothing stops a contribution from shadowing a core resource or env var.
 if ((coreResourceNames === null || coreEnvNames === null) && contributedInfraResources.secrets.length > 0) {

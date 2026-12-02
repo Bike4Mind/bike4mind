@@ -228,6 +228,7 @@ export interface CoreQueueNames {
  */
 export interface GeneratedInfraResources {
   contributedInfraResources: InfraResourceContributions;
+  contributedContractLevels?: Readonly<Record<string, number>>;
   coreResourceNames: readonly string[] | null;
   coreEnvNames: readonly string[] | null;
   coreDlqLabels: readonly string[] | null;
@@ -310,4 +311,20 @@ export function partitionContributedQueues(
     }
   }
   return result;
+}
+
+/** Lowest contract level core accepts from a contributing package; raise it when the contract changes shape. */
+export const REQUIRED_CONTRACT_LEVEL = 1;
+
+/** Throws before any resource is created when a package was written against an older contract. */
+export function assertContractLevels(
+  levels: Readonly<Record<string, number>>,
+  required = REQUIRED_CONTRACT_LEVEL
+): void {
+  const stale = Object.entries(levels).filter(([, level]) => level < required);
+  if (stale.length === 0) return;
+  throw new Error(
+    `[infra] contributed package(s) ${stale.map(([name, level]) => `${name} (level ${level})`).join(', ')} ` +
+      `predate contract level ${required}; update them before deploying.`
+  );
 }

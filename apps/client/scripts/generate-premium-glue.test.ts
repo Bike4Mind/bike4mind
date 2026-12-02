@@ -207,6 +207,55 @@ describe('generate-premium-glue.mjs', () => {
     });
   });
 
+  describe('contract level', () => {
+    const INFRA_RESOURCES = 'infra/premium-generated/infraResources.generated.ts';
+    const withLevel = (contractLevel?: unknown, extra: Record<string, unknown> = {}) =>
+      makeTree({
+        premiumDir: true,
+        packages: [
+          {
+            name: '@fixture/fx',
+            dir: 'fx',
+            contributions: {
+              infraResources: { secrets: [{ name: 'EXAMPLE_TOKEN', env: true }] },
+              ...(contractLevel === undefined ? {} : { contractLevel }),
+              ...extra,
+            },
+          },
+        ],
+      });
+
+    it.each([
+      ['absent', undefined, 1],
+      ['3', 3, 3],
+    ])('records level %s as %s', (_label, input, expected) => {
+      const root = withLevel(input);
+      const result = run(root);
+
+      expect(result.status).toBe(0);
+      const out = read(root, INFRA_RESOURCES);
+      expect(out).toContain(`"@fixture/fx": ${expected}`);
+      expect(out).toContain('EXAMPLE_TOKEN');
+      expect(read(root, 'packages/server-utils/src/premium-generated/infraResources.generated.ts')).toContain(
+        `"@fixture/fx": ${expected}`
+      );
+    });
+
+    it.each([0, 1.5, '2', -1, null])('rejects %j', bad => {
+      const result = run(withLevel(bad));
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('contractLevel');
+    });
+
+    it('emits an empty map when no package contributes', () => {
+      const root = makeTree({ premiumDir: true });
+      run(root);
+
+      expect(read(root, INFRA_RESOURCES)).toMatch(/contributedContractLevels: [^=]+= \{\};/);
+    });
+  });
+
   describe('core migrations registry', () => {
     const MIGRATIONS_DIR = 'packages/scripts/migrate/migrations';
     const CORE = `${MIGRATIONS_DIR}/core.generated.ts`;

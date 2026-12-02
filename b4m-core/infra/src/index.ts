@@ -108,6 +108,8 @@ export type {
   PartitionedContributions,
 } from './contributions.js';
 export {
+  assertContractLevels,
+  REQUIRED_CONTRACT_LEVEL,
   EMPTY_INFRA_RESOURCE_CONTRIBUTIONS,
   isValidContributedResourceName,
   partitionContributed,

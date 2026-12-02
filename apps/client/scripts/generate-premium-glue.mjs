@@ -2305,6 +2305,19 @@ const INFRA_RESOURCE_TARGETS = [
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
 const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
 
+// Version of the infra contract a package was written against. Absent means 1; core refuses a
+// package below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
+function readContractLevel(pkg) {
+  const raw = pkg.contributions.contractLevel;
+  if (raw === undefined) return 1;
+  if (!Number.isInteger(raw) || raw < 1) {
+    throw new Error(
+      `[codegen] invalid b4mContributions.contractLevel from package "${pkg.name}": must be an integer >= 1`
+    );
+  }
+  return raw;
+}
+
 function readInfraResources(pkg) {
   const raw = pkg.contributions.infraResources;
   const fail = msg => {
@@ -2476,7 +2489,10 @@ function readCoreDlqLabels() {
 
 function generateInfraResources(packages) {
   const merged = { secrets: [], rotations: [], queues: [] };
+  const contractLevels = {};
   for (const pkg of packages) {
+    if (pkg.contributions.infraResources === undefined && pkg.contributions.contractLevel === undefined) continue;
+    contractLevels[pkg.name] = readContractLevel(pkg);
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
     merged.secrets.push(...secrets);
@@ -2487,6 +2503,7 @@ function generateInfraResources(packages) {
   const content =
     `${GENERATED_BANNER}import type { InfraResourceContributions } from '@bike4mind/infra';\n\n` +
     `export const contributedInfraResources: InfraResourceContributions = ${JSON.stringify(merged, null, 2)};\n\n` +
+    `export const contributedContractLevels: Readonly<Record<string, number>> = ${JSON.stringify(contractLevels, null, 2)};\n\n` +
     `export const coreResourceNames: readonly string[] | null = ${JSON.stringify(coreNames)};\n\n` +
     `export const coreEnvNames: readonly string[] | null = ${JSON.stringify(readCoreEnvNames(coreNames))};\n\n` +
     `export const coreDlqLabels: readonly string[] | null = ${JSON.stringify(readCoreDlqLabels())};\n`;
