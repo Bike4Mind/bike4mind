@@ -5,7 +5,7 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 */
 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
@@ -102,7 +102,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { findArtifactSaveTarget } from '@client/app/utils/artifactPersistence';
 import { useRefreshArtifactOnNewVersion } from '@client/app/hooks/useRefreshArtifactOnNewVersion';
 import { useOpenArtifactFollowsReplies } from '@client/app/hooks/useOpenArtifactFollowsReplies';
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useArtifact } from '@client/app/hooks/data/artifacts';
 import { useArtifactPersistence } from '@client/app/hooks/useArtifactPersistence';
@@ -469,10 +469,16 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
-  // Observes the query useMessageFiles runs (same key) without fetching, to learn when it settled.
-  const { isFetched: messageFilesFetched } = useQuery({
-    queryKey: fabFileKeys.ownBySession(currentSessionId ?? ''),
-    queryFn: skipToken,
+  // Whether the query useMessageFiles runs has answered (data or error, as isFetched), read from
+  // the cache rather than through a second observer, whose options would overwrite that query's.
+  const queryClient = useQueryClient();
+  const subscribeToQueryCache = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient]
+  );
+  const messageFilesFetched = useSyncExternalStore(subscribeToQueryCache, () => {
+    const state = queryClient.getQueryState(fabFileKeys.ownBySession(currentSessionId ?? ''));
+    return !!state && (state.dataUpdateCount > 0 || state.errorUpdateCount > 0);
   });
 
   const pendingMessageFilesRaw = useSessionLayout(s => s.pendingMessageFiles);

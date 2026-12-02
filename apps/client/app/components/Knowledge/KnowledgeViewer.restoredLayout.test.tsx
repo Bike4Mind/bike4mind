@@ -2,7 +2,7 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, act, cleanup, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, skipToken, useQuery } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { HtmlArtifact } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -170,6 +170,20 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(screen.queryByTestId(EMPTY_STATE_TESTID)).toBeNull();
   });
 
+  it('closes a restored empty pane when the message files request failed', async () => {
+    await reloadWithStoredLayout('vertical');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await client.prefetchQuery({
+      queryKey: fabFileKeys.ownBySession('session-A'),
+      queryFn: () => Promise.reject(new Error('files request failed')),
+    });
+
+    render(ui(client));
+    await act(async () => {});
+
+    expect(useSessionLayout.getState().layout).toBe('hide');
+  });
+
   it('keeps a restored pane open while the session doc is not loaded yet', async () => {
     await reloadWithStoredLayout('vertical');
     h.currentSession = null;
@@ -305,5 +319,50 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
     expect(useSessionLayout.getState().recentArtifacts).toEqual([]);
     expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+});
+
+/**
+ * The viewer reads whether the message-files query has answered; it must not attach options of its
+ * own to that query, or a later invalidate (an upload, a delete) skips the real fetch.
+ */
+describe('KnowledgeViewer and the message-files query it reads', () => {
+  beforeEach(() => {
+    h.currentSessionId = 'session-A';
+    h.currentSession = { id: 'session-A', knowledgeIds: [] };
+    h.messageFiles = [];
+    h.systemFilesLoading = false;
+    useSessionLayout.setState({ layout: 'vertical', recentArtifacts: [], artifactData: undefined, previewFile: null });
+  });
+
+  afterEach(() => cleanup());
+
+  it('leaves the owning query enabled and refetchable after the viewer mounts', async () => {
+    const queryKey = fabFileKeys.ownBySession('session-A');
+    const queryFn = vi.fn(async () => [] as unknown[]);
+    const Owner = () => {
+      useQuery({ queryKey, queryFn });
+      return null;
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <Owner />
+          <KnowledgeViewer />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+
+    const query = client.getQueryCache().find({ queryKey });
+    expect(query?.options.queryFn).not.toBe(skipToken);
+    expect(query?.isDisabled()).toBe(false);
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey });
+    });
+    expect(queryFn).toHaveBeenCalledTimes(2);
   });
 });
