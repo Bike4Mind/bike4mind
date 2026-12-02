@@ -151,7 +151,7 @@ describe('useHideableWorkspaces', () => {
 describe('useSessionHomeHref', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
-    h.entitlements = ['optihashi:pro'];
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [{ path: '/opti' }];
   });
 

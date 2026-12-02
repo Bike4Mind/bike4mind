@@ -40,14 +40,15 @@ function findOthersRunningTurn(
 
 /** othersRunningTurn for a live list of turns; lets go of a stalled turn with no new data to re-render on. */
 export function useOthersRunningTurn(turns: readonly Turn[], viewerId: string | null | undefined): string | null {
-  const running = findOthersRunningTurn(turns, viewerId, Date.now());
+  // The clock is state the timer below advances, not read during render.
+  const [now, setNow] = useState(() => Date.now());
+  const running = findOthersRunningTurn(turns, viewerId, now);
   const senderId = running?.senderId ?? null;
   const turnSavedAt = running?.savedAt;
-  const [, recheck] = useState(0);
   useEffect(() => {
     if (turnSavedAt === undefined) return;
     const wait = Math.max(0, turnSavedAt + OTHERS_TURN_STALE_MS - Date.now()) + 1_000;
-    const timer = setTimeout(() => recheck(n => n + 1), wait);
+    const timer = setTimeout(() => setNow(Date.now()), wait);
     return () => clearTimeout(timer);
   }, [turnSavedAt]);
   return senderId;
