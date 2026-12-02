@@ -46,7 +46,14 @@ interface DataInput {
   permissions: string[];
 }
 
-export function useGetUserInvites(userId: string) {
+/**
+ * `refetchOnMount: 'always'` for a view that must open on the server's list (the inbox Invites tab):
+ * the invites subscription can miss an event, and the 2-minute staleTime would then serve the old list.
+ */
+export function useGetUserInvites(
+  userId: string,
+  { refetchOnMount = true }: { refetchOnMount?: boolean | 'always' } = {}
+) {
   return useQuery({
     queryKey: ['invites', 'inbox'],
     queryFn: () => fetchUserInvites(userId),
@@ -57,7 +64,7 @@ export function useGetUserInvites(userId: string) {
     staleTime: 1000 * 60 * 2, // 2 minutes - shorter cache for more responsive UX
     retry: 1,
     refetchOnWindowFocus: true,
-    refetchOnMount: true,
+    refetchOnMount,
     refetchOnReconnect: true,
   });
 }

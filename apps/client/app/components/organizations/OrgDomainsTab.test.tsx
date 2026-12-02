@@ -7,6 +7,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import OrgDomainsTab from './OrgDomainsTab';
 
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
+
 const api = vi.hoisted(() => ({
   fetchClaims: vi.fn(),
   add: vi.fn(),
@@ -101,6 +104,20 @@ describe('OrgDomainsTab', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Join automatically' }));
     await waitFor(() => expect(api.update).toHaveBeenCalledWith('org1', 'c2', { policy: 'auto-join' }));
     expect(within(row).queryByTestId('org-domains-role-select')).not.toBeInTheDocument();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Who can join set to Join automatically'));
+  });
+
+  it('explains the policy lock while unverified and the policy once verified', async () => {
+    renderTab();
+    expect(await screen.findByTestId('org-domains-policy-help')).toHaveTextContent(
+      'Available once the domain is verified.'
+    );
+  });
+
+  it('shows the per-policy help on a verified claim', async () => {
+    api.fetchClaims.mockResolvedValue([{ ...VERIFIED, policy: 'suggest' }]);
+    renderTab();
+    expect(await screen.findByTestId('org-domains-policy-help')).toHaveTextContent('offered this organization to join');
   });
 
   it('adds a domain and surfaces the server error for one already claimed elsewhere', async () => {

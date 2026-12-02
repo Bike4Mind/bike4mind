@@ -9,7 +9,12 @@ const h = vi.hoisted(() => ({
   suggestions: [] as Array<{ spaceId: string; spaceName: string }>,
   join: vi.fn(),
   suggestionsEnabledArg: undefined as boolean | undefined,
+  navigate: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
 }));
+
+vi.mock('sonner', () => ({ toast: h.toast }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: (selector: (s: unknown) => unknown) => selector({ currentUser: { id: 'me', emailVerified: true } }),
@@ -45,9 +50,29 @@ beforeEach(() => {
 describe('SpaceDomainJoinBanner', () => {
   it('offers the suggested Space and joins it', () => {
     renderBanner();
-    expect(screen.getByTestId('space-domain-join-banner')).toHaveTextContent('Guild');
+    expect(screen.getByTestId('space-domain-join-banner')).toHaveTextContent('join the Space Guild');
     fireEvent.click(screen.getByTestId('space-domain-join-btn'));
-    expect(h.join).toHaveBeenCalledWith('s1');
+    expect(h.join).toHaveBeenCalledWith('s1', expect.objectContaining({ onSuccess: expect.any(Function) }));
+  });
+
+  it('toasts the join with an Open action that navigates to the Space', () => {
+    renderBanner();
+    fireEvent.click(screen.getByTestId('space-domain-join-btn'));
+    h.join.mock.calls[0][1].onSuccess();
+    expect(h.toast.success).toHaveBeenCalledWith(
+      'Joined Guild',
+      expect.objectContaining({ action: expect.any(Object) })
+    );
+    h.toast.success.mock.calls[0][1].action.onClick();
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/spaces/$id', params: { id: 's1' } });
+  });
+
+  it('toasts the error when the join fails', () => {
+    renderBanner();
+    fireEvent.click(screen.getByTestId('space-domain-join-btn'));
+    h.join.mock.calls[0][1].onError(new Error('Not allowed'));
+    expect(h.toast.error).toHaveBeenCalledWith('Not allowed');
+    expect(screen.queryByTestId('space-domain-join-error')).not.toBeInTheDocument();
   });
 
   it('renders nothing and asks for nothing with the flag off', () => {
