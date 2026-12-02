@@ -690,10 +690,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     });
     expect(approvalMocks.request).not.toHaveBeenCalled();
     expect(mockAddCredits).not.toHaveBeenCalled();
-    expect(deniedEntries()[0][1]).toMatchObject({
-      organizationId: 'org-9',
-      details: { attemptedAction: 'user.subscription.granted', limitedBy: 'organization', receivedCredits: 98_000 },
-    });
+    expect(deniedEntries()).toHaveLength(0);
   });
 
   it('queues the whole grant for a listed approver with the phrase, whatever the approval settings', async () => {
@@ -742,13 +739,56 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     expect(grantCap.received).toHaveBeenCalledWith('user-1', expect.any(Date));
   });
 
-  it('lets a listed approver grant others past 100,000 at once with the phrase', async () => {
+  it('lets a listed approver grant others past 100,000 at once with the phrase, reading the cap once', async () => {
     grantCap.orgReceived.mockResolvedValue(98_000);
 
     const { res, run } = callAs({ ...teamBody, confirmLargeGrant: true }, APPROVER);
     await run();
 
     expect(res._getStatusCode()).toBe(200);
+    expect(mockAddCredits).toHaveBeenCalledWith(expect.objectContaining({ credits: 5000 }), expect.anything());
+    expect(grantCap.rows.size).toBe(0);
+    // validateGrantSubscription and the delegate target check, each once.
+    expect(mockUserFindById).toHaveBeenCalledTimes(2);
+    // The pre-check read, then the reservation's own read of the audit log.
+    expect(grantCap.orgReceived).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a listed approver grant past 100,000 for a listed approver when the approval settings hold it', async () => {
+    grantCap.orgReceived.mockResolvedValue(98_000);
+    approvalMocks.policy.mockResolvedValueOnce(POLICY);
+
+    const { res, run } = callAs({ ...teamBody, confirmLargeGrant: true }, APPROVER);
+    await run();
+
+    expect(res._getStatusCode()).toBe(202);
+    expect(approvalMocks.request).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ requiredPermission: 'credits:approve_self_grant', requiresFullAdmin: false }),
+      POLICY
+    );
+    expect(mockAddCredits).not.toHaveBeenCalled();
+    expect(grantCap.rows.size).toBe(0);
+  });
+
+  it('runs such a held grant on the listed approval it was queued for, even past the immediate limit', async () => {
+    grantCap.orgReceived.mockResolvedValue(98_000);
+    approvalMocks.policy.mockResolvedValueOnce(POLICY);
+    await callAs({ ...teamBody, confirmLargeGrant: true }, APPROVER).run();
+    const [, queued] = approvalMocks.request.mock.calls[0] as [
+      unknown,
+      { params: Parameters<typeof grantSubscription>[1]; requiredPermission: string },
+    ];
+
+    const otherApprover = {
+      user: { id: 'admin-4', adminPermissions: ['credits:adjust', 'credits:approve_self_grant'] },
+    };
+    await grantSubscription({ ...otherApprover, logger: { info: vi.fn() } } as unknown as Request, queued.params, {
+      id: 'approval-2',
+      requiredPermission: queued.requiredPermission,
+      requestedBy: { id: APPROVER.id, selfIds: [APPROVER.id] },
+    } as unknown as AdminApproval);
+
     expect(mockAddCredits).toHaveBeenCalledWith(expect.objectContaining({ credits: 5000 }), expect.anything());
     expect(grantCap.rows.size).toBe(0);
   });

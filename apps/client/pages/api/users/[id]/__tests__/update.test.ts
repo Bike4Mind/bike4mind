@@ -324,10 +324,8 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     });
     expect(mockAdminUpdateUser).not.toHaveBeenCalled();
     expect(mockRequestApproval).not.toHaveBeenCalled();
-    expect(deniedEntries()[0][1]).toMatchObject({
-      target: { kind: 'user', id: 'other-user' },
-      details: { attemptedAction: 'user.credits.adjusted', requestedCredits: 80_000, refusal: 'confirmation_required' },
-    });
+    // Asking for the phrase is the dialog's round trip, not a refused grant.
+    expect(deniedEntries()).toHaveLength(0);
     expect(grantCap.rows.size).toBe(0);
   });
 

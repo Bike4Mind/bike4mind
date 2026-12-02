@@ -94,7 +94,11 @@ export type CreditGrantCapRequest = {
 export type CreditGrantRefusal = Omit<AdminGrantLimitRefusal, 'code'> & { message: string };
 
 export type CreditGrantCapResult =
-  | { outcome: 'immediate'; release: ReleaseWindow }
+  /**
+   * `aboveStandardLimit`: the grant takes a subject past ADMIN_GRANT_IMMEDIATE_LIMIT, so it passed only on the
+   * actor's raised limit; an approval of it must go to a listed approver, or an unlisted one could not run it.
+   */
+  | { outcome: 'immediate'; release: ReleaseWindow; aboveStandardLimit: boolean }
   | { outcome: 'approval' }
   | { outcome: 'refused'; refusal: CreditGrantRefusal };
 
@@ -118,6 +122,9 @@ const SUBJECTS: Record<
 };
 
 const noRelease: ReleaseWindow = async () => undefined;
+// Recipient holds cover one request: a grant commits in seconds, so a hold its request never released (a timeout,
+// a crash, a failed release) must not block the subject, or count its committed grant twice, for long.
+const HOLD_TTL_MS = 5 * 60 * 1000;
 const formatCredits = (credits: number) => credits.toLocaleString('en-US');
 const windowStart = () => new Date(Date.now() - DAY_MS);
 
@@ -181,7 +188,7 @@ export async function checkCreditGrantCap(
   { reserve = true }: { reserve?: boolean } = {}
 ): Promise<CreditGrantCapResult> {
   const { actor, recipient, organizationId, credits } = request;
-  if (credits <= 0) return { outcome: 'immediate', release: noRelease };
+  if (credits <= 0) return { outcome: 'immediate', release: noRelease, aboveStandardLimit: false };
   const immediateLimit = immediateGrantLimit(actor, request.targetsSelf);
   const confirmed = request.confirmLargeGrant === true && readAdminActionReason(request.reason) !== undefined;
   const hardLimit = request.exemptFromHardLimit ? Number.POSITIVE_INFINITY : ADMIN_GRANT_HARD_LIMIT;
@@ -200,6 +207,8 @@ export async function checkCreditGrantCap(
     needs: 'approval' | 'confirmation' = 'approval'
   ): Promise<CreditGrantCapResult> => {
     const refusal = refusalFor(reason, over, bound, needs);
+    // A missing typed phrase is the dialog's expected round trip, not a refused grant: no critical audit entry.
+    if (reason === 'confirmation_required') return { outcome: 'refused', refusal };
     await writeAudit({
       action: 'user.credits.denied',
       target: { kind: 'user', ...recipient },
@@ -235,7 +244,8 @@ export async function checkCreditGrantCap(
     const reason = request.confirmable === false ? 'approval_unavailable' : 'confirmation_required';
     return refuse(reason, overUnconfirmed, ADMIN_GRANT_IMMEDIATE_LIMIT, 'confirmation');
   }
-  if (!reserve || subjects.length === 0) return { outcome: 'immediate', release: noRelease };
+  const aboveStandardLimit = firstOver(judged, credits, ADMIN_GRANT_IMMEDIATE_LIMIT) !== undefined;
+  if (!reserve || subjects.length === 0) return { outcome: 'immediate', release: noRelease, aboveStandardLimit };
 
   const held: ReleaseWindow[] = [];
   const releaseAll: ReleaseWindow = async () => {
@@ -243,7 +253,7 @@ export async function checkCreditGrantCap(
   };
   try {
     for (const { subject, id } of subjects) {
-      const passed = await reserveWithinWindow(id, SUBJECTS[subject].kind, credits, runLimit, DAY_MS, () =>
+      const passed = await reserveWithinWindow(id, SUBJECTS[subject].kind, credits, runLimit, HOLD_TTL_MS, () =>
         SUBJECTS[subject].audited(id, windowStart())
       );
       if (passed) {
@@ -275,7 +285,7 @@ export async function checkCreditGrantCap(
         );
       }
     }
-    return { outcome: 'immediate', release: releaseAll };
+    return { outcome: 'immediate', release: releaseAll, aboveStandardLimit };
   } catch (error) {
     await releaseAll();
     throw error;
@@ -290,7 +300,7 @@ export async function enforceCreditGrantCap(
   request: CreditGrantCapRequest,
   writeAudit: AdminAuditWriter,
   options?: { reserve?: boolean }
-): Promise<{ outcome: 'immediate'; release: ReleaseWindow } | { outcome: 'approval' }> {
+): Promise<Exclude<CreditGrantCapResult, { outcome: 'refused' }>> {
   const result = await checkCreditGrantCap(request, writeAudit, options);
   if (result.outcome !== 'refused') return result;
   const { message, ...fields } = result.refusal;

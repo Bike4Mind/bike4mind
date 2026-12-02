@@ -134,15 +134,17 @@ describe('checkCreditGrantCap', () => {
 
   describe('any admin with credits:adjust', () => {
     it.each([false, true])(
-      'grants up to 100,000 at once (targetsSelf %s), reserved against the recipient for 24 hours',
+      'grants up to 100,000 at once (targetsSelf %s), held against the recipient for minutes over a 24-hour window',
       async targetsSelf => {
         const before = Date.now();
         const result = await checkCreditGrantCap(request({ credits: 100_000, targetsSelf }), mocks.audit);
 
-        expect(result.outcome).toBe('immediate');
+        expect(result).toMatchObject({ outcome: 'immediate', aboveStandardLimit: false });
         expect(reservations.reserve).toHaveBeenCalledWith(RECIPIENT.id, 'recipientCredits', 100_000, expect.any(Date));
-        const expiresAt = reservations.reserve.mock.calls[0][3] as unknown as Date;
-        expect(expiresAt.getTime() - before).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000);
+        // A hold its request never released must not block the recipient for the whole window.
+        const holdMs = (reservations.reserve.mock.calls[0][3] as unknown as Date).getTime() - before;
+        expect(holdMs).toBeGreaterThan(60 * 1000);
+        expect(holdMs).toBeLessThanOrEqual(10 * 60 * 1000);
         const since = mocks.received.mock.calls[0][1] as Date;
         expect(before - since.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 1000);
         if (result.outcome === 'immediate') await result.release();
@@ -392,10 +394,29 @@ describe('checkCreditGrantCap', () => {
     expect(reservations.rows.size).toBe(0);
   });
 
-  it('writes every refusal to the admin audit log as user.credits.denied', async () => {
+  it('flags an immediate grant that passed only on a listed approver limit', async () => {
     mocks.received.mockResolvedValue(90_000);
 
-    await checkCreditGrantCap(request({ credits: 20_000, attemptedAction: 'user.subscription.granted' }), mocks.audit);
+    const result = await checkCreditGrantCap(confirmed({ actor: APPROVER, credits: 20_000 }), mocks.audit);
+
+    expect(result).toMatchObject({ outcome: 'immediate', aboveStandardLimit: true });
+    if (result.outcome === 'immediate') await result.release();
+  });
+
+  it('writes no audit entry for a refusal that only asks for the typed phrase', async () => {
+    mocks.received.mockResolvedValue(90_000);
+
+    expect(await refusalOf({ credits: 20_000 })).toMatchObject({ reason: 'confirmation_required' });
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it('writes every other refusal to the admin audit log as user.credits.denied', async () => {
+    mocks.received.mockResolvedValue(90_000);
+
+    await checkCreditGrantCap(
+      request({ credits: 20_000, approvalAvailable: false, attemptedAction: 'user.subscription.granted' }),
+      mocks.audit
+    );
 
     expect(mocks.audit).toHaveBeenCalledWith({
       action: 'user.credits.denied',
@@ -406,7 +427,7 @@ describe('checkCreditGrantCap', () => {
         attemptedAction: 'user.subscription.granted',
         requestedCredits: 20_000,
         limitedBy: 'user',
-        refusal: 'confirmation_required',
+        refusal: 'approval_unavailable',
         receivedCredits: 90_000,
         immediateLimit: 100_000,
         approved: false,
@@ -437,7 +458,7 @@ describe('checkCreditGrantCap', () => {
     it('audits an organization refusal with the organization', async () => {
       mocks.orgReceived.mockResolvedValue(95_000);
 
-      expect(await refusalOf({ ...team, credits: 6_000 })).toMatchObject({
+      expect(await refusalOf({ ...team, credits: 6_000, approvalAvailable: false })).toMatchObject({
         subject: 'organization',
         receivedCredits: 95_000,
         remainingCredits: 5_000,

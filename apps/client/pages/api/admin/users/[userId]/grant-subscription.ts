@@ -6,9 +6,9 @@ import { creditGrantNeedsApproval } from '@server/admin/creditGrants/gate';
 import {
   GrantSubscriptionSchema,
   checkGrantSubscriptionCap,
-  grantSubscription,
   grantSubscriptionCredits,
   grantSubscriptionTargetIds,
+  runGrantSubscription,
   validateGrantSubscription,
 } from '@server/admin/creditGrants/grantSubscription';
 import { assertDelegateCanCreditUser } from '@server/admin/creditGrants/delegateTargets';
@@ -58,26 +58,28 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
     };
 
     // Before the approval gate: past the admin's immediate limit the whole grant goes to a listed approver,
-    // whatever the approval settings. grantSubscription reserves it when it runs.
-    const cap = await checkGrantSubscriptionCap(request, params, credits, user, {
-      targetIds,
-      reserve: false,
-      approvalAvailable: true,
-    });
+    // whatever the approval settings. An immediate outcome holds the credits until the grant is done.
+    const cap = await checkGrantSubscriptionCap(request, params, credits, user, { targetIds, approvalAvailable: true });
     if (cap.outcome === 'approval') return queue(LARGE_GRANT_APPROVAL);
-    const gate = await creditGrantNeedsApproval(credits, req.user.id);
-    if (gate.policy) {
-      // A grant to the admin's own account that the approval settings hold still needs a self-grant approver.
-      const targetsSelf = targetIds.some(id => isSelfOrImpersonator(req.user, id));
-      return queue(
-        targetsSelf ? SELF_GRANT_APPROVAL : { requiredPermission: 'credits:adjust', requiresFullAdmin: false },
-        gate.policy
-      );
-    }
     try {
-      return res.status(200).json(await grantSubscription(request, params));
+      const targetsSelf = targetIds.some(id => isSelfOrImpersonator(req.user, id));
+      const gate = await creditGrantNeedsApproval(credits, req.user.id);
+      if (gate.policy) {
+        // The executor judges the grant against the approver's own limit, so one that passed only on this
+        // admin's raised limit, like one to their own account, needs a listed approver.
+        if (targetsSelf) return queue(SELF_GRANT_APPROVAL, gate.policy);
+        if (cap.aboveStandardLimit) return queue(LARGE_GRANT_APPROVAL, gate.policy);
+        return queue({ requiredPermission: 'credits:adjust', requiresFullAdmin: false }, gate.policy);
+      }
+      try {
+        return res
+          .status(200)
+          .json(await runGrantSubscription(request, params, { teamPlan, user, selfGrant: targetsSelf }));
+      } finally {
+        await gate.release();
+      }
     } finally {
-      await gate.release();
+      await cap.release();
     }
   })
 );

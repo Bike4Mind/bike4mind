@@ -31,13 +31,20 @@ const CREDIT_GRANT_ACTIONS_WITH_SUBSCRIPTIONS: readonly AdminAuditAction[] = [
 
 /**
  * Admin grants to one user, for the per-recipient grant cap. Explicit rather than ADMIN_AUDIT_CREDIT_GRANT_ACTIONS,
- * which also holds undo entries (`user.bulk.undone`: reversing a Contain is not a grant) and signup releases.
+ * which also holds undo entries (`user.bulk.undone`: reversing a Contain is not a grant). Signup releases share
+ * `user.credits.adjusted`, so creditGrantsToUser drops them by SIGNUP_RELEASE_SOURCES.
  */
 const RECIPIENT_GRANT_ACTIONS: readonly AdminAuditAction[] = [
   'user.credits.adjusted',
   'user.bulk.credits_adjusted',
   'user.subscription.granted',
 ];
+
+/**
+ * `details.source` of a signup grant paid out late: held-signup-grants/release.ts and release-held-signup-grant.ts
+ * (`held_grant_release`), signup-risk-reviews.ts and unlock-signup-grant.ts (`signup_unlock`). Not admin grants.
+ */
+const SIGNUP_RELEASE_SOURCES = ['held_grant_release', 'signup_unlock'] as const;
 
 /** Admin grants that fund an organization, for the cap on team subscription grants to it. */
 const ORGANIZATION_GRANT_ACTIONS: readonly AdminAuditAction[] = [
@@ -58,6 +65,7 @@ const creditGrantsToUser = (targetUserId: string, since: Date) => ({
   action: { $in: [...RECIPIENT_GRANT_ACTIONS] },
   'details.credits': { $gt: 0 },
   'details.subscriptionType': { $ne: 'team' },
+  'details.source': { $nin: [...SIGNUP_RELEASE_SOURCES] },
 });
 
 const ActorSchema = new Schema(

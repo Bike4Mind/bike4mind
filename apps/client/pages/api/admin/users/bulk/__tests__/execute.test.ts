@@ -121,7 +121,7 @@ describe('POST /api/admin/users/bulk/execute', () => {
     expect(mockExecute).toHaveBeenCalledWith(
       expect.objectContaining({ target }),
       expect.objectContaining({ fullAdmin: true }),
-      { deps: true }
+      { deps: true, capCreditGrant: CAP }
     );
   });
 

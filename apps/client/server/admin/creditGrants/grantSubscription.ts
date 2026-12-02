@@ -107,7 +107,7 @@ const grantAuditWriter =
 /**
  * The per-recipient grant cap (tierCap.ts) for this grant as `req.user`. A team grant's credits count against
  * the organization, not the member, and a subscription grant is exempt from the hard limit: approval is its
- * control. `reserve: false` only reads: the route runs it to choose between granting now and queueing.
+ * control. An `immediate` outcome holds the credits until its `release`.
  */
 export async function checkGrantSubscriptionCap(
   req: Request,
@@ -117,9 +117,8 @@ export async function checkGrantSubscriptionCap(
   {
     targetIds,
     approval,
-    reserve,
     approvalAvailable,
-  }: { targetIds: readonly string[]; approval?: AdminApproval; reserve?: boolean; approvalAvailable: boolean }
+  }: { targetIds: readonly string[]; approval?: AdminApproval; approvalAvailable: boolean }
 ) {
   const team = params.subscriptionType === 'team';
   const organization =
@@ -140,8 +139,7 @@ export async function checkGrantSubscriptionCap(
       reason: params.reason,
       attemptedAction: 'user.subscription.granted',
     },
-    grantAuditWriter(req, approval),
-    { reserve }
+    grantAuditWriter(req, approval)
   );
 }
 
@@ -183,7 +181,11 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
   }
 }
 
-async function runGrantSubscription(
+/**
+ * Runs a grant whose checks the caller has already made (validateGrantSubscription, the delegate target check
+ * and a reserving checkGrantSubscriptionCap); the route uses it so an immediate grant reads all of them once.
+ */
+export async function runGrantSubscription(
   req: Request,
   params: GrantSubscriptionParams,
   {

@@ -244,7 +244,7 @@ export const adminRecentCreditGrantsSchema = z.object({
     z.object({
       at: z.string(),
       credits: z.number(),
-      /** The granting admin's name, or their email when the audit row has no name. */
+      /** The granting admin's name, or 'Unknown admin' when the audit row has none; never their email. */
       grantedBy: z.string(),
     })
   ),

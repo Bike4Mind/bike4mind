@@ -511,6 +511,15 @@ describe('AdminAuditLogRepository.sumCreditsGrantedTo', () => {
         at
       )
     );
+    // Nor a held or risk-reviewed signup grant paid out late, which shares user.credits.adjusted.
+    for (const [source, credits] of [
+      ['held_grant_release', 102_400],
+      ['signup_unlock', 204_800],
+    ] as const) {
+      await adminAuditLogRepository.append(
+        entry({ action: 'user.credits.adjusted', details: { credits, source } }, at)
+      );
+    }
 
     await expect(adminAuditLogRepository.sumCreditsGrantedTo(USER_ID, since)).resolves.toBe(700);
     await expect(adminAuditLogRepository.sumCreditsGrantedTo('nobody', since)).resolves.toBe(0);
@@ -549,6 +558,10 @@ describe('AdminAuditLogRepository.listCreditGrantsTo', () => {
       )
     );
     await adminAuditLogRepository.append(entry({ action: 'user.credits.denied', details: { credits: 3200 } }, hour(7)));
+    // Nor a signup release, which is not an admin grant.
+    await adminAuditLogRepository.append(
+      entry({ action: 'user.credits.adjusted', details: { credits: 6400, source: 'held_grant_release' } }, hour(8))
+    );
 
     const listed = await adminAuditLogRepository.listCreditGrantsTo(USER_ID, since, 3);
 
