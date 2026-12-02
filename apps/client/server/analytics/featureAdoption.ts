@@ -30,7 +30,12 @@ import {
 } from './featureReleases';
 
 const DEADLINE_MS = 15_000;
-export const ADOPTION_GROUP_LIMIT = 5000;
+/**
+ * Distinct users across both periods that one adoption read may return. Each pipeline collapses to one document per
+ * user, so the cap scales with people rather than people x features x periods. Matches POPULATION_USER_LIMIT in
+ * ./featureReleases, which bounds the same loadUserFlags audience check.
+ */
+export const ADOPTION_USER_LIMIT = 20_000;
 export class FeatureAdoptionQueryError extends Error {}
 export class FeatureAdoptionCapacityError extends Error {}
 export class FeatureAdoptionNotFoundError extends Error {}
@@ -46,6 +51,14 @@ export function adoptionWindow(query: FeatureAdoptionQuery, now: Date): FeatureA
   const from = shiftDay(to, 1 - query.days);
   return { from, to, previousFrom: shiftDay(from, -query.days), previousTo: shiftDay(from, -1) };
 }
+
+/** One document per user carrying that user's per-feature, per-period groups, so $limit bounds distinct users. */
+export type UserGroups<T> = { _id: string; groups: T[] };
+
+const perUser: PipelineStage[] = [
+  { $group: { _id: '$_id.userId', groups: { $push: '$$ROOT' } } },
+  { $limit: ADOPTION_USER_LIMIT + 1 },
+];
 
 export type AdoptionGroup = {
   _id: { userId: string; feature: (typeof ADOPTION_FEATURES)[number]; previous: boolean };
@@ -94,7 +107,7 @@ export function adoptionPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
         operations: { $sum: 1 },
       },
     },
-    { $limit: ADOPTION_GROUP_LIMIT + 1 },
+    ...perUser,
   ];
 }
 
@@ -128,14 +141,13 @@ export function outcomesPipeline(query: FeatureAdoptionQuery, window: FeatureAdo
         operations: { $sum: 1 },
       },
     },
-    // One group per user, feature and period, like the ledger, so both share ADOPTION_GROUP_LIMIT fairly.
     {
       $group: {
         _id: { userId: '$_id.userId', feature: '$_id.feature', previous: '$_id.previous' },
         outcomes: { $push: { outcome: '$_id.outcome', reason: '$_id.reason', operations: '$operations' } },
       },
     },
-    { $limit: ADOPTION_GROUP_LIMIT + 1 },
+    ...perUser,
   ];
 }
 
@@ -168,8 +180,10 @@ export function isInAudience(
   return query.accounts === 'all' || external === (query.accounts === 'external');
 }
 
-const tooManyGroups = () =>
-  new FeatureAdoptionCapacityError('Too many user groups. Choose a shorter period or a single client.');
+const tooManyUsers = () =>
+  new FeatureAdoptionCapacityError('Too many users to classify. Choose a shorter period or a single client.');
+
+const distinctUsers = (groups: { _id: { userId: string } }[]) => new Set(groups.map(group => group._id.userId)).size;
 
 export function summarizeAdoption(
   query: FeatureAdoptionQuery,
@@ -182,7 +196,9 @@ export function summarizeAdoption(
   releases: ReleaseHistory = new Map(),
   activeUsers: PopulationGroup[] | null = []
 ): FeatureAdoption {
-  if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
+  if (distinctUsers(groups) > ADOPTION_USER_LIMIT || distinctUsers(outcomeGroups) > ADOPTION_USER_LIMIT) {
+    throw tooManyUsers();
+  }
   const inAudience = (userId: string) => isInAudience(query, users.get(userId), context);
   const eligible = groups.filter(group => inAudience(group._id.userId));
   const eligibleOutcomes = outcomeGroups.filter(group => inAudience(group._id.userId));
@@ -248,18 +264,20 @@ export function summarizeAdoption(
 
 export async function getFeatureAdoption(query: FeatureAdoptionQuery, now = new Date()): Promise<FeatureAdoption> {
   const window = adoptionWindow(query, now);
-  const [groups, outcomeGroups, coverage, context, releases] = await Promise.all([
-    UsageEvent.aggregate<AdoptionGroup>(adoptionPipeline(query, window))
+  const [ledgerUsers, outcomeUsers, coverage, context, releases] = await Promise.all([
+    UsageEvent.aggregate<UserGroups<AdoptionGroup>>(adoptionPipeline(query, window))
       .allowDiskUse(true)
       .option({ maxTimeMS: DEADLINE_MS }),
-    FeatureOperation.aggregate<OutcomeGroup>(outcomesPipeline(query, window))
+    FeatureOperation.aggregate<UserGroups<OutcomeGroup>>(outcomesPipeline(query, window))
       .allowDiskUse(true)
       .option({ maxTimeMS: DEADLINE_MS }),
     loadFeatureCoverage(),
     loadCountingContext(),
     loadReleaseHistory(DEADLINE_MS),
   ]);
-  if (groups.length > ADOPTION_GROUP_LIMIT || outcomeGroups.length > ADOPTION_GROUP_LIMIT) throw tooManyGroups();
+  if (ledgerUsers.length > ADOPTION_USER_LIMIT || outcomeUsers.length > ADOPTION_USER_LIMIT) throw tooManyUsers();
+  const groups = ledgerUsers.flatMap(user => user.groups);
+  const outcomeGroups = outcomeUsers.flatMap(user => user.groups);
   const activeUsers = needsPopulation(query, window, releases) ? await loadActiveUsers(window, DEADLINE_MS) : [];
   const userIds = new Set([...groups, ...outcomeGroups, ...(activeUsers ?? [])].map(group => group._id.userId));
   const users = await loadUserFlags([...userIds], DEADLINE_MS);
