@@ -47,9 +47,21 @@ describe('GET /api/admin/assistant/session', () => {
     const { res, promise } = call({ id: 'admin-1', isAdmin: true });
     await promise;
 
-    expect(mockFindLatest).toHaveBeenCalledWith('admin-1', 'admin-assistant');
+    expect(mockFindLatest).toHaveBeenCalledWith('admin-1', 'admin-assistant', expect.any(Date));
     expect(res._getJSONData()).toEqual({ sessionId: 'session-1' });
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('only reuses a conversation created within the reuse window', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-30T12:00:00Z') });
+    try {
+      mockFindLatest.mockResolvedValue(null);
+      await call({ id: 'admin-1', isAdmin: true }).promise;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(mockFindLatest.mock.calls[0][2]).toEqual(new Date('2026-11-01T12:00:00Z'));
   });
 
   it('returns null when the admin has no conversation yet', async () => {

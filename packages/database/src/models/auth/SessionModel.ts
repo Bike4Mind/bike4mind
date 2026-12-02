@@ -536,15 +536,16 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     }
     return query;
   }
-  async findLatestTemporaryByUserAndSurface(userId: string, surface: string) {
+  /** Sessions created before `createdAfter` are skipped, so a caller can stop reusing one close to its expiry. */
+  async findLatestTemporaryByUserAndSurface(userId: string, surface: string, createdAfter: Date) {
     return this.sessionModel
-      .findOne({ userId, surface, retentionMode: 'temporary' })
+      .findOne({ userId, surface, retentionMode: 'temporary', createdAt: { $gt: createdAfter } })
       .sort({ createdAt: -1, _id: -1 })
       .limit(1);
   }
   async findExpiredTemporarySessionIds(createdBefore: Date, limit: number) {
     const rows = await this.sessionModel
-      .find({ retentionMode: 'temporary', createdAt: { $lt: createdBefore } }, { _id: 1 })
+      .find({ retentionMode: 'temporary', createdAt: { $lt: createdBefore }, legalHold: { $ne: true } }, { _id: 1 })
       .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
       .sort({ createdAt: 1 })
       .limit(limit)

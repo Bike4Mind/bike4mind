@@ -246,7 +246,8 @@ export class ShareableDocumentRepository<T> implements IShareableStaticMethods<T
   ): Promise<T | null> {
     if (!mongoose.isObjectIdOrHexString(id)) return null;
     return this.model.findOne({
-      _id: { $in: id },
+      // A plain id, not `{ $in: id }`: temporarySessionPlugin reads an `$in` as a listing and filters it.
+      _id: id,
       $or: updateAccessArms(user, opts),
     });
   }

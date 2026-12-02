@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { AdminAuditLogModel, FabFile, Quest, Session } from '@bike4mind/database';
-import { ADMIN_ASSISTANT_SURFACE } from '@bike4mind/common';
+import {
+  AdminAuditLogModel,
+  Artifact,
+  ArtifactContent,
+  ArtifactVersion,
+  FabFile,
+  Quest,
+  Session,
+} from '@bike4mind/database';
+import { ADMIN_ASSISTANT_SURFACE, FabFileSourceType } from '@bike4mind/common';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -41,7 +49,7 @@ async function notebook(createdAt: Date, retentionMode?: 'temporary') {
   return String(_id);
 }
 
-async function message(sessionId: string) {
+async function message(sessionId: string, extra: Record<string, unknown> = {}) {
   await Quest.collection.insertOne({
     sessionId,
     timestamp: expired,
@@ -49,7 +57,32 @@ async function message(sessionId: string) {
     type: 'message',
     prompt: 'disposable',
     images: [mediaKey],
+    ...extra,
   });
+}
+
+async function generatedFile(sessionId: string) {
+  const { insertedId } = await FabFile.collection.insertOne({
+    userId: ownerId,
+    createdAt: expired,
+    deletedAt: null,
+    fileName: 'generated.png',
+    filePath: `${new mongoose.Types.ObjectId()}.png`,
+    sourceType: FabFileSourceType.TOOL_GENERATED,
+    sourceMetadata: { sessionId, generatedCopyKey: mediaKey },
+    users: [],
+    tags: [],
+    fileSize: 10,
+  });
+  return insertedId;
+}
+
+async function artifact(sessionId: string) {
+  const id = `artifact-${new mongoose.Types.ObjectId()}`;
+  await Artifact.collection.insertOne({ id, sessionId, userId: ownerId, title: 'disposable', deletedAt: null });
+  await ArtifactVersion.collection.insertOne({ artifactId: id, version: 1 });
+  await ArtifactContent.collection.insertOne({ artifactId: id, version: 1, content: 'disposable' });
+  return id;
 }
 
 async function attachment(sessionId: string) {
@@ -82,7 +115,9 @@ beforeEach(async () => {
   vi.clearAllMocks();
   effects.files.mockReset().mockResolvedValue(undefined);
   effects.media.mockReset().mockResolvedValue(undefined);
-  for (const model of [AdminAuditLogModel, FabFile, Quest, Session]) await model.collection.deleteMany({});
+  for (const model of [AdminAuditLogModel, Artifact, ArtifactContent, ArtifactVersion, FabFile, Quest, Session]) {
+    await model.collection.deleteMany({});
+  }
 });
 
 describe('cleanupExpiredTemporarySessions', () => {
@@ -132,5 +167,56 @@ describe('cleanupExpiredTemporarySessions', () => {
 
     expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
     expect(await Quest.collection.countDocuments({ sessionId: id })).toBe(1);
+  });
+
+  it("deletes the session's tool-generated files, so their media is purged too", async () => {
+    const id = await notebook(expired, 'temporary');
+    await message(id);
+    const fileId = await generatedFile(id);
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: expect.any(Date) });
+    expect(effects.media).toHaveBeenCalledWith(mediaKey);
+  });
+
+  it("hard-deletes the session's artifacts with their versions and content", async () => {
+    const id = await notebook(expired, 'temporary');
+    const artifactId = await artifact(id);
+    const kept = await artifact(await notebook(expired));
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(await Artifact.collection.countDocuments({ id: artifactId })).toBe(0);
+    expect(await ArtifactVersion.collection.countDocuments({ artifactId })).toBe(0);
+    expect(await ArtifactContent.collection.countDocuments({ artifactId })).toBe(0);
+    expect(await Artifact.collection.countDocuments({ id: kept })).toBe(1);
+  });
+
+  it('keeps a held session with its messages and files untouched', async () => {
+    const id = await notebook(expired, 'temporary');
+    await Session.collection.updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: { legalHold: true } });
+    await message(id);
+    const fileId = await attachment(id);
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
+    expect(await Quest.collection.countDocuments({ sessionId: id })).toBe(1);
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: null });
+    expect(effects.files).not.toHaveBeenCalled();
+    expect(effects.media).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole session when one of its messages is held', async () => {
+    const id = await notebook(expired, 'temporary');
+    await message(id, { legalHold: true });
+    const fileId = await attachment(id);
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
+    expect(await Quest.collection.countDocuments({ sessionId: id })).toBe(1);
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: null });
   });
 });

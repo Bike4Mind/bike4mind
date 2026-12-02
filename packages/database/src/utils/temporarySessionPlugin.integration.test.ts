@@ -56,6 +56,17 @@ describe('temporarySessionPlugin reads', () => {
     expect((await Session.findOne({ _id: temporary._id }))?.id).toBe(temporary.id);
   });
 
+  it("opens the owner's temporary session for an update-access check", async () => {
+    const { temporary } = await seed();
+
+    expect(
+      (await sessionRepository.shareable.findUpdateAccessById({ id: 'userA', groups: [] }, temporary.id))?.id
+    ).toBe(temporary.id);
+    expect(
+      await sessionRepository.shareable.findUpdateAccessById({ id: 'userB', groups: [] }, temporary.id)
+    ).toBeNull();
+  });
+
   it('returns temporary sessions to a caller that opts in or names the mode', async () => {
     await seed();
 
@@ -91,6 +102,14 @@ describe('temporarySessionPlugin writes', () => {
     );
   });
 
+  it('refuses to share a temporary session by replace', async () => {
+    const { temporary } = await seed();
+    const replacement = { userId: 'userA', name: 'temporary', retentionMode: 'temporary', isGlobalRead: true };
+
+    await expect(Session.replaceOne({ _id: temporary._id }, replacement)).rejects.toThrow('temporary chat');
+    await expect(Session.findOneAndReplace({ _id: temporary._id }, replacement)).rejects.toThrow('temporary chat');
+  });
+
   it('refuses to save a shared temporary session', async () => {
     const { temporary } = await seed();
     temporary.isGlobalRead = true;
@@ -112,6 +131,40 @@ describe('temporarySessionPlugin writes', () => {
     await Session.updateOne({ _id: temporary._id }, { $set: { retentionMode: 'standard' } });
 
     expect((await Session.findById(temporary._id))?.retentionMode).toBe('temporary');
+  });
+});
+
+describe('temporary session repository selectors', () => {
+  async function insertTemporary(createdAt: Date, extra: Record<string, unknown> = {}) {
+    const _id = new mongoose.Types.ObjectId();
+    await Session.collection.insertOne({
+      _id,
+      userId: 'userA',
+      name: 'temporary',
+      surface: ADMIN_ASSISTANT_SURFACE,
+      retentionMode: 'temporary',
+      createdAt,
+      deletedAt: null,
+      ...extra,
+    });
+    return String(_id);
+  }
+
+  it('never selects a held session for the expiry sweep', async () => {
+    const expired = await insertTemporary(new Date('2026-01-01'));
+    await insertTemporary(new Date('2026-01-02'), { legalHold: true });
+
+    expect(await sessionRepository.findExpiredTemporarySessionIds(new Date('2026-02-01'), 10)).toEqual([expired]);
+  });
+
+  it('hands out the latest conversation only when it was created after the bound', async () => {
+    const latest = await insertTemporary(new Date('2026-01-10'));
+    await insertTemporary(new Date('2026-01-05'));
+
+    const found = (bound: Date) =>
+      sessionRepository.findLatestTemporaryByUserAndSurface('userA', ADMIN_ASSISTANT_SURFACE, bound);
+    expect((await found(new Date('2026-01-01')))?.id).toBe(latest);
+    expect(await found(new Date('2026-01-10'))).toBeNull();
   });
 });
 

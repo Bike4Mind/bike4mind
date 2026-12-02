@@ -12,13 +12,21 @@ import { ForbiddenError } from './errors';
  *
  * The list/search exclusion is enforced in the Session model (temporarySessionPlugin in
  * packages/database), so a new listing is safe without knowing the mode exists. Writers that move
- * one specific session's content elsewhere call assertSessionNotTemporary at their entry point;
- * apps/client/server/sessions/temporarySessionGuards.repo.test.ts lists every one of them.
+ * one specific session's content elsewhere call assertSessionNotTemporary at their entry point.
+ * apps/client/server/sessions/temporarySessionGuards.repo.test.ts checks that each entry point its
+ * patterns find names the guard; it does not prove where the guard sits, so the riskiest doors
+ * (clone, publish, memory) also have behavioral tests.
  */
 export const SESSION_RETENTION_MODES = ['standard', 'temporary'] as const;
 export type SessionRetentionMode = (typeof SESSION_RETENTION_MODES)[number];
 
 export const TEMPORARY_SESSION_RETENTION_DAYS = 30;
+
+/**
+ * A surface that reuses its latest temporary session (the admin assistant panel) stops reusing it
+ * after this many days, so the conversation it hands out is never one the cleanup is about to delete.
+ */
+export const TEMPORARY_SESSION_REUSE_DAYS = TEMPORARY_SESSION_RETENTION_DAYS - 1;
 
 /** The query option that lets a read see temporary sessions; see temporarySessionPlugin. */
 export const INCLUDE_TEMPORARY_SESSIONS_OPTION = 'includeTemporary' as const;

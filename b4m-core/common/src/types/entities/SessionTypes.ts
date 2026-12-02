@@ -1286,10 +1286,15 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    */
   findRecentlyUpdatedByUserId: (userId: string) => Promise<ISessionDocument | null>;
   /**
-   * The user's most recently created, live temporary session on `surface`; null when there is none.
-   * One of the few reads that opts in to temporary sessions (see sessionRetention.ts).
+   * The user's most recently created, live temporary session on `surface` created after
+   * `createdAfter`; null when there is none. One of the few reads that opts in to temporary
+   * sessions (see sessionRetention.ts).
    */
-  findLatestTemporaryByUserAndSurface: (userId: string, surface: string) => Promise<ISessionDocument | null>;
+  findLatestTemporaryByUserAndSurface: (
+    userId: string,
+    surface: string,
+    createdAfter: Date
+  ) => Promise<ISessionDocument | null>;
   /**
    * Ids of temporary sessions (deleted or not) created before `createdBefore`, oldest first, at most
    * `limit`. Feeds the temporary-session cleanup job.

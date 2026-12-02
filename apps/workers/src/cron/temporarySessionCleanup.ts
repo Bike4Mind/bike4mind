@@ -1,5 +1,8 @@
-import { chargedBytes, storageOwnerOf, TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
+import { chargedBytes, FabFileSourceType, storageOwnerOf, TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
 import {
+  Artifact,
+  ArtifactContent,
+  ArtifactVersion,
   FabFile,
   Quest,
   Session,
@@ -31,8 +34,11 @@ type CleanupOptions = { now?: Date; deadline?: number; logger?: Logger };
  * Hard-deletes temporary sessions (see b4m-core/common/src/sessionRetention.ts) created more than
  * TEMPORARY_SESSION_RETENTION_DAYS ago, with their messages, uploaded attachments and generated media.
  * Expiry runs from creation, not last activity, so a chat is never kept past 30 days by being reused.
- * AdminAuditLog rows are a separate collection and are kept. Runs inside the organization retention
- * cron (organizationRetention.ts), which carries its dead-letter queue.
+ * Tool-generated files (linked by `sourceMetadata.sessionId`) and artifacts (linked by
+ * `Artifact.sessionId`) go with it. A legal hold on the session, or on any of its messages or files,
+ * keeps the whole session; the sweep skips it. AdminAuditLog rows are a separate collection and are
+ * kept. Runs inside the organization retention cron (organizationRetention.ts), which carries its
+ * dead-letter queue.
  */
 export async function cleanupExpiredTemporarySessions({
   now = new Date(),
@@ -57,11 +63,23 @@ export async function cleanupExpiredTemporarySessions({
 
 /** Returns false when generated media is left for the next run; the session row stays as its index. */
 async function deleteTemporarySession(id: string, { deadline, logger }: { deadline: number; logger: Logger }) {
-  const session = await Session.findOne({ _id: id, retentionMode: 'temporary' }).setOptions({ includeDeleted: true });
+  const session = await Session.findOne({ _id: id, retentionMode: 'temporary', legalHold: { $ne: true } }).setOptions({
+    includeDeleted: true,
+  });
   if (!session) return false;
+  if (await holdsContent(id, session.userId)) {
+    logger.warn('Temporary session cleanup skipped a session with held content', { sessionId: id });
+    return false;
+  }
 
   const attachments = await FabFile.find({ sessionId: id, userId: session.userId });
-  for (const file of attachments) await deleteAttachment(file, logger);
+  const generated = await FabFile.find({
+    sourceType: FabFileSourceType.TOOL_GENERATED,
+    'sourceMetadata.sessionId': id,
+    userId: session.userId,
+  });
+  // Generated files go first: a live one keeps its media key retained, which would stall the purge below.
+  for (const file of [...generated, ...attachments]) await deleteAttachment(file, logger);
 
   if (!session.deletedAt) {
     await withTransaction(() =>
@@ -90,9 +108,31 @@ async function deleteTemporarySession(id: string, { deadline, logger }: { deadli
   );
   if (leftovers.leftoverKeys.length > 0 || leftovers.leftoverSessionIds.length > 0) return false;
 
+  await deleteSessionArtifacts(id);
   await Quest.deleteMany({ sessionId: id }, { hardDelete: true });
   await Session.deleteOne({ _id: id }, { hardDelete: true });
   return true;
+}
+
+/** Message- and file-level holds; the session-level hold is checked by the selector and the re-read above. */
+async function holdsContent(sessionId: string, userId: string): Promise<boolean> {
+  const heldMessage = await Quest.exists({ sessionId, legalHold: true }).setOptions({ includeDeleted: true });
+  if (heldMessage) return true;
+  const heldFile = await FabFile.exists({
+    userId,
+    legalHold: true,
+    $or: [{ sessionId }, { sourceType: FabFileSourceType.TOOL_GENERATED, 'sourceMetadata.sessionId': sessionId }],
+  }).setOptions({ includeDeleted: true });
+  return Boolean(heldFile);
+}
+
+/** Artifact is not a soft-delete model, so these are hard deletes; versions and content key on Artifact.id. */
+async function deleteSessionArtifacts(sessionId: string) {
+  const artifactIds = (await Artifact.find({ sessionId }, { id: 1 }).lean()).map(row => row.id);
+  if (artifactIds.length === 0) return;
+  await ArtifactContent.deleteMany({ artifactId: { $in: artifactIds } });
+  await ArtifactVersion.deleteMany({ artifactId: { $in: artifactIds } });
+  await Artifact.deleteMany({ sessionId });
 }
 
 async function deleteAttachment(file: InstanceType<typeof FabFile>, logger: Logger) {
