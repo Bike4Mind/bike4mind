@@ -68,7 +68,6 @@ import { MessageSessionDialog } from './MessageSessionDialog';
 import {
   AgentsIcon,
   ArrowLeftIcon,
-  ArtifactIcon,
   CheckIcon,
   ChevronIcon,
   MissionControlIcon,
@@ -1183,7 +1182,6 @@ export function SessionList({
   onToggleCollapsed,
   onSelect,
   onCreate,
-  onOpenArtifacts,
   onOpenMissionControl,
   onCreateInProject,
   onCreateInSection,
@@ -1220,7 +1218,6 @@ export function SessionList({
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
   onCreate: () => void;
-  onOpenArtifacts: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
   /** New session in the project at `directory` on `hostId`; see ProjectGroup. */
@@ -1754,9 +1751,6 @@ export function SessionList({
         {onNewSessionOnHost && onAddProject && (
           <HostNewMenu onNewSessionOnHost={onNewSessionOnHost} onAddProject={onAddProject} />
         )}
-        {/* Not scoped to the open session: the list is the server's, so it spans machines and
-            outlives the local session files. */}
-        <NavItem icon={<ArtifactIcon />} label="Artifacts" onClick={onOpenArtifacts} testId="chat-artifacts-btn" />
         {onOpenMissionControl && (
           <NavItem
             icon={<MissionControlIcon />}
