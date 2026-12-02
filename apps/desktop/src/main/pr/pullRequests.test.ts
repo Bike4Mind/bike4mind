@@ -15,6 +15,9 @@ import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { AutoFixAttemptsPreference } from './AutoFixAttemptsPreference';
 import { registerAutoFixAttemptsIpc } from './autoFixAttemptsIpc';
+import { PrAutomationDefaultsPreference } from './PrAutomationDefaultsPreference';
+import { registerPrAutomationDefaultsIpc } from './prAutomationDefaultsIpc';
+import { DEFAULT_PR_AUTOMATIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
 import {
   countChecks,
   type PrSummaryEvent,
@@ -2085,6 +2088,186 @@ describe('auto-fix attempts setting', () => {
     it('reads a stored value back after a restart', async () => {
       const { call } = await setup('{"attempts":12}');
       expect(await call(IPC_CHANNELS.prGetAutoFixAttempts)).toBe(12);
+    });
+  });
+});
+
+describe('PR automation defaults', () => {
+  const SESSION = 'session-1';
+  const ALL_ON: PrAutomationDefaults = { autoFix: true, autoMerge: true, autoArchive: true };
+
+  function setup(defaults: PrAutomationDefaults | (() => PrAutomationDefaults), initial = snapshot()) {
+    const read = typeof defaults === 'function' ? defaults : () => defaults;
+    const store = tempStore();
+    const fake = fakeGithub(initial);
+    const out = collector();
+    const monitor = new TrackedMonitor({
+      store,
+      github: fake.github,
+      chat: {
+        isCode: async () => true,
+        project: async () => null,
+        archive: async () => undefined,
+        isBusy: () => false,
+        startAutoFix: async () => ({ ok: false as const, busy: true, error: 'busy' }),
+      },
+      emit: out.emit,
+      logger: quietLogger,
+      batchWindowMs: 0,
+      automationDefaults: async () => read(),
+    });
+    const detect = (url = REF.url) =>
+      monitor.observeToolEnd(SESSION, {
+        id: 'c1',
+        name: 'bash_execute',
+        input: { command: 'gh pr create --fill' },
+        status: 'done',
+        preview: `${url}\n`,
+      });
+    return { store, fake, out, monitor, detect };
+  }
+
+  it('turns on every default for a newly bound PR', async () => {
+    const { store, monitor, detect } = setup(ALL_ON);
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({
+      autoFix: true,
+      autoFixAttempts: 0,
+      autoFixMax: DEFAULT_AUTO_FIX_ATTEMPTS,
+      autoMerge: true,
+      autoMergeMode: 'desktop',
+      autoArchive: true,
+    });
+    monitor.dispose();
+  });
+
+  it('turns on only the defaults that are on', async () => {
+    const { store, monitor, detect } = setup({ ...DEFAULT_PR_AUTOMATIONS, autoArchive: true });
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding?.autoArchive).toBe(true);
+    expect(binding?.autoFix).toBeUndefined();
+    expect(binding?.autoMerge).toBeUndefined();
+    monitor.dispose();
+  });
+
+  it('leaves everything off with the defaults off', async () => {
+    const { store, fake, monitor, detect } = setup(DEFAULT_PR_AUTOMATIONS);
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    expect(fake.calls).toEqual(['snapshot']);
+    monitor.dispose();
+  });
+
+  it('turns nothing on for a PR already merged when it is bound', async () => {
+    const { store, monitor, detect } = setup(ALL_ON, snapshot({ state: 'MERGED' }));
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    monitor.dispose();
+  });
+
+  it('keeps the bind and says why when auto-merge cannot be armed', async () => {
+    const noMethod = snapshot({ repoSettings: { autoMergeAllowed: false, allowedMethods: [] } });
+    const { store, out, monitor, detect } = setup(ALL_ON, noMethod);
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({ number: 611, autoFix: true, autoArchive: true });
+    expect((await store.get(SESSION))?.autoMerge).not.toBe(true);
+    expect(out.last().autoMerge.error).toBe('Auto-merge was not turned on: This repository allows no merge method.');
+    monitor.dispose();
+  });
+
+  it('does not re-enable automations on a dismissed PR detected again', async () => {
+    const { store, monitor, detect } = setup(ALL_ON);
+    await store.set(SESSION, { ...REF, source: 'shell', boundAt: '', dismissed: true });
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toEqual({ ...REF, source: 'shell', boundAt: '', dismissed: true });
+    monitor.dispose();
+  });
+
+  it('leaves a PR bound before the defaults changed as it was', async () => {
+    let defaults = DEFAULT_PR_AUTOMATIONS;
+    const { store, monitor, detect } = setup(() => defaults);
+    detect();
+    await monitor.idle();
+    defaults = ALL_ON;
+    await monitor.refresh(SESSION);
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    monitor.dispose();
+  });
+
+  describe('preference and IPC', () => {
+    async function ipcSetup(stored?: string) {
+      const file = join(await mkdtemp(join(tmpdir(), 'b4m-pr-defaults-')), 'pr-automation-defaults.json');
+      if (stored !== undefined) await writeFile(file, stored);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerPrAutomationDefaultsIpc(
+        {
+          handle: (channel: string, listener: (...args: never[]) => unknown) =>
+            void handlers.set(channel, listener as never),
+        },
+        new PrAutomationDefaultsPreference(file)
+      );
+      const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender: {} }, ...args);
+      return { file, call };
+    }
+
+    it('answers all off when nothing is stored', async () => {
+      const { call } = await ipcSetup();
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual(DEFAULT_PR_AUTOMATIONS);
+    });
+
+    it('saves one default and keeps the others', async () => {
+      const { file, call } = await ipcSetup();
+      await call(IPC_CHANNELS.prSetAutomationDefault, 'autoFix', true);
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoArchive', true)).toEqual({
+        autoFix: true,
+        autoMerge: false,
+        autoArchive: true,
+      });
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ autoFix: true, autoMerge: false, autoArchive: true });
+    });
+
+    it('keeps both of two toggles sent at once', async () => {
+      const { call } = await ipcSetup();
+      await Promise.all([
+        call(IPC_CHANNELS.prSetAutomationDefault, 'autoFix', true),
+        call(IPC_CHANNELS.prSetAutomationDefault, 'autoMerge', true),
+      ]);
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
+        autoFix: true,
+        autoMerge: true,
+        autoArchive: false,
+      });
+    });
+
+    it('saves anything but true as off, and refuses an unknown option', async () => {
+      const { call } = await ipcSetup('{"autoMerge":true}');
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoMerge', 'yes')).toMatchObject({ autoMerge: false });
+      await expect(call(IPC_CHANNELS.prSetAutomationDefault, 'dropTables', true)).rejects.toThrow('Unknown option.');
+    });
+
+    it.each(['not json', '7', '{"autoFix":"true","autoMerge":1}'])('reads a damaged file as all off: %s', async raw => {
+      const { call } = await ipcSetup(raw);
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual(DEFAULT_PR_AUTOMATIONS);
+    });
+
+    it('reads a stored value back after a restart', async () => {
+      const { call } = await ipcSetup('{"autoArchive":true}');
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
+        autoFix: false,
+        autoMerge: false,
+        autoArchive: true,
+      });
     });
   });
 });

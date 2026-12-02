@@ -7,6 +7,8 @@ import type { SessionStore } from '../chat/SessionStore';
 import { currentBranch } from '../chat/project/git';
 import { AutoFixAttemptsPreference } from './AutoFixAttemptsPreference';
 import { registerAutoFixAttemptsIpc } from './autoFixAttemptsIpc';
+import { PrAutomationDefaultsPreference } from './PrAutomationDefaultsPreference';
+import { registerPrAutomationDefaultsIpc } from './prAutomationDefaultsIpc';
 import { runGh } from './gh';
 import { PrGithub } from './github';
 import { PrBindingStore } from './PrBindingStore';
@@ -18,6 +20,8 @@ export interface RegisterPullRequestsOptions {
   path: string;
   /** Where the Settings auto-fix attempt budget is kept. */
   autoFixAttemptsPath: string;
+  /** Where the Settings defaults for a new PR's automations are kept. */
+  automationDefaultsPath: string;
   /** Lazy, because the service is built after this and is only needed once a session acts. */
   chat: () => ChatService;
   store: SessionStore;
@@ -32,8 +36,10 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
   const { store, logger, send, chat, sessionSummary } = options;
   const watchedSenders = new Set<number>();
   const autoFixAttempts = new AutoFixAttemptsPreference(options.autoFixAttemptsPath);
+  const automationDefaults = new PrAutomationDefaultsPreference(options.automationDefaultsPath);
   const monitor = new PrMonitor({
     autoFixAttempts: () => autoFixAttempts.read(),
+    automationDefaults: () => automationDefaults.read(),
     store: new PrBindingStore(options.path),
     github: new PrGithub(runGh),
     logger,
@@ -105,5 +111,6 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
     preference: autoFixAttempts,
     apply: attempts => monitor.setAutoFixAttempts(attempts),
   });
+  registerPrAutomationDefaultsIpc(ipcMain, automationDefaults);
   return monitor;
 }

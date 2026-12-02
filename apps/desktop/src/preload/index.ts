@@ -615,6 +615,9 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.prSetOption, sessionId, option, enabled),
     getAutoFixAttempts: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutoFixAttempts),
     setAutoFixAttempts: (attempts: number) => ipcRenderer.invoke(IPC_CHANNELS.prSetAutoFixAttempts, attempts),
+    getAutomationDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutomationDefaults),
+    setAutomationDefault: (option: PrOption, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.prSetAutomationDefault, option, enabled),
     onStateChanged: listener => {
       const handler = (_event: unknown, state: PrBarState) => listener(state);
       ipcRenderer.on(IPC_CHANNELS.prStateChanged, handler);

@@ -677,6 +677,7 @@ export function registerChat(
   const pullRequests = registerPullRequests({
     path: join(userData, 'pull-requests.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
     chat: () => service,
     store,
     logger,
