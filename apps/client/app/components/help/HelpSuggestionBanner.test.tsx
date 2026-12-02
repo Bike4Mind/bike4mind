@@ -5,6 +5,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import HelpSuggestionBanner, { useDismissedHelpSuggestions } from './HelpSuggestionBanner';
 import OrgFormSaveBar from '../organizations/OrgFormSaveBar';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 // Control the current route path per-test.
 let mockPathname = '/projects';
@@ -100,8 +101,7 @@ describe('HelpSuggestionBanner', () => {
   });
 
   it('stacks below the phone nav drawer and above page content', () => {
-    // Same z-index expression the Notebook layout gives the fixed nav drawer on phones.
-    const drawerZIndex = 'var(--joy-zIndex-drawer, 1200)';
+    const drawerZIndex = NAV_DRAWER_Z_INDEX;
     const resolve = (value: string) => {
       const withFallback = value.replace(/var\(--[\w-]+,\s*(\d+)\)/g, '$1');
       const [, base, offset] = /^calc\((\d+) - (\d+)\)$/.exec(withFallback) ?? [null, withFallback, '0'];
