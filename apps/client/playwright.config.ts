@@ -301,7 +301,7 @@ const config = defineConfig({
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },
-    // Per-spec test projects (each depends only on its own setup)
+    // Per-spec test projects (each depends on its own setup, plus any `after` projects)
     ...specProjects.map(
       ({ name, testMatch, auth, after }: { name: string; testMatch: RegExp; auth: string; after?: string[] }) => ({
         name,
