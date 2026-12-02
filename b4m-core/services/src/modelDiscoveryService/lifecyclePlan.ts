@@ -19,6 +19,7 @@ import {
   claimedGroups,
   describeSchemaIssues,
   relativeGap,
+  reportsSunset,
   snapshotAliasOf,
   type CatalogWritePlan,
 } from './catalogWrite';
@@ -584,17 +585,21 @@ export function planLifecycle(plannerInput: LifecyclePlanInput): LifecyclePlan {
 
     const row = planned === undefined ? undefined : rows[planned];
     if (planned !== undefined && row?.source === 'discovery') {
+      const sourceSunset = reportsSunset(row.patch.lifecycle, input.runStartedAt.toISOString().slice(0, 10));
       const merged = { ...row.patch, lifecycle };
       const claimed = claimedGroups(merged, new Set<FieldGroup>([...row.ownedGroups, 'lifecycle']), undefined);
       rows[planned] = {
         ...row,
         patch: merged,
         ownedGroups: claimed,
-        contributors: claimed.map(group =>
-          group === 'lifecycle'
-            ? { group, source: ABSENCE_SOURCE }
-            : (row.contributors?.find(entry => entry.group === group) ?? { group, source: DISCOVERY_CONTRIBUTOR })
-        ),
+        contributors: claimed.map(group => {
+          const held = row.contributors?.find(entry => entry.group === group);
+          if (group === 'lifecycle') {
+            // A sunset the folded row already reports keeps its source's credit, so recovery leaves it alone.
+            return sourceSunset && held ? held : { group, source: ABSENCE_SOURCE };
+          }
+          return held ?? { group, source: DISCOVERY_CONTRIBUTOR };
+        }),
         note: `${row.note}+${ABSENCE_NOTE_PREFIX}${input.runStartedAt.toISOString()}`,
       };
       diff[planned] = {

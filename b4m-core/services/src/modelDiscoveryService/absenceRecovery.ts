@@ -66,6 +66,9 @@ export function planAbsenceRecovery(
   if (at < 0) return null;
   const graduation = discovery[at];
   if (discovery.slice(0, at).some(sourceBacked)) return null;
+  // A graduation folded into a row whose own sunset a source reported carries that source's credit.
+  const graduationCredit = lifecycleCredit(graduation);
+  if (graduationCredit !== undefined && graduationCredit !== ABSENCE_SOURCE) return null;
 
   const ceded: IModelCatalogRow = {
     ...inForce,

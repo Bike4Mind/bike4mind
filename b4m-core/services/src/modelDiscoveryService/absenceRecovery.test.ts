@@ -168,6 +168,13 @@ describe('planAbsenceRecovery', () => {
     expect(await recover(catalog, { status: 'active' })).toBeNull();
   });
 
+  it('leaves a graduation folded into a row whose sunset a source reported', async () => {
+    const catalog = new FakeCatalogRepository();
+    await lifecycleRow(catalog, '2026-08-03', GRADUATED, 'models.dev', 'discovery:absence@2026-08-03T06:00:00.000Z');
+
+    expect(await recover(catalog, { status: 'active' })).toBeNull();
+  });
+
   it('leaves a deprecation with no graduation in its history', async () => {
     const catalog = new FakeCatalogRepository();
     await appendSeedRow(catalog);
