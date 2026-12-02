@@ -1,5 +1,6 @@
 package com.bike4mind.app.share
 
+import com.bike4mind.app.ui.TopBarIconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,7 +83,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.share_title)) },
-                navigationIcon = { TextButton(onClick = onCancel) { Text(stringResource(R.string.share_cancel)) } },
+                navigationIcon = { TopBarIconButton(R.drawable.ic_close, stringResource(R.string.share_cancel), onCancel, Modifier.testTag("share-cancel-btn")) },
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),
