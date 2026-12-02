@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ModelInfo } from '@bike4mind/common';
@@ -99,6 +99,7 @@ vi.mock('@client/app/hooks/data/useModelInfo', () => ({
 }));
 
 import { AdvancedAIModal } from './AdvancedAIModal';
+import { useAdvancedAISettings } from './useAdvancedAISettingsStore';
 
 const renderModal = () => {
   llmState = {
@@ -172,6 +173,22 @@ describe('AdvancedAIModal - Use this model', () => {
     expect(screen.getByTestId('model-selection-status')).toHaveTextContent('Now using Claude Other');
 
     fireEvent.click(screen.getByTestId('open-details-unlisted'));
+    expect(screen.getByTestId('model-selection-status')).toBeEmptyDOMElement();
+  });
+
+  it('shows the active model again when details are closed through the store flag and reopened', () => {
+    renderModal();
+
+    fireEvent.click(screen.getByTestId('open-details'));
+    fireEvent.click(screen.getByTestId('model-use-btn'));
+    expect(screen.getByTestId('model-selection-status')).toHaveTextContent('Now using Claude Other');
+    expect(screen.getByText('Claude Other')).toBeInTheDocument();
+
+    act(() => useAdvancedAISettings.getState().setModelDetailsOpen(false));
+    act(() => useAdvancedAISettings.getState().setModelDetailsOpen(true));
+
+    expect(screen.getByText('GPT Active')).toBeInTheDocument();
+    expect(screen.queryByText('Claude Other')).not.toBeInTheDocument();
     expect(screen.getByTestId('model-selection-status')).toBeEmptyDOMElement();
   });
 });
