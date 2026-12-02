@@ -5,7 +5,7 @@ import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
 import type { ProductionsApi } from './productions';
-import type { RolePolicy, TaskAction } from './orchestration';
+import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
@@ -72,7 +72,6 @@ import type {
   ChatVideoJob,
   ChatVideoLinkResult,
   CreateCodeSessionRequest,
-  ContextBoundaryResult,
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
@@ -271,13 +270,11 @@ export const IPC_CHANNELS = {
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
   chatGetModelLoadOffer: 'chat:get-model-load-offer',
-  chatSetSessionPinned: 'chat:set-session-pinned',
   chatSetSessionOrchestratorLabel: 'chat:set-session-orchestrator-label',
   chatSetSessionOrchestrate: 'chat:set-session-orchestrate',
   chatRaiseRunBudget: 'chat:raise-run-budget',
   chatGetRolePolicy: 'chat:get-role-policy',
   chatSetRolePolicy: 'chat:set-role-policy',
-  chatTaskAction: 'chat:task-action',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
   chatExportLocalData: 'chat:export-local-data',
@@ -297,12 +294,6 @@ export const IPC_CHANNELS = {
   chatLoopCommand: 'chat:loop-command',
   chatGetLoop: 'chat:get-loop',
   chatLoopChanged: 'chat:loop-changed',
-  /**
-   * The two context commands. Renderer -> main only, and deliberately NOT reachable from a
-   * tool: see the renderer's commands.ts for why a slash command is not a model capability.
-   */
-  chatClearContext: 'chat:clear-context',
-  chatCompactContext: 'chat:compact-context',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -1028,8 +1019,6 @@ export interface DesktopApi {
      * model's own draft count). Null for an id that is not one.
      */
     getModelLoadOffer(modelId: string, draftTokens?: number): Promise<ModelLoadOffer | null>;
-    /** Pin a conversation to the top of the sidebar. Null when the session is gone. */
-    setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null>;
     /** Override the sidebar's orchestrator label ('auto' clears it). Null when the session is gone. */
     setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null>;
     /** `budgetCredits` caps the run Orchestrate starts; only read when it turns on. */
@@ -1042,7 +1031,6 @@ export interface DesktopApi {
     raiseRunBudget(sessionId: string, budgetCredits: number): Promise<RaiseRunBudgetResult>;
     getRolePolicy(): Promise<RolePolicy>;
     setRolePolicy(policy: RolePolicy): Promise<RolePolicy>;
-    taskAction(sessionId: string, action: TaskAction): Promise<ChatSessionSummary>;
     /**
      * Asks this machine's user, in a native dialog, the question session/setArchived answered
      * with; null when they cancel. Local only, whichever host the session lives on.
@@ -1091,18 +1079,6 @@ export interface DesktopApi {
     loopCommand(sessionId: string, args: string): Promise<LoopResult>;
     getLoop(sessionId: string): Promise<LoopState | null>;
     onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): () => void;
-    /**
-     * `/clear`: insert a context boundary, carrying nothing across. Instant - no model involved.
-     * Nothing is deleted; the transcript keeps every message and folds the earlier ones away.
-     */
-    clearContext(sessionId: string): Promise<ContextBoundaryResult>;
-    /**
-     * `/compact`: summarise the conversation and insert a boundary carrying that summary.
-     *
-     * One round trip on the session's own model. Refused while a turn is streaming, and on ANY
-     * failure the conversation is left exactly as it was - see ChatService.compactContext.
-     */
-    compactContext(sessionId: string, focus?: string): Promise<ContextBoundaryResult>;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every

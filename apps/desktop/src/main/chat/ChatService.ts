@@ -280,6 +280,7 @@ import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tool
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
+import type { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
@@ -749,6 +750,12 @@ export interface ChatServiceDeps {
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
+   * Which tools that need a connected app window (the screen) a turn may offer. Without it every
+   * tool whose dependency is present is offered; with it, one the app does not offer is left out
+   * of the turn and the user is told once.
+   */
+  clientTools?: Pick<ClientRequestRouter, 'availability'>;
+  /**
    * The iOS Simulator and the user's live view of it. Wired on macOS only, so on any other
    * platform (and in tests that do not exercise it) the simulator tools are not declared.
    */
@@ -1108,6 +1115,19 @@ export class ChatService {
    * mid-turn; every summary pushed, listed or returned by a setter or folder grant goes through withLivePlan, which lays this over it.
    */
   private readonly livePlans = new Map<string, PlanProgress | null>();
+
+  /** Sessions already told their client tools are off, so a session says so once per loss of the capability (it resets when a window offers it again). */
+  private readonly clientToolsNoticed = new Set<string>();
+
+  private noteClientTools(sessionId: string, notice: string | null): void {
+    if (!notice) {
+      this.clientToolsNoticed.delete(sessionId);
+      return;
+    }
+    if (this.clientToolsNoticed.has(sessionId)) return;
+    this.clientToolsNoticed.add(sessionId);
+    this.contextNotices.show(sessionId, notice);
+  }
 
   /** Context notices go out through this, so the ones in force stay readable; see session/get. */
   private readonly contextNotices = new ContextNotices(event => this.emit(event));
@@ -2258,8 +2278,11 @@ export class ChatService {
     return this.liveSummary(this.deps.store.setGeneration(sessionId, generation));
   }
 
-  setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
-    return this.liveSummary(this.deps.store.setPinned(sessionId, pinned));
+  /** Emits the summary too, so another window or client attached to the session sees the pin at once. */
+  async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setPinned(sessionId, pinned);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
   }
 
   /** Emits the summary too, so an open Code draft and other windows see the change at once. */
@@ -3685,6 +3708,7 @@ export class ChatService {
     this.deps.history?.removeSession(sessionId, historyScope);
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
+    this.clientToolsNoticed.delete(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -5318,7 +5342,10 @@ export class ChatService {
           }
         : undefined;
       // A wrapper only: nothing is listed or captured until the model calls the tool.
-      const screenCapturer = this.deps.screen;
+      const clientTools = this.deps.clientTools?.availability(this.deps.screen ? ['screenCapture'] : []);
+      this.noteClientTools(sessionId, clientTools?.notice ?? null);
+      const screenCapturer =
+        clientTools && !clientTools.offered.includes('screenCapture') ? undefined : this.deps.screen;
       const screen: ScreenContext | undefined = screenCapturer
         ? {
             capturer: screenCapturer,

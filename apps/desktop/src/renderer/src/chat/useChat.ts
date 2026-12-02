@@ -631,7 +631,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   // reordering the row here would disagree with what the next reload shows.
   const togglePin = useCallback(
     async (session: ChatSessionSummary) => {
-      const updated = await window.b4m.chat.setSessionPinned(session.id, !session.pinned);
+      const updated = await hostChat.setSessionPinned(session.id, !session.pinned);
       if (!updated) return;
       editHostSessions(summaryHostId(session), current =>
         current.map(entry => (entry.id === updated.id ? updated : entry))
@@ -2051,9 +2051,7 @@ export function useConversation(
       setCommandProgress(name === 'compact' ? 'Summarising this conversation...' : null);
       try {
         const result =
-          name === 'compact'
-            ? await window.b4m.chat.compactContext(sessionId, args)
-            : await window.b4m.chat.clearContext(sessionId);
+          name === 'compact' ? await hostChat.compactContext(sessionId, args) : await hostChat.clearContext(sessionId);
         if (activeSessionId.current !== sessionId) return;
         if (!result.ok && result.localCopy) {
           setLocalCopy({
@@ -2061,9 +2059,7 @@ export function useConversation(
             reason: result.localCopy,
             replay: async copyId => {
               const redone =
-                name === 'compact'
-                  ? await window.b4m.chat.compactContext(copyId, args)
-                  : await window.b4m.chat.clearContext(copyId);
+                name === 'compact' ? await hostChat.compactContext(copyId, args) : await hostChat.clearContext(copyId);
               return redone.ok ? null : redone.error;
             },
           });
