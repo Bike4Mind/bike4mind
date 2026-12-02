@@ -18,6 +18,11 @@ import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => true,
+}));
+
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
 );
@@ -74,6 +79,7 @@ describe('ChatService approval judge', () => {
   let root: string;
   let models: ChatModelOption[];
   let store: SessionStore;
+  let shellSandbox: boolean;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -90,6 +96,7 @@ describe('ChatService approval judge', () => {
     setting = 'shadow';
     judgeReply = async () => '{"risk":"low","authorized":"implied","verdict":"allow","reason":"Part of the task"}';
     judgeHangs = false;
+    shellSandbox = false;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const testEvents: ChatStreamEvent[] = [];
     const testTurns: PassThrough[] = [];
@@ -132,6 +139,7 @@ describe('ChatService approval judge', () => {
         },
       },
       approvalJudge: async () => setting ?? 'off',
+      shellSandbox: async () => shellSandbox,
       models: { list: async () => ({ models }), cached: () => models } as unknown as ModelCatalog,
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
@@ -369,6 +377,32 @@ describe('ChatService approval judge', () => {
       await run('auto', 'git fetch origin main && git clone https://example.invalid/repo.git .');
       const asked = await awaitCall('c1', 'awaiting-approval');
       expect(asked.approvalInAppOnly).toBe(true);
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+      expect(bashExecute.run).not.toHaveBeenCalled();
+    });
+
+    it('never judges a run outside the sandbox, which asks in every mode without the floor', async () => {
+      shellSandbox = true;
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'tidy up the repository');
+      await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+      turns[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'c1',
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+            },
+          ],
+        })
+      );
+      turns[0].write(frame('[DONE]'));
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy?.by).not.toBe('floor');
       await answer('deny');
       expect(judged).toHaveLength(0);
       expect(bashExecute.run).not.toHaveBeenCalled();
