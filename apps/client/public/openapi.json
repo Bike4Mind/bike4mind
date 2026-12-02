@@ -13368,7 +13368,9 @@
           },
           "artifact_id": {
             "type": "string",
-            "pattern": "^[a-f0-9]{24}$"
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
           },
           "artifact_version": {
             "type": "integer",
@@ -13380,8 +13382,8 @@
           },
           "name": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 80
+            "maxLength": 80,
+            "pattern": "\\S"
           },
           "grants": {
             "type": "array",
@@ -14003,7 +14005,9 @@
         "properties": {
           "artifact_id": {
             "type": "string",
-            "pattern": "^[a-f0-9]{24}$"
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
           },
           "artifact_version": {
             "type": "integer",
@@ -14232,7 +14236,9 @@
                 },
                 "artifact_id": {
                   "type": "string",
-                  "pattern": "^[a-f0-9]{24}$"
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "\\S"
                 },
                 "artifact_version": {
                   "type": "integer",
@@ -14244,8 +14250,8 @@
                 },
                 "name": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 80
+                  "maxLength": 80,
+                  "pattern": "\\S"
                 },
                 "grants": {
                   "type": "array",
@@ -14895,7 +14901,9 @@
           },
           "artifact_id": {
             "type": "string",
-            "pattern": "^[a-f0-9]{24}$"
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
           },
           "artifact_version": {
             "type": "integer",
@@ -14907,8 +14915,8 @@
           },
           "name": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 80
+            "maxLength": 80,
+            "pattern": "\\S"
           },
           "grants": {
             "type": "array",
@@ -15543,7 +15551,9 @@
               },
               "artifact_id": {
                 "type": "string",
-                "pattern": "^[a-f0-9]{24}$"
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "\\S"
               },
               "artifact_version": {
                 "type": "integer",
