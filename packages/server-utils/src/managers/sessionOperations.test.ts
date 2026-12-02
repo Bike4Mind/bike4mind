@@ -23,14 +23,10 @@ const { sideEffects, QuestMock, SessionMock, findAccessibleById } = vi.hoisted((
 // ---- cross-module + side-effect boundaries ----
 vi.mock('./sessionSideEffects', () => sideEffects);
 
-vi.mock('@bike4mind/database', () => ({
-  Quest: QuestMock,
-  Session: SessionMock,
-  mongoose: { Types: { ObjectId: class {} } },
-}));
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({ Quest: QuestMock }));
 
-vi.mock('@bike4mind/database/auth', () => ({
-  Session: { modelName: 'Session' },
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: SessionMock,
   sessionRepository: { shareable: { findAccessibleById } },
 }));
 

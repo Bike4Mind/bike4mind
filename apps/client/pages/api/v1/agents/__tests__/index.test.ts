@@ -64,6 +64,16 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mockFindUser, incrementCredits: mockIncrementCredits },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
+  agentRepository: { create: mockCreate, countByUserId: mockCountByUserId },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findById: mockFindUser, incrementCredits: mockIncrementCredits },
+}));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (fn: () => Promise<unknown>) => fn(),
+}));
 
 const { default: handler } = await import('@pages/api/v1/agents/index');
 

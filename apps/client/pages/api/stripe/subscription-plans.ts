@@ -1,6 +1,6 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { stripe } from '@bike4mind/server-utils/integrations/stripe/stripe';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { getWebsiteUrl, isEnforceCreditsLocked, WEBSITE_URL } from '@bike4mind/common';
 import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { Config, isDevelopment } from '@bike4mind/server-utils/utils/config';

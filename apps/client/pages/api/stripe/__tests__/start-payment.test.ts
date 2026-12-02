@@ -44,6 +44,9 @@ vi.mock('@bike4mind/database', () => ({
     getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args),
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
+}));
 
 let storedSettings: Record<string, unknown> = {};
 vi.mock('@bike4mind/utils', async importOriginal => ({

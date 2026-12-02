@@ -47,7 +47,6 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
-  adminSettingsRepository: {},
   releaseNoteRepository: {
     adminList: m.adminList,
     edit: m.edit,
@@ -60,6 +59,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: m.findOne,
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/infra', () => ({
   AdminSettings: { findOneAndUpdate: m.upsert, findOne: () => ({ lean: () => m.findSetting() }) },
 }));
@@ -67,7 +67,8 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: m.audit,
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: m.getSettings, invalidateSettingsCache: m.invalidate }));
+vi.mock('@bike4mind/utils', () => ({ invalidateSettingsCache: m.invalidate }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: m.getSettings }));
 
 const { default: listHandler } = await import('@pages/api/admin/release-notes/index');
 const { default: editHandler } = await import('@pages/api/admin/release-notes/[id]');

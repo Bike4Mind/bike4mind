@@ -55,7 +55,6 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 // model still needs mongoose/BaseRepository at import time, and a full-replace mock omits those.
 vi.mock('@bike4mind/database', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  changeStorageSize: vi.fn(),
   dataLakeRepository: {
     findByDatalakeTag: h.findByDatalakeTag,
     setStats: h.setStats,
@@ -63,7 +62,6 @@ vi.mock('@bike4mind/database', async importOriginal => ({
     activateIfDraft: h.activateIfDraft,
   },
   lakeConfigChangeEventRepository: { record: h.recordConfigChange },
-  questRepository: { findSessionIdsByMedia: async () => ['s1'] },
   fabFileChunkRepository: { deleteManyByFabFileId: h.deleteManyByFabFileId },
   fabFileRepository: {
     findByIdAndUserId: h.findByIdAndUserId,
@@ -84,6 +82,18 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   },
   userRepository: { findById: h.userFindById },
   withTransaction: (fn: (session?: unknown) => Promise<unknown>) => fn(undefined),
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  questRepository: { findSessionIdsByMedia: async () => ['s1'] },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionRepository: { findAllByIds: async () => [{ id: 's1' }] },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  changeStorageSize: vi.fn(),
   User: { findById: () => ({ session: async () => null }) },
 }));
 

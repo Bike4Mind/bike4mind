@@ -41,6 +41,9 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   projectRepository: {},
 }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
+  agentRepository: { countByUserId: vi.fn().mockResolvedValue(0) },
+}));
 
 vi.mock('@bike4mind/server-utils/dataLakes/attachmentLakeAccess', () => ({
   createAttachmentLakeAccess: h.createAttachmentLakeAccess,
