@@ -120,6 +120,9 @@ export interface PromptScenario {
    * The reply streams an artifact (shows the "Generating artifact..." placeholder) before its
    * text is final. Grants the image-generation time budget and waits for the placeholder to clear
    * before scraping text, so the keyword check reads the resolved article rather than the spinner.
+   * The keyword check then reads the reply text plus the text inside the artifact's inline
+   * preview, hidden pages included, so a reply that is only an artifact card is judged on the
+   * artifact itself.
    */
   generatesArtifact?: boolean;
   /**
