@@ -456,10 +456,10 @@ jobs:
   #     includes), so nothing runs twice and nothing is dropped. The packages/server-utils
   #     lane rides on its unit legs instead of runners of its own, because each runner pays
   #     ~1-3 min of fixed setup.
-  #   - services, scripts: one heavy unit suite each (services-core, scripts). A leg runs its
-  #     packages one at a time (see the workspace-concurrency note on the test step), each
-  #     with the whole runner's pool, so its runtime is the sum of its suites and two heavy
-  #     suites never share a leg.
+  #   - scripts: one heavy unit suite. A leg runs its packages one at a time (see the
+  #     workspace-concurrency note on the test step), each with the whole runner's pool, so
+  #     its runtime is the sum of its suites and two heavy suites never share a leg.
+  #   - services 1/2, 2/2: b4m-core/services (services-core), split by `--shard=i/2`.
   #   - server-utils 1/2, 2/2: packages/server-utils, its unit lane and its integration lane
   #     each split by `--shard=i/2` across the same two legs.
   #   - workers-integration: the apps/workers integration lane. It rode on the scripts leg,
@@ -577,10 +577,17 @@ jobs:
           #
           # One heavy suite per leg below: a leg's packages run in series, so two heavy suites in
           # one leg make it the matrix's longest.
-          - name: services
+          # 820 files whose time is nearly all module loading, 7-10 min as one leg.
+          - name: services 1/2
             tier: medium
             filter: '--filter @bike4mind/services-core'
             workers: ''
+            args: '--shard=1/2'
+          - name: services 2/2
+            tier: medium
+            filter: '--filter @bike4mind/services-core'
+            workers: ''
+            args: '--shard=2/2'
           # Both of its lanes ran in series on one leg, 8-10 min. Each leg now runs half of each.
           - name: server-utils 1/2
             tier: medium
