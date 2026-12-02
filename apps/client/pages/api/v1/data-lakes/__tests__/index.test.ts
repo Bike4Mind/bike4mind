@@ -14,7 +14,9 @@ const {
   mockFeatureEnabled,
   mockToMemberAccessContext,
   mockRateLimitOptions,
+  mockResolveCaller,
 } = vi.hoisted(() => ({
+  mockResolveCaller: vi.fn(),
   mockListDataLakes: vi.fn(),
   mockFindLakes: vi.fn(),
   mockComputeStats: vi.fn(),
@@ -74,6 +76,9 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: { find: mockFindLakes },
   fabFileRepository: { computeDataLakeStats: mockComputeStats },
 }));
+vi.mock('@server/dataLakes/resolveLakeAccessReasonCaller', () => ({
+  resolveLakeAccessReasonCaller: mockResolveCaller,
+}));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   return { ...actual, dataLakeService: { ...actual.dataLakeService, listDataLakes: mockListDataLakes } };
@@ -102,6 +107,18 @@ const lakeDoc = (id: string) => ({
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-02T00:00:00.000Z'),
   systemPrompt: 'editor only',
+});
+
+const callerFollowing = (followedLakeIds: string[] | undefined) => ({
+  caller: {
+    organizationIds: [],
+    userTags: [],
+    entitlementKeys: [],
+    grantedLakeIds: [],
+    orgGrantedLakes: {},
+    followedLakeIds: new Set(followedLakeIds ?? []),
+  },
+  followedLakeIds,
 });
 
 const DB_IDS = ['65a000000000000000000003', '65a000000000000000000001', '65a000000000000000000002'];
@@ -135,6 +152,7 @@ beforeEach(() => {
   mockListDataLakes.mockResolvedValue(DB_IDS.map(id => lakeConfig(id)));
   mockFindLakes.mockImplementation(async (filter: { _id: { $in: string[] } }) => filter._id.$in.map(lakeDoc));
   mockComputeStats.mockResolvedValue({ fileCount: 9, totalSizeBytes: 90, totalChunkedChars: 0 });
+  mockResolveCaller.mockResolvedValue(callerFollowing(undefined));
 });
 
 describe('GET /api/v1/data-lakes', () => {
@@ -168,6 +186,38 @@ describe('GET /api/v1/data-lakes', () => {
     const flags = Object.fromEntries(body.data.map((l: { id: string; can_manage: boolean }) => [l.id, l.can_manage]));
     expect(flags).toEqual({ [DB_IDS[1]]: true, [DB_IDS[2]]: false, [registry.id]: false });
     expect(ListDataLakesResponseSchema.safeParse(body).success).toBe(true);
+  });
+
+  it('labels access_reason and is_followed without dropping an unfollowed public lake', async () => {
+    mockListDataLakes.mockResolvedValue([
+      { ...lakeConfig(DB_IDS[0]), isOwn: true },
+      { ...lakeConfig(DB_IDS[1]), isPublic: true },
+      { ...lakeConfig(DB_IDS[2]), isPublic: true },
+    ]);
+    mockResolveCaller.mockResolvedValue(callerFollowing([DB_IDS[1]]));
+    const body = (await run())._getJSONData();
+    expect(ListDataLakesResponseSchema.safeParse(body).success).toBe(true);
+    const byId = Object.fromEntries(
+      body.data.map((l: { id: string; access_reason: string; is_followed: boolean }) => [
+        l.id,
+        [l.access_reason, l.is_followed],
+      ])
+    );
+    expect(byId).toEqual({
+      [DB_IDS[0]]: ['owner', false],
+      [DB_IDS[1]]: ['followed', true],
+      [DB_IDS[2]]: ['public', false],
+    });
+  });
+
+  it('omits is_followed and never labels followed while EnableLakeFollow is off', async () => {
+    mockListDataLakes.mockResolvedValue(DB_IDS.map(id => ({ ...lakeConfig(id), isPublic: true })));
+    const body = (await run())._getJSONData();
+    expect(body.data).toHaveLength(3);
+    for (const lake of body.data) {
+      expect(lake.access_reason).toBe('public');
+      expect(lake).not.toHaveProperty('is_followed');
+    }
   });
 
   it('returns each lake tag, the value a session lakeScope takes', async () => {
