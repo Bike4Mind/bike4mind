@@ -10,6 +10,9 @@ import SpaceJoinLanding from './SpaceJoinLanding';
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const acceptMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => ({ success: vi.fn() }));
+
+vi.mock('sonner', () => ({ toast: toastMock }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateMock }));
 vi.mock('@client/app/hooks/data/invites', () => ({
@@ -52,6 +55,7 @@ describe('SpaceJoinLanding', () => {
   beforeEach(() => {
     acceptMock.mockReset().mockResolvedValue({ type: 'Space', documentId: 'space-1' });
     navigateMock.mockReset();
+    toastMock.success.mockReset();
   });
 
   it('shows the Space name, owner, member count and description in a labelled dialog', () => {
@@ -77,6 +81,7 @@ describe('SpaceJoinLanding', () => {
 
     await vi.waitFor(() => expect(acceptMock).toHaveBeenCalledWith('tok'));
     await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith(SPACE_ROUTE));
+    expect(toastMock.success).toHaveBeenCalledWith('Joined Guild');
   });
 
   it('cancels without joining', () => {
@@ -100,6 +105,7 @@ describe('SpaceJoinLanding', () => {
 
     fireEvent.click(await screen.findByTestId('space-join-open-btn'));
     expect(navigateMock).toHaveBeenCalledWith(SPACE_ROUTE);
+    expect(toastMock.success).not.toHaveBeenCalled();
   });
 
   it('treats an already-member outcome as a prompt to open, not an automatic navigation', async () => {
@@ -109,6 +115,7 @@ describe('SpaceJoinLanding', () => {
 
     expect(await screen.findByTestId('space-join-open-btn')).toBeTruthy();
     expect(navigateMock).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
   });
 
   it.each([

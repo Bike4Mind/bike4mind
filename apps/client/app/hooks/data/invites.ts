@@ -141,6 +141,7 @@ export function useAcceptDocument({
   onError,
   isPublic,
   toastsError = () => true,
+  toastsSuccess = true,
 }: {
   onSuccess?: () => void;
   onError?: () => void;
@@ -148,6 +149,8 @@ export function useAcceptDocument({
   isPublic?: boolean;
   // False for a failure the caller shows itself, so it is not reported twice.
   toastsError?: (error: unknown) => boolean;
+  // False when the caller confirms success itself.
+  toastsSuccess?: boolean;
 }) {
   const queryClient = useQueryClient();
 
@@ -168,7 +171,7 @@ export function useAcceptDocument({
           break;
         case InviteType.Space:
           queryClient.invalidateQueries({ queryKey: ['spaces'] });
-          if (result.acceptOutcome !== 'already-member') toast.success('Space invite accepted');
+          if (toastsSuccess && result.acceptOutcome !== 'already-member') toast.success('Space invite accepted');
           break;
         default:
           toast.success('Document share accepted successfully');

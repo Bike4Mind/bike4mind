@@ -8,6 +8,7 @@ import { IInviteDocumentWithDetails } from '@bike4mind/common';
 import { Box, Button, Modal, ModalClose, Sheet, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
 import React from 'react';
+import { toast } from 'sonner';
 
 interface SpaceJoinLandingProps {
   inviteId: string;
@@ -30,6 +31,7 @@ const SpaceJoinLanding = ({ inviteId, invite, onClose }: SpaceJoinLandingProps) 
     onSettled: () => setLoading(false),
     isPublic: true,
     toastsError: error => !describeAcceptFailure(error),
+    toastsSuccess: false,
   });
 
   const openSpace = () => navigate({ to: '/spaces/$id', params: { id: spaceId } });
@@ -43,6 +45,7 @@ const SpaceJoinLanding = ({ inviteId, invite, onClose }: SpaceJoinLandingProps) 
         setProblem(screen);
         return;
       }
+      toast.success(`Joined ${preview?.name ?? invite.name}`);
       await openSpace();
     } catch (error) {
       setProblem(
