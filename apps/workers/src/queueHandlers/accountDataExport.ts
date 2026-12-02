@@ -39,6 +39,7 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { systemAuditActor } from '@bike4mind/server-utils/utils/adminAudit';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { listContributedStorageKeys } from '@bike4mind/server-utils/dataSubject/storagePrefixes';
 import {
   ACCOUNT_DATA_EXPORT_TTL_MS,
   accountDataExportKey,
@@ -598,6 +599,8 @@ files/             The original bytes of every file you uploaded. files/index.js
                    an "omitted" value says why a file's bytes are not included (a moderation
                    hold, including files still being scanned,
                    the ${Math.round(MAX_FILE_BYTES / 1024 ** 3)} GB export limit, time limit, or missing from storage).
+overlay-files/     Only when there are any: overlay-files/index.json lists other files stored in
+                   your own folders (each key, size and last change). Their bytes are not copied.
 memories.json      Memories saved about you, from both memory systems.
 artifacts/         One JSON file per artifact you own, with its latest content. artifacts/index.json
                    lists every artifact; an "omitted" value of time_limit means the export ran out
@@ -730,6 +733,8 @@ async function buildArchive(
     const { planned, fileIdByPath } = await planFiles(names, userId);
     const notebooks = await writeNotebooks(archive, names, userId, fileIdByPath, budget, remainingMs, logger);
     const files = await writeFiles(archive, planned, storage, budget, remainingMs, logger);
+    const overlayFiles = await listContributedStorageKeys(userId, logger);
+    if (overlayFiles.length > 0) await appendEntry(archive, json(overlayFiles), 'overlay-files/index.json');
     const memories = await writeMemories(archive, userId);
     const artifacts = await writeArtifacts(archive, names, userId, remainingMs);
     const { agents, projects } = await writeAgentsAndProjects(archive, userId);

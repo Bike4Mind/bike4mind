@@ -254,3 +254,15 @@ export type ContributedDataHolder =
 
 /** What an overlay's `dataSubjectRegistryExport` module exports as `dataSubjectRegistry`. */
 export type ContributedDataHolderRegistry = Readonly<Record<string, ContributedDataHolder>>;
+
+/**
+ * A per-user folder an overlay keeps in a bucket. Account erasure deletes it and the account export lists it
+ * (`dataSubject/storagePrefixes.ts`). The module named by an overlay's `dataSubjectStoragePrefixesExport` exports
+ * `dataSubjectStoragePrefixes: readonly ContributedStoragePrefix[]`.
+ */
+export type ContributedStoragePrefix = {
+  bucket: 'appFilesBucket';
+  holds: string;
+  /** Must return a folder ending in `/<encodedUserId>/`; anything else is logged and skipped. */
+  prefixFor(encodedUserId: string): string;
+};

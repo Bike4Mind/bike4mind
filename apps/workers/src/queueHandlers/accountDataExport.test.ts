@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   genMetadata: vi.fn(),
   genContent: vi.fn(),
   uploadFile: vi.fn(),
+  listOverlayKeys: vi.fn(),
   publish: vi.fn(),
   userFindById: vi.fn(),
   leaseClaim: vi.fn(),
@@ -127,6 +128,9 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
     deletePermanently: h.permanentDelete,
   }),
   getGeneratedImageStorage: () => ({ getMetadata: h.genMetadata, getContent: h.genContent }),
+}));
+vi.mock('@bike4mind/server-utils/dataSubject/storagePrefixes', () => ({
+  listContributedStorageKeys: h.listOverlayKeys,
 }));
 vi.mock('@bike4mind/server-utils/memory/factCipher', () => ({ createKeyProvider: () => ({}) }));
 vi.mock('@bike4mind/server-utils/memory/ledgerMemoryStore', () => ({
@@ -263,6 +267,7 @@ beforeEach(() => {
   h.projectFind.mockResolvedValue([{ id: 'p1', name: 'Home', description: '' }]);
   h.listRoleAssignments.mockResolvedValue([]);
   h.findClientsByIds.mockResolvedValue(new Map());
+  h.listOverlayKeys.mockResolvedValue([]);
 });
 
 describe('account data export worker', () => {
@@ -533,6 +538,16 @@ describe('account data export worker', () => {
       expect((await notebookImages()).images).toEqual([[{ key: 'generated/big.png', omitted: 'size_limit' }]]);
       expect(h.genContent).not.toHaveBeenCalled();
     });
+  });
+
+  it("lists the keys in the user's overlay folders without copying their bytes", async () => {
+    const keys = [{ key: `overlay/custom/${USER_ID}/a.mp3`, size: 3, lastModified: '2026-01-01T00:00:00.000Z' }];
+    h.listOverlayKeys.mockResolvedValue(keys);
+    await run();
+    const entries = await unzip(h.uploaded!);
+    expect(h.listOverlayKeys).toHaveBeenCalledWith(USER_ID, expect.anything());
+    expect(JSON.parse(entries.get('overlay-files/index.json')!)).toEqual(keys);
+    expect([...entries.keys()].filter(name => name.startsWith('overlay-files/'))).toEqual(['overlay-files/index.json']);
   });
 
   it('stops building notebooks on a low budget and lists the rest as omitted', async () => {
