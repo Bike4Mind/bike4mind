@@ -70,9 +70,7 @@ export function useOpenArtifactFollowsReplies({
       if (
         next.artifactData !== previous.artifactData ||
         next.selectedArtifactId !== previous.selectedArtifactId ||
-        next.layout === 'hide' ||
-        next.layout === 'dockRight' ||
-        next.layout === 'dockBottom'
+        next.layout !== previous.layout
       ) {
         selectionRevision += 1;
       }

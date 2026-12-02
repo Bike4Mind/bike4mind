@@ -395,6 +395,38 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
     expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V1 });
   });
 
+  it.each(['vertical', 'dockRight', 'dockBottom'] as const)(
+    'follows the lookup when an unrelated store write lands during it, in the %s layout',
+    async layout => {
+      let answer: (value: { data: { artifact: { id: string } } }) => void = () => undefined;
+      h.api.get.mockImplementation((url: string) =>
+        url === '/api/artifacts/by-identifier'
+          ? new Promise(resolve => {
+              answer = resolve;
+            })
+          : Promise.resolve({ data: {} })
+      );
+      render(viewerTree());
+      openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+      act(() => setSessionLayout({ layout }));
+      sendMessage();
+
+      const message = {
+        action: 'streamed_chat_completion',
+        quest: { id: 'quest-2', sessionId: SESSION_ID, status: 'done', replies: [flyerBlock(V2)] },
+      } as unknown as IMessageDataToClient;
+      const handled = Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+      await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledWith('/api/artifacts/by-identifier', expect.anything()));
+      act(() => setSessionLayout({ knowledgeViewerWidth: 512 }));
+      await act(async () => {
+        answer({ data: { artifact: { id: ROW_ID } } });
+        await handled;
+      });
+
+      expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V2 });
+    }
+  );
+
   it('leaves the reply unhandled while no row exists, so a later frame for it can still move the viewer', async () => {
     rowLookup(null);
     render(viewerTree());
