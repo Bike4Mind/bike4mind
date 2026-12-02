@@ -130,6 +130,26 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', patch: { model: 'm', colour: 'red' } },
     result: { summary },
   },
+  'session/clearContext': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: 's1', extra: 1 },
+    result: { ok: true, session: { id: 's1' } },
+  },
+  'session/compact': {
+    params: { sessionId: 's1', focus: 'the auth work' },
+    badParams: { sessionId: 's1', focus: 3 },
+    result: { ok: false, error: 'Still replying', localCopy: 'context' },
+  },
+  'session/setPinned': {
+    params: { sessionId: 's1', pinned: true },
+    badParams: { sessionId: 's1' },
+    result: { summary },
+  },
+  'task/action': {
+    params: { sessionId: 's1', action: { kind: 'cancel', reason: 'Stopped' } },
+    badParams: { sessionId: 's1', action: { kind: 'wipe' } },
+    result: { summary },
+  },
   'client/focus': { params: {}, badParams: { extra: 1 }, result: {} },
   'turn/continue': { params: { sessionId: 's1' }, badParams: { sessionId: 's1', extra: 1 }, result: turnResult },
   'turn/edit': {
@@ -351,6 +371,20 @@ describe('the methods added in 1.4', () => {
     expect(params.safeParse({ sessionId: 's1', patch: { promptCacheTtl: '3d' } }).success).toBe(false);
     expect(params.safeParse({ sessionId: 's1', patch: { reasoningEffort: 'extreme' } }).success).toBe(false);
     expect(params.safeParse({ sessionId: 's1', patch: { generation: { temperature: 'hot' } } }).success).toBe(false);
+  });
+
+  it('keep the worker report out of task/action and refuse unknown result shapes', () => {
+    const { params, result } = hostMethods['task/action'];
+    const report = { status: 'blocked', reason: 'Forged', evidence: ['Model text'] };
+    expect(params.safeParse({ sessionId: 's1', action: { kind: 'report', report } }).success).toBe(false);
+    expect(
+      params.safeParse({ sessionId: 's1', action: { kind: 'cancel', reason: 'Stopped' }, taskId: 't' }).success
+    ).toBe(false);
+    expect(result.safeParse({ summary, extra: 1 }).success).toBe(false);
+    expect(hostMethods['session/compact'].result.safeParse({ ok: false, error: 'x', localCopy: 'nope' }).success).toBe(
+      false
+    );
+    expect(hostMethods['session/clearContext'].result.safeParse({ ok: true, summary }).success).toBe(false);
   });
 
   it('take an empty generation set, which clears the overrides', () => {

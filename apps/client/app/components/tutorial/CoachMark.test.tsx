@@ -315,6 +315,77 @@ describe('CoachMark', () => {
     await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: `${615 - 12 - 150}px` }));
   });
 
+  describe('over a note stacked above the composer', () => {
+    // A 1200 x 800 desktop with the side menu open: the composer spans x 300-1180 with Send in its bottom row,
+    // the 32px status line sits over it, and the low-balance offer (title, three lines of copy, its button row and
+    // 8px padding: about 142px tall) sits 8px above that line.
+    const composer = rect(300, 680, 1180, 792);
+    const note = rect(300, 490, 1180, 632);
+    const coachCard = { width: 340, height: 190 };
+
+    const renderStepOne = (withNote = true) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+      boxes.set('session-bottom-container', composer);
+      boxes.set('send-message-btn', rect(1140, 744, 1172, 776));
+      if (withNote) boxes.set('session-composer-notes', note);
+      boxes.set('tutorial-coach-card', rect(0, 0, coachCard.width, coachCard.height));
+      stubRects();
+      const tree = (showNote: boolean) => (
+        <>
+          <div data-testid="session-composer-notes">
+            {showNote && (
+              <div data-testid="affordable-model-offer">
+                <button>Get Pro</button>
+                <button>Top up</button>
+              </div>
+            )}
+          </div>
+          <div data-testid="session-bottom-container">
+            <button data-testid="send-message-btn">Send</button>
+          </div>
+          <CoachMark
+            stepKey="first-steps-send"
+            body="Press Send."
+            anchor="send-message-btn"
+            anchorScope='[data-testid="session-bottom-container"]'
+            placement="above"
+            onLeave={() => undefined}
+          />
+        </>
+      );
+      const view = render(tree(withNote));
+      return { cardEl: screen.getByTestId('tutorial-coach-card'), view, tree };
+    };
+    const placed = (el: HTMLElement) => {
+      const left = parseFloat(el.style.left);
+      const top = parseFloat(el.style.top);
+      return rect(left, top, left + coachCard.width, top + coachCard.height);
+    };
+
+    it('rises above the notes rather than covering their buttons', async () => {
+      const { cardEl } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '300px', top: `${note.top - 12 - coachCard.height}px` }));
+      expect(overlaps(placed(cardEl), note)).toBe(false);
+      expect(overlaps(placed(cardEl), composer)).toBe(false);
+    });
+
+    it('sits just above the composer when no note is showing', async () => {
+      const { cardEl } = renderStepOne(false);
+      await waitFor(() =>
+        expect(cardEl).toHaveStyle({ left: '300px', top: `${composer.top - 12 - coachCard.height}px` })
+      );
+    });
+
+    it('drops back above the composer once the note is dismissed', async () => {
+      const { cardEl, view, tree } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${note.top - 12 - coachCard.height}px` }));
+      boxes.delete('session-composer-notes');
+      view.rerender(tree(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${composer.top - 12 - coachCard.height}px` }));
+    });
+  });
+
   it("docks the step pill clear of the composer's voice button, which no step has to name", async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 765 });
