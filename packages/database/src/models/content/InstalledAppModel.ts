@@ -34,6 +34,32 @@ export const LIVE_INSTALLED_APP_STATES = ['active', 'disabled'] as const satisfi
 
 const LIVE_INSTALL_INDEX = 'installed_app_owner_artifact_live';
 
+// Actors and statuses are declared (not Mixed) so the paths that name a user are visible to
+// queries, indexes and the data-subject registry (packages/server-utils/src/dataSubject/registry).
+const actorSchema = new Schema({ kind: { type: String, required: true }, user_id: { type: String } }, { _id: false });
+
+const statusSchema = new Schema(
+  {
+    state: { type: String, required: true },
+    reason: { type: String },
+    disabled_at: { type: String },
+    disabled_by: { type: actorSchema },
+    revoked_at: { type: String },
+    revoked_by: { type: actorSchema },
+  },
+  { _id: false }
+);
+
+const grantSchema = new Schema(
+  {
+    capability: { type: Schema.Types.Mixed, required: true },
+    granted_at: { type: String, required: true },
+    granted_by: { type: actorSchema, required: true },
+    bundle_hash: { type: String, required: true },
+  },
+  { _id: false }
+);
+
 const schema = new Schema<IInstalledAppDocument>(
   {
     app_id: { type: String, required: true, unique: true },
@@ -43,9 +69,9 @@ const schema = new Schema<IInstalledAppDocument>(
     artifact_version: { type: Number, required: true },
     bundle_hash: { type: String, required: true },
     name: { type: String, required: true },
-    grants: { type: [Schema.Types.Mixed], default: [] },
+    grants: { type: [grantSchema], default: [] },
     declined: { type: [Schema.Types.Mixed], default: [] },
-    status: { type: Schema.Types.Mixed, required: true },
+    status: { type: statusSchema, required: true },
     created_at: { type: Date, required: true },
     updated_at: { type: Date, required: true },
   },
