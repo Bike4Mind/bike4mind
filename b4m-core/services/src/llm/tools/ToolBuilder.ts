@@ -178,6 +178,8 @@ export interface ToolBuilderConfig {
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   logger: Logger;
   storage: IChatCompletionServiceOptions['storage'];
   imageGenerateStorage: IChatCompletionServiceOptions['imageGenerateStorage'];
@@ -1048,6 +1050,7 @@ export class ToolBuilder {
         sessionLakeScopeExplicit: this.deps.sessionLakeScopeExplicit,
         sessionIncludeLibraryFiles: this.deps.sessionIncludeLibraryFiles,
         sessionPreauthorizedLakeIds: this.deps.sessionPreauthorizedLakeIds,
+        followedLakeIds: this.deps.followedLakeIds,
         organizationId: organization?.id,
         authOrigin: this.deps.authOrigin,
         apiKeyId: this.deps.apiKeyId,

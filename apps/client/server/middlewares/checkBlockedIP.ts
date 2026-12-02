@@ -1,4 +1,4 @@
-import { blockedIPRepository, type IBlockedIPDocument } from '@bike4mind/database';
+import { blockedIPRepository, type IBlockedIPDocument } from '@bike4mind/database/models/auth/BlockedIPModel';
 import { escapeSlackText, ipBlockContains, type IpBlockSurface } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { RequestHandler } from 'express';

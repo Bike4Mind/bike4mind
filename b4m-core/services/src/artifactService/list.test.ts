@@ -113,3 +113,52 @@ describe('artifactService - list identifier filter', () => {
     expect(find).not.toHaveBeenCalled();
   });
 });
+
+describe('artifactService - list tag filters', () => {
+  const makeAdapters = () => {
+    const find = vi.fn().mockResolvedValue([]);
+    const searchByText = vi.fn().mockResolvedValue([]);
+    return {
+      adapters: { db: { artifacts: { find, searchByText } as unknown as IArtifactRepository } },
+      find,
+      searchByText,
+    };
+  };
+
+  const params = (over: Record<string, unknown> = {}) =>
+    ({ limit: 20, offset: 0, sortBy: 'updatedAt', sortOrder: 'desc', includeDeleted: false, ...over }) as Parameters<
+      typeof list
+    >[1];
+
+  it('leaves out rows carrying an excluded tag', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ excludeTags: ['desktop'] }), adapters);
+
+    expect(find.mock.calls[0][0]).toMatchObject({ tags: { $nin: ['desktop'] } });
+  });
+
+  it('combines included and excluded tags on the same field', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ tags: ['ai-generated'], excludeTags: ['desktop'] }), adapters);
+
+    expect(find.mock.calls[0][0].tags).toEqual({ $in: ['ai-generated'], $nin: ['desktop'] });
+  });
+
+  it('applies the exclusion on the text-search path too', async () => {
+    const { adapters, searchByText } = makeAdapters();
+
+    await list('user-1', params({ search: 'chart', excludeTags: ['desktop'] }), adapters);
+
+    expect(searchByText).toHaveBeenCalledWith('chart', expect.objectContaining({ tags: { $nin: ['desktop'] } }), false);
+  });
+
+  it('adds no tag clause when neither list is given or both are empty', async () => {
+    const { adapters, find } = makeAdapters();
+
+    await list('user-1', params({ tags: [], excludeTags: [] }), adapters);
+
+    expect(find.mock.calls[0][0]).not.toHaveProperty('tags');
+  });
+});

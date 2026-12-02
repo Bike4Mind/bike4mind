@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { CreditHolderType, type CreditHoldRecord } from '@bike4mind/common';
 

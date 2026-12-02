@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 
 export type MorningBriefLink = { label: string; href: string };

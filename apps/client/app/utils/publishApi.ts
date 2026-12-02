@@ -13,12 +13,12 @@ import {
   ArtifactTypeSchema,
   ELISION_PUBLISH_BODY,
   SCOPE_URL_PREFIX,
+  SLUG_OWNED_BY_OTHER,
   deriveArtifactPublishSlug,
 } from '@bike4mind/common';
 import { detectElidedSafe } from '@bike4mind/server-utils/app/utils/artifactParser';
 import { exportHref, type PublishExportFormat } from '@client/app/utils/publishExport';
 import { encodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
-import { SLUG_OWNED_BY_OTHER } from '@server/services/publish/slugOwnership';
 
 /** Summary row for the published-artifacts management list. */
 export interface ManagedArtifact {

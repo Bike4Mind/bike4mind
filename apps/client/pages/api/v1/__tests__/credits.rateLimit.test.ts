@@ -41,6 +41,12 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a) },
+}));
 vi.mock('@bike4mind/utils', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { IEmailTemplateDocument, IEmailTemplateRepository, EmailCategory } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

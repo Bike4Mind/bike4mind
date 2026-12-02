@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   CALLABLE_FUNCTION_RESULT_MAX_BYTES,
   CALLABLE_FUNCTION_RESULT_OUTCOMES,

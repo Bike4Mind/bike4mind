@@ -23,10 +23,8 @@ vi.mock('@bike4mind/common', () => ({
   },
 }));
 
-vi.mock('@bike4mind/services', () => ({
-  sessionService: {
-    searchOwnSessions: vi.fn(),
-  },
+vi.mock('@bike4mind/services/sessionService/searchOwn', () => ({
+  searchOwnSessions: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database/auth', () => ({
@@ -60,7 +58,7 @@ describe.skip('/api/sessions', () => {
 
   describe('GET /api/sessions', () => {
     it('should return user sessions when authenticated', async () => {
-      const { sessionService } = await import('@bike4mind/services');
+      const sessionService = await import('@bike4mind/services/sessionService/searchOwn');
       const handler = (await import('@pages/api/sessions/index')).default;
 
       const mockSessions = [

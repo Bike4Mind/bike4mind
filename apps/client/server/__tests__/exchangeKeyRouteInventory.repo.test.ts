@@ -230,7 +230,9 @@ const ALLOWED_ENDPOINTS = [
 const DOOR_ONLY_ROUTES = ['files/[id]/index.ts'];
 
 // Doors whose scope list the generator cannot resolve. Each needs a reason.
-const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {};
+const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {
+  'mcp/tools.ts': 'scopes are the overlay-declared union, known at codegen time; never an exchange scope',
+};
 
 // Scoped routes an exchange key may not use (credential management, other users' profiles,
 // gamification, delegations): each refuses an exchange key in its handler.

@@ -1,27 +1,34 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { optionalAuth } from '@server/middlewares/optionalAuth';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
-import { UpdateAnnotationRequestSchema } from '@bike4mind/common';
+import { UpdateAnnotationRequestSchema, type PublishScopeTier } from '@bike4mind/common';
 import { toAnnotationDto, type AnnotationLean } from '@server/services/publish';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
+import { mayManagePublication } from '@server/services/publish/publicationControl';
 
 /**
  * /api/publish/annotations/[publicId]/[id] - mutate a single annotation.
  *
- *   PATCH  -> edit body (author only) and/or toggle resolution (author, artifact
- *            owner, or admin)
- *   DELETE -> soft-delete (author, artifact owner, or admin)
+ *   PATCH  -> edit body (author only) and/or toggle resolution (author, or anyone
+ *            who may manage the artifact)
+ *   DELETE -> soft-delete (author, or anyone who may manage the artifact)
  *
  * All mutations require an authenticated caller. Annotations are never
  * hard-deleted so the collection stays an audit trail for the future
  * approval/signature surfaces.
  */
 
-async function isArtifactOwner(publicId: string, userId: string): Promise<boolean> {
+async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId')
-    .lean<{ ownerId: string } | null>();
-  return Boolean(artifact && artifact.ownerId === userId);
+    .select('ownerId tier scopeId')
+    .lean<{ ownerId: string; tier: PublishScopeTier; scopeId: string } | null>();
+  return (
+    !!artifact &&
+    (await mayManagePublication(
+      { ownerId: String(artifact.ownerId), tier: artifact.tier, scopeId: String(artifact.scopeId) },
+      user
+    ))
+  );
 }
 
 const handler = baseApi({ auth: false })
@@ -51,7 +58,7 @@ const handler = baseApi({ auth: false })
     }
     if (parsed.data.resolved !== undefined) {
       // Resolving is author, artifact owner, or admin.
-      const isOwner = isAuthor || isAdmin || (await isArtifactOwner(publicId, userId));
+      const isOwner = isAuthor || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
       if (!isOwner) return res.status(403).json({ error: 'Not authorized to resolve this annotation' });
       if (parsed.data.resolved) {
         ann.resolvedAt = new Date();
@@ -75,7 +82,7 @@ const handler = baseApi({ auth: false })
 
     const userId = String(req.user.id);
     const isAdmin = Boolean(req.user.isAdmin);
-    const allowed = ann.authorId === userId || isAdmin || (await isArtifactOwner(publicId, userId));
+    const allowed = ann.authorId === userId || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
     if (!allowed) return res.status(403).json({ error: 'Not authorized to delete this annotation' });
 
     await ann.softDelete(userId);

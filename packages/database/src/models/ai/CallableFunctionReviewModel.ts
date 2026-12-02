@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   CALLABLE_FUNCTION_APPROVAL_MODES,
   type CallableFunctionApprovalMode,

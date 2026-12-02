@@ -330,6 +330,9 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
     return pricing;
   }, [draftRates, repriceUnit]);
   const repriceVoice = repriceTarget !== null && isVoice(repriceTarget.modelId);
+  const repricePeakShare = repriceTarget
+    ? modelIndex.data?.byId.get(repriceTarget.modelId)?.offPeakMultiplier
+    : undefined;
   const voiceProblem = repriceVoice ? voiceRateProblem(draftPricing) : null;
   // The API refuses a 0 key beside higher ones, so such a row is corrected from Add price, which reads its keys as lower bounds.
   const repriceLegacy = repriceTarget !== null && hasZeroTierBesideHigher(Object.keys(repriceTarget.pricing));
@@ -641,6 +644,12 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
             This price bills each range at the next tier up, because its tiers were keyed as lower bounds. Correct it
             from Add price, which reads them that way.
           </Alert>
+        )}
+        {repricePeakShare !== undefined && (
+          <Typography level="body-sm" color="warning" data-testid="reprice-peak-help">
+            Enter the peak rate. This model bills {Math.round((1 - repricePeakShare) * 100)}% less outside its peak
+            hours, so an off-peak rate entered here would be discounted twice.
+          </Typography>
         )}
         <Stack spacing={1} sx={{ mt: 1 }}>
           {Object.entries(draftRates).map(([threshold, fields]) => (

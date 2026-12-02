@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from 'react';
+import React, { useLayoutEffect } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ModalManager from './ModalManager';
@@ -11,11 +11,13 @@ import {
   FIRST_SIGNUP_SESSION_TTL_MS,
 } from '@client/app/utils/firstSignupSession';
 import type { IModal } from '@bike4mind/common';
+import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 
 const mocks = vi.hoisted(() => ({
   triggerModalByTag: vi.fn(),
   modals: { data: [] as IModal[], isPending: false, slidesPending: false },
   createdAt: new Date('2020-01-01'),
+  dialogOpen: false,
 }));
 
 vi.mock('./GenericModal', () => ({
@@ -48,7 +50,7 @@ vi.mock('@client/app/hooks/useStreamingState', () => ({
   useStreamingState: (selector: (s: { isAnyStreaming: () => boolean }) => unknown) =>
     selector({ isAnyStreaming: () => false }),
 }));
-vi.mock('@client/app/utils/anyDialogOpen', () => ({ isAnyModalDialogOpen: () => false }));
+vi.mock('@client/app/utils/anyDialogOpen', () => ({ isAnyModalDialogOpen: () => mocks.dialogOpen }));
 
 afterEach(() => {
   cleanup();
@@ -101,6 +103,105 @@ describe('ModalManager whats-new auto-trigger', () => {
     markFirstSignupSession('user-1');
     render(<ModalManager />);
     expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+  });
+
+  describe('behind the new-user welcome, the tour offer and a tutorial walk', () => {
+    const released = {
+      offerWaiting: false,
+      welcomeDeciding: false,
+      walkOnScreen: false,
+      launching: false,
+      requestedTrack: null,
+      open: false,
+    };
+    beforeEach(() => useTutorialPicker.setState(released));
+    afterEach(() => {
+      useTutorialPicker.setState(released);
+      mocks.dialogOpen = false;
+    });
+
+    it('waits while the tour offer is unanswered, then opens once it is answered', () => {
+      useTutorialPicker.setState({ offerWaiting: true });
+      render(<ModalManager />);
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      act(() => useTutorialPicker.getState().answerOffer());
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+      expect(mocks.triggerModalByTag).toHaveBeenCalledWith('whats-new', 'WhatsNewSlider', 'auto');
+    });
+
+    it('opens once the tutorial picker that answered the offer closes', () => {
+      useTutorialPicker.setState({ offerWaiting: true });
+      render(<ModalManager />);
+
+      mocks.dialogOpen = true;
+      act(() => {
+        useTutorialPicker.getState().answerOffer();
+        useTutorialPicker.getState().setOpen(true);
+      });
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      mocks.dialogOpen = false;
+      act(() => useTutorialPicker.getState().setOpen(false));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while a walk is on screen, then opens once it ends', () => {
+      useTutorialPicker.setState({ walkOnScreen: true });
+      render(<ModalManager />);
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      act(() => useTutorialPicker.setState({ walkOnScreen: false }));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while a walk is being launched from a requested track, then opens once it settles', () => {
+      useTutorialPicker.setState({ requestedTrack: 'basics', launching: true });
+      render(<ModalManager />);
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      act(() => useTutorialPicker.setState({ requestedTrack: null, launching: false }));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while the welcome is still deciding whether to show, then opens once it has', () => {
+      useTutorialPicker.setState({ welcomeDeciding: true });
+      render(<ModalManager />);
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      act(() => useTutorialPicker.setState({ welcomeDeciding: false }));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for an offer that claims the screen in the same commit, from later in the tree', () => {
+      // The offer mounts inside the route, after ModalManager, and claims in a layout effect (see TutorialOffer).
+      const LateOffer = () => {
+        useLayoutEffect(() => useTutorialPicker.getState().setOfferWaiting(true), []);
+        return null;
+      };
+      render(
+        <>
+          <ModalManager />
+          <LateOffer />
+        </>
+      );
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+    });
+
+    it('opens only once when the offer is answered and a walk then runs and ends', () => {
+      useTutorialPicker.setState({ offerWaiting: true });
+      render(<ModalManager />);
+      act(() => useTutorialPicker.setState({ offerWaiting: false, launching: true }));
+      act(() => useTutorialPicker.setState({ launching: false, walkOnScreen: true }));
+      expect(mocks.triggerModalByTag).not.toHaveBeenCalled();
+
+      act(() => useTutorialPicker.setState({ walkOnScreen: false }));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+
+      act(() => useTutorialPicker.setState({ walkOnScreen: true }));
+      act(() => useTutorialPicker.setState({ walkOnScreen: false }));
+      expect(mocks.triggerModalByTag).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

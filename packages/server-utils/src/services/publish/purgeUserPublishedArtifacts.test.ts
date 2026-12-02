@@ -11,7 +11,7 @@ vi.mock('../../utils/publishThumbnails', () => ({
   deletePublishThumbnails: deleteThumbnailsMock,
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/purgeOwnerPublishedArtifacts', () => ({
   purgeOwnerPublishedArtifacts: purgeMock,
   purgeOwnerPublishedArtifactsBySource: purgeBySourceMock,
 }));

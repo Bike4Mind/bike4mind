@@ -758,6 +758,42 @@ describe('SreErrorTrackingModel — recurrence queries', () => {
     });
   });
 
+  describe('backfillGithubIssueNumber', () => {
+    const createUnnumbered = () =>
+      SreErrorTrackingModel.create({
+        errorFingerprint: 'fp-backfill',
+        repoSlug: 'owner/repo',
+        source: 'GITHUB_ISSUE',
+        sourceRef: 'https://github.com/owner/repo/issues/42',
+        status: 'failed',
+      });
+
+    it('does not revert a status change that landed after the caller read the doc', async () => {
+      const created = await createUnnumbered();
+      const read = await sreErrorTrackingRepository.findFullById(String(created._id));
+      expect(read?.status).toBe('failed');
+
+      await sreErrorTrackingRepository.updateStatus(String(created._id), 'analyzing');
+      await sreErrorTrackingRepository.backfillGithubIssueNumber(read!.id, 42);
+      await sreErrorTrackingRepository.setGithubIssueStateById(read!.id, 'closed');
+
+      const stored = await SreErrorTrackingModel.findById(created._id).lean();
+      expect(stored?.status).toBe('analyzing');
+      expect(stored?.githubIssueNumber).toBe(42);
+      expect(stored?.githubIssueState).toBe('closed');
+    });
+
+    it('leaves an issue number written after the read in place', async () => {
+      const created = await createUnnumbered();
+      const read = await sreErrorTrackingRepository.findFullById(String(created._id));
+
+      await SreErrorTrackingModel.updateOne({ _id: created._id }, { $set: { githubIssueNumber: 7 } });
+      await sreErrorTrackingRepository.backfillGithubIssueNumber(read!.id, 42);
+
+      expect((await SreErrorTrackingModel.findById(created._id).lean())?.githubIssueNumber).toBe(7);
+    });
+  });
+
   describe('getMetrics (#270)', () => {
     const DAY = 24 * 60 * 60 * 1000;
     const diagnosis = { rootCause: 'x', proposedFix: 'y', confidence: 80, riskAssessment: 'low', affectedFiles: [] };

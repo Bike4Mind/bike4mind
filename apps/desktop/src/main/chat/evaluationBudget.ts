@@ -302,6 +302,8 @@ export class EvaluationBudget {
         {
           pricing: model.pricing!,
           backend: model.backend === 'anthropic' ? ModelBackend.Anthropic : ModelBackend.OpenAI,
+          // A reservation holds the list (peak) rate even for a model with an off-peak discount.
+          offPeak: undefined,
         },
         Number(threshold)
       )

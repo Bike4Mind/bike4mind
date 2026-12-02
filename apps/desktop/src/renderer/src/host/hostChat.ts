@@ -260,6 +260,12 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return models;
     },
 
+    /** What a chat synced with the web can send on; see ModelCatalog.listWebChat. */
+    async listWebChatModels(force = false): Promise<ChatModelCatalog> {
+      const { models } = await client.request(hostForSession(), 'model/list', { scope: 'webChat', force });
+      return models;
+    },
+
     async defaultsForNewSession(hostId: string): Promise<NewSessionDefaults> {
       const { defaults } = await client.request(hostId, 'draft/defaults');
       return defaults;

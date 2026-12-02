@@ -33,6 +33,7 @@ import {
   REFERRAL_REWARD_REASON,
   usdToCredits,
 } from '@bike4mind/common';
+import { getModelPriceTier, type ChipVariant } from '@client/app/utils/aiSettingsUtils';
 import { bedrockChipLabels, dedupePricingRows, textModelPriceCells } from './modelPricingRows';
 import { aggregateUsageByModel } from './usageByModel';
 import SectionContainer from './SectionContainer';
@@ -51,6 +52,12 @@ const UsageDashboard = dynamic(
     })),
   { ssr: false }
 );
+
+const PRICE_TIER_CHIPS: Partial<Record<ChipVariant, { color: 'danger' | 'warning' | 'success'; label: string }>> = {
+  red: { color: 'danger', label: '$$$' },
+  yellow: { color: 'warning', label: '$$' },
+  green: { color: 'success', label: '$' },
+};
 
 const TIME_PERIODS = {
   WEEK: '7d',
@@ -538,59 +545,13 @@ const CreditAnalyticsTabContent: React.FC = () => {
   };
 
   const renderPriceTier = (model: ModelInfo): React.JSX.Element => {
-    // Determine pricing tier based on average cost (similar to getModelPriceTier in ModelSelection.tsx)
-    const defaultKeys = Object.keys(model.pricing || {}).map(Number);
-    const firstKey = defaultKeys.length > 0 ? defaultKeys[0] : 0;
-
-    if (!model.pricing || !model.pricing[firstKey]) {
-      return (
-        <Chip color="neutral" size="sm">
-          -
-        </Chip>
-      );
-    }
-
-    const avgCost = (model.pricing[firstKey].input + model.pricing[firstKey].output) / 2;
-
-    if (model.type === 'text') {
-      if (avgCost >= 5 / 1000000) {
-        return (
-          <Chip color="danger" size="sm">
-            $$$
-          </Chip>
-        );
-      } else if (avgCost >= 0.5 / 1000000) {
-        return (
-          <Chip color="warning" size="sm">
-            $$
-          </Chip>
-        );
-      }
-      return (
-        <Chip color="success" size="sm">
-          $
-        </Chip>
-      );
-    } else {
-      if (avgCost >= 0.05) {
-        return (
-          <Chip color="danger" size="sm">
-            $$$
-          </Chip>
-        );
-      } else if (avgCost >= 0.02) {
-        return (
-          <Chip color="warning" size="sm">
-            $$
-          </Chip>
-        );
-      }
-      return (
-        <Chip color="success" size="sm">
-          $
-        </Chip>
-      );
-    }
+    const firstKey = Number(Object.keys(model.pricing || {})[0] ?? 0);
+    const chip = model.pricing?.[firstKey] ? PRICE_TIER_CHIPS[getModelPriceTier(model).variant] : undefined;
+    return (
+      <Chip color={chip?.color ?? 'neutral'} size="sm">
+        {chip?.label ?? '-'}
+      </Chip>
+    );
   };
 
   // Format model usage data for pie chart

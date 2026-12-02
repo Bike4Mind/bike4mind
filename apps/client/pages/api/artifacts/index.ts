@@ -36,6 +36,7 @@ const ListArtifactsSchema = z.object({
   // A plain string: qs.parse turns `identifier[$ne]=x` into an object, which this rejects.
   identifier: z.string().min(1).optional(),
   tags: z.array(z.string()).prefault([]),
+  excludeTags: z.array(z.string()).prefault([]),
   search: z.string().optional(),
 });
 

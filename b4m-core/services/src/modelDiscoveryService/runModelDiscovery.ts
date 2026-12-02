@@ -21,6 +21,7 @@ import {
   adapterModelIds,
   adapterPriceLadders,
   adapterPriceTiers,
+  adapterScheduledModelIds,
   resolveCatalogRecords,
   resolveSuccessorChain,
   seededModelIds,
@@ -941,6 +942,7 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     knownModelIds: new Set([...base.keys(), ...operatorOwnedModelIds, ...catalog.rows.map(row => row.modelId)]),
     adapterTiers,
     adapterLadders: await adapterPriceLadders(),
+    scheduledModelIds: await adapterScheduledModelIds(),
     bandPct: ctx.bandPct,
     runStartedAt: effectiveAt,
   });

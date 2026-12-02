@@ -50,8 +50,8 @@ const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefine
 vi.mock('@bike4mind/services', () => ({
   userApiKeyService: { createUserApiKey },
   dataLakeService: {},
-  counterService: { incrementUserCounter },
 }));
+vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>()),

@@ -4,7 +4,12 @@ import type { AdminSidebarSectionKey } from './components/admin/adminSidebarSect
 
 // Moved to @bike4mind/common so server and workers code can name them without importing this
 // React-typed module. Re-exported here because overlays import them from this path.
-export type { PremiumApiKeyScope, PremiumEntitlementGrants } from '@bike4mind/common';
+export type {
+  PremiumApiKeyScope,
+  PremiumEntitlementGrants,
+  PremiumMcpTool,
+  PremiumMcpToolParam,
+} from '@bike4mind/common';
 
 /**
  * Core-owned contract for premium overlay contributions (Open Core).

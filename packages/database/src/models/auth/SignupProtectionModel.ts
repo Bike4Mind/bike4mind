@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, type FilterQuery } from 'mongoose';
 import type {
   SignupDomainHoldAssessment,

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { SHADOW_DETECTION_VERDICTS, type ShadowDetectionVerdict } from '@bike4mind/common';
 
