@@ -9,6 +9,14 @@ const { routeHandlers } = vi.hoisted(() => ({
   routeHandlers: {} as Record<string, (req: unknown, res: unknown) => Promise<unknown>>,
 }));
 
+const mockFenceWorkspace = vi.fn();
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: (...args: unknown[]) => mockFenceWorkspace(...args),
+}));
+vi.mock('@bike4mind/db-core', () => ({
+  withTransaction: async (work: () => Promise<unknown>) => work(),
+}));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const chain = {
@@ -34,6 +42,7 @@ const mockOrgFindById = vi.fn();
 const mockFindByOrganizationId = vi.fn();
 const mockWorkspaceDelete = vi.fn();
 const mockClearApiPosting = vi.fn();
+const mockClearAppRead = vi.fn();
 const mockClearFeedback = vi.fn();
 const mockRecordAudit = vi.fn();
 const mockOrgAudit = vi.fn();
@@ -47,6 +56,7 @@ vi.mock('@bike4mind/database/infra', () => ({
   SlackFeedbackChannel: { updateMany: (...args: unknown[]) => mockClearFeedback(...args) },
   slackChannelConfigRepository: {
     clearApiPostingBySlackTeamId: (...args: unknown[]) => mockClearApiPosting(...args),
+    clearAppReadBySlackTeamId: (...args: unknown[]) => mockClearAppRead(...args),
   },
   organizationRepository: {
     findById: (...args: unknown[]) => mockOrgFindById(...args),
@@ -99,10 +109,12 @@ const orgWithManager = { ...org, adminUserIds: [MANAGER], users: [{ userId: MANA
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFenceWorkspace.mockReset().mockResolvedValue(undefined);
   mockOrgFindById.mockResolvedValue(org);
   mockFindByOrganizationId.mockResolvedValue(workspace);
   mockWorkspaceDelete.mockResolvedValue(undefined);
   mockClearApiPosting.mockResolvedValue([]);
+  mockClearAppRead.mockResolvedValue([]);
 });
 
 describe('GET /api/organizations/[id]/integrations/slack', () => {
@@ -203,6 +215,7 @@ describe('DELETE /api/organizations/[id]/integrations/slack', () => {
     expect(res.statusCode).toBe(200);
     expect(res._getJSONData()).toMatchObject({ success: true });
     expect(mockClearApiPosting).toHaveBeenCalledWith('T1');
+    expect(mockClearAppRead).toHaveBeenCalledWith('T1');
     expect(mockClearFeedback).toHaveBeenCalledWith({ workspaceId: 'ws_1' }, { $set: { enabled: false } });
     expect(mockClearFeedback.mock.invocationCallOrder[0]).toBeLessThan(mockWorkspaceDelete.mock.invocationCallOrder[0]);
     expect(mockRecordAudit).not.toHaveBeenCalled();
@@ -219,11 +232,31 @@ describe('DELETE /api/organizations/[id]/integrations/slack', () => {
       expect.objectContaining({
         action: 'org.slack_channel_api_posting.updated',
         details: { slackTeamId: 'T1', channelIds: ['C1', 'C2'] },
-      })
+      }),
+      { strictOrganizationEvent: true }
     );
     expect(mockClearApiPosting.mock.invocationCallOrder[0]).toBeLessThan(
       mockWorkspaceDelete.mock.invocationCallOrder[0]
     );
+  });
+
+  it("turns off the workspace's app reading opt-ins before disconnecting, and audits it", async () => {
+    mockClearAppRead.mockResolvedValue(['C3']);
+    const { req, res } = makeReq(owner);
+
+    await routeHandlers.DELETE(req, res);
+
+    expect(mockRecordAudit).toHaveBeenCalledTimes(1);
+    expect(mockRecordAudit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'org.slack_channel_app_read.updated',
+        changes: [{ field: 'appReadEnabled', before: true, after: false }],
+        details: { slackTeamId: 'T1', channelIds: ['C3'] },
+      }),
+      { strictOrganizationEvent: true }
+    );
+    expect(mockClearAppRead.mock.invocationCallOrder[0]).toBeLessThan(mockWorkspaceDelete.mock.invocationCallOrder[0]);
   });
 
   // The load-bearing one. DELETE is destructive and holds a freshly swapped gate; a dropped or

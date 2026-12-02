@@ -297,6 +297,99 @@ function useOverlays(element: HTMLElement | null) {
   return { covered, modalRoot };
 }
 
+// What the card keeps off in an open dialog it does not point into: first its footer of action buttons, then
+// any control the step may be asking for (a list row's checkbox, a search box). Deliberately not dialogFocus's
+// FOCUSABLE, which answers a tab-order question: a disabled Add button still takes up space the card must miss.
+const DIALOG_ACTIONS_SELECTOR = '.MuiDialogActions-root';
+const DIALOG_CONTROLS_SELECTOR =
+  'button, input:not([type="hidden"]), textarea, select, a[href], [role="checkbox"], [role="button"]';
+const NO_DIALOG: { actions: readonly Rect[]; controls: readonly Rect[] } = { actions: [], controls: [] };
+
+const intersect = (a: Rect, b: Rect): Rect => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom),
+});
+const hasArea = (rect: Rect) => rect.right > rect.left && rect.bottom > rect.top;
+
+/**
+ * The part of `element` its scrolling boxes inside `dialog` show, so a row scrolled out of a list is no obstacle.
+ * `clips` caches each ancestor's clip (null when it clips nothing) for one measure, since rows share ancestors.
+ * `outOfView` and `scrollParent` walk ancestors for related questions and take deliberately different overflow
+ * values: `outOfView` leaves out `hidden`, since a clipped anchor is still where the page put it, and
+ * `scrollParent` wants a box that actually scrolls.
+ */
+function shownRect(element: HTMLElement, dialog: HTMLElement, clips: Map<HTMLElement, Rect | null>): Rect {
+  let shown = toRect(element.getBoundingClientRect());
+  for (let box = element.parentElement; box && box !== dialog.parentElement; box = box.parentElement) {
+    let clip = clips.get(box);
+    if (clip === undefined) {
+      clip = /(auto|scroll|overlay|hidden)/.test(getComputedStyle(box).overflowY)
+        ? toRect(box.getBoundingClientRect())
+        : null;
+      clips.set(box, clip);
+    }
+    if (clip) shown = intersect(shown, clip);
+  }
+  return shown;
+}
+
+/**
+ * The action buttons and other controls of the modal dialog open over the page, kept current while it is open.
+ * A drawer is left out, as `dialogInTheWay` leaves it out.
+ */
+function useDialogObstacles(enabled: boolean) {
+  const [obstacles, setObstacles] = useState(NO_DIALOG);
+  useEffect(() => {
+    if (!enabled) {
+      setObstacles(NO_DIALOG);
+      return;
+    }
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const top = topModalDialog();
+        // A modal kept mounted while closed can lose aria-hidden; its buttons are not there to keep clear of.
+        const closed = !!bodyChildOf(top)?.matches(CLOSED_MODAL_ROOT);
+        const dialog = top && !top.classList.contains('MuiDrawer-content') && !closed ? top : null;
+        const clips = new Map<HTMLElement, Rect | null>();
+        const rectsOf = (selector: string) =>
+          dialog
+            ? Array.from(dialog.querySelectorAll<HTMLElement>(selector))
+                .map(element => shownRect(element, dialog, clips))
+                .filter(hasArea)
+            : [];
+        const actions = rectsOf(DIALOG_ACTIONS_SELECTOR);
+        const controls = rectsOf(DIALOG_CONTROLS_SELECTOR);
+        setObstacles(current =>
+          sameRects(current.actions, actions) && sameRects(current.controls, controls) ? current : { actions, controls }
+        );
+      });
+    };
+    measure();
+    const observer = new MutationObserver(measure);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [HIDDEN_ATTR, 'aria-modal', 'style', 'class'],
+    });
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    document.addEventListener('transitionend', measure, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+      document.removeEventListener('transitionend', measure, true);
+    };
+  }, [enabled]);
+  return obstacles;
+}
+
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 function useViewport() {
@@ -457,6 +550,40 @@ export function dockCard({ side, card, viewport, obstacles }: DockCardInput): nu
     bottom = viewport.height - hit.top + GAP;
   }
   return Math.min(bottom, Math.max(DOCK, viewport.height - h - EDGE));
+}
+
+export interface DockOverDialogInput {
+  /** The side to try first, then the other. */
+  side: 'left' | 'right';
+  card: { width: number; height: number };
+  viewport: { width: number; height: number };
+  /** What the card must not cover: the dialog's action buttons and what the step avoids. */
+  actions: readonly Rect[];
+  /** What it should rather not cover: the dialog's other controls, one of which the step may be asking for. */
+  controls: readonly Rect[];
+}
+
+/**
+ * Where a card with no anchor on screen docks while a dialog is open over the page: on the first side, then the
+ * other, as low as it sits clear of the dialog's actions and controls; failing that, clear of the actions and
+ * covering as little of the controls as it can.
+ */
+export function dockOverDialog({ side, card, viewport, actions, controls }: DockOverDialogInput) {
+  const sides = side === 'left' ? (['left', 'right'] as const) : (['right', 'left'] as const);
+  const options = sides.flatMap(dock =>
+    [[...actions, ...controls], actions].map(obstacles => {
+      const bottom = dockCard({ side: dock, card, viewport, obstacles });
+      const left = dock === 'left' ? DOCK : viewport.width - DOCK - card.width;
+      const top = viewport.height - bottom - card.height;
+      const docked = { left, top, right: left + card.width, bottom: top + card.height };
+      const covers = (rects: readonly Rect[]) => rects.reduce((sum, rect) => sum + overlap(docked, rect), 0);
+      return { side: dock, bottom, onActions: covers(actions), onControls: covers(controls) };
+    })
+  );
+  const best = options.reduce((a, b) =>
+    b.onActions < a.onActions || (b.onActions === a.onActions && b.onControls < a.onControls) ? b : a
+  );
+  return { side: best.side, bottom: best.bottom };
 }
 
 /** A screen edge, or `beside`: just above the target, or just below one in the screen's top half. */
@@ -744,9 +871,25 @@ export function CoachMark({
   };
 
   const dockSide = placement === 'left' ? 'left' : 'right';
-  const bottom = rect ? 0 : dockCard({ side: dockSide, card, viewport, obstacles: avoided });
+  // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
+  // user press there, rather than in its corner over the dialog's footer.
+  const dialog = useDialogObstacles(!panel && !rect);
+  // By content, not against NO_DIALOG: a dialog that has closed leaves fresh empty arrays behind, and the card
+  // belongs back in its corner then, exactly as before one was ever open.
+  const noDialog = !dialog.actions.length && !dialog.controls.length;
+  const docked =
+    rect || noDialog
+      ? { side: dockSide, bottom: rect ? 0 : dockCard({ side: dockSide, card, viewport, obstacles: avoided }) }
+      : dockOverDialog({
+          side: dockSide,
+          card,
+          viewport,
+          actions: [...dialog.actions, ...avoided],
+          controls: dialog.controls,
+        });
+  const { bottom } = docked;
   let position: { left: number; top: number } | { left: number; bottom: number } | { right: number; bottom: number } =
-    placement === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
+    docked.side === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
   const obstacles = [...toasts, ...avoided, ...answers];
@@ -974,7 +1117,7 @@ export function CoachMark({
               label={label}
               side={dockSide}
               viewport={viewport}
-              avoided={[...pillAvoided, ...avoided]}
+              avoided={[...pillAvoided, ...avoided, ...dialog.actions]}
               onShow={show}
             />
           )}
