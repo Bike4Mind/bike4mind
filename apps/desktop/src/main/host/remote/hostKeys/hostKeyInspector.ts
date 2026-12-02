@@ -73,11 +73,18 @@ const STEP_TIMEOUT_MS = 20_000;
 const OPTION_REFUSED = /Bad configuration option|unsupported option|command-line line \d+:/i;
 const STOPPED_PAST_KEY_EXCHANGE = new Set<SshFailureReason>(['authFailed', 'passwordOnly', 'hostKeyUnknown']);
 
-/** The key ssh was shown, from its `-v` output: "debug1: Server host key: <type> SHA256:<hash>". */
+/**
+ * The key ssh was shown, from its `-v` output: "debug1: Server host key: <type> SHA256:<hash>".
+ * The last such line: a ProxyJump hop's ssh writes its own line to the same stderr, and it
+ * finishes its key exchange before the outer ssh, whose key is the destination's, starts one.
+ */
 export function offeredKey(stderr: string): { keyType: string; fingerprint: string } | null {
   // Anchored to a whole line: text the server sends before key exchange is printed with a prefix.
-  const match = /^debug1: Server host key: (\S+) (SHA256:[A-Za-z0-9+/]{43})$/m.exec(stderr.replace(/\r/g, ''));
-  return match ? { keyType: match[1], fingerprint: match[2] } : null;
+  const matches = [
+    ...stderr.replace(/\r/g, '').matchAll(/^debug1: Server host key: (\S+) (SHA256:[A-Za-z0-9+/]{43})$/gm),
+  ];
+  const last = matches.at(-1);
+  return last ? { keyType: last[1], fingerprint: last[2] } : null;
 }
 
 /** The staging file's text; ssh creates it only when it takes a new key. */

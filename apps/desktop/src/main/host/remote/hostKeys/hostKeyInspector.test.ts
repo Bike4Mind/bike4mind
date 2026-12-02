@@ -100,6 +100,23 @@ describe('HostKeyInspector', () => {
     expect(capturedLine(key)).toEqual({ name: '[example-host]:2222', keyType: 'ssh-ed25519', publicKey: KEY });
   });
 
+  it('offers the key of a machine behind a jump host, whose own ssh reports its key first', async () => {
+    const stderr = [
+      `debug1: Server host key: ssh-ed25519 ${sha256Fingerprint(OTHER)}`,
+      "debug1: Host 'example-bastion' is known and matches the ED25519 host key.",
+      NEW_KEY_STDERR,
+    ].join('\n');
+    const key = await capture(ssh([`example-host ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr }));
+    expect(key).toMatchObject({ fingerprint: FINGERPRINT, knownHostsLine: `example-host ssh-ed25519 ${KEY}` });
+    // The other order would be the jump host's key on show: nothing is offered.
+    const reversed = [NEW_KEY_STDERR, `debug1: Server host key: ssh-ed25519 ${sha256Fingerprint(OTHER)}`].join('\n');
+    expect(
+      await capture(ssh([`example-host ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr: reversed }))
+    ).toMatchObject({
+      reason: 'mismatch',
+    });
+  });
+
   it('runs ssh with sign-in off and accept-new pointed only at a staging file, then removes it', async () => {
     const run = ssh([`example-alias ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr: NEW_KEY_STDERR });
     const key = await inspector(run).capture('ssh://dev@example-host:2222', new AbortController().signal);
