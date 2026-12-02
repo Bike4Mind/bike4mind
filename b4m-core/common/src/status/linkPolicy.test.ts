@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLinkHosts, classifyLink, isHttpsUrl, isLinkHostAllowed } from './linkPolicy';
+import { buildLinkHosts, classifyLink, isHttpOrHttpsUrl, isHttpsUrl, isLinkHostAllowed } from './linkPolicy';
 
 const options = { linkHosts: ['app.example.com', 'Status.Example.com'], supportEmail: 'help@example.com' };
 
@@ -83,5 +83,14 @@ describe('link helpers', () => {
     expect(isHttpsUrl('http://example.com')).toBe(false);
     expect(isHttpsUrl('javascript:alert(1)')).toBe(false);
     expect(isHttpsUrl('example.com')).toBe(false);
+  });
+
+  it('isHttpOrHttpsUrl accepts both web schemes and nothing else', () => {
+    expect(isHttpOrHttpsUrl('https://example.com')).toBe(true);
+    expect(isHttpOrHttpsUrl('http://localhost:3000')).toBe(true);
+    expect(isHttpOrHttpsUrl('javascript:alert(1)')).toBe(false);
+    expect(isHttpOrHttpsUrl('ftp://example.com')).toBe(false);
+    expect(isHttpOrHttpsUrl('//example.com')).toBe(false);
+    expect(isHttpOrHttpsUrl('')).toBe(false);
   });
 });
