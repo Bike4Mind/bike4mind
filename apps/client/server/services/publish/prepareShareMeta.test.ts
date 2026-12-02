@@ -41,6 +41,15 @@ describe('stripToText', () => {
 
   it('joins text split by inline tags inside a word, as a browser renders it', () => {
     expect(stripToText('<p>H<sub>2</sub>O and E=mc<sup>2</sup></p>', 500)).toBe('H2O and E=mc2');
+    expect(stripToText('<p>un<span class="hl">believ</span>able and re<i>do</i></p>', 500)).toBe(
+      'unbelievable and redo'
+    );
+  });
+
+  it('matches inline tags case-insensitively and with attributes', () => {
+    expect(stripToText('<P>Meet <STRONG>Sunbeam</STRONG>, then <A HREF="/x" class="y">read</A>.</P>', 500)).toBe(
+      'Meet Sunbeam, then read.'
+    );
   });
 
   it('still separates block elements and line breaks', () => {
