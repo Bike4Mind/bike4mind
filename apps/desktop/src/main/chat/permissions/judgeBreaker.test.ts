@@ -18,6 +18,16 @@ describe('JudgeBreaker', () => {
     expect(breaker.tripped('s1', 1)).toBe(true);
   });
 
+  it('counts the calls one batch click denied as one denial', () => {
+    const breaker = new JudgeBreaker();
+    breaker.recordDenial('s1', 1, 'b1');
+    breaker.recordDenial('s1', 1, 'b1');
+    breaker.recordDenial('s1', 1, 'b1');
+    expect(breaker.tripped('s1', 1)).toBe(false);
+    breaker.recordDenial('s1', 1, 'b2');
+    expect(breaker.tripped('s1', 1)).toBe(true);
+  });
+
   it('resets on the next user message', () => {
     const breaker = new JudgeBreaker();
     breaker.recordDenial('s1', 1);

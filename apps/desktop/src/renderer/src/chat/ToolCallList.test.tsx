@@ -73,7 +73,7 @@ describe('ToolCallList', () => {
       expect(attribution(html)).toEqual(['Redirected by you - Start a session']);
     });
 
-    // describeApproval returns null for every allowed outcome before it looks at who decided.
+    // describeApproval returns null for every allowed outcome but a judge allow.
     it('draws nothing for a call let through', () => {
       const decidedBy = { kind: 'rule', rule: 'Bash(git commit:*)', source: 'Claude Code settings' } as const;
       const html = markup([
@@ -1258,5 +1258,189 @@ describe('toolRows', () => {
       const blocked = { ...refused('3'), error: 'Worker model x is blocked: not in the connected catalog.' };
       expect(groupToolCalls([blocked])[0]).toMatchObject({ status: 'error', label: 'Failed to start a session' });
     });
+  });
+});
+
+describe('why an approval card asks', () => {
+  const why = (html: string) =>
+    [...html.matchAll(/data-testid="chat-tool-approval-why" data-by="([a-z]+)"/g)].map(match => match[1]);
+
+  it.each([
+    ['judge', 'AI check', 'Pushes to a remote you did not ask to update.'],
+    ['floor', 'Always asks', 'It cannot be undone, so it is asked every time.'],
+    ['unchecked', 'Not checked', "Couldn't check this automatically."],
+  ] as const)('tags a %s reason as "%s"', (by, tag, reason) => {
+    const html = markup([awaiting({ approvalWhy: { by, reason } })]);
+    expect(why(html)).toEqual([by]);
+    expect(html).toContain(tag);
+    expect(html).toContain(reason.replace("'", '&#x27;'));
+  });
+
+  it('draws no line for a card the approval mode alone raised', () => {
+    expect(markup([awaiting()])).not.toContain('chat-tool-approval-why');
+  });
+
+  it('shows a floor reason once, in the why line rather than the command block', () => {
+    const reason = 'It touches a protected file, so it is asked every time.';
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          <ToolCallList
+            calls={[
+              awaiting({
+                approvalDetail: `$ rm -rf build\n\n${reason}`,
+                approvalWhy: { by: 'floor', reason },
+              }),
+            ]}
+            onRespond={() => {}}
+          />
+        )
+      );
+      const detail = container.querySelector('[data-testid="chat-tool-approval-detail"]');
+      expect(detail?.textContent).toBe('$ rm -rf build');
+      expect(container.textContent?.split(reason).length).toBe(2);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+});
+
+describe('the batched approval card', () => {
+  function shell(id: string, overrides: Partial<ChatToolCall> = {}): ChatToolCall {
+    return {
+      id,
+      name: 'bash_execute',
+      input: { command: `echo ${id}` },
+      status: 'awaiting-approval',
+      approvalId: `approval-${id}`,
+      approvalDetail: `$ echo ${id}`,
+      ...overrides,
+    };
+  }
+
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const render = (calls: ChatToolCall[], onRespond = vi.fn()) => {
+    act(() => root.render(<ToolCallList calls={calls} onRespond={onRespond} />));
+    return onRespond;
+  };
+  const query = (testId: string) => container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`);
+  const click = (testId: string) => act(() => query(testId)[0].click());
+
+  it('groups two or more plain cards into one, with each call and its why line', () => {
+    render([shell('a', { approvalWhy: { by: 'judge', reason: 'Pushes somewhere.' } }), shell('b')]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(1);
+    expect(query('chat-tool-approval')).toHaveLength(0);
+    expect(query('chat-tool-approval-batch-item')).toHaveLength(2);
+    expect(container.textContent).toContain('2 commands need your OK');
+    expect(container.textContent).toContain('$ echo a');
+    expect(query('chat-tool-approval-why')).toHaveLength(1);
+    expect(query('chat-tool-approval-batch-allow-all')[0].textContent).toBe('Allow all');
+  });
+
+  it('calls them actions when not every one is a command', () => {
+    render([shell('a'), shell('b', { name: 'web_fetch', input: { url: 'https://example.com' } })]);
+    expect(container.textContent).toContain('2 actions need your OK');
+  });
+
+  it('keeps an irreversible or diff card on its own and names the rest in "Allow the other N"', () => {
+    const diff: ChatDiff = { path: '/p/a.ts', operation: 'edit', added: 1, removed: 1, lines: [] };
+    render([
+      shell('a'),
+      shell('b'),
+      shell('c'),
+      shell('red', { approvalIrreversible: true }),
+      shell('edit', { name: 'file_edit', approvalDiff: diff }),
+    ]);
+    expect(query('chat-tool-approval-batch-item')).toHaveLength(3);
+    expect(query('chat-tool-approval')).toHaveLength(2);
+    expect(query('chat-tool-approval-batch-allow-all')[0].textContent).toBe('Allow the other 3');
+  });
+
+  it('falls back to the single card when one call is left', () => {
+    render([shell('a'), shell('b', { status: 'done' })]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(0);
+    expect(query('chat-tool-approval')).toHaveLength(1);
+  });
+
+  it('does not batch a lone plain card beside an irreversible one', () => {
+    render([shell('a'), shell('red', { approvalIrreversible: true })]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(0);
+    expect(query('chat-tool-approval')).toHaveLength(2);
+  });
+
+  it('answers one row on its own, with no batch id', () => {
+    const onRespond = render([shell('a'), shell('b')]);
+    act(() => query('chat-tool-approval-batch-deny')[1].click());
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith('approval-b', { decision: 'deny' });
+  });
+
+  it.each([
+    ['chat-tool-approval-batch-allow-all', 'once'],
+    ['chat-tool-approval-batch-deny-all', 'deny'],
+  ] as const)('%s answers every call %s with one shared batch id', (testId, decision) => {
+    const onRespond = render([shell('a'), shell('b'), shell('c')]);
+    click(testId);
+    expect(onRespond.mock.calls.map(([id]) => id)).toEqual(['approval-a', 'approval-b', 'approval-c']);
+    const answers = onRespond.mock.calls.map(([, answer]) => answer as { decision: string; batch?: string });
+    expect(answers.every(answer => answer.decision === decision)).toBe(true);
+    expect(answers[0].batch).toEqual(expect.any(String));
+    expect(new Set(answers.map(answer => answer.batch)).size).toBe(1);
+  });
+
+  it('rejects every call with the typed note', () => {
+    const onRespond = render([shell('a'), shell('b')]);
+    expect(query('chat-tool-approval-batch-note-input')).toHaveLength(0);
+    click('chat-tool-approval-batch-note-btn');
+    const input = query('chat-tool-approval-batch-note-input')[0] as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    act(() => {
+      setValue?.call(input, '  just push, no PR  ');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    click('chat-tool-approval-batch-note-send');
+    expect(onRespond).toHaveBeenCalledTimes(2);
+    const [first, second] = onRespond.mock.calls.map(([, answer]) => answer as Record<string, unknown>);
+    expect(first).toMatchObject({ decision: 'deny', note: 'just push, no PR' });
+    expect(second.batch).toBe(first.batch);
+  });
+});
+
+describe('a call the approval judge allowed', () => {
+  it('says so under its row', () => {
+    const html = markup([
+      bash({
+        status: 'done',
+        approval: {
+          outcome: 'allowed',
+          decidedBy: {
+            kind: 'judge',
+            model: 'm',
+            risk: 'low',
+            authorized: 'explicit',
+            reason: 'Installs the deps you asked for.',
+            ms: 10,
+            cached: false,
+          },
+          asked: false,
+          decidedAt: '2026-10-22T00:00:00.000Z',
+        },
+      }),
+    ]);
+    expect(html).toMatch(
+      /data-testid="tool-call-approval-attribution"[^>]*>Approved for you: Installs the deps you asked for\.</
+    );
   });
 });

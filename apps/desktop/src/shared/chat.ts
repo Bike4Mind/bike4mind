@@ -479,6 +479,13 @@ export interface ChatApprovalAnswer {
   everywhere?: boolean;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
+  /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
+  note?: string;
+  /**
+   * Set by a batched card on every answer one footer click sent, the same id on each, so the
+   * judge breaker counts that click as one denial rather than one per call.
+   */
+  batch?: string;
 }
 
 /**

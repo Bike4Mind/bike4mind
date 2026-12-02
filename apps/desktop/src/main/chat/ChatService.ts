@@ -9609,12 +9609,20 @@ export class ChatService {
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
-      if (answer.decision === 'deny' && decidedBy.kind === 'user') {
+      const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
+      if (byUser) {
         const epoch = await this.judgeEpoch(sessionId);
-        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch);
+        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
+        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
       }
+      const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
-      const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
+      const denied: ChatToolCall = {
+        ...call,
+        status: 'denied',
+        error: note ? notedDenialMessage(note) : deniedMessage(decidedBy),
+        approval,
+      };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
       return {
         settled: denied,
@@ -11704,6 +11712,17 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
 function closedBy(settledBy: ApprovalSettledBy, aborted: boolean): ChatApprovalSystemReason {
   if (settledBy === 'user' || settledBy === 'covered') return aborted ? 'stopped' : 'moved-on';
   return settledBy;
+}
+
+const MAX_DENY_NOTE_CHARS = 500;
+
+/** A deny answer's note, trimmed and capped; '' when there is none. The answer comes over IPC, so its type is checked. */
+function denyNote(note: unknown): string {
+  return typeof note === 'string' ? note.trim().slice(0, MAX_DENY_NOTE_CHARS).trim() : '';
+}
+
+function notedDenialMessage(note: string): string {
+  return `The user declined to run this and said: ${note}\nDo not run it again; follow their note.`;
 }
 
 /** What the model is told about a call that did not run. Only a user's own click is a refusal. */

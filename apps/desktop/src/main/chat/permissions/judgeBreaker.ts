@@ -6,7 +6,7 @@ export const JUDGE_BREAKER_DENIALS = 2;
  */
 export const JUDGE_BREAKER_ALLOWS = 20;
 
-type Turn = { epoch: number; denials: number; allows: number };
+type Turn = { epoch: number; denials: number; allows: number; batches: Set<string> };
 
 /**
  * When the approval judge stops deciding for the rest of a turn: the user has denied
@@ -22,8 +22,17 @@ export class JudgeBreaker {
     return !!turn && (turn.denials >= JUDGE_BREAKER_DENIALS || turn.allows > JUDGE_BREAKER_ALLOWS);
   }
 
-  recordDenial(sessionId: string, epoch: number): void {
-    this.turnFor(sessionId, epoch).denials += 1;
+  /**
+   * `batch` names one click on a batched card that denied several calls at once; the calls it
+   * denied count as a single denial, since the user said no once.
+   */
+  recordDenial(sessionId: string, epoch: number, batch?: string): void {
+    const turn = this.turnFor(sessionId, epoch);
+    if (batch !== undefined) {
+      if (turn.batches.has(batch)) return;
+      turn.batches.add(batch);
+    }
+    turn.denials += 1;
   }
 
   recordAllow(sessionId: string, epoch: number): void {
@@ -42,7 +51,7 @@ export class JudgeBreaker {
   private turnFor(sessionId: string, epoch: number): Turn {
     const existing = this.current(sessionId, epoch);
     if (existing) return existing;
-    const fresh: Turn = { epoch, denials: 0, allows: 0 };
+    const fresh: Turn = { epoch, denials: 0, allows: 0, batches: new Set() };
     this.turns.set(sessionId, fresh);
     return fresh;
   }
