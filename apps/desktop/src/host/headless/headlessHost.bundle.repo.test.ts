@@ -46,7 +46,13 @@ describePosix('the built b4m-host program', () => {
   const children: ChildProcessWithoutNullStreams[] = [];
 
   /** Only what Node needs: no inherited NODE_OPTIONS, and a home inside the scratch folder. */
-  const childEnv = () => ({ PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root });
+  // Keeps the host off this machine's session bus, so it uses 0600 files as on an SSH host.
+  const childEnv = () => ({
+    PATH: process.env.PATH ?? '',
+    HOME: root,
+    TMPDIR: root,
+    DBUS_SESSION_BUS_ADDRESS: 'disabled:',
+  });
 
   function run(...args: string[]) {
     return spawnSync(process.execPath, [bin, ...args, '--data-dir', dataDirectory], {

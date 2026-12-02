@@ -1,5 +1,6 @@
 import { chmod, unlink } from 'node:fs/promises';
 import { createServer, type Server, type Socket } from 'node:net';
+import { summarizeSecretProtection } from '../auth/hostSecretCipher';
 import { ensurePrivateDirectory } from '../auth/privateDirectory';
 import type { HeadlessHost } from './composeHeadlessHost';
 import { acquireDaemonLock, daemonPaths, socketAccepts, type DaemonPaths } from './daemonFiles';
@@ -58,6 +59,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (!socket.destroyed) serveHostSocket(socket, host.server, logger, options.socket);
     }
     logger.warn(`HOST: daemon ${version} (pid ${process.pid}) serving ${paths.socket}`);
+    logger.warn(`HOST: secret storage: ${summarizeSecretProtection(host.auth.secretProtection())}`);
 
     const listening = server;
     let closing: Promise<void> | null = null;
