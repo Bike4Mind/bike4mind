@@ -51,15 +51,17 @@ export const FIRST_STEPS_STEPS: TutorialStep[] = [
   },
   {
     id: 'first-steps-notebooks',
-    type: 'point',
+    // On a phone the side menu is closed, so the card rings its menu button until the user opens it.
+    type: 'guided-point',
     anchor: 'sidenav-item-session-btn',
     // The tour's own notebook is the open one; a favorite listed above it shares the anchor's test id.
     anchorScope: '[data-testid="notebook-list-item"] [data-current-notebook="true"]',
     placement: 'right',
     // Keeps the card off the answer it is pointing away from; with the chat taken, it settles in the side menu.
     avoid: '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response"]',
+    params: { inSideMenu: true },
     title: 'Your conversations are saved',
-    body: 'This conversation is saved as a notebook in the side menu. Open it any time to pick up where you left off.',
+    body: 'This conversation is saved as a notebook in the side menu (the menu button on a phone opens it). Come back to it any time to pick up where you left off.',
   },
   {
     id: 'first-steps-done',
