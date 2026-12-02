@@ -61,6 +61,13 @@ export const PILL_AVOID_SELECTOR = `${TOAST_SELECTOR}, [data-testid="voice-recor
 export const LATEST_ANSWER_SELECTOR =
   '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response-root-container"]';
 
+/**
+ * The stack of account notes over the composer (SessionBottom), such as the low-balance offer with its Get Pro,
+ * Top up and Switch buttons. A card pointing at Send would sit on them, so an anchored card keeps clear of it on
+ * every step. The stack is empty, and so measures nothing, while no note shows.
+ */
+export const COMPOSER_NOTE_SELECTOR = '[data-testid="session-composer-notes"]';
+
 export interface Rect {
   left: number;
   top: number;
@@ -772,6 +779,7 @@ export function CoachMark({
   const veiled = covered && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
   const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined);
+  const notes = useRects(rect ? COMPOSER_NOTE_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
   const pillAvoided = useRects(panel ? undefined : PILL_AVOID_SELECTOR);
   const topBars = useRects(panel ? undefined : COACH_TOP_BAR_SELECTOR);
@@ -892,7 +900,7 @@ export function CoachMark({
     docked.side === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
-  const obstacles = [...toasts, ...avoided, ...answers];
+  const obstacles = [...toasts, ...avoided, ...answers, ...notes];
   // Kept per step and anchor, so dockPhoneCard can hold the card on its edge while the user scrolls.
   const [phoneDock, setPhoneDock] = useState<{ key: string; edge: PhoneEdge } | null>(null);
   const currentEdge = phoneDock?.key === pulseKey ? phoneDock.edge : undefined;

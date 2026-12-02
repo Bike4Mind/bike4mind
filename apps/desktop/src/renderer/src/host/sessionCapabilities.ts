@@ -34,6 +34,11 @@ export type SessionCapabilities = {
   sessionSettings: boolean;
   /** Continue, edit and regenerate (`turn/continue|edit|regenerate`), from a 1.4 host with `turnRevision`. */
   turnRevision: boolean;
+  /**
+   * Clear and compact the context, pin, and decide a worker's task (`session/clearContext|compact|setPinned`,
+   * `task/action`), from a host that advertises `sessionActions`.
+   */
+  sessionActions: boolean;
 };
 
 const LOCAL_CAPABILITIES: SessionCapabilities = {
@@ -46,6 +51,7 @@ const LOCAL_CAPABILITIES: SessionCapabilities = {
   attachments: true,
   sessionSettings: true,
   turnRevision: true,
+  sessionActions: true,
 };
 
 /**
@@ -75,6 +81,7 @@ function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMin
     attachments: hostServesMethod('attachment/uploadBegin', host),
     sessionSettings: hostServesMethod('session/configure', host),
     turnRevision: hostServesMethod('turn/regenerate', host),
+    sessionActions: hostServesMethod('session/clearContext', host),
   };
 }
 

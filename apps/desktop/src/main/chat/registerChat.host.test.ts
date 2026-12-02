@@ -93,7 +93,14 @@ describe('registerChat composes the local host', () => {
     };
     // Recorded from registerChat before composeHost existed (on a Mac; elsewhere without the simulator).
     expect(keys(options.machine)).toEqual(
-      ['browser', 'model', 'prepareImage', 'screen', ...(process.platform === 'darwin' ? ['simulator'] : [])].sort()
+      [
+        'browser',
+        'clientTools',
+        'model',
+        'prepareImage',
+        'screen',
+        ...(process.platform === 'darwin' ? ['simulator'] : []),
+      ].sort()
     );
     expect(keys(options.collaborators)).toEqual([
       'artifacts',

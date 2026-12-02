@@ -131,7 +131,6 @@ import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
@@ -591,7 +590,6 @@ export function registerChat(
     events,
     machine: {
       browser,
-      screen: desktopScreenCapturer(environment.appName),
       model: modelViews,
       prepareImage: prepareToolImage,
     },
@@ -802,9 +800,6 @@ export function registerChat(
       announce: () => send(IPC_CHANNELS.chatModelsChanged, undefined),
     }),
   });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPinned, (_event, sessionId: string, pinned: boolean) =>
-    service.setSessionPinned(sessionId, pinned)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSetSessionOrchestratorLabel, (_event, sessionId: string, label: unknown) => {
     if (!isOrchestratorLabel(label)) throw new Error(`Unknown orchestrator label: ${String(label)}`);
     return service.setSessionOrchestratorLabel(sessionId, label);
@@ -997,10 +992,6 @@ export function registerChat(
     service.loopCommand(sessionId, args)
   );
   ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
-    service.compactContext(sessionId, focus ?? '')
-  );
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );

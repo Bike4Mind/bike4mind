@@ -189,6 +189,30 @@ const routeFor = (
         p => [{ sessionId: p.sessionId, messageId: p.messageId, text: p.text }],
         r => r
       );
+    case 'session/clearContext':
+      return route(
+        'clearContext',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'session/compact':
+      return route(
+        'compactContext',
+        p => [p.sessionId, p.focus ?? ''],
+        r => r
+      );
+    case 'session/setPinned':
+      return route(
+        'setSessionPinned',
+        p => [p.sessionId, p.pinned],
+        r => ({ summary: r ?? null })
+      );
+    case 'task/action':
+      return route(
+        'taskAction',
+        p => [p.sessionId, p.action],
+        r => ({ summary: r })
+      );
     case 'turn/regenerate':
       return route(
         'regenerateReply',

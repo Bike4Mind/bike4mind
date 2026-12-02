@@ -861,11 +861,12 @@ interface WordScope {
   /** Variables a plain top-level `NAME=literal` set earlier in the script, which bash expands to that text. */
   assigned?: ReadonlyMap<string, string>;
   /**
-   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals, or not at all
-   * so it comes from the environment Desktop starts bash with. Absent when the script may rebind names the walk
-   * cannot see (eval, sourcing, IFS).
+   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals or to a query
+   * INERT_GIT_PRINT matches, or not at all so it comes from the environment Desktop starts bash with. `unquoted` also
+   * asks that the value be one word with no glob. Absent when the script may rebind names the walk cannot see (eval,
+   * sourcing, IFS).
    */
-  inertVariable?: (name: string) => boolean;
+  inertVariable?: (name: string, unquoted: boolean) => boolean;
   homeUsed(): void;
 }
 
@@ -1014,6 +1015,8 @@ export interface VariableSet {
   appends?: boolean;
   /** The start of the one command a prefix assignment (`NAME=x cmd`, `env NAME=x cmd`) applies to. */
   prefixOf?: number;
+  /** A plain assignment's value as written, before its quotes were removed. */
+  raw?: string;
 }
 
 /**
@@ -1062,6 +1065,7 @@ export function scriptVariables(root: Node): ScriptVariables {
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
+  let raw: string | undefined;
   const add = (name: string, value: string | null | undefined, nameref = false, appends = false): void => {
     set.push({
       name: name.trim(),
@@ -1071,6 +1075,7 @@ export function scriptVariables(root: Node): ScriptVariables {
       uncertainOrder,
       ...(appends ? { appends } : {}),
       ...(prefixOf !== undefined ? { prefixOf } : {}),
+      ...(raw !== undefined ? { raw } : {}),
     });
   };
   const named = (word: string, value: null | undefined, nameref = false): void => {
@@ -1084,12 +1089,14 @@ export function scriptVariables(root: Node): ScriptVariables {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
     prefixOf = undefined;
+    raw = undefined;
     if (node.type === 'variable_assignment') {
       if (node.parent?.type === 'command') prefixOf = node.parent.startIndex;
       const name = node.childForFieldName('name');
       const base = name?.type === 'subscript' ? name.childForFieldName('name') : name;
       const appends = node.children.some(child => child?.type === '+=');
-      add(base?.text ?? '', wordValue(node.childForFieldName('value')?.text ?? ''), false, appends);
+      raw = node.childForFieldName('value')?.text ?? '';
+      add(base?.text ?? '', wordValue(raw), false, appends);
       continue;
     }
     if (node.type === 'expansion') {
@@ -1447,6 +1454,17 @@ const OPEN_GIT_WORD: GitWord = { text: '', whole: false, splits: true };
  */
 const INERT_GIT_PRINT =
   /^\$\(\s*git\s+(?:branch\s+--show-current|symbolic-ref\s+--short\s+HEAD|rev-parse\s+(?:--abbrev-ref\s+|--short\s+)?(?:HEAD|@)|merge-base\s+(?!-)[\w./@^~-]+\s+(?!-)[\w./@^~-]+)\s*\)$/;
+/**
+ * Whether a variable set holds the output of a query INERT_GIT_PRINT matches. A prefix assignment (`B=$(...) cmd`) is
+ * left out: bash expands the command's words before it applies.
+ */
+function printsRefName(set: VariableSet): boolean {
+  if (typeof set.value !== 'string' || set.prefixOf !== undefined) return false;
+  // Quotes and escapes are already gone from `value`, so a single-quoted or escaped `$(` would match as a query.
+  const value = /^"(.*)"$/s.exec(set.raw ?? '')?.[1] ?? set.raw ?? '';
+  return !/['\\]/.test(value) && INERT_GIT_PRINT.test(value);
+}
+
 /** Names bash or one of its builtins sets on its own (`$_` is the last word of the previous command). */
 const SHELL_SET_NAMES = /^(_|REPLY|MAPFILE|OPTARG|OPTIND|COPROC\w*|READLINE_\w+|PIPESTATUS|PS\d)$/;
 
@@ -1458,11 +1476,21 @@ function inertStart(pieces: readonly WordPiece[], scope: WordScope): boolean {
   const [next] = after;
   if (after.some(piece => !('char' in piece)) || (next !== undefined && 'char' in next && next.char === '-'))
     return false;
-  if (INERT_GIT_PRINT.test(first.expansion)) return true;
-  if (first.unquoted) return false;
-  const named = ASSIGNED_VARIABLE.exec(first.expansion);
+  return inertExpansion(first.expansion, first.unquoted === true, scope);
+}
+
+/** Whether `expansion` holds a value that cannot start with `-` and, `unquoted`, stays one word with no glob. */
+function inertExpansion(expansion: string, unquoted: boolean, scope: WordScope): boolean {
+  if (scope.inertVariable === undefined) return false;
+  if (INERT_GIT_PRINT.test(expansion)) return true;
+  const named = ASSIGNED_VARIABLE.exec(expansion);
   const name = named?.[1] ?? named?.[2];
-  return name !== undefined && !UNBOUND_NAMES.test(name) && !SHELL_SET_NAMES.test(name) && scope.inertVariable(name);
+  return (
+    name !== undefined &&
+    !UNBOUND_NAMES.test(name) &&
+    !SHELL_SET_NAMES.test(name) &&
+    scope.inertVariable(name, unquoted)
+  );
 }
 // `"$@"`, `"${a[@]}"` and the like expand to several words even inside double quotes.
 const QUOTED_SPLIT = /^\$\{?[@*]|\[[@*]\]/;
@@ -1495,7 +1523,7 @@ function gitWords(raw: string, scope: WordScope, fill?: GitFill): GitWord[] {
       (piece, index) =>
         'expansion' in piece &&
         !(inert && index === 0) &&
-        (piece.unquoted === true || QUOTED_SPLIT.test(piece.expansion))
+        (piece.unquoted === true ? !inertExpansion(piece.expansion, true, plain) : QUOTED_SPLIT.test(piece.expansion))
     );
     return {
       text: text.slice(0, end),
@@ -7289,13 +7317,24 @@ export async function scanShell(
     };
 
     // A name the script never sets holds what bash inherits from this process.
-    const inertVariable = (name: string): boolean =>
-      (variables.set.some(set => set.name === name) || !(process.env[name] ?? '').startsWith('-')) &&
-      variables.set.every(
-        set =>
-          set.name !== name ||
-          (typeof set.value === 'string' && !set.appends && !set.nameref && LITERAL_VALUE.test(set.value))
+    const inertVariable = (name: string, unquoted: boolean): boolean => {
+      const sets = variables.set.filter(set => set.name === name);
+      if (sets.some(set => set.appends || set.nameref || typeof set.value !== 'string')) return false;
+      if (!unquoted) {
+        return (
+          (sets.length > 0 || !(process.env[name] ?? '').startsWith('-')) &&
+          sets.every(set => typeof set.value === 'string' && (LITERAL_VALUE.test(set.value) || printsRefName(set)))
+        );
+      }
+      // Unquoted, bash splits and globs the value, so only a query printing one ref name qualifies; a literal the walk
+      // fills in itself (WordScope.assigned). What bash inherits may also be expanded before the query sets it.
+      const inherited = process.env[name];
+      return (
+        sets.length > 0 &&
+        (inherited === undefined || LITERAL_VALUE.test(inherited)) &&
+        sets.every(set => printsRefName(set))
       );
+    };
 
     const scope = (): WordScope => {
       const shellPath = (path: string): string => wslLocation(path)?.linuxPath ?? path;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { attachmentMethods } from './attachments';
 import { clientFocusMethods } from './clientRequests';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
+import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { KNOWN_HOST_CAPABILITIES } from './version';
 
@@ -13,6 +14,7 @@ describe('hostMethodRequirements', () => {
         ...sessionSettingsMethods,
         ...turnRevisionMethods,
         ...clientFocusMethods,
+        ...sessionActionsMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {
