@@ -1,5 +1,6 @@
 import type { ChatSessionStatus } from './chat';
 import type { HostConnectFailure, HostResult } from './hostProtocol';
+import type { SshHostRoute } from './sshTarget';
 
 /** What `host/initialize` and `host/info` report about a host. */
 export type HostInfo = HostResult<'host/info'>;
@@ -53,7 +54,39 @@ export type HostEntry = {
 export type SshAliasEntry = { alias: string; hostId: string | null };
 
 /** What `ssh -G` resolves an alias to, without connecting. */
-export type SshAliasDescription = { alias: string; hostname: string; user: string; port: number };
+export type SshAliasDescription = {
+  alias: string;
+  hostname: string;
+  user: string;
+  port: number;
+  /** The ProxyJump or ProxyCommand ssh goes through, if any; behind another hop, one address is another machine. */
+  proxy?: string;
+};
+
+/**
+ * A machine's host key, read without trusting it, for the user to confirm: `host` and `port` are
+ * where ssh connects (after `~/.ssh/config`), `fingerprint` is OpenSSH's `SHA256:...` form.
+ */
+export type HostKeyOffer = { host: string; port: number; keyType: string; fingerprint: string };
+
+/** A saved remote host and the route it is named by (its first). */
+export type SshHostRouteEntry = { hostId: string; route: SshHostRoute };
+
+/**
+ * Where adding a typed host stands. Main owns it, so closing Settings mid-test loses nothing: a
+ * window that subscribes gets the current state first. `testing` runs one non-interactive ssh
+ * check of the machine; `hostKeyConfirmation` waits for the user to trust the machine's host
+ * key, which nothing does on its own; `failed` and `added` stay until the user starts another
+ * add, so the outcome is there when Settings opens again. `revision` grows with every change, so
+ * a listener keeps the newest whichever arrives first.
+ */
+export type ManualHostAddState = { revision: number } & (
+  | { status: 'idle' }
+  | { status: 'testing'; input: string; route: SshHostRoute }
+  | { status: 'hostKeyConfirmation'; input: string; route: SshHostRoute; hostKey: HostKeyOffer }
+  | { status: 'failed'; input: string; route: SshHostRoute; failure: HostInstallFailure }
+  | { status: 'added'; input: string; hostId: string; route: SshHostRoute; existing: boolean }
+);
 
 /**
  * Managing the hosts themselves, beside the protocol bridge. `onStateChanged` sends the whole
@@ -78,6 +111,33 @@ export type HostConnectionsApi = {
    * host program installed shows as `needsInstall`.
    */
   addSshHost(alias: string): Promise<string>;
+  /** Each saved remote host's first route: what it is called, and the ssh command that reaches it. */
+  sshHostRoutes(): Promise<SshHostRouteEntry[]>;
+  /**
+   * Starts adding the machine the user typed (`host`, `user@host`, `user@host:port`, `ssh://...`):
+   * main parses it, matches it against known hosts and aliases, tests the connection, and only
+   * then saves it. Progress and the outcome arrive through onManualSshHostAdd. Rejects for input
+   * that does not parse, and while another add is testing.
+   */
+  addManualSshHost(input: string): Promise<void>;
+  /** Stops the add that is testing or waiting on a host key; the state returns to idle and nothing is trusted. */
+  cancelManualSshHost(): Promise<void>;
+  /**
+   * The user trusts the host key the add is waiting on, named by its fingerprint (which must be
+   * the one shown). Main checks that the machine presents exactly that key, records it in
+   * Desktop's own known_hosts, and finishes the add; progress arrives through onManualSshHostAdd.
+   */
+  confirmManualSshHostKey(fingerprint: string): Promise<void>;
+  /** Reads the host key a saved host's machine presents, without trusting it, to show for review. */
+  reviewSshHostKey(hostId: string): Promise<HostKeyOffer>;
+  /**
+   * Trusts the key reviewSshHostKey showed for `hostId` (named by its fingerprint): main checks
+   * the machine presents that key, records it in Desktop's own known_hosts, then connects. Rejects
+   * when the machine presents another key; nothing is recorded then.
+   */
+  trustSshHostKey(hostId: string, fingerprint: string): Promise<void>;
+  /** The add's state now, then every change; returns the unsubscribe. */
+  onManualSshHostAdd(listener: (state: ManualHostAddState) => void): () => void;
 };
 
 /**
@@ -93,6 +153,10 @@ export type HostConnectionsApi = {
  * `hashMismatch`, a copied file does not match the manifest shipped with this Desktop, so nothing
  * was activated; `diskFull`, the disk ran out of space during the install. On this computer
  * `installBusy` means another Bike4Mind is installing at the same time.
+ *
+ * `hostKeyUnavailable`: Desktop could not read the machine's host key to show it (it is reached
+ * through a proxy, or a second look saw another key); `detail` says which. `hostKeyMismatch`: the
+ * user trusted the key shown, then the machine presented another one, so nothing was trusted.
  */
 export type HostInstallFailureKind =
   | HostConnectFailure['kind']
@@ -102,7 +166,9 @@ export type HostInstallFailureKind =
   | 'artifactUnavailable'
   | 'runtimeMissing'
   | 'hashMismatch'
-  | 'diskFull';
+  | 'diskFull'
+  | 'hostKeyUnavailable'
+  | 'hostKeyMismatch';
 export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string; stderrTail: string };
 
 /**

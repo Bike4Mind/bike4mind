@@ -4,6 +4,7 @@ import { fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
 import {
   accountLine,
   failureMessage,
+  failureNextStep,
   failureTitle,
   formatLastSeen,
   hostActions,
@@ -14,7 +15,6 @@ import {
   hostStatusView,
   sendBlockAction,
   sendBlockedReason,
-  sshCommand,
   updateAvailable,
 } from './hostPresentation';
 
@@ -125,7 +125,7 @@ describe('hostStatusView', () => {
     expect(hostStatusView({ status: 'failed', failure }, '2.0.0', NOW)).toMatchObject({
       label: 'Failed',
       tone: 'danger',
-      detail: 'SSH could not connect',
+      detail: 'SSH sign-in was refused',
     });
   });
 });
@@ -190,8 +190,20 @@ describe('failure text', () => {
     expect(failureMessage(failure, 'local')).toBe(failureMessage(failure));
   });
 
-  it('builds the command to reproduce it', () => {
-    expect(sshCommand('devbox')).toBe('ssh devbox');
+  it('names a recognised ssh failure and its one next step, and keeps the generic title otherwise', () => {
+    const ssh = (stderrTail: string) => ({ kind: 'sshFailed' as const, detail: 'x', stderrTail });
+    const unknownKey = ssh('No ED25519 host key is known for devbox and you have requested strict checking.');
+    expect(failureTitle(unknownKey)).toBe("This machine's host key is not trusted yet");
+    expect(failureNextStep(unknownKey)).toMatch(/Review its host key/);
+    const changed = ssh('WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.');
+    expect(failureTitle(changed)).toBe("This machine's host key has changed");
+    expect(failureNextStep(changed)).toMatch(/will not connect/);
+    expect(failureTitle(ssh('kex_exchange_identification: read: Connection reset'))).toBe('SSH could not connect');
+    expect(failureNextStep(ssh('kex_exchange_identification: read: Connection reset'))).toMatch(/own message/);
+    expect(failureMessage(ssh('debug1: x\nkex_exchange_identification: read: Connection reset\u001b[0m'))).toBe(
+      'kex_exchange_identification: read: Connection reset'
+    );
+    expect(failureNextStep({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toBeNull();
   });
 });
 

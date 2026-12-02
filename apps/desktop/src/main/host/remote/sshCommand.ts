@@ -2,8 +2,10 @@ import { execFile } from 'node:child_process';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { SshAliasDescription } from '@shared/hostConnection';
+import { parseSshTargetInput, sshTargetDestination } from '@shared/sshTarget';
 import { ensurePrivateDirectory } from '../../../host/auth/privateDirectory';
 import { findOnPath, resolveUserPath } from '../../chat/tools/userPath';
+import { knownHostsName } from './hostKeys/hostKeyCapture';
 import type { ProcessSpec } from './processTransport';
 
 /**
@@ -23,6 +25,24 @@ export function requireSshAlias(alias: unknown): string {
   return alias;
 }
 
+/**
+ * Whether `destination` may go on an ssh command line: an alias, or exactly the destination
+ * sshTargetDestination builds for a typed target. Neither can start with `-`, and both are passed
+ * after `--` as well.
+ */
+export function isValidSshDestination(destination: string): boolean {
+  if (isValidSshAlias(destination)) return true;
+  const parsed = parseSshTargetInput(destination);
+  return parsed.ok && sshTargetDestination(parsed.target) === destination;
+}
+
+export function requireSshDestination(destination: unknown): string {
+  if (typeof destination !== 'string' || !isValidSshDestination(destination)) {
+    throw new Error(`Not an SSH destination: ${JSON.stringify(destination)}`);
+  }
+  return destination;
+}
+
 /** A fixed string: nothing from the host or the user is interpolated into a remote command. */
 export const REMOTE_CONNECT_COMMAND = 'exec "$HOME/.b4m/host/bin/b4m-host" connect';
 
@@ -39,8 +59,8 @@ export const controlDirectory = (): string => join(userInfo().homedir, '.b4m', '
 
 /**
  * Options every Desktop ssh call passes. BatchMode stops ssh from ever prompting, so a host that
- * needs a password or an unknown host key fails with ssh's own message instead of hanging; host
- * keys are left to the user's known_hosts. The ControlMaster options let a window's connection
+ * needs a password or an unknown host key fails with ssh's own message instead of hanging (host
+ * keys: hostKeyOptions). The ControlMaster options let a window's connection
  * reuse the control connection's session instead of authenticating again; Windows OpenSSH has no
  * multiplexing, so there they are left out.
  */
@@ -53,14 +73,53 @@ export function sshOptions(platform: NodeJS.Platform = process.platform): string
   return options;
 }
 
-/** The arguments of `ssh` that run `b4m-host connect` on `alias` with stdio as the protocol channel. */
-export function sshConnectArgs(alias: string, platform: NodeJS.Platform = process.platform): string[] {
-  return ['-T', ...sshOptions(platform), '--', requireSshAlias(alias), REMOTE_CONNECT_COMMAND];
+/**
+ * The arguments of `ssh` that run `b4m-host connect` on `destination` (an alias or a typed
+ * target, see sshRouteDestination) with stdio as the protocol channel.
+ */
+export function sshConnectArgs(
+  destination: string,
+  hostKeys: string[],
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const valid = requireSshDestination(destination);
+  return ['-T', ...sshOptions(platform), ...hostKeys, '--', valid, REMOTE_CONNECT_COMMAND];
 }
 
-/** The arguments of `ssh` that run a POSIX shell script, sent on stdin, on `alias`. */
-export function sshScriptArgs(alias: string, platform: NodeJS.Platform = process.platform): string[] {
-  return ['-T', ...sshOptions(platform), '--', requireSshAlias(alias), REMOTE_SCRIPT_COMMAND];
+/** The arguments of `ssh` that run a POSIX shell script, sent on stdin, on `destination`. */
+export function sshScriptArgs(
+  destination: string,
+  hostKeys: string[],
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const valid = requireSshDestination(destination);
+  return ['-T', ...sshOptions(platform), ...hostKeys, '--', valid, REMOTE_SCRIPT_COMMAND];
+}
+
+/**
+ * How ssh checks host keys on every Desktop run, whatever the user's config says: strictly, so an
+ * unknown or changed key always ends the attempt and nothing is ever added to a known_hosts file.
+ * The keys ssh accepts are the user's own (their UserKnownHostsFile, left as configured), their
+ * global files (`globalFiles`, what `ssh -G` reports, passed back) and Desktop's own
+ * (`desktopFiles`, DesktopKnownHosts), which only the user's confirmation in Desktop writes.
+ */
+export function hostKeyOptions(
+  globalFiles: string[],
+  desktopFiles: string[],
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  // ssh's option parser reads `\\` inside quotes as one backslash, which would break a UNC path;
+  // Windows OpenSSH takes forward slashes. The user's own paths go back exactly as ssh -G gave them.
+  const ownFiles = platform === 'win32' ? desktopFiles.map(file => file.replaceAll('\\', '/')) : desktopFiles;
+  const files = [...globalFiles, ...ownFiles].map(file => {
+    if (/["\0\n\r]/.test(file)) throw new Error(`Not a known_hosts path ssh can be given: ${JSON.stringify(file)}`);
+    return `"${file}"`;
+  });
+  // CheckHostIP and UpdateHostKeys are the two ways ssh writes the user's known_hosts on its own.
+  return [
+    ...['-o', 'StrictHostKeyChecking=yes', '-o', 'CheckHostIP=no', '-o', 'UpdateHostKeys=no'],
+    ...['-o', `GlobalKnownHostsFile=${files.join(' ')}`],
+  ];
 }
 
 /** Thrown when there is no ssh on the user's PATH. */
@@ -81,46 +140,119 @@ export async function resolveSshEnvironment(): Promise<SshEnvironment> {
   return { ssh, env: { ...process.env, PATH: path } };
 }
 
+/**
+ * The environment of an ssh run whose stderr Desktop reads (classifySshFailure): libc's error
+ * strings in English. Not used for the long-lived host connection, because ssh forwards LC_* to
+ * the machine by default (SendEnv) and its sessions should keep the user's locale.
+ */
+export const englishMessagesEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...env, LC_ALL: 'C' });
+
+/**
+ * What every ssh run needs besides the destination: Desktop's known_hosts files (its own, and a
+ * staged one while a key the user confirmed is checked), and the ssh environment when known.
+ */
+export type SshRunOptions = { knownHostsFiles: string[]; environment?: SshEnvironment };
+
 /** An ssh process with `args`. Creates the multiplexing directory ssh expects to exist. */
-async function sshProcess(alias: string, args: string[], environment?: SshEnvironment): Promise<ProcessSpec> {
-  const { ssh, env } = environment ?? (await resolveSshEnvironment());
+async function sshProcess(
+  destination: string,
+  buildArgs: (destination: string, hostKeys: string[]) => string[],
+  options: SshRunOptions,
+  shortLived: boolean
+): Promise<ProcessSpec> {
+  const environment = options.environment ?? (await resolveSshEnvironment());
+  const { globalKnownHostsFiles } = await describeHostKeyConfig(destination, environment);
+  const args = buildArgs(destination, hostKeyOptions(globalKnownHostsFiles, options.knownHostsFiles));
   if (process.platform !== 'win32') await ensurePrivateDirectory(controlDirectory());
-  return { command: ssh, args, env, label: alias };
+  const env = shortLived ? englishMessagesEnv(environment.env) : environment.env;
+  return { command: environment.ssh, args, env, label: destination };
 }
 
-/** The process that connects to `alias`'s host program. */
-export async function sshSpec(alias: string, environment?: SshEnvironment): Promise<ProcessSpec> {
-  return sshProcess(alias, sshConnectArgs(alias), environment);
+/** The process that connects to the host program through `destination` (an alias or a typed target). */
+export async function sshSpec(destination: string, options: SshRunOptions): Promise<ProcessSpec> {
+  return sshProcess(destination, (valid, hostKeys) => sshConnectArgs(valid, hostKeys), options, false);
 }
 
-/** The process that runs one of the installer's scripts on `alias`. */
-export async function sshScriptSpec(alias: string, environment?: SshEnvironment): Promise<ProcessSpec> {
-  return sshProcess(alias, sshScriptArgs(alias), environment);
+/** The process that runs one of the installer's scripts through `destination`. */
+export async function sshScriptSpec(destination: string, options: SshRunOptions): Promise<ProcessSpec> {
+  return sshProcess(destination, (valid, hostKeys) => sshScriptArgs(valid, hostKeys), options, true);
 }
 
-/** Reads `ssh -G` output: one `keyword value` pair per line, keywords lower case. */
-export function parseSshG(alias: string, output: string): SshAliasDescription {
+/** `ssh -G` output as keyword -> value: one pair per line, keywords lower case, the first one kept. */
+function sshGValues(output: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of output.split(/\r?\n/)) {
     const match = /^(\S+)\s+(.*)$/.exec(line.trim());
     if (match && !values.has(match[1].toLowerCase())) values.set(match[1].toLowerCase(), match[2]);
   }
+  return values;
+}
+
+/** Reads `ssh -G` output into what a destination reaches. */
+export function parseSshG(alias: string, output: string): SshAliasDescription {
+  const values = sshGValues(output);
   const port = Number(values.get('port') ?? '22');
+  const set = (keyword: string) => {
+    const value = values.get(keyword);
+    return value && value.toLowerCase() !== 'none' ? value : undefined;
+  };
+  const jump = set('proxyjump');
+  const command = set('proxycommand');
+  const proxy = jump ? `jump ${jump}` : command ? `command ${command}` : undefined;
   return {
     alias,
     hostname: values.get('hostname') ?? alias,
     user: values.get('user') ?? '',
     port: Number.isInteger(port) && port > 0 ? port : 22,
+    ...(proxy ? { proxy } : {}),
   };
 }
 
 const DESCRIBE_TIMEOUT_MS = 10_000;
 
-/** Resolves `alias` the way ssh would, without connecting. */
+/**
+ * How ssh checks the host key of a destination: the name it looks the key up under (HostKeyAlias,
+ * else the host name, bracketed with the port off 22), the global known_hosts files the user's
+ * config gives, and whether a ProxyJump or ProxyCommand stands between (`ssh -G`'s proxy).
+ * `ssh -G` prints paths unquoted, so a global file whose path has a space is not supported.
+ */
+export type HostKeyConfig = {
+  hostname: string;
+  port: number;
+  knownHostsName: string;
+  globalKnownHostsFiles: string[];
+  proxy: string | undefined;
+};
+
+export function parseHostKeyConfig(destination: string, output: string): HostKeyConfig {
+  const values = sshGValues(output);
+  const { hostname, port, proxy } = parseSshG(destination, output);
+  const alias = values.get('hostkeyalias');
+  const globalFiles = (values.get('globalknownhostsfile') ?? '')
+    .split(/\s+/)
+    .filter(file => file !== '' && file.toLowerCase() !== 'none');
+  return {
+    hostname,
+    port,
+    knownHostsName: alias && alias.toLowerCase() !== 'none' ? alias : knownHostsName(hostname, port),
+    globalKnownHostsFiles: globalFiles,
+    proxy,
+  };
+}
+
+export async function describeHostKeyConfig(destination: string, environment?: SshEnvironment): Promise<HostKeyConfig> {
+  return parseHostKeyConfig(destination, await runSshG(destination, environment));
+}
+
+/** Resolves `alias` (or any valid destination) the way ssh would, without connecting. */
 export async function describeSshHost(alias: string, environment?: SshEnvironment): Promise<SshAliasDescription> {
-  const valid = requireSshAlias(alias);
+  return parseSshG(requireSshDestination(alias), await runSshG(alias, environment));
+}
+
+async function runSshG(destination: string, environment?: SshEnvironment): Promise<string> {
+  const valid = requireSshDestination(destination);
   const { ssh, env } = environment ?? (await resolveSshEnvironment());
-  const output = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     execFile(
       ssh,
       ['-G', '--', valid],
@@ -131,5 +263,4 @@ export async function describeSshHost(alias: string, environment?: SshEnvironmen
       }
     );
   });
-  return parseSshG(valid, output);
 }
