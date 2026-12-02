@@ -150,6 +150,14 @@ describe('DELETE /api/v1/data-lakes/{id}/follow', () => {
     expect(h.assertLakeAccessById).not.toHaveBeenCalled();
   });
 
+  it('answers a slug with the same 404 as follow and never reaches the repository', async () => {
+    const follow = await call('POST', 'handbook');
+    const res = await call('DELETE', 'handbook');
+    expect(res).toEqual(follow);
+    expect(res.status).toBe(404);
+    expect(h.unfollow).not.toHaveBeenCalled();
+  });
+
   it('answers 405 for a verb the path does not serve', async () => {
     const { req, res } = createMocks({ method: 'GET', query: { id: LAKE_ID } });
     await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res);

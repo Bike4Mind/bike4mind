@@ -81246,7 +81246,7 @@
       "post": {
         "operationId": "followDataLake",
         "summary": "Follow a public data lake",
-        "description": "Follows a public, active lake the caller can read, so it appears in their lake list and the assistant can use it without being pointed at it. Takes no body. Idempotent: following a lake already followed succeeds and changes nothing. Takes the lake id, not its slug. Following is the caller's own choice and is not recorded in the lake's History. Following is recorded whether or not this deployment has following enabled; where it is not, a follow changes nothing a caller can observe until it is.",
+        "description": "Follows a public, active lake the caller can read, so the assistant can use it without being pointed at it where following is enabled. Takes no body. Idempotent: following a lake already followed succeeds and changes nothing. Takes the lake id, not its slug. Following is the caller's own choice and is not recorded in the lake's History. Following is recorded whether or not this deployment has following enabled; where it is not, a follow changes nothing a caller can observe until it is.",
         "tags": [
           "Data Lakes"
         ],
@@ -81661,7 +81661,7 @@
       "delete": {
         "operationId": "unfollowDataLake",
         "summary": "Unfollow a data lake",
-        "description": "Stops following a lake. Always succeeds, including for a lake the caller does not follow or cannot see, and checks no lake access, so it reveals nothing about the id. Takes the lake id, not its slug. Unfollowing never removes a lake the caller reaches some other way, such as their own lake or one shared with them.",
+        "description": "Stops following a lake. Succeeds for any well-formed lake id, including a lake the caller does not follow or cannot see, and checks no lake access, so it reveals nothing about the id. Takes the lake id, not its slug: a slug or malformed id gets the same not-found error as follow. Unfollowing never removes a lake the caller reaches some other way, such as their own lake or one shared with them.",
         "tags": [
           "Data Lakes"
         ],
@@ -81763,6 +81763,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The id is not a well-formed lake id, such as a slug. A well-formed id never gets this 404.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },

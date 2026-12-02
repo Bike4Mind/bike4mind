@@ -5,6 +5,7 @@
  * Ordered by (name, id), so the cursor carries both. The follow fields and `trusted_sites` are
  * present only while EnableLakeFollow is on. Owners appear by display name only.
  */
+import { createHash } from 'node:crypto';
 import { listPublicDataLakesContract, type PublicDataLakeCard, type PublicDataLakeSummary } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -14,7 +15,12 @@ import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAcces
 import { browsePublicLakes } from '@server/dataLakes/browsePublicLakes';
 import { decodeNameIdCursor, encodeNameIdCursor } from '@server/utils/cursorPagination';
 
-const CURSOR_SCOPE = 'v1.public-data-lakes';
+// Bound to the search so a cursor cannot page a different result set.
+const cursorScope = (search: string | undefined) =>
+  `v1.public-data-lakes:${createHash('sha256')
+    .update((search ?? '').trim())
+    .digest('hex')
+    .slice(0, 16)}`;
 
 const toIso = (value: Date | string | undefined): string | null => {
   if (value === undefined) return null;
@@ -50,7 +56,8 @@ const handler = nextRouteForContract(listPublicDataLakesContract, {
   .use(requireFeatureEnabled('EnableDataLakes'))
   .get(async (req, res) => {
     const { limit, cursor, search } = req.validatedQuery;
-    const after = cursor === undefined ? undefined : decodeNameIdCursor(cursor, CURSOR_SCOPE);
+    const scope = cursorScope(search);
+    const after = cursor === undefined ? undefined : decodeNameIdCursor(cursor, scope);
     // One extra row says whether another page exists; it is neither served nor audited.
     const result = await browsePublicLakes(
       req,
@@ -61,7 +68,7 @@ const handler = nextRouteForContract(listPublicDataLakesContract, {
     const page = result.data.slice(0, limit);
     const last = page[page.length - 1];
     const nextCursor =
-      result.data.length > limit && last ? encodeNameIdCursor(CURSOR_SCOPE, { name: last.name, id: last.id }) : null;
+      result.data.length > limit && last ? encodeNameIdCursor(scope, { name: last.name, id: last.id }) : null;
     return res.json({ data: page.map(toPublicCard), next_cursor: nextCursor });
   });
 

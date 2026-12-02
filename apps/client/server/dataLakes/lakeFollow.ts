@@ -23,7 +23,8 @@ export async function followLake(lakeId: string, ctx: AccessContext): Promise<st
   return String(lake.id);
 }
 
-/** Always succeeds and checks no lake access, so it reveals nothing about the id. */
+/** Checks no lake access, so it reveals nothing about a well-formed id. A malformed id gets follow's 404. */
 export async function unfollowLake(userId: string, lakeId: string): Promise<void> {
+  if (!isValidObjectId(lakeId)) throw new NotFoundError('Data lake not found');
   await lakeFollowRepository.unfollow(userId, lakeId);
 }

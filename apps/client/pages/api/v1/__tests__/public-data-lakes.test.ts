@@ -176,9 +176,21 @@ describe('GET /api/v1/public-data-lakes', () => {
     expect(h.record.mock.calls[0][1].resolvedLakeIds).toEqual([summary(1).id, summary(2).id]);
 
     h.browse.mockResolvedValueOnce({ data: [summary(3)], total: 3 });
-    const second = await call({ limit: '2', cursor: first.body.next_cursor as string });
+    const second = await call({ limit: '2', search: 'lake', cursor: first.body.next_cursor as string });
     expect(h.browse.mock.calls[1][1].after).toEqual({ name: 'Lake 2', id: summary(2).id });
     expect(second.body.next_cursor).toBeNull();
+  });
+
+  it('binds a cursor to its search: another search gets 422, the same search still pages', async () => {
+    h.browse.mockResolvedValueOnce({ data: [summary(1), summary(2), summary(3)], total: 3 });
+    const first = await call({ limit: '2', search: 'lake' });
+    const cursor = first.body.next_cursor as string;
+    h.browse.mockClear();
+    expect((await call({ limit: '2', search: 'other', cursor })).status).toBe(422);
+    expect((await call({ limit: '2', cursor })).status).toBe(422);
+    expect(h.browse).not.toHaveBeenCalled();
+    h.browse.mockResolvedValueOnce({ data: [summary(3)], total: 3 });
+    expect((await call({ limit: '2', search: ' lake ', cursor })).status).toBe(200);
   });
 
   it('rejects a malformed cursor, a foreign cursor and an out-of-range limit with 422', async () => {

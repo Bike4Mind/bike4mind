@@ -283,8 +283,8 @@ export const followDataLakeContract = defineEndpoint({
   operationId: 'followDataLake',
   summary: 'Follow a public data lake',
   description:
-    'Follows a public, active lake the caller can read, so it appears in their lake list and the assistant ' +
-    'can use it without being pointed at it. Takes no body. Idempotent: following a lake already followed ' +
+    'Follows a public, active lake the caller can read, so the assistant can use it without being pointed ' +
+    'at it where following is enabled. Takes no body. Idempotent: following a lake already followed ' +
     "succeeds and changes nothing. Takes the lake id, not its slug. Following is the caller's own choice " +
     `and is not recorded in the lake's History. ${FOLLOW_SETTING_NOTE}`,
   tags: ['Data Lakes'],
@@ -315,8 +315,9 @@ export const unfollowDataLakeContract = defineEndpoint({
   operationId: 'unfollowDataLake',
   summary: 'Unfollow a data lake',
   description:
-    'Stops following a lake. Always succeeds, including for a lake the caller does not follow or cannot ' +
-    'see, and checks no lake access, so it reveals nothing about the id. Takes the lake id, not its slug. ' +
+    'Stops following a lake. Succeeds for any well-formed lake id, including a lake the caller does not follow or ' +
+    'cannot see, and checks no lake access, so it reveals nothing about the id. Takes the lake id, not its slug: ' +
+    'a slug or malformed id gets the same not-found error as follow. ' +
     'Unfollowing never removes a lake the caller reaches some other way, such as their own lake or one shared with them.',
   tags: ['Data Lakes'],
   auth: 'apiKeyOrJwt',
@@ -328,6 +329,10 @@ export const unfollowDataLakeContract = defineEndpoint({
     403: {
       description: `The API key lacks \`datalake:write\`, ${FEATURE_DISABLED_NOTE}.`,
       schema: ScopeForbiddenErrorSchema,
+    },
+    404: {
+      description: 'The id is not a well-formed lake id, such as a slug. A well-formed id never gets this 404.',
+      schema: ApiErrorSchema,
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },

@@ -22,8 +22,8 @@ export const LAKE_FOLLOW_TOOL_META: ToolMeta[] = [
     name: 'follow_lake',
     title: 'Follow a lake',
     description:
-      'Follow a public data lake (id from discover_lakes), so it appears in list_lakes and grounds chat where following ' +
-      'is enabled. A private lake and an unknown id get the same not-found error. ' +
+      'Follow a public data lake (id from discover_lakes), so the assistant can ground chat on it where ' +
+      'following is enabled. Takes the lake id, not its slug. A private lake and an unknown id get the same not-found error. ' +
       ON_USER_REQUEST,
     scope: 'datalake:write',
   },
@@ -31,13 +31,13 @@ export const LAKE_FOLLOW_TOOL_META: ToolMeta[] = [
     name: 'unfollow_lake',
     title: 'Unfollow a lake',
     description:
-      'Stop following a data lake. Unfollowing a lake that is not followed succeeds and changes nothing. ' +
+      'Stop following a data lake. Takes the lake id, not its slug. Unfollowing a lake that is not followed succeeds and changes nothing. ' +
       ON_USER_REQUEST,
     scope: 'datalake:write',
   },
 ];
 
-const lakeId = z.string().min(1).describe('The data lake id (see discover_lakes or list_lakes)');
+const lakeId = z.string().min(1).describe('The data lake id, not its slug (see discover_lakes or list_lakes)');
 
 export const lakeFollowToolShapes = {
   discover_lakes: {
