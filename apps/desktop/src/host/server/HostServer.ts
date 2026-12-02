@@ -147,7 +147,7 @@ function notification<N extends HostNotificationName>(name: N, params: HostNotif
  */
 export class HostServer {
   /** Where the host's tools send the requests only a client app can serve. */
-  readonly clientRequests = new ClientRequestRouter();
+  readonly clientRequests: ClientRequestRouter;
   private readonly connections = new Set<Connection>();
   private readonly handlers: Handlers;
   private readonly unsubscribe: () => void;
@@ -158,8 +158,11 @@ export class HostServer {
     private readonly runtime: HostServerRuntime,
     events: HostEventSource,
     private readonly logger: HostServerLogger,
-    private readonly control?: HostControl
+    private readonly control?: HostControl,
+    /** Built by the host's composer when its tools need the router before the server exists. */
+    clientRequests: ClientRequestRouter = new ClientRequestRouter()
   ) {
+    this.clientRequests = clientRequests;
     this.handlers = this.createHandlers();
     this.unsubscribe = events.subscribe(this.eventSink());
     this.unwatchAccount = control

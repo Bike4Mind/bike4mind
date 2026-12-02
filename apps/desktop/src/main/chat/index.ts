@@ -131,7 +131,6 @@ import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
@@ -591,7 +590,6 @@ export function registerChat(
     events,
     machine: {
       browser,
-      screen: desktopScreenCapturer(environment.appName),
       model: modelViews,
       prepareImage: prepareToolImage,
     },

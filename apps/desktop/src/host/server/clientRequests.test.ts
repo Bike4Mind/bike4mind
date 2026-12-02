@@ -232,3 +232,28 @@ describe('HostServer client requests: answers and failures', () => {
     await expect(hostAsked).resolves.toEqual(PNG);
   });
 });
+
+describe('HostServer client requests: who is offered the screen', () => {
+  it('offers screen capture to a client that lists it', async () => {
+    const { router, client } = setUp();
+    await client({ capabilities: ['screenCapture'] });
+    expect(router.offers('screenCapture')).toBe(true);
+  });
+
+  it('sends nothing to a client that does not list it, and the turn says the tool is off', async () => {
+    const { router, client } = setUp();
+    const handler = vi.fn(async () => PNG);
+    await client({ capabilities: ['browserPane'], handler });
+    expect(router.offers('screenCapture')).toBe(false);
+    await expect(router.request('client/screen.list', {})).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(handler).not.toHaveBeenCalled();
+    expect(router.availability(['screenCapture']).notice).toMatch(/screen capture are off for this turn/);
+  });
+
+  it('never offers it over a connection that lists no client capabilities, as a remote host sees the app', async () => {
+    const { router, client } = setUp();
+    await client();
+    expect(router.offers('screenCapture')).toBe(false);
+    expect(router.availability(['screenCapture']).offered).toEqual([]);
+  });
+});

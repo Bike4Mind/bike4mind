@@ -57,8 +57,8 @@ const noWindowSink: HostEventSink = {
  * Builds the host runtime with no Electron and serves it over the host protocol. Composed:
  * chat, stop, approvals and questions (the permission stack), the queue, background processes,
  * attachments (stored as sent, without image shrinking), the hosted model catalog and skills.
- * Left out: browser, screen, simulator, 3D model, media and video, MCP, local model servers,
- * pull request monitoring and Studio.
+ * Left out: browser, simulator, 3D model, media and video, MCP, local model servers,
+ * pull request monitoring and Studio. Screen capture is reached through a connected app window.
  */
 export async function composeHeadlessHost(options: HeadlessHostOptions): Promise<HeadlessHost> {
   const { dataDirectory, homeDirectory, version, logger } = options;
