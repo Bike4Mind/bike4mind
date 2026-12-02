@@ -3,8 +3,22 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { shellApproval } from './shellTools';
+import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
+import { bashBackground } from './backgroundTools';
+import { launchCommand } from './commandLaunch';
+import { bashExecute, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
+
+vi.mock('./commandLaunch', async importOriginal => {
+  const actual = await importOriginal<typeof import('./commandLaunch')>();
+  // Records the routing it was handed, then launches plainly so no test needs sandbox-exec.
+  return {
+    ...actual,
+    launchCommand: vi.fn((command: string, roots: readonly string[], protectedPaths: readonly string[], cwd: string) =>
+      actual.launchCommand(command, roots, protectedPaths, cwd)
+    ),
+  };
+});
 
 // The approval decision never runs sandbox-exec, so it is tested on every platform with the check faked.
 const host = vi.hoisted(() => ({ sandboxAvailable: true, scanFails: false }));
@@ -133,5 +147,69 @@ describe('shell approval with the sandbox on', () => {
     const prompt = await shellApproval('bash_execute', { command: 'ls', unsandboxed: true }, sandboxOff);
     expect(prompt.sandboxed).toBeUndefined();
     expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+  });
+});
+
+describe('the approved routing reaches the launch', () => {
+  const launchOptions = () => vi.mocked(launchCommand).mock.calls.map(call => call[4]);
+
+  afterEach(() => {
+    vi.mocked(launchCommand).mockClear();
+  });
+
+  describe('foreground', () => {
+    const runApproved = async (input: Record<string, unknown>, context: ToolContext) => {
+      await bashExecute.approval?.(input, context);
+      await bashExecute.run(input, context);
+    };
+
+    it('launches an approved sandboxed command with { sandboxed: true }', async () => {
+      await runApproved({ command: 'echo inside' }, { ...sandboxOn, callId: 'fg-sandboxed' });
+      expect(launchOptions()).toEqual([{ sandboxed: true }]);
+    });
+
+    it('launches a command approved to run outside, because it needs the network, with { sandboxed: false }', async () => {
+      await runApproved({ command: 'git remote -v' }, { ...sandboxOn, callId: 'fg-network' });
+      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+    });
+
+    it('launches an unsandboxed request with { sandboxed: false }', async () => {
+      await runApproved({ command: 'echo out', unsandboxed: true }, { ...sandboxOn, callId: 'fg-escape' });
+      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+    });
+
+    it('launches unsandboxed when the setting is off', async () => {
+      await runApproved({ command: 'echo off' }, { ...sandboxOff, callId: 'fg-off' });
+      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+    });
+  });
+
+  describe('background', () => {
+    let registry: BackgroundProcessRegistry;
+    beforeAll(() => {
+      registry = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+    });
+    afterAll(() => registry.shutdown());
+
+    const runApproved = async (input: Record<string, unknown>, context: ToolContext) => {
+      const withRegistry = { ...context, background: registry };
+      await bashBackground.approval?.(input, withRegistry);
+      await bashBackground.run(input, withRegistry);
+    };
+
+    it('launches an approved sandboxed command with { sandboxed: true }', async () => {
+      await runApproved({ command: 'echo inside' }, { ...sandboxOn, callId: 'bg-sandboxed' });
+      expect(launchOptions()).toEqual([{ sandboxed: true }]);
+    });
+
+    it('launches a command approved to run outside, because it needs the network, with { sandboxed: false }', async () => {
+      await runApproved({ command: 'git remote -v' }, { ...sandboxOn, callId: 'bg-network' });
+      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+    });
+
+    it('launches unsandboxed when the setting is off', async () => {
+      await runApproved({ command: 'echo off' }, { ...sandboxOff, callId: 'bg-off' });
+      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+    });
   });
 });
