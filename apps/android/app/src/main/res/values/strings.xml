@@ -463,4 +463,5 @@
     <string name="artifacts_error_rate_limited">Too many requests. Try again in a moment.</string>
     <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
+    <string name="studio_tile_tracking_stopped">Status tracking stopped; the job may still be running</string>
 </resources>

@@ -3,8 +3,18 @@ package com.bike4mind.kit.studio
 import com.bike4mind.kit.networking.ApiException
 import java.io.IOException
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -71,6 +81,13 @@ class GenerationTrackerTest {
         advanceTimeBy(10 * 60_000)
         assertEquals(calls, api.statusCalls.size)
         assertEquals(GenerationPhase.Running(null), tracker.generations.value.single().phase)
+        assertTrue(tracker.generations.value.single().trackingStopped)
+        assertFalse(tracker.generations.value.single().isPolling)
+        assertTrue(tracker.generations.value.single().canDismiss)
+        tracker.dismiss("j1")
+        runCurrent()
+        assertTrue(tracker.generations.value.isEmpty())
+        assertTrue(store.handles.isEmpty())
     }
 
     @Test
@@ -123,4 +140,151 @@ class GenerationTrackerTest {
         assertEquals(emptyList(), store.handles)
         assertEquals(emptyList(), api.statusCalls)
     }
+    @Test
+    fun anOlderResumedJobGetsAnAuthoritativeStatusBeforeLocalExpiry() = runTest {
+        advanceTimeBy(40 * 60_000)
+        store.handles = listOf(handle())
+        api.statuses["j1"] = mutableListOf(GenerationStatus(GenerationPhase.Succeeded, "https://cdn.example.test/v.mp4", "f1"))
+        val tracker = tracker()
+        tracker.resume()
+        advanceTimeBy(2_001)
+        assertEquals(listOf("j1"), api.statusCalls)
+        assertEquals(GenerationPhase.Succeeded, tracker.generations.value.single().phase)
+        assertEquals("f1", tracker.generations.value.single().resultFileId)
+        assertEquals(1, tracker.succeededCount.value)
+    }
+
+    @Test
+    fun aLoadCapturedBeforeSignOutCannotRestoreTheOldAccount() = runTest {
+        val captured = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val saves = mutableListOf<List<GenerationHandle>>()
+        val heldStore = object : GenerationStore {
+            override suspend fun load(): List<GenerationHandle> {
+                val old = listOf(handle())
+                captured.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+                return old
+            }
+            override suspend fun save(handles: List<GenerationHandle>) { saves += handles }
+        }
+        val tracker = GenerationTracker(api, heldStore, backgroundScope, now = { testScheduler.currentTime })
+        tracker.resume()
+        captured.await()
+        val reset = backgroundScope.launch { tracker.reset() }
+        runCurrent()
+        release.complete(Unit)
+        reset.join()
+        runCurrent()
+        assertTrue(tracker.generations.value.isEmpty())
+        assertTrue(saves.all { it.isEmpty() }, "old prompts must not be saved after reset")
+        assertTrue(api.statusCalls.isEmpty())
+    }
+
+    @Test
+    fun anOlderOfflineOrRunningJobStopsLocallyWithoutInventingAnOutcome() = runTest {
+        advanceTimeBy(40 * 60_000)
+        store.handles = listOf(handle("running"), handle("offline"))
+        api.statuses["offline"] = mutableListOf(IOException("offline"))
+        val tracker = tracker()
+        tracker.resume()
+        advanceTimeBy(2_001)
+        assertEquals(setOf("running", "offline"), api.statusCalls.toSet())
+        assertTrue(tracker.generations.value.all { it.trackingStopped && it.canDismiss && !it.isPolling && !it.phase.isTerminal })
+        assertEquals(0, tracker.succeededCount.value)
+        assertTrue(api.generated.isEmpty())
+        assertTrue(api.cancelled.isEmpty())
+        tracker.generations.value.forEach { tracker.dismiss(it.id) }
+        runCurrent()
+        assertTrue(store.handles.isEmpty())
+    }
+
+    @Test
+    fun aNewResumeWaitsForTheDurableClearEvenWhenAnOldSaveIsHeld() = runTest {
+        val releaseSave = CompletableDeferred<Unit>()
+        val startedSave = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        var saved = emptyList<GenerationHandle>()
+        val heldStore = object : GenerationStore {
+            override suspend fun load(): List<GenerationHandle> {
+                events += "load"
+                return saved
+            }
+            override suspend fun save(handles: List<GenerationHandle>) {
+                if (handles.isNotEmpty() && !startedSave.isCompleted) {
+                    startedSave.complete(Unit)
+                    releaseSave.await()
+                }
+                saved = handles
+                events += if (handles.isEmpty()) "clear" else "save"
+            }
+        }
+        val tracker = GenerationTracker(api, heldStore, backgroundScope, now = { testScheduler.currentTime })
+        tracker.track(handle())
+        startedSave.await()
+        val clear = tracker.beginReset()
+        tracker.resume()
+        runCurrent()
+        assertTrue(events.isEmpty())
+        releaseSave.complete(Unit)
+        clear.await()
+        runCurrent()
+        assertEquals(listOf("save", "clear", "load", "clear"), events)
+        assertTrue(tracker.generations.value.isEmpty())
+        assertTrue(saved.isEmpty())
+        tracker.track(handle("new"))
+        runCurrent()
+        assertEquals(listOf("new"), saved.map { it.id })
+    }
+
+    @Test
+    fun aFailedClearPreventsAnotherAccountFromLoadingOldRows() = runTest {
+        var loads = 0
+        val errors = mutableListOf<Throwable>()
+        val failingStore = object : GenerationStore {
+            override suspend fun load(): List<GenerationHandle> { loads++; return listOf(handle()) }
+            override suspend fun save(handles: List<GenerationHandle>) { throw IOException("clear failed") }
+        }
+        val scope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob() + CoroutineExceptionHandler { _, error -> errors += error })
+        val tracker = GenerationTracker(api, failingStore, scope)
+        assertFailsWith<IOException> { tracker.beginReset().await() }
+        tracker.resume()
+        runCurrent()
+        assertEquals(0, loads)
+        assertTrue(tracker.generations.value.isEmpty())
+        assertTrue(errors.single() is IOException)
+        scope.cancel()
+    }
+
+    @Test
+    fun aCancelledResetWaiterDoesNotCancelTheGraphOwnedClear() = runTest {
+        val release = CompletableDeferred<Unit>()
+        var cleared = false
+        val heldStore = object : GenerationStore {
+            override suspend fun load(): List<GenerationHandle> = emptyList()
+            override suspend fun save(handles: List<GenerationHandle>) { release.await(); cleared = true }
+        }
+        val tracker = GenerationTracker(api, heldStore, backgroundScope)
+        val waiter = backgroundScope.launch { tracker.reset() }
+        runCurrent()
+        waiter.cancel()
+        release.complete(Unit)
+        runCurrent()
+        assertTrue(cleared)
+    }
+
+    @Test
+    fun cancellingALocallyStoppedJobShowsTheConfirmedRemoteOutcome() = runTest {
+        advanceTimeBy(40 * 60_000)
+        store.handles = listOf(handle())
+        val tracker = tracker()
+        tracker.resume()
+        advanceTimeBy(2_001)
+        assertTrue(tracker.generations.value.single().trackingStopped)
+        tracker.cancel("j1")
+        assertEquals(GenerationPhase.Cancelled, tracker.generations.value.single().phase)
+        assertFalse(tracker.generations.value.single().trackingStopped)
+        assertTrue(tracker.generations.value.single().canDismiss)
+    }
+
 }

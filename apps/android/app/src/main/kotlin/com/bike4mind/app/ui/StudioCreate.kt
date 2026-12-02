@@ -378,7 +378,8 @@ private fun GenerationTile(
 ) {
     var menu by remember { mutableStateOf(false) }
     val phase = generation.phase
-    val description = stringResource(R.string.studio_tile_description, kindTitle(generation.handle.kind), generation.handle.prompt, statusText(phase))
+    val status = if (generation.trackingStopped) stringResource(R.string.studio_tile_tracking_stopped) else statusText(phase)
+    val description = stringResource(R.string.studio_tile_description, kindTitle(generation.handle.kind), generation.handle.prompt, status)
     val canOpen = phase == GenerationPhase.Succeeded && generation.resultUrl != null && generation.resultFileId != null
     // Images and Scenes cannot stop once a provider has them; a queued one can still be withdrawn.
     val canCancel = !phase.isTerminal && (generation.handle.kind != GenerationKind.IMAGE || phase == GenerationPhase.Queued)
@@ -393,7 +394,9 @@ private fun GenerationTile(
                     .testTag("studio-generation-${generation.id}"),
                 contentAlignment = Alignment.Center,
             ) {
-                when (phase) {
+                if (generation.trackingStopped) {
+                    Text(stringResource(R.string.studio_tile_tracking_stopped), style = MaterialTheme.typography.labelLarge)
+                } else when (phase) {
                     GenerationPhase.Queued -> CircularProgressIndicator()
                     is GenerationPhase.Running -> phase.progress?.let { CircularProgressIndicator(progress = { it.toFloat().coerceIn(0f, 1f) }) } ?: CircularProgressIndicator()
                     GenerationPhase.Succeeded -> {
@@ -425,7 +428,7 @@ private fun GenerationTile(
                 if (canCancel) {
                     MenuItem(R.string.studio_tile_cancel, "studio-generation-cancel") { menu = false; onCancel(generation) }
                 }
-                if (phase.isTerminal) {
+                if (generation.canDismiss) {
                     MenuItem(R.string.studio_tile_dismiss, "studio-generation-dismiss") { menu = false; onDismiss(generation) }
                 }
             }

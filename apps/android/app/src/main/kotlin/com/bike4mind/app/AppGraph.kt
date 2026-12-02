@@ -241,11 +241,12 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
      * this one's gallery, from memory or disk, and its calendar trigger must never write to the next account.
      */
     suspend fun onSessionEnded() {
+        val generationReset = generations.beginReset()
         BusyBlockSyncWorker.endSession(appContext, busyBlockSyncer::reset)
         capture.discardAll()
         mediaFirstPages.invalidate()
         studioModels.invalidate()
-        generations.reset()
+        generationReset.await()
         mediaImages.clear()
         withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
     }

@@ -3,10 +3,15 @@ package com.bike4mind.kit.studio
 import com.bike4mind.kit.media.MediaError
 import java.io.IOException
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -170,4 +175,44 @@ class StudioCreateControllerTest {
         assertEquals(ParamsNote.Restored("Veo 4", originalMissing = true, someDropped = true), state.note)
         assertEquals("my own words", state.prompt, "a typed prompt is kept")
     }
+    @Test
+    fun aHeldRestoreDoesNotOverwriteALaterKindSelection() = runTest {
+        val controller = setup().controller
+        val gate = CompletableDeferred<Unit>()
+        api.modelGate = gate
+        val params = GenerationParams(mapOf(ParamKey.ASPECT_RATIO to ParamValue.Text("9:16")))
+        controller.useSettings(GenerationHandle(GenerationKind.VIDEO, "old", "waves", 0, "veo-4", params))
+        runCurrent()
+        controller.selectKind(GenerationKind.IMAGE)
+        controller.setPrompt("my later prompt")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(GenerationKind.IMAGE, controller.state.value.kind)
+        assertEquals("my later prompt", controller.state.value.prompt)
+        assertNull(controller.state.value.note)
+        assertNull(controller.state.value.paramsByKind[GenerationKind.VIDEO], "obsolete restore must not write using another kind's models")
+    }
+
+    @Test
+    fun aFailedAccountClearStopsGenerateBeforeAnyPaidRequest() = runTest {
+        val graphScope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob())
+        val store = object : GenerationStore {
+            override suspend fun load(): List<GenerationHandle> = emptyList()
+            override suspend fun save(handles: List<GenerationHandle>) { throw IOException("clear failed") }
+        }
+        val tracker = GenerationTracker(api, store, graphScope)
+        assertFailsWith<IOException> { tracker.beginReset().await() }
+        val controller = StudioCreateController(api, StudioModelCatalog(api::models, { "u2" }), tracker, backgroundScope)
+        controller.loadModels()
+        runCurrent()
+        controller.setPrompt("keep these words")
+        controller.submit()
+        runCurrent()
+        assertTrue(api.generated.isEmpty())
+        assertEquals("keep these words", controller.state.value.prompt)
+        assertEquals(StudioSubmitError.Load(MediaError.Offline), controller.state.value.error)
+        assertFalse(controller.state.value.submitting)
+        graphScope.cancel()
+    }
+
 }

@@ -98,7 +98,10 @@ class StudioCreateController(
         }
     }
 
+    private var settingsRevision = 0L
+
     fun selectKind(kind: GenerationKind) {
+        settingsRevision++
         mutableState.update { it.copy(kind = kind, note = null, error = null) }
         loadModels()
     }
@@ -126,6 +129,7 @@ class StudioCreateController(
 
     /** Switches model, keeping the values the new one also takes and naming the ones it does not. */
     fun selectModel(model: GenerationModel) {
+        settingsRevision++
         mutableState.update { state ->
             val (kept, dropped) = state.params.carriedTo(model.capabilities)
             state.copy(
@@ -137,6 +141,7 @@ class StudioCreateController(
     }
 
     fun setParam(control: ParamControl, value: ParamValue?) {
+        settingsRevision++
         mutableState.update { state ->
             var updated = state.params.with(control, value)
             if (control.key == ParamKey.INSTRUMENTAL && value?.flag == true) updated = updated.without(ParamKey.LYRICS)
@@ -145,6 +150,7 @@ class StudioCreateController(
     }
 
     fun resetParams() {
+        settingsRevision++
         mutableState.update { it.copy(paramsByKind = it.paramsByKind - it.kind, note = null) }
     }
 
@@ -157,10 +163,13 @@ class StudioCreateController(
      * removed falls back cleanly. Its prompt fills the bar only when nothing is typed.
      */
     fun useSettings(handle: GenerationHandle) {
+        val revision = ++settingsRevision
         mutableState.update { it.copy(kind = handle.kind, error = null) }
         scope.launch {
             load(handle.kind)
+            if (revision != settingsRevision) return@launch
             mutableState.update { state ->
+                if (revision != settingsRevision || state.kind != handle.kind) return@update state
                 val original = state.availableModels.firstOrNull { it.id == handle.modelId }
                 val selected = state.copy(
                     selectedModelIds = if (original != null) state.selectedModelIds + (handle.kind to original.id) else state.selectedModelIds,
@@ -192,7 +201,8 @@ class StudioCreateController(
         scope.launch {
             val request = GenerationRequest(current.kind, current.prompt.trim(), model.id, current.params)
             try {
-                api.generate(request, now()).forEach(tracker::track)
+                val admittedEpoch = tracker.awaitReady()
+                api.generate(request, now()).forEach { tracker.track(it, admittedEpoch) }
                 mutableState.update { it.copy(submitting = false, prompt = if (it.prompt == current.prompt) "" else it.prompt) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
