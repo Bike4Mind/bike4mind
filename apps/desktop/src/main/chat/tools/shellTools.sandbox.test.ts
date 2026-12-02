@@ -107,6 +107,26 @@ describe('shell approval with the sandbox on', () => {
     expect(on.reasonCodes).toEqual(off.reasonCodes);
   });
 
+  it('runs git that signs outside the sandbox, which blocks the signing agent, and asks every time', async () => {
+    const signed = await realpath(await mkdtemp(join(tmpdir(), 'b4m-sandbox-signed-')));
+    try {
+      execFileSync('git', ['init', '-q', signed]);
+      execFileSync('git', ['-C', signed, 'config', 'commit.gpgsign', 'true']);
+      const context = { ...sandboxOn, roots: [signed], workingDirectory: signed };
+      for (const command of ['git commit --allow-empty -m test', 'git -c commit.gpgsign=false commit -S -m test']) {
+        const prompt = await shellApproval('bash_execute', { command }, context);
+        expect(prompt.sandboxed, command).toBe(false);
+        expect(prompt.reasonCodes, command).toContain('git-signing');
+        expect(prompt.askInAuto, command).toBe(true);
+        expect(prompt.allowOnce, command).toBe(true);
+      }
+      const unsigned = await shellApproval('bash_execute', { command: 'git commit --allow-empty -m test' }, sandboxOn);
+      expect(unsigned.sandboxed).toBe(true);
+    } finally {
+      await rm(signed, { recursive: true, force: true });
+    }
+  });
+
   it('still asks for what the sandbox does not settle', async () => {
     const prompt = await shellApproval('bash_execute', { command: 'cat .env' }, sandboxOn);
     expect(prompt.sandboxed).toBe(true);

@@ -532,10 +532,12 @@ export async function shellApproval(
       ...(offered ? { sandboxed } : {}),
     };
   }
-  // A command that plainly needs the network runs outside the sandbox, decided as it always was.
-  const network = offered ? networkReason(scan) : null;
-  const escape = offered && network === null && requestsUnsandboxed(input);
-  const sandboxed = offered && network === null && !escape;
+  const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
+  // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
+  // runs outside the sandbox, decided as it always was: signing already asks every time.
+  const routedOut = offered && (networkReason(scan) !== null || signingRisk);
+  const escape = offered && !routedOut && requestsUnsandboxed(input);
+  const sandboxed = offered && !routedOut && !escape;
   rememberSandboxPlan(planKey, sandboxed);
   // Whether the sandbox settles what the scan could not follow.
   const contained = sandboxed && !gitUnread(scan);
@@ -576,7 +578,6 @@ export async function shellApproval(
   // A part that can send data out says so on the card but does not stop auto mode.
   const parts = scan.commands.map(entry => partAsk(entry));
   const gitUnlisted = [...new Set(scan.commands.flatMap(entry => entry.gitUnlisted ?? []))];
-  const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
   const unfollowable =
     scan.unreadScript === true ||
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
