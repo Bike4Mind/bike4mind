@@ -9,7 +9,7 @@ import {
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
-import { excludeTemporaryReads } from '../../utils/temporarySessionPlugin';
+import { excludeTemporaryReads, isOneId } from '../../utils/temporarySessionPlugin';
 
 // Mongoose document interface - omit 'id' from BaseArtifact to avoid conflict with Document._id
 export interface IArtifactDocument extends Omit<BaseArtifact, 'id'>, Document<string> {
@@ -134,7 +134,8 @@ const ArtifactSchema = new Schema(
       type: String,
     },
     // 'temporary' when made in a temporary session (stamped on create below). Immutable so no
-    // update can turn it back into an ordinary artifact; see b4m-core/common sessionRetention.ts.
+    // update can turn it back into an ordinary artifact (a whole-doc replace still drops it; there
+    // are no Artifact replace callers); see b4m-core/common sessionRetention.ts.
     retentionMode: {
       type: String,
       enum: [...SESSION_RETENTION_MODES],
@@ -287,13 +288,12 @@ ArtifactSchema.methods.restore = function () {
 // Temporary-session artifacts stay out of every listing and search. A read still sees them when it
 // opens one artifact (`id`/`_id`), reads inside one chat (`sessionId`), or one agent run
 // (`sourceQuestId`: persistAgentArtifacts counts a run's artifacts to avoid writing them twice).
-excludeTemporaryReads(ArtifactSchema, filter => {
-  const pinsOne = [filter.id, filter._id].some(id => typeof id === 'string' || id instanceof mongoose.Types.ObjectId);
-  return pinsOne || filter.sessionId != null || filter.sourceQuestId != null;
-});
+excludeTemporaryReads(ArtifactSchema, filter =>
+  [filter.id, filter._id, filter.sessionId, filter.sourceQuestId].some(isOneId)
+);
 
 ArtifactSchema.pre('save', async function () {
-  if (!this.isNew || !mongoose.isValidObjectId(this.sessionId) || this.get('retentionMode')) return;
+  if (!this.isNew || !mongoose.isValidObjectId(this.sessionId) || this.get('retentionMode') === 'temporary') return;
   // Lazy import, as in organizationContentPolicyPlugin, to keep the model graph free of cycles.
   const { Session } = await import('../auth/SessionModel');
   const temporary = await Session.exists({ _id: this.sessionId, retentionMode: 'temporary' })

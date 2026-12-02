@@ -32,9 +32,13 @@ const FIRST_ONLY_STAGES = ['$geoNear', '$search', '$searchMeta', '$vectorSearch'
 const SHARING_ARRAY_KEYS = ['users', 'groups'];
 const SHARING_FLAG_KEYS = ['isGlobalRead', 'isGlobalWrite'];
 
+// One plain value, not an operator object like `{ $in }` or `{ $exists }`, which still reads many rows.
+export function isOneId(value: unknown): boolean {
+  return typeof value === 'string' || value instanceof mongoose.Types.ObjectId;
+}
+
 function pinsOneSession(filter: Record<string, unknown>): boolean {
-  const id = filter._id;
-  return typeof id === 'string' || id instanceof mongoose.Types.ObjectId;
+  return isOneId(filter._id);
 }
 
 type OpensOne = (filter: Record<string, unknown>) => boolean;

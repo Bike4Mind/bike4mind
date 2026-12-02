@@ -62,6 +62,11 @@ describe('Artifact retention for temporary sessions', () => {
     expect((await raw('late'))?.retentionMode).toBe('temporary');
   });
 
+  it('stamps it even when the writer passes another retention mode', async () => {
+    await makeArtifact('sneaky', { sessionId: String(tempSessionId), retentionMode: 'standard' });
+    expect((await raw('sneaky'))?.retentionMode).toBe('temporary');
+  });
+
   it('hides it from owner listings and searches', async () => {
     const expected = ['loose plan', 'normal plan'];
     expect(titles((await artifactRepository.listOwnedBeforeId(OWNER, { limit: 10 })).data)).toEqual(expected);
@@ -70,6 +75,7 @@ describe('Artifact retention for temporary sessions', () => {
     expect(titles(await artifactRepository.searchByText('plan', { userId: OWNER }))).toEqual(expected);
     expect(titles(await Artifact.find({ userId: OWNER, deletedAt: null }))).toEqual(expected);
     expect(await Artifact.find({ id: { $in: ['artifact-secret plan'] } })).toHaveLength(0);
+    expect(await Artifact.find({ sessionId: { $exists: true } })).toHaveLength(1);
     expect(await Artifact.countDocuments({ userId: OWNER })).toBe(2);
     expect(await Artifact.aggregate([{ $match: { userId: OWNER } }])).toHaveLength(2);
   });
@@ -78,6 +84,7 @@ describe('Artifact retention for temporary sessions', () => {
     expect(titles(await artifactRepository.findBySession(String(tempSessionId)))).toEqual(['secret plan']);
     expect(titles(await Artifact.find({ userId: OWNER, sessionId: String(tempSessionId) }))).toEqual(['secret plan']);
     expect((await Artifact.findOne({ id: 'artifact-secret plan' }))?.title).toBe('secret plan');
+    expect((await Artifact.findById(String((await raw('secret plan'))?._id)))?.title).toBe('secret plan');
     expect(await artifactRepository.count({ sourceQuestId: 'quest-1', userId: OWNER })).toBe(1);
     expect(await Artifact.find({ userId: OWNER }).setOptions({ includeTemporary: true })).toHaveLength(3);
   });
