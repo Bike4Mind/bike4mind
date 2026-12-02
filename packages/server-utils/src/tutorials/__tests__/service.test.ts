@@ -110,11 +110,12 @@ function makeDeps(opts: { owned?: Set<string>; clock?: () => Date } = {}) {
         e.turnClaimedAt = at;
         return true;
       },
-      setPosition: async (u, m, stepId, status) => {
+      setPosition: async (u, m, stepId, status, _at, settledQuestIds) => {
         const e = progress.get(u)?.[m];
         if (!e) return false;
         e.stepId = stepId;
         e.status = status;
+        if (settledQuestIds) e.settledQuestIds = settledQuestIds;
         return true;
       },
     },
@@ -294,7 +295,13 @@ describe('resumeModule', () => {
 
   it('reopens a left module in its own session, running again on the step it stopped at', async () => {
     const { deps, sessions, progress, sessionId } = await leftAt();
-    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({ ok: true, sessionId, version: 1, revision: 0 });
+    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({
+      ok: true,
+      sessionId,
+      version: 1,
+      revision: 0,
+      settledQuestIds: [],
+    });
     expect(sessions).toHaveLength(1);
     expect(progress.get('u1')!.demo).toMatchObject({ status: 'in_progress', stepId: 'finish', sessionId });
   });
@@ -307,6 +314,7 @@ describe('resumeModule', () => {
       sessionId: sessions[0].id,
       version: 1,
       revision: 0,
+      settledQuestIds: [],
     });
   });
 
@@ -321,6 +329,61 @@ describe('resumeModule', () => {
     quests.push({ ...quests[0], id: 'mine', prompt: 'what is this?', uiSideEffects: [] });
     expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: false, code: 'SESSION_TOUCHED' });
     expect(progress.get('u1')!.demo.status).toBe('left');
+  });
+
+  it("resumes a left session whose only unmarked messages are the tour's own prompts, at its step", async () => {
+    const { deps, quests, progress, sessionId } = await leftAt('finish');
+    // A refused send of turn 1's prompt, then turn 2's prompt answered by the model because turn 1 never landed.
+    quests.push({ ...quests[0], id: 'refused', prompt: 'second', uiSideEffects: [] });
+    quests.push({ ...quests[0], id: 'missed', prompt: 'THIRD ', uiSideEffects: [] });
+    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({
+      ok: true,
+      sessionId,
+      version: 1,
+      revision: 0,
+      settledQuestIds: ['refused', 'missed'],
+    });
+    expect(progress.get('u1')!.demo).toMatchObject({
+      status: 'in_progress',
+      stepId: 'finish',
+      turn: 1,
+      settledQuestIds: ['refused', 'missed'],
+    });
+    // Turn 1 is seeded, so the step's own prompt now meets turn 2's recorded reply.
+    expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
+      1
+    );
+    const reply = await answerTurn(deps, 'u1', sessionId, { id: 'again', prompt: 'third' });
+    expect(reply?.replies).toEqual(['three']);
+  });
+
+  it('answers a turn it cannot seed with a retryable failure, not one the launcher reads as refused', async () => {
+    const { deps, quests, warnings } = await leftAt('finish');
+    // The learner deleted the tour's turn-0 message while progress still records it.
+    quests.splice(
+      quests.findIndex(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 0)),
+      1
+    );
+    const resumed = await resumeModule(deps, 'u1', 'demo');
+    expect(resumed).toMatchObject({ ok: false, status: 503, code: 'SEED_FAILED' });
+    expect(warnings.some(w => w.includes('could not seed turn'))).toBe(true);
+  });
+
+  it('repairs a claimed turn whose insert died before seeding the turns after it', async () => {
+    const { deps, quests, sessionId, advanceClock } = await leftAt('finish');
+    await deps.progress.claimTurn('u1', 'demo', sessionId, 0, 1, deps.now());
+    advanceClock(TURN_INSERT_GRACE_MS + 1);
+    expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: true, sessionId });
+    expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
+      1
+    );
+  });
+
+  it('seeds no turn at or after the step it resumes on', async () => {
+    const { deps, quests, sessionId } = await leftAt('attach-sheet');
+    const before = quests.length;
+    expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: true, sessionId, settledQuestIds: [] });
+    expect(quests).toHaveLength(before);
   });
 
   it('refuses a module left at the bridge or before any step, which the panel treats as done', async () => {
