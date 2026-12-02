@@ -63,7 +63,9 @@ export interface TutorialTurnDeps {
       moduleId: string,
       stepId: string,
       status: TutorialModuleStatus,
-      at: Date
+      at: Date,
+      /** Replaces the entry's `settledQuestIds` when given; left as it is otherwise. */
+      settledQuestIds?: string[]
     ): Promise<boolean>;
   };
   quests: {
@@ -298,15 +300,19 @@ export async function resumeModule(
   await ensureModuleMedia(deps, userId, mod);
   // Leaving cleared the marker. Not best effort, as in startModule; marked first so a failure changes nothing.
   await deps.setSessionMarker?.(entry.sessionId, userId, moduleId);
-  if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now()))) {
+  const settledQuestIds = settled.flatMap(q => (q.id ? [q.id] : []));
+  // Saved with the position: a reload picks the walk up from progress, not from this response.
+  if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now(), settledQuestIds))) {
     return fail(404, 'No tutorial to resume', 'NOT_STARTED');
   }
   const before = mod.steps.slice(
     0,
     mod.steps.findIndex(s => s.id === stepId)
   );
-  const turns = [...new Set(before.flatMap(s => (s.turn === undefined ? [] : [s.turn])))].sort((a, b) => a - b);
-  for (const turn of turns.filter(t => t > entry.turn)) {
+  // Every turn up to the last one a step before this one waits for, in order: a turn lands only after the one
+  // before it, and the opening turn is no step's.
+  const lastTurn = Math.max(-1, ...before.flatMap(s => (s.turn === undefined ? [] : [s.turn])));
+  for (let turn = entry.turn + 1; turn <= lastTurn; turn++) {
     const seeded = await advanceModule(deps, userId, { moduleId, sessionId: entry.sessionId, turn });
     if (!seeded.ok) return seeded;
   }
@@ -315,7 +321,7 @@ export async function resumeModule(
     sessionId: entry.sessionId,
     version: mod.version,
     revision: mod.revision,
-    settledQuestIds: settled.flatMap(q => (q.id ? [q.id] : [])),
+    settledQuestIds,
   };
 }
 

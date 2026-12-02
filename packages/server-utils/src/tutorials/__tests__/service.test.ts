@@ -110,11 +110,12 @@ function makeDeps(opts: { owned?: Set<string>; clock?: () => Date } = {}) {
         e.turnClaimedAt = at;
         return true;
       },
-      setPosition: async (u, m, stepId, status) => {
+      setPosition: async (u, m, stepId, status, _at, settledQuestIds) => {
         const e = progress.get(u)?.[m];
         if (!e) return false;
         e.stepId = stepId;
         e.status = status;
+        if (settledQuestIds) e.settledQuestIds = settledQuestIds;
         return true;
       },
     },
@@ -342,7 +343,12 @@ describe('resumeModule', () => {
       revision: 0,
       settledQuestIds: ['refused', 'missed'],
     });
-    expect(progress.get('u1')!.demo).toMatchObject({ status: 'in_progress', stepId: 'finish', turn: 1 });
+    expect(progress.get('u1')!.demo).toMatchObject({
+      status: 'in_progress',
+      stepId: 'finish',
+      turn: 1,
+      settledQuestIds: ['refused', 'missed'],
+    });
     // Turn 1 is seeded, so the step's own prompt now meets turn 2's recorded reply.
     expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
       1

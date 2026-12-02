@@ -32,7 +32,7 @@ export function progressStoreFor(Progress: TutorialModels['Progress']): Tutorial
       );
       return leased !== null;
     },
-    async setPosition(userId, moduleId, stepId, status, at) {
+    async setPosition(userId, moduleId, stepId, status, at, settledQuestIds) {
       const key = `modules.${moduleId}`;
       const updated = await Progress.findOneAndUpdate(
         {
@@ -40,7 +40,14 @@ export function progressStoreFor(Progress: TutorialModels['Progress']): Tutorial
           [key]: { $exists: true },
           ...(status !== 'finished' && { [`${key}.status`]: { $ne: 'finished' } }),
         },
-        { $set: { [`${key}.stepId`]: stepId, [`${key}.status`]: status, [`${key}.updatedAt`]: at } }
+        {
+          $set: {
+            [`${key}.stepId`]: stepId,
+            [`${key}.status`]: status,
+            [`${key}.updatedAt`]: at,
+            ...(settledQuestIds && { [`${key}.settledQuestIds`]: settledQuestIds }),
+          },
+        }
       );
       return updated !== null;
     },
