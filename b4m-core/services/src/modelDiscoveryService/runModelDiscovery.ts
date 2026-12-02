@@ -29,7 +29,7 @@ import {
 } from '@bike4mind/llm-adapters';
 import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
-import { findAbsenceRecoveries } from './absenceRecovery';
+import { findAbsenceRecoveries, sunsetsReported } from './absenceRecovery';
 import { modelListChanges } from './modelListImpact';
 import { planCatalogWrites, providerSightings, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
 import {
@@ -859,11 +859,23 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     records: (results.get(source.name)?.result as DiscoverySourceOk).records ?? [],
   }));
   const { rows: storedInForce, rejected } = await db.catalog.rowsInForceWithRejects(effectiveAt);
-  // A model sighted again after an absence-only deprecation is planned as if the graduation never
-  // happened, so this run's sources speak over its earlier lifecycle rather than the graduation's.
+  const staticModelIds = await adapterModelIds();
+  // Static models with no row are in the catalog too: counting them as new lets one aggregator sunset them.
+  const catalogModelIdsAtRunStart =
+    input.catalogModelIdsAtRunStart ?? new Set([...staticModelIds, ...storedInForce.map(row => row.modelId)]);
+  const signals = planLifecycleSignals({
+    contributions,
+    droppedDocsSources: input.droppedDocsSources,
+    catalogModelIds: catalogModelIdsAtRunStart,
+  });
+  // A model sighted again after an absence-only deprecation, with no source reporting a sunset for it,
+  // is planned as if the graduation never happened, so no transition or alarm fires for it.
   const recoveries = await findAbsenceRecoveries(
     storedInForce,
-    providerSightings(contributions),
+    {
+      sighted: providerSightings(contributions),
+      sunsets: sunsetsReported(signals, effectiveAt.toISOString().slice(0, 10)),
+    },
     db.catalog,
     ctx.logger
   );
@@ -876,15 +888,6 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     );
   }
   const base = resolveCatalogRecords(inForce.filter(row => row.source !== 'operator'));
-  const staticModelIds = await adapterModelIds();
-  // Static models with no row are in the catalog too: counting them as new lets one aggregator sunset them.
-  const catalogModelIdsAtRunStart =
-    input.catalogModelIdsAtRunStart ?? new Set([...staticModelIds, ...inForce.map(row => row.modelId)]);
-  const signals = planLifecycleSignals({
-    contributions,
-    droppedDocsSources: input.droppedDocsSources,
-    catalogModelIds: catalogModelIdsAtRunStart,
-  });
   // The catalog as the runtime sees it. The catalog plan diffs against `base` so
   // it can never propose over an operator row, but the lifecycle constraints
   // have to read what an operator decided (sec 8 auto-remap).

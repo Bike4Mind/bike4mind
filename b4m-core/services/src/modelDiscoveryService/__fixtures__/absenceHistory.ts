@@ -60,8 +60,22 @@ export async function appendSeedRow(
   });
 }
 
+/**
+ * The lifecycle credits each writer put on the graduation and on the row restating it: this one credits
+ * both to absence, and the writer before it credited the graduation to discovery and the restatement
+ * to a feed, which reads the same as that feed's own sunset.
+ */
+const CREDITS = {
+  current: { graduation: 'absence', restatement: 'absence' },
+  legacy: { graduation: 'discovery', restatement: 'litellm' },
+} as const;
+
 /** Seed active, enrichment, graduation, repair, then the aggregator row restating the deprecation. */
-export async function appendProductionAbsenceHistory(catalog: FakeCatalogRepository): Promise<void> {
+export async function appendAbsenceHistory(
+  catalog: FakeCatalogRepository,
+  writer: keyof typeof CREDITS = 'current'
+): Promise<void> {
+  const { graduation, restatement } = CREDITS[writer];
   await appendSeedRow(catalog);
   await catalog.append({
     modelId: PROFILE_ID,
@@ -78,7 +92,7 @@ export async function appendProductionAbsenceHistory(catalog: FakeCatalogReposit
     patch: enrichedRecord(GRADUATED),
     ownedGroups: [...ENRICHED_GROUPS, 'lifecycle'],
     effectiveFrom: at('2026-08-03'),
-    contributors: credits(ENRICHED_GROUPS, 'discovery'),
+    contributors: credits(ENRICHED_GROUPS, graduation),
     note: 'discovery:absence@2026-08-03T06:00:00.000Z',
   });
   await catalog.append({
@@ -96,7 +110,7 @@ export async function appendProductionAbsenceHistory(catalog: FakeCatalogReposit
     patch: enrichedRecord(GRADUATED),
     ownedGroups: [...ENRICHED_GROUPS, 'lifecycle'],
     effectiveFrom: at('2026-09-01'),
-    contributors: credits(ENRICHED_GROUPS, 'litellm'),
+    contributors: credits(ENRICHED_GROUPS, restatement),
     note: 'discovery:models.dev+litellm@2026-09-01T06:00:00.000Z',
   });
 }

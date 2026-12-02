@@ -526,10 +526,12 @@ function planOne(
 
   const lifecyclePatch = contributed.get('lifecycle');
   let claimsLifecycle = contributed.has('lifecycle');
+  let resurrectionRefused = false;
   if (claimsLifecycle && isPlainObject(lifecyclePatch)) {
     const merged = mergeLifecycle(base, lifecyclePatch, candidate, dropped);
     if (merged) {
       draft.lifecycle = merged;
+      resurrectionRefused = refusedOutright(heldLifecycle(base), lifecyclePatch, merged);
     } else {
       delete draft.lifecycle;
       claimsLifecycle = false;
@@ -760,6 +762,8 @@ function planOne(
 
   const priorContributors = input.priorContributors?.get(candidate.modelId);
   const credited = new Map<FieldGroup, string>();
+  const heldLifecycleCredit = priorContributors?.find(entry => entry.group === 'lifecycle')?.source;
+  if (resurrectionRefused && heldLifecycleCredit) credited.set('lifecycle', heldLifecycleCredit);
   const sourceStatesApiSurface = API_SURFACE_KEYS.some(key => contributed.has(key));
   // Group provenance cannot distinguish carried sibling flags from fresh source claims, so release the
   // carried flags when a source starts speaking for the model. Build-described models release them too.
@@ -891,6 +895,26 @@ function mergeLifecycle(
     return undefined;
   }
   return merged;
+}
+
+/**
+ * A non-sunset claim mergeLifecycle clamped all the way back to the sunset block in force. It moved
+ * nothing, so the held lifecycle credit stands: absenceRecovery.ts reads a sunset credited to a feed as
+ * that feed's own deprecation.
+ */
+function refusedOutright(
+  held: Record<string, unknown>,
+  claim: Record<string, unknown>,
+  merged: Record<string, unknown>
+): boolean {
+  const heldStatus = typeof held.status === 'string' ? held.status : '';
+  const claimed = typeof claim.status === 'string' ? claim.status : '';
+  return (
+    LIFECYCLE_SUNSET_STATUSES.has(heldStatus) &&
+    claimed !== '' &&
+    !LIFECYCLE_SUNSET_STATUSES.has(claimed) &&
+    isEqual(merged, held)
+  );
 }
 
 function heldLifecycle(base: Record<string, unknown>): Record<string, unknown> {

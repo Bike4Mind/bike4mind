@@ -54,7 +54,7 @@ export function planAbsence({ coveredBackends, sightedModelIds, base }: AbsenceI
   for (const [modelId, resolved] of base) {
     const backend = backendOf(resolved);
     if (backend) seenBackends.add(backend);
-    if (sightedThisRun(modelId, backend, sightedModelIds)) {
+    if (heardThisRun(modelId, backend, sightedModelIds)) {
       sighted.push(modelId);
       continue;
     }
@@ -77,15 +77,18 @@ export function planAbsence({ coveredBackends, sightedModelIds, base }: AbsenceI
   return { sighted: sighted.sort(), missed: missed.sort(), frozenBackends, frozenProfileIds: frozenProfileIds.sort() };
 }
 
-/** A provider listed the model this run: by its own id, or a Bedrock profile id by its foundation id. */
-export function sightedThisRun(
+/**
+ * Whether `modelIds` (what the run heard about: listings, sunsets) holds the model by its own id, or a
+ * Bedrock profile id by its foundation id, which is the only id Bedrock lists.
+ */
+export function heardThisRun(
   modelId: string,
   backend: string | null | undefined,
-  sightedModelIds: ReadonlySet<string>
+  modelIds: ReadonlySet<string>
 ): boolean {
-  if (sightedModelIds.has(modelId)) return true;
+  if (modelIds.has(modelId)) return true;
   const foundationId = backend === ModelBackend.Bedrock ? bedrockFoundationIdOf(modelId) : null;
-  return foundationId !== null && sightedModelIds.has(foundationId);
+  return foundationId !== null && modelIds.has(foundationId);
 }
 
 export async function applyAbsence(
