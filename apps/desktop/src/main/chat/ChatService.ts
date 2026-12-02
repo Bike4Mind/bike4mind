@@ -4248,6 +4248,8 @@ export class ChatService {
       }
     }
     if (taskClosed) notes = [...(notes ?? []), CLOSED_TASK_NOTE];
+    // The task update above awaits a store write; a quit during it must not reach the truncation.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // An edit rewinds here: after every refusal (a refused edit leaves the thread as it was) and
     // before autoCompact, which must measure and summarise the thread the edited prompt follows.
     let compactable = reconciled;

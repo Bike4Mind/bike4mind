@@ -202,6 +202,48 @@ describe('ChatService rewind', () => {
       expect(post.mock.calls.length).toBe(postsBefore);
     });
 
+    it('leaves the thread alone when the service is disposed during the worker task update of an edit', async () => {
+      const worker = await store.create('worker', {
+        workerTask: {
+          version: 1,
+          contract: {
+            version: 1,
+            outcome: 'Rewind',
+            rationale: 'Keep scope bounded',
+            role: 'implementation',
+            paths: [],
+            contextReferences: [],
+            ownedChanges: [],
+            coordinationConstraints: [],
+            nonGoals: [],
+            acceptanceCriteria: ['Focused test passes'],
+            verification: [],
+            assumptions: [],
+            escalationConditions: [],
+          },
+          automaticUpgrades: 0,
+          resolvedDecisions: [],
+          attempts: [{ id: 'attempt', model: 'worker', startedAt: '2026-11-19', trigger: 'initial' }],
+          state: { status: 'running' },
+        },
+      });
+      sessionIdOf = worker.id;
+      await service.send(worker.id, 'first');
+      await answer(0, 'reply one');
+      const first = (await store.get(worker.id))!.messages[0];
+      const before = await thread(worker.id);
+
+      const internals = service as unknown as { updateTask: (...args: unknown[]) => Promise<unknown> };
+      const realUpdate = internals.updateTask.bind(service);
+      vi.spyOn(internals, 'updateTask').mockImplementation(async (...args) => {
+        service.dispose();
+        return realUpdate(...args);
+      });
+
+      expect(await service.editMessage(worker.id, first.id, 'first, edited')).toMatchObject({ ok: false });
+      expect(await thread(worker.id)).toEqual(before);
+    });
+
     it('refuses a send made after the service was disposed', async () => {
       const { id } = await service.createSession();
       service.dispose();
