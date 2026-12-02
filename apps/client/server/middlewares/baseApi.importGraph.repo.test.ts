@@ -74,6 +74,10 @@ const WRITE_PATH_CLIENTS = [
   '@aws-sdk/client-eventbridge',
 ];
 
+// baseApi's own middlewares and the hot routes use these only on some requests, so they load at first use: the
+// CloudWatch SDK inside the metric emitters, undici behind the pinned fetch, axios with the code that sends requests.
+const FIRST_USE_PACKAGES = ['@aws-sdk/client-cloudwatch', 'undici', 'axios'];
+
 const FORBIDDEN_FILES = [
   'apps/client/server/auth/passportProviders.ts',
   'apps/client/server/auth/githubStrategy.ts',
@@ -261,9 +265,48 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
     expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
+  it.each(FIRST_USE_PACKAGES)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
   it.each(FORBIDDEN_FILES)('does not load %s', file => {
     const chain = closure.files.get(path.join(REPO_ROOT, file));
     expect(chain, `only the /api/auth routes may load it; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+});
+
+// Hot routes beyond the floor above, each with the roots it may still load.
+const HOT_ROUTES: Array<[string, string[], string[]?]> = [
+  ['apps/client/pages/api/projects/index.ts', []],
+  // modelAvailability pulls the BFL image provider, whose service imports axios.
+  ['apps/client/pages/api/v1/video-models.ts', [], ['axios']],
+  ['apps/client/pages/api/v1/music-models.ts', [], ['axios']],
+  ['apps/client/pages/api/ai/audio-providers.ts', []],
+  ['apps/client/pages/api/spaces/domain-suggestions.ts', []],
+  // getAvailableModels lives in the llm-adapters root next to every backend it lists.
+  // usableModel reaches modelAvailability and the BFL image service, which imports axios.
+  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], ['axios']],
+  ['apps/client/pages/api/settings/fetch.ts', []],
+  ['apps/client/pages/api/callable-functions/status.ts', []],
+  ['apps/client/pages/api/[...unmatchedApiPath].ts', []],
+  // An unmatched two-segment path lands here before the catch-all.
+  ['apps/client/pages/api/[type]/[id]/index.ts', []],
+  // The access checks routes outside this repo load through @server/entitlements.
+  ['apps/client/server/entitlements/index.ts', []],
+];
+
+describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = []) => {
+  const closure = walk(entry);
+
+  it.each(FORBIDDEN_ROOTS.filter(root => !allowed.includes(root)))('does not import the %s root barrel', root => {
+    const chain = closure.packages.get(root);
+    expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(FIRST_USE_PACKAGES.filter(pkg => !allowedFirstUse.includes(pkg)))('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 });
 

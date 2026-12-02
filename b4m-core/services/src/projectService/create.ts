@@ -5,8 +5,9 @@ import {
   ISessionRepository,
   IUserDocument,
   withoutOrgApiKeyReach,
+  BadRequestError,
+  secureParameters,
 } from '@bike4mind/common';
-import { BadRequestError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { distinctIdCount } from '../utils/objectIds';
 import { AttachableItem, assertCanAttachToProject } from './attachGate';

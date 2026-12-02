@@ -23,14 +23,12 @@ import {
   isSpaceManager,
   isSpaceMember,
   roleForPermissions,
-} from '@bike4mind/common';
-import {
   BadRequestError,
   ForbiddenError,
   NotFoundError,
   secureParameters,
   UnprocessableEntityError,
-} from '@bike4mind/utils';
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { pendingOrgInviteRecipients } from './orgSeatReservations';
 import { resolveRedeemableInvite } from './resolveRedeemableInvite';

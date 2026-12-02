@@ -119,9 +119,12 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       progress = await queryClient.fetchQuery({
         queryKey: tutorialProgressKey(apiBase),
         queryFn: transport.progress,
-        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. The +1 keeps
-        // a fetch that landed in the very millisecond of the open (stale at age == staleTime) counted as fresh.
-        staleTime: pickerOpenedAt.current === null ? 0 : Date.now() - pickerOpenedAt.current + 1,
+        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. Compared by
+        // timestamp rather than as an age, so a clock tick between here and the cache's own check cannot expire it.
+        staleTime: query => {
+          const openedAt = pickerOpenedAt.current;
+          return openedAt !== null && query.state.dataUpdatedAt >= openedAt ? Infinity : 0;
+        },
       });
     } catch (error) {
       console.warn('Tutorial progress failed', error);
@@ -156,6 +159,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       stepId,
       version: resumed.version,
       revision: resumed.revision,
+      settledQuestIds: resumed.settledQuestIds,
     });
     closePicker(false);
     await goToSession(resumed.sessionId);

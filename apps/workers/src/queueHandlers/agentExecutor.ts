@@ -21,6 +21,7 @@ import {
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
   connectDB,
   sessionRepository,

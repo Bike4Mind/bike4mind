@@ -4,8 +4,9 @@ import {
   type SoundGenerationVendor,
   type VoiceGenerationVendor,
 } from '@bike4mind/common';
-import { apiKeyService } from '@bike4mind/services';
-import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
 import { AUDIO_VENDOR_API_KEY_TYPE, type AudioVendor } from './audioVendorApiKeyType';
 
 export type UsableAudioProviders = {

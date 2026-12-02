@@ -7,21 +7,20 @@ const { userFind, userFindById, findLiveById } = vi.hoisted(() => ({
   userFindById: vi.fn(),
   findLiveById: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({
-  FabFile: {},
-  Group: {},
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {}, fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: {},
-  Session: {},
-  User: { find: userFind, findById: userFindById },
-  fabFileRepository: {},
-  sessionRepository: {},
-  projectRepository: {},
   organizationRepository: {},
-  spaceRepository: { findLiveById },
 }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: { find: userFind, findById: userFindById } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: { findLiveById } }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 
 const { authorizeByInviteType } = vi.hoisted(() => ({ authorizeByInviteType: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({ sharingService: { authorizeByInviteType } }));
+vi.mock('@bike4mind/services/sharingService', () => ({ authorizeByInviteType }));
 
 const { isFeatureEnabled } = vi.hoisted(() => ({ isFeatureEnabled: vi.fn() }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled }));

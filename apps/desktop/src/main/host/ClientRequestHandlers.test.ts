@@ -15,11 +15,14 @@ async function errorOf(promise: Promise<unknown>): Promise<HostRequestError> {
   return error;
 }
 
-/** A test-only screen capture; the real handlers arrive with the tools that need them. */
+/** A test-only screen capture; the real handlers are screenCaptureHandlers. */
 function withTestCapture(maxPayloadBytes?: number) {
   const handlers = new ClientRequestHandlers(maxPayloadBytes);
   const capture = vi.fn(async () => PNG);
-  handlers.register('screenCapture', { 'client/screen.capture': capture });
+  handlers.register('screenCapture', {
+    'client/screen.capture': capture,
+    'client/screen.list': async () => ({ access: { state: 'granted' as const }, sources: [] }),
+  });
   return { handlers, capture };
 }
 
@@ -39,7 +42,7 @@ describe('ClientRequestHandlers', () => {
 
   it('refuses a client request from any host but the local one, registered or not', async () => {
     const { handlers, capture } = withTestCapture();
-    for (const method of ['client/screen.capture', 'client/browser.closeSession']) {
+    for (const method of ['client/screen.capture', 'client/screen.list', 'client/browser.closeSession']) {
       const error = await errorOf(handlers.handle({ hostId: 'devbox', windowId: 7 }, method, {}));
       expect(error.code).toBe(HOST_ERROR_CODES.capabilityUnavailable);
     }
@@ -66,6 +69,11 @@ describe('ClientRequestHandlers', () => {
 
   it('registers a capability once', () => {
     const { handlers } = withTestCapture();
-    expect(() => handlers.register('screenCapture', { 'client/screen.capture': async () => PNG })).toThrow();
+    expect(() =>
+      handlers.register('screenCapture', {
+        'client/screen.capture': async () => PNG,
+        'client/screen.list': async () => ({ access: { state: 'granted' as const }, sources: [] }),
+      })
+    ).toThrow();
   });
 });

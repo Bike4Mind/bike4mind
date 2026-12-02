@@ -50,7 +50,6 @@ vi.mock('@bike4mind/services', () => ({
   memoizeOperationalBillingCheck: (db: unknown, logger: unknown) => (holder?: unknown) =>
     mockBillingEnabled(db, logger, holder),
   recordOperationalUsage: mockRecordOperationalUsage,
-  organizationService: { isCurrentOrgMember: mockIsCurrentOrgMember },
   creditService: { isMemberCreditCapExceeded: () => false },
   dataLakeService: {
     semanticDataLakeSearch: mockSemanticSearch,
@@ -62,6 +61,7 @@ vi.mock('@bike4mind/services', () => ({
     openSearchChunkAdapter: undefined,
   },
 }));
+vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({ isCurrentOrgMember: mockIsCurrentOrgMember }));
 const mockCreateTokenizer = vi.hoisted(() => vi.fn(() => ({ countTokens: async () => 3 })));
 vi.mock('@bike4mind/utils', () => ({
   createTokenizer: mockCreateTokenizer,

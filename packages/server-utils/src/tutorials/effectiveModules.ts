@@ -8,7 +8,7 @@ import {
   type ValidationIssue,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
 import type { ITutorialOverride, TutorialModels } from './models';
 import { applyOverrides, lockedReason, type OverridePolicy } from './overrides';
 import type { RepoTutorial, TutorialModule, TutorialTurn } from './types';

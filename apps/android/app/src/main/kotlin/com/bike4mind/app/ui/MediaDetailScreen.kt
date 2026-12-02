@@ -96,7 +96,7 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
         topBar = {
             TopAppBar(
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
@@ -144,13 +144,21 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
 @Composable
 private fun ExportActions(enabled: Boolean, galleryAvailable: Boolean, onStart: (MediaDestination) -> Unit) {
     var saveMenu by remember { mutableStateOf(false) }
-    TextButton(onClick = { onStart(MediaDestination.SHARE) }, enabled = enabled, modifier = Modifier.testTag("media-detail-share-btn")) {
-        Text(stringResource(R.string.media_export_share))
-    }
+    TopBarIconButton(
+        icon = R.drawable.ic_share,
+        label = stringResource(R.string.media_export_share),
+        onClick = { onStart(MediaDestination.SHARE) },
+        enabled = enabled,
+        modifier = Modifier.testTag("media-detail-share-btn"),
+    )
     Box {
-        TextButton(onClick = { saveMenu = true }, enabled = enabled, modifier = Modifier.testTag("media-detail-save-btn")) {
-            Text(stringResource(R.string.media_export_save))
-        }
+        TopBarIconButton(
+            icon = R.drawable.ic_download,
+            label = stringResource(R.string.media_export_save),
+            onClick = { saveMenu = true },
+            enabled = enabled,
+            modifier = Modifier.testTag("media-detail-save-btn"),
+        )
         DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
             if (galleryAvailable) {
                 DropdownMenuItem(

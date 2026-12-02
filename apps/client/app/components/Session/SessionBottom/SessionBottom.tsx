@@ -592,6 +592,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
     <Box
       ref={ref}
       className="session-bottom"
+      data-testid="session-bottom"
       sx={{
         pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
         // The status line above the box (its own padding) replaces the top padding.
@@ -607,6 +608,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
           appears. Their height is reported for SessionMiddle's scroll-to-bottom button. */}
       <Box
         ref={notesRef}
+        data-testid="session-composer-notes"
         sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
       >
         {affordableOffer.show && (

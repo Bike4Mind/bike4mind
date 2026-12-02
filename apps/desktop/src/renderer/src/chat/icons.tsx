@@ -309,6 +309,19 @@ export function PanelRightIcon() {
   );
 }
 
+/** Agent View's composer toggle: a panel with its bottom row marked off, filled while that row is shown. */
+export function PanelBottomIcon({ shown }: { shown: boolean }) {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M2 9.5h12" />
+      {shown && (
+        <path d="M2.5 9.5h11v1.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor" stroke="none" />
+      )}
+    </Glyph>
+  );
+}
+
 /** The Tavern view: a tankard. */
 export function TavernIcon() {
   return (

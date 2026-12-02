@@ -1,5 +1,4 @@
-import { ISpaceDocument, ISpaceRepository, isSpaceMember } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import { ISpaceDocument, ISpaceRepository, isSpaceMember, NotFoundError } from '@bike4mind/common';
 
 /** One answer for a missing and a forbidden Space, so the id cannot be probed. */
 export async function loadForMember(

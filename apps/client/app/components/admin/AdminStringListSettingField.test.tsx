@@ -144,4 +144,26 @@ describe('AdminStringListSettingField', () => {
     expect(input()).toHaveValue('b@example.com');
     expect(screen.queryByTestId('admin-save-bar')).toBeNull();
   });
+
+  it('badges a list setting tagged abuseControl unless the page hides it', () => {
+    const tagged = settingsMap.blockedEmailDomains;
+    const renderTagged = (hideAbuseBadge?: boolean) =>
+      render(
+        <CssVarsProvider theme={appTheme}>
+          <SettingsDraftProvider>
+            <AdminStringListSettingField setting={tagged} storedValue={[]} index={0} hideAbuseBadge={hideAbuseBadge} />
+          </SettingsDraftProvider>
+        </CssVarsProvider>
+      );
+    const { unmount } = renderTagged();
+    expect(screen.getByTestId('admin-setting-blockedEmailDomains-abuse-badge')).toHaveTextContent('Abuse control');
+    unmount();
+    renderTagged(true);
+    expect(screen.queryByTestId('admin-setting-blockedEmailDomains-abuse-badge')).toBeNull();
+  });
+
+  it('leaves an untagged list setting unbadged', () => {
+    renderField([]);
+    expect(screen.queryByTestId('admin-setting-ImageModerationReviewerEmails-abuse-badge')).toBeNull();
+  });
 });

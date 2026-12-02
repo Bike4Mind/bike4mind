@@ -18,9 +18,15 @@
  * - Admin users have access to all organizations
  */
 
-import { organizationRepository } from '@bike4mind/database/infra';
-import { hasOrgPermission, type IUserDocument, type OrgPermission } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, UnprocessableEntityError } from '@bike4mind/utils';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import {
+  hasOrgPermission,
+  type IUserDocument,
+  type OrgPermission,
+  BadRequestError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '@bike4mind/common';
 import { isValidObjectId } from './objectId';
 import { resolveActiveOrg } from './resolveActiveOrg';
 import type { Logger } from '@bike4mind/observability';

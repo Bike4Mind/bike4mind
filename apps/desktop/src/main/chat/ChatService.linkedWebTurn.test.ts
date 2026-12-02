@@ -356,16 +356,17 @@ describe('ChatService linked web turns', () => {
     expect(stored?.importOrigin?.runningSince).toBeUndefined();
   });
 
-  it('sends a message queued during the turn once the turn completes', async () => {
+  it('refuses a relay that reached the queue anyway, leaving the synced chat as it was', async () => {
     await sendLinked();
     queue.enqueueRelay(SESSION_ID, 'relayed in', { fromSessionId: 'other', fromTitle: 'Other', hops: 1 });
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hello' }));
     streamFor(0).write(frame('[DONE]'));
+    await waitForEvent('done');
 
-    await waitForPost(2);
-    // A relay is automated, so it takes the local path rather than a second server turn.
-    expect(turnPosts()[1]?.[0]).not.toBe('/api/v1/turns');
-    expect(queue.list(SESSION_ID)).toHaveLength(0);
+    // A relay is automated, so the server cannot take it; only the user can choose a local copy.
+    await vi.waitUntil(() => queue.list(SESSION_ID).length === 0, { timeout: 2000, interval: 5 });
+    expect(turnPosts()).toHaveLength(1);
+    expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
   });
 
   it('stops the server turn on Stop and frees the chat once the server confirms', async () => {
@@ -391,19 +392,112 @@ describe('ChatService linked web turns', () => {
     expect(turnPosts()).toHaveLength(1);
   });
 
-  it('says why when a local send moves a synced chat off a server-only model', async () => {
-    deps.models = { cached: () => [{ id: 'gpt-5', name: 'GPT-5' }] } as unknown as ModelCatalog;
-    service = new ChatService(deps);
-    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
-    expect(result.ok && !result.queued && result.notice).toBe(
-      'claude-sonnet only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to GPT-5.'
-    );
+  describe('what only this machine can do', () => {
+    it.each([
+      ['an edit', () => service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' }), 'edit'],
+      ['notes', () => service.send(SESSION_ID, 'hi', [], { notes: ['look here'] }), 'notes'],
+      ['a regenerate', () => service.regenerateReply(SESSION_ID), 'regenerate'],
+    ])('refuses %s and leaves the synced chat untouched', async (_name, act, reason) => {
+      const before = await store.get(SESSION_ID);
+      const result = await act();
+      expect(result).toMatchObject({ ok: false, localCopy: reason });
+      expect(post).not.toHaveBeenCalled();
+      expect(await store.get(SESSION_ID)).toEqual(before);
+    });
+
+    it('refuses a send on a model served from this machine', async () => {
+      await store.setModel(SESSION_ID, 'local:ollama:llama3');
+      expect(await service.send(SESSION_ID, 'hi')).toMatchObject({ ok: false, localCopy: 'local-model' });
+      expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
+    });
+
+    it('does not turn on Orchestrate in a synced chat', async () => {
+      expect(await service.setSessionOrchestrate(SESSION_ID, true)).toBeNull();
+      expect((await store.get(SESSION_ID))?.orchestrate).toBeFalsy();
+    });
   });
 
-  it('still forks on the local paths: an edit rewinds the thread and marks it continued', async () => {
-    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
-    expect(result).toMatchObject({ ok: true });
-    expect(post.mock.calls[0]?.[0]).not.toBe('/api/v1/turns');
-    expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeDefined();
+  it('refuses a relay from another conversation up front, so the sender is told', async () => {
+    const from = await store.create('claude-sonnet', { mode: 'chat', title: 'Sender' });
+    const relay = (
+      service as unknown as {
+        relayMessage: (
+          from: ChatSession,
+          target: ChatSession | null,
+          targetId: string,
+          message: string
+        ) => Promise<{ ok: boolean; reason?: string }>;
+      }
+    ).relayMessage.bind(service);
+    const target = await store.get(SESSION_ID);
+    const sender = await store.get(from.id);
+    if (!sender) throw new Error('no sender');
+
+    expect(await relay(sender, target, SESSION_ID, 'hello')).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(queue.list(SESSION_ID)).toEqual([]);
+  });
+
+  it.each([
+    ['clear', () => service.clearContext(SESSION_ID)],
+    ['compact', () => service.compactContext(SESSION_ID)],
+  ])('refuses /%s with a local-copy offer instead of rewriting the synced history', async (_name, run) => {
+    const before = await store.get(SESSION_ID);
+    expect(await run()).toMatchObject({ ok: false, localCopy: 'context' });
+    expect(await store.get(SESSION_ID)).toEqual(before);
+  });
+
+  describe('continueAsLocalCopy', () => {
+    it('copies the history into a new local chat and leaves the synced one as it was', async () => {
+      const before = await store.get(SESSION_ID);
+      const result = await service.continueAsLocalCopy(SESSION_ID);
+      if (!result.ok) throw new Error(result.error);
+
+      expect(result.session.id).not.toBe(SESSION_ID);
+      const copy = await store.get(result.session.id);
+      expect(copy).toMatchObject({ title: 'Notebook (local copy)', model: 'claude-sonnet', mode: 'chat' });
+      expect(copy?.importOrigin).toBeUndefined();
+      expect(copy?.messages).toEqual(before?.messages);
+      expect(await store.get(SESSION_ID)).toEqual(before);
+    });
+
+    it("gives the copy its own copy of the refused send's files", async () => {
+      const attachmentStore = deps.attachments as AttachmentStore;
+      const [attachment] = (
+        await attachmentStore.add(SESSION_ID, [
+          { source: 'bytes', name: 'packing.txt', data: new TextEncoder().encode('passport') },
+        ])
+      ).attachments;
+      const refused = await service.send(SESSION_ID, 'check this', [attachment]);
+      expect(refused).toMatchObject({ ok: false, localCopy: 'attachment' });
+
+      const result = await service.continueAsLocalCopy(SESSION_ID, [attachment.id]);
+      if (!result.ok) throw new Error(result.error);
+      expect((await attachmentStore.read(result.session.id, attachment.id))?.toString()).toBe('passport');
+    });
+
+    it('lets the copy do what the synced chat refused, on the local path', async () => {
+      const result = await service.continueAsLocalCopy(SESSION_ID);
+      if (!result.ok) throw new Error(result.error);
+      const edited = await service.send(result.session.id, 'edited', [], { replaces: 'bw-q0-p' });
+      expect(edited).toMatchObject({ ok: true });
+      expect(turnPosts().some(call => call[0] === '/api/v1/turns')).toBe(false);
+      expect((await store.get(SESSION_ID))?.messages.map(message => message.id)).toEqual(['bw-q0-p', 'bw-q0-r']);
+    });
+
+    it('waits while a reply in the notebook is still being written', async () => {
+      await store.putImported(webChat({ runningSince: new Date().toISOString() }));
+      expect(await service.continueAsLocalCopy(SESSION_ID)).toEqual({
+        ok: false,
+        error: 'Wait for the reply to finish, then try again.',
+      });
+    });
+
+    it('refuses a chat that is not synced', async () => {
+      await store.addGrantedDirectory(SESSION_ID, '/tmp/shared');
+      expect(await service.continueAsLocalCopy(SESSION_ID)).toEqual({
+        ok: false,
+        error: 'This conversation is not synced with the web.',
+      });
+    });
   });
 });

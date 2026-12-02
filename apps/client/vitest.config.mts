@@ -114,7 +114,7 @@ const projectTest = {
   // it, re-running it through the module runner in every file (~150ms each, ~460 files a shard);
   // loading it natively is markedly cheaper. Safe for common because it sits at the bottom of the
   // graph: mocking '@bike4mind/common' itself still works, but a vi.mock cannot reach the modules
-  // it imports (zod, axios, dayjs, @bike4mind/hearth). Not extended to services/utils/database for
+  // it imports (zod, yaml, dayjs, @bike4mind/hearth). Not extended to services/utils/database for
   // exactly that reason: suites mock @bike4mind/utils and expect services' internal calls to see it.
   server: { deps: { external: [/\/b4m-core\/common\/dist\//] } },
 };

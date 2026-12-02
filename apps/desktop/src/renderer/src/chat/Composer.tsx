@@ -110,6 +110,7 @@ export function Composer({
   onSend,
   onStop,
   onRunCommand,
+  offeredCommands,
   sessionMode = 'chat',
   queued,
   onCancelQueued,
@@ -184,6 +185,8 @@ export function Composer({
    * and nothing typed here can reach the model through it. See commands.ts.
    */
   onRunCommand?: (name: string, args: string) => void;
+  /** The commands the session's host can run; left out, every command of the mode is offered. */
+  offeredCommands?: ReadonlySet<string>;
   /** Opens the Skill Market, offered from the `/` menu when there are no skills to pick. */
   onBrowseSkillMarket?: () => void;
   /**
@@ -364,7 +367,8 @@ export function Composer({
   // A draft that names a command is sendable whatever is blocking a TURN: see submit. Without
   // this the button would sit disabled on `/clear` in exactly the conversations most in need of
   // it, while Enter ran it anyway.
-  const commandDraft = !!onRunCommand && !disabled && composerSubmitAction(text, sessionMode).kind === 'command';
+  const commandDraft =
+    !!onRunCommand && !disabled && composerSubmitAction(text, sessionMode, offeredCommands).kind === 'command';
 
   // Which of Send/Stop/Queue the one button is. See composerButtonAction, and
   // composerEscapeAction for the way to Stop that Queue takes the button away from.
@@ -385,7 +389,7 @@ export function Composer({
    */
   const submit = () => {
     const draft = text.trim();
-    const action = composerSubmitAction(draft, sessionMode);
+    const action = composerSubmitAction(draft, sessionMode, offeredCommands);
     if (action.kind === 'command' && onRunCommand && !disabled) {
       replaceDraft('');
       onSuggestionDismissed?.();
@@ -457,8 +461,8 @@ export function Composer({
   const query = token?.query ?? null;
   const offerCommands = !!onRunCommand && !!token?.wholeDraft;
   const commandMatches = useMemo(
-    () => (offerCommands && query !== null ? matchCommands(query, sessionMode) : []),
-    [offerCommands, query, sessionMode]
+    () => (offerCommands && query !== null ? matchCommands(query, sessionMode, offeredCommands) : []),
+    [offerCommands, query, sessionMode, offeredCommands]
   );
   const wholeDraft = token?.wholeDraft;
   const matches = useMemo(
@@ -504,7 +508,7 @@ export function Composer({
    */
   const highlights = useMemo<HighlightToken[]>(() => {
     const bySkill = new Map((skills?.skills ?? []).map(skill => [skill.name, skill]));
-    const isCommand = (name: string) => !!onRunCommand && !!findCommand(name, sessionMode);
+    const isCommand = (name: string) => !!onRunCommand && !!findCommand(name, sessionMode, offeredCommands);
     const skillTokens = highlightedTokens(text, new Set(bySkill.keys()), isCommand).map<HighlightToken>(mention => {
       const skill = bySkill.get(mention.name);
       return { ...mention, color: skill ? skillChipColor(skill.source) : 'primary' };
@@ -519,7 +523,7 @@ export function Composer({
         color: 'primary',
       }));
     return [...skillTokens, ...mentionTokens].sort((a, b) => a.start - b.start);
-  }, [text, skills, onRunCommand, sessionMode, mentions]);
+  }, [text, skills, onRunCommand, sessionMode, offeredCommands, mentions]);
 
   /**
    * Taking a command out of the menu RUNS it, where taking a skill only fills the draft.
