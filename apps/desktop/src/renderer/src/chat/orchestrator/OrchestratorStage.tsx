@@ -138,6 +138,8 @@ export interface StageComposer {
   onReveal(): void;
   /** The header button and Mod+Shift+M: reveal when tucked, else tuck (turning the preference on first). */
   onToggleShown(): void;
+  /** False while the composer region holds something that keeps it shown (a notice, an error, a decision). */
+  canTuck: boolean;
 }
 
 /** An agent archived out of the run; the header and the empty stage list these so they stay one click away. */
@@ -301,8 +303,9 @@ export function OrchestratorStage({
   const hasSelection = selected !== null;
   const settled = ambient?.settled === true;
   // Mod+Shift+M on the window, so it works while typing in the composer it hides. Not while the
-  // composer is out of view for another reason (quiet or Fill window): the toggle would act unseen.
-  const composerToggle = composer && !settled && !filling ? composer.onToggleShown : undefined;
+  // composer is out of view for another reason (quiet or Fill window) or cannot be tucked right now.
+  const composerToggle =
+    composer && !settled && !filling && (composer.tucked || composer.canTuck) ? composer.onToggleShown : undefined;
   useEffect(() => {
     if (!composerToggle) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -654,7 +657,12 @@ export function OrchestratorStage({
               size="sm"
               variant="outlined"
               color="neutral"
-              title={`${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`}
+              disabled={!composer.tucked && !composer.canTuck}
+              title={
+                !composer.tucked && !composer.canTuck
+                  ? 'The composer stays shown while it has something to show'
+                  : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
+              }
               aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
               aria-pressed={!composer.tucked}
               aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}

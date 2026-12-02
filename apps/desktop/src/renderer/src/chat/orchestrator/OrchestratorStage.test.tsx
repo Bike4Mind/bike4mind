@@ -204,6 +204,7 @@ describe('OrchestratorStage', () => {
       tucked: true,
       onReveal: vi.fn(),
       onToggleShown: vi.fn(),
+      canTuck: true,
       ...extra,
     });
     const pressComposerToggle = (init: KeyboardEventInit = {}) =>
@@ -277,6 +278,14 @@ describe('OrchestratorStage', () => {
         ambient: { settled: true, wake: vi.fn(), on: true, onToggle: vi.fn() },
       });
       expect(query('orchestrator-composer-toggle-btn')).toBeNull();
+      pressComposerToggle();
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('disables the toggle and ignores its shortcut while the composer cannot be tucked', async () => {
+      const value = composer({ tucked: false, canTuck: false });
+      await renderStage(FIXTURE, { composer: value });
+      expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
       pressComposerToggle();
       expect(value.onToggleShown).not.toHaveBeenCalled();
     });

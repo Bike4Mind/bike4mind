@@ -881,6 +881,29 @@ describe('orchestrate mode in the chat shell', () => {
     }
   );
 
+  it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyM',
+          key: 'm',
+          metaKey: true,
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBeNull();
+  });
+
   it('keeps the composer shown for an unbound Code session, whose chips live in the region', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
