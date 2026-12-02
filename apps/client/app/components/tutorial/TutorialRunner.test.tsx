@@ -431,7 +431,7 @@ describe('TutorialRunner', () => {
 
     rerenderWith([marked('q0'), missed, { id: 'mine', status: 'done', uiSideEffects: [] }]);
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenCalledWith(LEFT_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
   });
 
   it('counts a settled copy that lands with its turn marker after the resume as answered', async () => {
