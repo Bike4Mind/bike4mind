@@ -215,4 +215,69 @@ class StudioCreateControllerTest {
         graphScope.cancel()
     }
 
+
+    private val photo = com.bike4mind.kit.media.MediaItem("p1", com.bike4mind.kit.media.MediaKind.IMAGE, "Photo.jpg", "image/jpeg", java.time.Instant.EPOCH)
+    private val animator = GenerationModel(
+        "veo-4-i2v",
+        "Veo 4 from an image",
+        ModelCapabilities.Video(modes = listOf("image_to_video"), inputRoles = mapOf("first_frame" to 1)),
+    )
+
+    @Test
+    fun aSeedBringsItsKindAndImagesAndNarrowsTheModels() = runTest {
+        api.models[GenerationKind.VIDEO] = listOf(wide, animator)
+        val controller = setup().controller
+        controller.setPrompt("typed")
+
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals(GenerationKind.VIDEO, state.kind)
+        assertEquals("typed", state.prompt, "an empty seed prompt keeps what was typed")
+        assertEquals(listOf(animator), state.availableModels)
+        assertEquals(animator, state.selectedModel)
+        assertEquals(null, state.inputIssue)
+        assertTrue(state.canSubmit)
+
+        controller.submit()
+        runCurrent()
+        assertEquals(listOf(GenerationInput(VideoInputRole.FIRST_FRAME, "p1")), api.generated.single().inputs)
+        assertEquals(emptyList(), controller.state.value.inputs, "a sent request clears its images")
+    }
+
+    @Test
+    fun imagesNoModelTakesOrWithoutAStartFrameBlockGenerate() = runTest {
+        val controller = setup().controller
+        controller.setPrompt("waves")
+
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+        assertEquals(InputIssue.NO_MODEL, controller.state.value.inputIssue)
+        assertFalse(controller.state.value.canSubmit)
+
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "", listOf(StudioInput(VideoInputRole.LAST_FRAME, photo))))
+        runCurrent()
+        assertEquals(InputIssue.NEEDS_START_FRAME, controller.state.value.inputIssue)
+
+        controller.removeInput(controller.state.value.inputs.single())
+        assertEquals(null, controller.state.value.inputIssue)
+        assertTrue(controller.state.value.canSubmit, "with nothing attached the text-to-video models are back")
+    }
+
+    @Test
+    fun imagesAreSentOnlyForVideo() = runTest {
+        api.models[GenerationKind.VIDEO] = listOf(wide, animator)
+        val controller = setup().controller
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "waves", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+
+        controller.selectKind(GenerationKind.IMAGE)
+        runCurrent()
+        controller.submit()
+        runCurrent()
+
+        assertEquals(emptyList(), api.generated.single().inputs)
+        assertEquals(1, controller.state.value.inputs.size, "kept for when the person goes back to video")
+    }
 }

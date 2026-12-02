@@ -46,10 +46,30 @@ data class StudioCreateState(
     /** Changed values per kind, kept while switching kinds so nothing is lost. */
     val paramsByKind: Map<GenerationKind, GenerationParams> = emptyMap(),
     val note: ParamsNote? = null,
+    /** Images attached for a video: a photo, or a gallery item turned into something. Sent only for video. */
+    val inputs: List<StudioInput> = emptyList(),
     val submitting: Boolean = false,
     val error: StudioSubmitError? = null,
 ) {
-    val availableModels: List<GenerationModel> get() = models[kind].orEmpty()
+    /** The kind's models; video narrows to those that take what is attached (text-to-video while nothing is). */
+    val availableModels: List<GenerationModel>
+        get() {
+            val list = models[kind].orEmpty()
+            return if (kind == GenerationKind.VIDEO) list.filter { VideoInputs.accepts(it, inputs) } else list
+        }
+
+    val videoInputs: List<StudioInput> get() = if (kind == GenerationKind.VIDEO) inputs else emptyList()
+
+    /** Why the attached images cannot be sent yet; null when they can, or nothing is attached. */
+    val inputIssue: InputIssue?
+        get() {
+            val attached = videoInputs
+            if (attached.isEmpty()) return null
+            if (attached.none { it.role == VideoInputRole.FIRST_FRAME }) return InputIssue.NEEDS_START_FRAME
+            // Only once the list has loaded: an empty list while loading is not a refusal.
+            if (models[kind] != null && availableModels.isEmpty()) return InputIssue.NO_MODEL
+            return null
+        }
 
     /** Null while the kind's list is loading, or when it has no models. */
     val selectedModel: GenerationModel?
@@ -65,7 +85,7 @@ data class StudioCreateState(
     val canSubmit: Boolean
         get() {
             val trimmed = prompt.trim()
-            return !submitting && selectedModel != null && trimmed.isNotEmpty() && trimmed.length <= MAXIMUM_PROMPT_LENGTH
+            return !submitting && selectedModel != null && inputIssue == null && trimmed.isNotEmpty() && trimmed.length <= MAXIMUM_PROMPT_LENGTH
         }
 
     companion object {
@@ -154,6 +174,27 @@ class StudioCreateController(
         mutableState.update { it.copy(paramsByKind = it.paramsByKind - it.kind, note = null) }
     }
 
+    /**
+     * Takes what "Turn into..." or a photo hands over: its kind, its images, and its prompt when it has one (a typed
+     * prompt is kept otherwise).
+     */
+    fun apply(seed: StudioSeed) {
+        mutableState.update {
+            it.copy(
+                kind = seed.kind,
+                inputs = seed.inputs,
+                prompt = seed.prompt.ifBlank { it.prompt },
+                note = null,
+                error = null,
+            )
+        }
+        loadModels()
+    }
+
+    fun removeInput(input: StudioInput) {
+        mutableState.update { state -> state.copy(inputs = state.inputs.filterNot { it.id == input.id }) }
+    }
+
     fun dismissError() {
         mutableState.update { it.copy(error = null) }
     }
@@ -199,11 +240,18 @@ class StudioCreateController(
         if (!current.canSubmit || model == null) return
         mutableState.update { it.copy(submitting = true, error = null) }
         scope.launch {
-            val request = GenerationRequest(current.kind, current.prompt.trim(), model.id, current.params)
+            val inputs = current.videoInputs.map { GenerationInput(it.role, it.item.id) }
+            val request = GenerationRequest(current.kind, current.prompt.trim(), model.id, current.params, inputs)
             try {
                 val admittedEpoch = tracker.awaitReady()
                 api.generate(request, now()).forEach { tracker.track(it, admittedEpoch) }
-                mutableState.update { it.copy(submitting = false, prompt = if (it.prompt == current.prompt) "" else it.prompt) }
+                mutableState.update {
+                    it.copy(
+                        submitting = false,
+                        prompt = if (it.prompt == current.prompt) "" else it.prompt,
+                        inputs = if (inputs.isNotEmpty() && it.inputs == current.inputs) emptyList() else it.inputs,
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

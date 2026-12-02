@@ -82,7 +82,14 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -> Unit, onOpen: (MediaItem) -> Unit) {
+fun MediaDetailScreen(
+    graph: AppGraph,
+    session: MediaDetailSession,
+    onBack: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
+    turnInto: (@Composable (MediaItem) -> Unit)? = null,
+) {
     val controller = session.detail
     val state by controller.state.collectAsStateWithLifecycle()
     val export by session.export.state.collectAsStateWithLifecycle()
@@ -98,6 +105,7 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
+                    turnInto?.invoke(shown)
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
                         galleryAvailable = graph.mediaGallerySaver.isAvailable,
