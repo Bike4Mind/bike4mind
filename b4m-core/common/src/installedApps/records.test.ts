@@ -242,6 +242,7 @@ describe('AppBundleFetchResponseSchema', () => {
       'downloads',
     ]);
     expect(issuePaths(parse([...downloads.slice(1), downloads[1]]))).toEqual(['downloads']);
+    expect(issuePaths(parse([...downloads, downloads[0]]))).toEqual(['downloads']);
   });
 
   it('rejects plain http and non-web URLs', () => {
