@@ -4,6 +4,7 @@ import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { HOST_ERROR_CODES, HostRequestError, type HostMethod } from '@shared/hostProtocol';
 import type { SidebarSectionsState } from '@shared/sidebarSections';
 import type { HostClient } from './HostClient';
+import { sessionDirectory } from './sessionDirectory';
 import { createHostChat, type LocalDesktop } from './hostChat';
 
 const summary = (id: string, extra: Partial<ChatSessionSummary> = {}) =>
@@ -141,6 +142,38 @@ describe('hostChat', () => {
       });
       expect(local.moveToSection).not.toHaveBeenCalled();
     });
+  });
+
+  it('sends each session action to the host that owns the session', async () => {
+    const boundary = { ok: true, session: { id: 'r1' } };
+    const { chat, request } = setup({
+      'session/clearContext': () => boundary,
+      'session/compact': () => boundary,
+      'session/setPinned': () => ({ summary: summary('r1', { pinned: true }) }),
+      'task/action': () => ({ summary: summary('r1') }),
+    });
+    sessionDirectory.record('devbox', ['r1']);
+    expect(await chat.clearContext('r1')).toEqual(boundary);
+    expect(request).toHaveBeenLastCalledWith('devbox', 'session/clearContext', { sessionId: 'r1' });
+    await chat.compactContext('r1', 'api');
+    expect(request).toHaveBeenLastCalledWith('devbox', 'session/compact', { sessionId: 'r1', focus: 'api' });
+    await chat.setSessionPinned('r1', true);
+    expect(request).toHaveBeenLastCalledWith('devbox', 'session/setPinned', { sessionId: 'r1', pinned: true });
+    await chat.taskAction('r1', { kind: 'cancel', reason: 'no' });
+    expect(request).toHaveBeenLastCalledWith('devbox', 'task/action', {
+      sessionId: 'r1',
+      action: { kind: 'cancel', reason: 'no' },
+    });
+  });
+
+  it('turns a lost host into a refused context action, and a missing session into null', async () => {
+    const { chat } = setup({
+      'session/setPinned': () => {
+        throw new HostRequestError({ code: HOST_ERROR_CODES.sessionNotFound, message: 'x' });
+      },
+    });
+    expect(await chat.clearContext('s1')).toMatchObject({ ok: false });
+    expect(await chat.setSessionPinned('s1', true)).toBeNull();
   });
 
   it('routes approvals and task decisions through request/respond by kind', async () => {

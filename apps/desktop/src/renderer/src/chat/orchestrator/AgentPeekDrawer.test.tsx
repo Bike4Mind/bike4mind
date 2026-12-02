@@ -524,6 +524,7 @@ describe('structured task actions in the conversation drawer', () => {
     const workerTask = longTask();
     if (workerTask.state.status !== 'completed') throw new Error('Expected a completed task fixture');
     chat.taskAction.mockResolvedValue({
+      id: 'a1',
       workerTask: { ...workerTask, state: { ...workerTask.state, accepted: true, assessment: 'Reviewed evidence' } },
     });
     await renderDrawer(agentFixture('a1', 'done', { workerTask }));
@@ -559,7 +560,7 @@ describe('structured task actions in the conversation drawer', () => {
       },
     };
     chat.listModels.mockResolvedValue({ models: [{ id: 'premium', name: 'Approved premium' }] });
-    chat.taskAction.mockResolvedValue({ workerTask });
+    chat.taskAction.mockResolvedValue({ id: 'a1', workerTask });
     await renderDrawer(
       agentFixture('a1', 'needs-you', {
         workerTask,
@@ -597,7 +598,7 @@ describe('structured task actions in the conversation drawer', () => {
       ...longTask(),
       state: { status: 'blocked', reason: 'Need input', evidence: ['Observed missing detail'] },
     };
-    chat.taskAction.mockResolvedValue({ workerTask });
+    chat.taskAction.mockResolvedValue({ id: 'a1', workerTask });
     await renderDrawer(agentFixture('a1', 'needs-you', { workerTask }));
     await openTaskControls();
     await typeInto(taskNote(), 'Use the documented interface');
@@ -615,6 +616,7 @@ describe('structured task actions in the conversation drawer', () => {
   it('keeps cancellation reachable while the task is running', async () => {
     const workerTask: WorkerTask = { ...longTask(), state: { status: 'running' } };
     chat.taskAction.mockResolvedValue({
+      id: 'a1',
       workerTask: { ...workerTask, state: { status: 'canceled', reason: 'Canceled by user.' } },
     });
     await renderDrawer(agentFixture('a1', 'working', { workerTask }));

@@ -139,6 +139,7 @@ describe('composeHost with headless dependencies', () => {
       'attachments',
       'sessionSettings',
       'turnRevision',
+      'sessionActions',
       'clientRequests',
     ]);
     const options = lastRuntimeOptions();

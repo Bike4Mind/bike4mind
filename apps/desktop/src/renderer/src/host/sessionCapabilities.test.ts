@@ -34,6 +34,7 @@ describe('sessionCapabilities', () => {
       attachments: true,
       sessionSettings: true,
       turnRevision: true,
+      sessionActions: true,
     };
     expect(sessionCapabilities({}, [])).toEqual(all);
     expect(sessionCapabilities({ hostId: LOCAL_HOST_ID }, [])).toEqual(all);
@@ -54,6 +55,7 @@ describe('sessionCapabilities', () => {
       attachments: false,
       sessionSettings: false,
       turnRevision: false,
+      sessionActions: false,
     });
   });
 
@@ -82,6 +84,14 @@ describe('sessionCapabilities', () => {
       sessionSettings: false,
       turnRevision: false,
     });
+  });
+
+  it('offers the session actions on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).sessionActions;
+    expect(offered(remote(['sessionActions']))).toBe(true);
+    expect(offered(remote([]))).toBe(false);
+    expect(offered(remote(['sessionActions'], true, 5))).toBe(false);
+    expect(offered(remote(['sessionActions'], false))).toBe(false);
   });
 
   it('offers the queue only when the remote host advertises it and is connected', () => {

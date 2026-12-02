@@ -7,6 +7,15 @@ describe('IPC_CHANNELS', () => {
     expect(new Set(channels).size).toBe(channels.length);
   });
 
+  // These four now travel the host protocol (`sessionActions`); a revived channel would be a
+  // second path around the capability gate.
+  it('has no channel for the session actions the host protocol serves', () => {
+    const names = ['chatClearContext', 'chatCompactContext', 'chatSetSessionPinned', 'chatTaskAction'];
+    const channels = ['chat:clear-context', 'chat:compact-context', 'chat:set-session-pinned', 'chat:task-action'];
+    for (const name of names) expect(IPC_CHANNELS).not.toHaveProperty(name);
+    for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
+  });
+
   it('namespaces every channel', () => {
     for (const channel of Object.values(IPC_CHANNELS)) {
       expect(channel).toMatch(/^[a-z]+:[a-z-]+$/);

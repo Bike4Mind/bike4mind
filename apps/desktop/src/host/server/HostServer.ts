@@ -1,4 +1,4 @@
-import type { ChatStreamEvent } from '@shared/chat';
+import type { ChatSessionSummary, ChatStreamEvent } from '@shared/chat';
 import {
   CLIENT_REQUESTS_SINCE_MINOR,
   HOST_ERROR_CODES,
@@ -70,6 +70,10 @@ export type HostServerRuntime = Pick<
   | 'editMessage'
   | 'regenerateReply'
   | 'configureSession'
+  | 'clearContext'
+  | 'compactContext'
+  | 'setSessionPinned'
+  | 'actOnTask'
   | 'readAttachment'
   | 'discardAttachment'
   | 'copyDraftAttachments'
@@ -336,6 +340,7 @@ export class HostServer {
         if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
         return { summary };
       },
+      ...this.sessionActionHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -349,6 +354,35 @@ export class HostServer {
         return runtime.regenerateReply(sessionId, messageId);
       },
       ...this.attachmentHandlers(),
+    };
+  }
+
+  private sessionActionHandlers(): Pick<
+    Handlers,
+    Extract<ServedHostMethod, 'session/clearContext' | 'session/compact' | 'session/setPinned' | 'task/action'>
+  > {
+    const runtime = this.runtime;
+    const summaryOrNotFound = (sessionId: string, summary: ChatSessionSummary | null) => {
+      if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
+      return { summary };
+    };
+    return {
+      'session/clearContext': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.clearContext(sessionId);
+      },
+      'session/compact': ({ sessionId, focus }) => {
+        requireIds(sessionId);
+        return runtime.compactContext(sessionId, focus);
+      },
+      'session/setPinned': async ({ sessionId, pinned }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.setSessionPinned(sessionId, pinned));
+      },
+      'task/action': async ({ sessionId, action }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
+      },
     };
   }
 
