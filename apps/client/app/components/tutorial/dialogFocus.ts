@@ -12,8 +12,7 @@ const SENTINEL_START = 'sentinelStart';
 const SENTINEL_END = 'sentinelEnd';
 
 // Joy keeps a Drawer, and a Modal kept mounted, in the page while closed, and such a root can lose aria-hidden.
-// Must stay in sync with CoachMark's CLOSED_MODAL_ROOT.
-const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
+export const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
 
 /**
  * The modal dialog the user is working in: the topmost open one outside the coach card. A Joy Modal hides its

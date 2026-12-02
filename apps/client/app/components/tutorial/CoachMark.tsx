@@ -15,7 +15,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_ABOVE_SELECTOR, COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
-import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
+import { CLOSED_MODAL_ROOT, FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -257,8 +257,6 @@ function bodyChildOf(node: HTMLElement | null): HTMLElement | null {
 const COVERS_CARD = [COACH_COVER_SELECTOR, COACH_ABOVE_SELECTOR];
 const coversCard = (root: Element) =>
   COVERS_CARD.some(selector => root.matches(selector) || root.querySelector(selector) !== null);
-// Joy keeps a Drawer, and a Modal kept mounted, in the page while closed, and such a root can lose aria-hidden.
-const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
 
 /** The root of the topmost open modal dialog the card can move into: not closed, hidden, or covering the card. */
 function modalRootForCard(): HTMLElement | null {
@@ -351,9 +349,7 @@ function useDialogObstacles(enabled: boolean) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const top = topModalDialog();
-        // A modal kept mounted while closed can lose aria-hidden; its buttons are not there to keep clear of.
-        const closed = !!bodyChildOf(top)?.matches(CLOSED_MODAL_ROOT);
-        const dialog = top && !top.classList.contains('MuiDrawer-content') && !closed ? top : null;
+        const dialog = top && !top.classList.contains('MuiDrawer-content') ? top : null;
         const clips = new Map<HTMLElement, Rect | null>();
         const rectsOf = (selector: string) =>
           dialog
