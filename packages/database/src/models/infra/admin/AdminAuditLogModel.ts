@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types } from 'mongoose';
 import {
   ADMIN_AUDIT_CREDIT_GRANT_ACTIONS,

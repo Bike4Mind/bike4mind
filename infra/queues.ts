@@ -931,7 +931,16 @@ const accountDataExportQueueSubscription = accountDataExportQueue.subscribe(
     // The zip is written to /tmp before upload; sized for MAX_FILE_BYTES in accountDataExport.ts.
     storage: '5 GB',
     vpc: lambdaVpc,
-    link: [...allSecrets, fabFileBucket, generatedImagesBucket, eventBus, websocketApi, accountDataExportQueue],
+    link: [
+      ...allSecrets,
+      fabFileBucket,
+      generatedImagesBucket,
+      // Lists the per-user folders overlays declare (dataSubject/storagePrefixes.ts).
+      appFilesBucket,
+      eventBus,
+      websocketApi,
+      accountDataExportQueue,
+    ],
     permissions: [
       {
         actions: ['s3:ListBucketVersions', 's3:DeleteObjectVersion'],
@@ -1344,61 +1353,6 @@ const generationJobQueueSubscription = generationJobQueue.subscribe(
       // Store steps hold up to 256MB of output and providers rate-limit.
       reserved: 5,
     },
-  },
-  SINGLE_RECORD_BATCH
-);
-
-// SecOps Triage Queue
-// Receives full ZAP scan payloads (including instances/URLs/evidence) fanned out
-// from the web-owasp-ingest endpoint. Creates/updates GitHub issues via b4m-prod App.
-// Encrypted: payload contains security-sensitive URLs and vulnerability evidence.
-const secopsTriageQueueDLQ = new sst.aws.Queue('secopsTriageQueueDLQ', {
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs', // Encrypt security finding payloads
-      messageRetentionSeconds: 1209600, // 14 days for forensics
-    },
-  },
-});
-const secopsTriageQueue = new sst.aws.Queue('secopsTriageQueue', {
-  visibilityTimeout: '8 minutes', // Lambda timeout (5 min) + 3 min safety buffer
-  dlq: {
-    queue: secopsTriageQueueDLQ.arn,
-    retry: 2,
-  },
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs', // Encrypt security finding payloads
-    },
-  },
-});
-
-const secopsTriageQueueSubscription = subscribeUnlessPreview(
-  isPreviewStage,
-  'secopsTriageQueue',
-  secopsTriageQueue,
-  {
-    handler: 'apps/workers/src/cron/secopsTriageWorker.handler',
-    runtime: 'nodejs24.x',
-    timeout: '5 minutes',
-    memory: '512 MB',
-    vpc: lambdaVpc,
-    link: [...allSecrets, websocketApi],
-    environment: {
-      ...DEFAULT_LAMBDA_ENVIRONMENT,
-    },
-    permissions: [
-      {
-        actions: ['cloudwatch:PutMetricData'],
-        resources: ['*'],
-      },
-    ],
-    // Only set reserved concurrency on production/dev - ZAP scans are weekly, low volume
-    concurrency: ['production', 'dev'].includes($app.stage)
-      ? {
-          reserved: 2,
-        }
-      : undefined,
   },
   SINGLE_RECORD_BATCH
 );
@@ -1891,7 +1845,6 @@ export {
   deepAgentWakeQueue,
   sreFixQueue,
   sreJobQueue,
-  secopsTriageQueue,
   agentContinuationQueue,
   optihashiRunCompletionQueue,
   bobRunQueue,
@@ -1932,7 +1885,6 @@ export {
   deepAgentWakeQueueDLQ,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
   agentContinuationQueueDLQ,
@@ -1974,7 +1926,6 @@ export {
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,

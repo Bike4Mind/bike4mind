@@ -188,12 +188,12 @@ vi.mock('@bike4mind/services', async orig => {
       // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
       createSession: (...a: unknown[]) => mockCreateSession(...a),
     },
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -234,6 +234,7 @@ vi.mock('@bike4mind/utils', async orig => {
     SQSService: class {},
   };
 });
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.
@@ -277,6 +278,49 @@ vi.mock('@bike4mind/database', async orig => {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),
       settleIfUnfinished: (...a: unknown[]) => mockSettleIfUnfinished(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => mockFindById(...a),
+      // The JWT most-recent fallback writes lastNotebookId; the API-key / newConversation paths
+      // must never reach it.
+      findByIdAndUpdate: (...a: unknown[]) => mockFindByIdAndUpdate(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      // Hoisted so tests can assert the per-user limiter actually ran, and drive
+      // the over-limit path.
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // apiKeyBillingOrg reads the key's billing org to check it still exists and holds the holder.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
     },
   };
 });

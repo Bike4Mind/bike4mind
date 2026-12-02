@@ -47,6 +47,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: ${{ inputs.suite_name && format('E2E {0} Tests', inputs.suite_name) || 'E2E Tests' }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     outputs:
       outcome: ${{ steps.results.outputs.outcome }}
     permissions:

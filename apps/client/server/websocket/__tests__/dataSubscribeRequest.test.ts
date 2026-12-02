@@ -81,6 +81,15 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: vi.fn(), collection: { collectionName: 'users' } },
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { collection: { collectionName: 'organizations' }, findById: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: vi.fn(), collection: { collectionName: 'users' } },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
 
 const mockSessionFind = vi.fn();
 vi.mock('@bike4mind/database/auth', () => ({
@@ -120,7 +129,7 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({
 }));
 
 const mockFindByKeyName = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: (...args: unknown[]) => mockFindByKeyName(...args) },
 }));
 

@@ -38,12 +38,20 @@ vi.mock('@server/middlewares/baseApi', async () => {
     },
   };
 });
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return { ...actual, userApiKeyService: { validateUserApiKey: validateUserApiKeyMock } };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  validateUserApiKey: validateUserApiKeyMock,
+}));
 vi.mock('@bike4mind/database', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/database')>();
+  return {
+    ...actual,
+    User: { findById: findUserMock },
+    userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     User: { findById: findUserMock },

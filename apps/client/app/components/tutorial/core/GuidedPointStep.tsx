@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { z } from 'zod';
+import { useIsMobile } from '@client/app/hooks/useIsMobile';
+import { useUser } from '@client/app/contexts/UserContext';
+import { useGetJoinedProjects } from '@client/app/hooks/data/projects';
 import { PointStep, useAttachCue } from '../genericSteps';
 import type { TutorialStepProps } from '../types';
 
@@ -11,10 +14,15 @@ const paramsSchema = z.object({
   completeWhen: z
     .object({ route: z.string().optional(), routeNot: z.string().optional(), element: z.string().optional() })
     .optional(),
-  /** Types `value` into the input once it shows, unless the user already typed something. */
-  fill: z.object({ testid: z.string(), value: z.string() }).optional(),
+  /**
+   * Types `value` into the input once it shows, unless the user already typed something. With `uniqueAmong`,
+   * a numeric suffix keeps the value clear of names the user already has, so a rerun does not hit a duplicate.
+   */
+  fill: z.object({ testid: z.string(), value: z.string(), uniqueAmong: z.enum(['projects']).optional() }).optional(),
   /** Rings the module's sample file in the File Browser, as the attach step does. */
   ringFile: z.object({ fileName: z.string() }).optional(),
+  /** The anchor sits in the side menu, which a phone keeps behind its menu button until opened. */
+  inSideMenu: z.boolean().optional(),
 });
 
 type GuidedParams = z.infer<typeof paramsSchema>;
@@ -53,6 +61,42 @@ function NavCue({ navKey, setAnchor }: Pick<TutorialStepProps, 'setAnchor'> & { 
   return null;
 }
 
+/** The phone header's button that opens the side menu drawer; `aria-expanded` says whether it is open. */
+export const SIDE_MENU_BUTTON_ANCHOR = 'notebook-header-menu-btn';
+
+/**
+ * On a phone, rings the menu button while the side menu is closed, so the card points at something the user can
+ * press instead of floating with nothing ringed. Desktop shows the side menu, so the step's own anchor stands.
+ */
+function SideMenuCue({ setAnchor }: Pick<TutorialStepProps, 'setAnchor'>) {
+  const phone = useIsMobile();
+  useEffect(() => {
+    if (!phone) return;
+    let ringing: boolean | undefined;
+    const sync = () => {
+      const closed = byTestid(SIDE_MENU_BUTTON_ANCHOR)?.getAttribute('aria-expanded') === 'false';
+      if (closed === ringing) return;
+      ringing = closed;
+      // The button sits in the header, outside the step's scope inside the menu.
+      setAnchor(closed ? SIDE_MENU_BUTTON_ANCHOR : undefined, closed ? { scope: undefined } : undefined);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-expanded'],
+    });
+    return () => {
+      observer.disconnect();
+      // Widened past phone width with the menu closed: the step's own anchor shows again.
+      if (ringing) setAnchor(undefined);
+    };
+  }, [phone, setAnchor]);
+  return null;
+}
+
 function RouteWatch({ when, complete }: { when: NonNullable<GuidedParams['completeWhen']>; complete: () => void }) {
   const pathname = useLocation({ select: location => location.pathname });
   const completeRef = useLatest(complete);
@@ -75,6 +119,35 @@ function ElementWatch({ testid, complete }: { testid: string; complete: () => vo
     [testid, completeRef]
   );
   return null;
+}
+
+/** `base`, or `base 2`, `base 3`, ... whichever is first not in `taken`. Exact match, as the unique index is. */
+export function freeName(base: string, taken: Iterable<string>): string {
+  const names = new Set(taken);
+  if (!names.has(base)) return base;
+  let n = 2;
+  while (names.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
+}
+
+/**
+ * Fills once the user's project names are known; a failed lookup resolves to none, so it still fills. Waits for
+ * a fetch after mount: creating a project does not refresh this cached list, so a cached copy can miss the
+ * earlier run's project.
+ */
+function FillUniqueProjectName({ testid, value }: { testid: string; value: string }) {
+  const { currentUser } = useUser();
+  const { data: projects, isFetchedAfterMount } = useGetJoinedProjects(currentUser?.id ?? '');
+  if (!isFetchedAfterMount || !projects) return null;
+  return (
+    <FillInput
+      testid={testid}
+      value={freeName(
+        value,
+        projects.map(project => project.name)
+      )}
+    />
+  );
 }
 
 function FillInput({ testid, value }: { testid: string; value: string }) {
@@ -121,21 +194,28 @@ function RingFile({
 
 /**
  * A point step that also follows what the user does: it moves on when the user's action lands, and can aim
- * the card at a sidebar entry that may sit under More, type a sample value, or ring the sample file. Next
- * stays as the fallback. `step.params` carries the settings; unreadable ones leave a plain point step.
+ * the card at a sidebar entry that may sit under More or behind the phone's menu button, type a sample value,
+ * or ring the sample file. Next stays as the fallback. `step.params` carries the settings; unreadable ones
+ * leave a plain point step.
  */
 export function GuidedPointStep(props: TutorialStepProps) {
   const parsed = paramsSchema.safeParse(props.step.params ?? {});
   const params: GuidedParams = parsed.success ? parsed.data : {};
-  const { completeWhen, navKey, fill, ringFile } = params;
+  const { completeWhen, navKey, fill, ringFile, inSideMenu } = params;
   return (
     <>
+      {inSideMenu && <SideMenuCue setAnchor={props.setAnchor} />}
       {navKey && <NavCue navKey={navKey} setAnchor={props.setAnchor} />}
       {completeWhen && (completeWhen.route !== undefined || completeWhen.routeNot !== undefined) && (
         <RouteWatch when={completeWhen} complete={props.complete} />
       )}
       {completeWhen?.element && <ElementWatch testid={completeWhen.element} complete={props.complete} />}
-      {fill && <FillInput testid={fill.testid} value={fill.value} />}
+      {fill &&
+        (fill.uniqueAmong === 'projects' ? (
+          <FillUniqueProjectName testid={fill.testid} value={fill.value} />
+        ) : (
+          <FillInput testid={fill.testid} value={fill.value} />
+        ))}
       {ringFile && (
         <RingFile fileName={ringFile.fileName} sheetFileId={props.sheetFileId} setAnchor={props.setAnchor} />
       )}

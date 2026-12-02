@@ -3,7 +3,6 @@
 # may only shrink; follow-on removals delete entries here.
 # Paths whose own name carries the literal use a re: entry with a [x] character
 # class so this file does not.
-.env.selfhost.example
 .gitattributes
 .gitignore
 apps/client/__tests__/api/oauth/ai-token.test.ts
@@ -12,25 +11,14 @@ apps/client/app/components/admin/content/apiCookbookContent.ts
 apps/client/app/components/admin/content/apiReferenceContent.test.ts
 apps/client/app/components/admin/SystemPromptEditor.tsx
 apps/client/app/components/admin/Users/Details/AdminGenerateApiKeyModal.test.tsx
-apps/client/app/components/admin/Users/ProductAccess.test.tsx
-apps/client/app/components/datalake/dataLakeBranding.tsx
-apps/client/app/components/datalake/DataLakeToggle.tsx
-apps/client/app/components/datalake/deckChrome.tsx
-apps/client/app/components/DataLakeWizard/FallbackLakeSettingsModal.test.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/Header.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/SidenavNav.tsx
 apps/client/app/components/profile/UserApiKeysTab.test.tsx
 apps/client/app/components/profile/UserApiKeysTab.tsx
-apps/client/app/components/Session/AgentExecution/IterationStep.test.tsx
-apps/client/app/components/Session/hooks/__tests__/useLLMSettingsAssembly.test.tsx
-apps/client/app/components/Session/SessionBottom/useSendMessage.ts
 packages/server-utils/src/app/constants/apiKeyScopes.test.ts
 packages/server-utils/src/app/constants/apiKeyScopes.ts
 apps/client/app/hooks/data/opti.test.ts
 apps/client/app/hooks/data/opti.ts
-apps/client/app/hooks/useNavigationExecutor.ts
-apps/client/app/hooks/useOptiNavigation.ts
-apps/client/app/hooks/useWorkspaceTargets.test.ts
 apps/client/app/sw.ts
 packages/server-utils/src/lib/entitlements/registry.test.ts
 packages/server-utils/src/lib/entitlements/registry.ts
@@ -94,7 +82,6 @@ b4m-core/common/src/types/entities/UserApiKeyTypes.test.ts
 b4m-core/common/src/types/entities/UserApiKeyTypes.ts
 b4m-core/infra/CHANGELOG.md
 b4m-core/llm-adapters/src/openaiBackend.responsesRouting.test.ts
-b4m-core/resource/src/manifest.ts
 b4m-core/resource/src/manifestCoverage.repo.test.ts
 b4m-core/services/src/dataLakeService/dataLakeService.test.ts
 b4m-core/services/src/llm/evals/groundedNoInvention/cases.ts
@@ -130,22 +117,16 @@ packages/cli/src/mcp/b4mApiClient.test.ts
 packages/cli/src/mcp/b4mApiClient.ts
 packages/cli/src/mcp/solverTools.test.ts
 packages/cli/src/mcp/solverTools.ts
-packages/database/src/models/auth/PartnerSignupRuleModel.test.ts
-packages/database/src/models/billing/AgentExecutionModel.ts
 packages/database/src/models/infra/integrations/__tests__/IntegrationAuditLogModel.test.ts
 packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
 packages/scripts/help/__tests__/ingestHelpDatalake.test.ts
 packages/scripts/src/selfhostParityPolicy.ts
 packages/server-utils/src/dataLakes/grantingLakes.test.ts
-packages/server-utils/src/lib/secretRotation/constants.ts
-packages/server-utils/src/utils/config.test.ts
-packages/server-utils/src/utils/config.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
 pnpm-lock.yaml
 pnpm-workspace.yaml
 scripts/codemods/__tests__/move-to-server-utils.test.ts
-sst-env.d.ts
 sst.config.ts
 vitest.shared.ts
 apps/client/app/components/admin/__tests__/adminSettingsGrouping.test.ts

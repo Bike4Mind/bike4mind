@@ -6,7 +6,7 @@ import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import { keyframes } from '@mui/system';
-import type { AgentView } from '../roster';
+import { withBranchLine, type AgentView } from '../roster';
 import { AgentPrIndicator } from '../AgentPrIndicator';
 import { QUEST_DONE_LINGER_MS, questTitle, type QuestNote } from './quests';
 import { noteCapacity, pinNotes } from './boardFit';
@@ -82,7 +82,7 @@ function Note({
       data-done={done || undefined}
       aria-label={noteLabel(name, note)}
       aria-pressed={selected}
-      title={`${name}: ${title}`}
+      title={withBranchLine(`${name}: ${title}`, agent)}
       onClick={() => onSelect(agent.id)}
       onKeyDown={event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;

@@ -11,6 +11,7 @@ import { usersTabLinkSearch } from '../Users/usersTabSearch';
 import { DETECTOR_LABELS } from '../shadowDetectorLabels';
 import { SectionCard } from '../shared/SectionCard';
 import { WatchAccountsButton } from '../CampaignWatches/WatchAccountsButton';
+import { AdminPermissionAction } from '../shared';
 
 // Enough to point at the worst offenders without turning the strip into a table.
 const MAX_SHOWN_CANDIDATES = 3;
@@ -163,19 +164,23 @@ export function AiAdvisoryStrip() {
               Shared by flagged accounts:
             </Typography>
             {networks.map(network => (
-              <Button
-                key={network.ip}
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                onClick={() => setBlockingIp(network.ip)}
-                title={[network.asnOrg, network.detectorWouldBlock ? 'a detector would block this IP' : null]
-                  .filter(Boolean)
-                  .join('; ')}
-                data-testid={`admin-dashboard-ai-advisory-ip-${network.ip}`}
-              >
-                {`Block IP ${networkLabel(network)}`}
-              </Button>
+              <AdminPermissionAction key={network.ip} requirement="settings:manage">
+                {blocked => (
+                  <Button
+                    disabled={blocked}
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    onClick={() => setBlockingIp(network.ip)}
+                    title={[network.asnOrg, network.detectorWouldBlock ? 'a detector would block this IP' : null]
+                      .filter(Boolean)
+                      .join('; ')}
+                    data-testid={`admin-dashboard-ai-advisory-ip-${network.ip}`}
+                  >
+                    {`Block IP ${networkLabel(network)}`}
+                  </Button>
+                )}
+              </AdminPermissionAction>
             ))}
             {mailDomains.map(({ domain, accountCount }) => (
               <Button

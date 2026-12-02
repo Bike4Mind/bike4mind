@@ -880,6 +880,8 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
       search?: string;
       limit?: number;
       offset?: number;
+      /** Keyset position in the (name, id) order: start after this lake. Replaces `offset`; `total` ignores it. */
+      after?: { name: string; id: string };
       grantedLakeIds?: string[];
       orgGrantedLakes?: Record<string, string[]>;
       /**

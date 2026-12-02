@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types } from 'mongoose';
 
 export const ADMIN_GATE_RESERVATION_KINDS = ['users', 'credits'] as const;

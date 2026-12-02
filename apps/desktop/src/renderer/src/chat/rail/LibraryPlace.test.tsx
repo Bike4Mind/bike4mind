@@ -176,4 +176,18 @@ describe('the Library place', () => {
     expect(byTestId('library-viewer')).not.toBeNull();
     expect(byTestId('library-viewer-open-session-btn')).toBeNull();
   });
+
+  it('renders the prompt as markdown', async () => {
+    const prompt = '## Title\n\n**bold**\n\n| a | b |\n|---|---|\n| 1 | 2 |';
+    const api = fakeApi({ image: [{ items: [image('i1', 1, { prompt })], nextCursor: null }] });
+    await mount(main(api, { filter: 'image' }));
+    await flush();
+    await act(async () => byTestId('library-tile-image-i1')?.click());
+    await flush();
+    const shown = byTestId('library-viewer-prompt');
+    expect(shown?.querySelector('h2')?.textContent).toBe('Title');
+    expect(shown?.querySelector('strong')?.textContent).toBe('bold');
+    expect(shown?.querySelector('table')).not.toBeNull();
+    expect(shown?.textContent).not.toContain('**');
+  });
 });

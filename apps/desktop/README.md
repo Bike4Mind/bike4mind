@@ -973,6 +973,18 @@ token.
   `ready` event, so `registerAuth()` must be called from inside `whenReady()`. Where encryption
   is unavailable (Linux with no keyring) the vault degrades to memory-only and the UI says so -
   it never falls back to writing plaintext.
+- **Headless host storage.** `b4m-host` keeps its vault in `<data-dir>/auth-vault.json`. On Linux,
+  when an unlocked Secret Service is already running on the session bus, the vault is sealed
+  (AES-256-GCM) under a key stored there as the item `Bike4Mind host key`, and
+  `<data-dir>/secret-key.json` records which key. Otherwise, and on macOS, the vault is an
+  owner-only (0600) file; Windows keeps tokens in memory only. The host never prompts or unlocks,
+  and never starts a keyring daemon. Once a key is recorded, a locked or unreachable store refuses
+  sign-in with the reason (unlock it, then sign in or restart the host) rather than writing weaker
+  files. Each sealed blob names its key, so a deleted or unreadable `secret-key.json` is rebuilt
+  from the blobs when the store still holds the key. A key is replaced, at the next sign-in, only
+  when the store answers that it no longer has it; the tokens it sealed are then dropped, and the
+  sign-in result and the log say the stored sign-ins were reset. The code is in
+  `src/host/auth/` (`hostSecretCipher.ts`, and the D-Bus client in `secretService/`).
 - **Secret key per build type.** Windows, Linux, unpackaged runs and macOS builds signed with a
   Developer ID use Electron `safeStorage`. A packaged macOS build whose signature has no team
   identifier (ad-hoc or self-signed) instead encrypts with AES-256-GCM under its own key, kept in
@@ -1214,8 +1226,16 @@ renderer drop both workarounds above and cut roughly a megabyte.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
 (writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
-permission rules retain precedence. Commands run as the user without an OS sandbox, so these checks
-are not filesystem confinement.
+permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
+without an OS sandbox, so these checks are not filesystem confinement.
+
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
+command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
+With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
+cannot read. A command that needs the network runs outside the sandbox under the rules above. The
+model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
+whatever allow rules match, and is never remembered.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent

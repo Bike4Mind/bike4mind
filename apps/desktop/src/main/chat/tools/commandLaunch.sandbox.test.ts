@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { commandEnv, launchCommand } from './commandLaunch';
+import type { SandboxedCommand } from './sandbox';
+
+// Runs on every platform: the macOS-only pieces of sandbox.ts are faked.
+const host = vi.hoisted(() => ({ available: true }));
+vi.mock('./sandbox', () => ({
+  sandboxAvailable: () => host.available,
+  sandboxCommand: vi.fn(async (): Promise<SandboxedCommand> => ({
+    executable: '/usr/bin/sandbox-exec',
+    args: ['-f', 'profile.sb'],
+    sandboxed: true,
+    cleanup: async () => undefined,
+  })),
+}));
+vi.mock('./userPath', () => ({
+  resolveUserPath: async () => '/usr/bin',
+  resolveLoginShellVariables: async () => ({}),
+}));
+
+const AGENT_VARIABLES = {
+  SSH_AUTH_SOCK: '/private/tmp/agent.sock',
+  ssh_auth_sock: '/private/tmp/agent-lower.sock',
+  TMUX: '/private/tmp/tmux-501/default,1,0',
+  TMUX_PANE: '%1',
+  tmux_tmpdir: '/private/tmp/tmux',
+};
+
+describe('launchCommand with the sandbox routing', () => {
+  afterEach(() => {
+    host.available = true;
+  });
+
+  it('launches through the sandbox when approval routed the command there', async () => {
+    const launch = await launchCommand('echo hi', ['/work'], ['/work/.env'], '/work', { sandboxed: true });
+    const { sandboxCommand } = await import('./sandbox');
+
+    expect(launch.sandboxed).toBe(true);
+    expect(launch.executable).toBe('/usr/bin/sandbox-exec');
+    expect(sandboxCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'launches plain bash when the command was not routed to the sandbox',
+    async () => {
+      const launch = await launchCommand('echo hi', ['/work'], [], '/work', { sandboxed: false });
+      const bare = await launchCommand('echo hi', ['/work'], [], '/work');
+
+      expect(launch.sandboxed).toBeUndefined();
+      expect(launch.executable).toBe('/bin/bash');
+      expect(bare.executable).toBe('/bin/bash');
+    }
+  );
+
+  it('refuses rather than running outside when a routed command finds no sandbox', async () => {
+    host.available = false;
+    await expect(launchCommand('echo hi', [], [], '/work', { sandboxed: true })).rejects.toThrow(/sandbox/);
+  });
+});
+
+describe('commandEnv for a sandboxed launch', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const stubAgentVariables = () => {
+    for (const [name, value] of Object.entries(AGENT_VARIABLES)) vi.stubEnv(name, value);
+  };
+
+  it('drops the ssh agent and tmux variables, in any letter case, and marks the sandbox', async () => {
+    stubAgentVariables();
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: true });
+
+    const env = await commandEnv(launch, { TMUX_EXTRA: 'x' });
+
+    const names = Object.keys(env).map(name => name.toUpperCase());
+    expect(names).not.toContain('SSH_AUTH_SOCK');
+    expect(names.filter(name => name.startsWith('TMUX'))).toEqual([]);
+    expect(env.B4M_DESKTOP_SANDBOX).toBe('1');
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps them for a command that is not sandboxed', async () => {
+    stubAgentVariables();
+    const launch = await launchCommand('true', [], [], '/work', { sandboxed: false });
+
+    const env = await commandEnv(launch);
+
+    expect(env.SSH_AUTH_SOCK).toBe(AGENT_VARIABLES.SSH_AUTH_SOCK);
+    expect(env.TMUX).toBe(AGENT_VARIABLES.TMUX);
+    expect(env.TMUX_PANE).toBe(AGENT_VARIABLES.TMUX_PANE);
+    expect(env.B4M_DESKTOP_SANDBOX).toBeUndefined();
+  });
+});

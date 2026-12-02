@@ -4,6 +4,8 @@ const userHasEntitlement = vi.hoisted(() => vi.fn());
 vi.mock('../../entitlements/index', () => ({ userHasEntitlement }));
 const isFeatureEnabled = vi.hoisted(() => vi.fn());
 vi.mock('../../middlewares/featureFlag', () => ({ isFeatureEnabled }));
+const isStudioFeatureEnabled = vi.hoisted(() => vi.fn());
+vi.mock('../../middlewares/studioFeatureFlag', () => ({ isStudioFeatureEnabled }));
 
 import { coreTutorialAvailable, coreTutorialVisibleTo, filterCoreTutorialsVisibleTo } from '../visibility';
 
@@ -60,20 +62,58 @@ describe('filterCoreTutorialsVisibleTo', () => {
 });
 
 describe('coreTutorialAvailable', () => {
+  const req = { user: user() } as never;
+  const usableModel = vi.fn();
+  const ctx = { req, usableModel };
+
   it('is available with nothing required, without reading a flag', async () => {
-    await expect(coreTutorialAvailable(undefined)).resolves.toBe(true);
-    await expect(coreTutorialAvailable([])).resolves.toBe(true);
+    await expect(coreTutorialAvailable(undefined, ctx)).resolves.toBe(true);
+    await expect(coreTutorialAvailable([], ctx)).resolves.toBe(true);
     expect(isFeatureEnabled).not.toHaveBeenCalled();
   });
 
   it('is available when every required flag is on', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    await expect(coreTutorialAvailable(['EnableDeepResearch'])).resolves.toBe(true);
+    await expect(coreTutorialAvailable(['EnableDeepResearch'], ctx)).resolves.toBe(true);
     expect(isFeatureEnabled).toHaveBeenCalledWith('EnableDeepResearch');
   });
 
   it('is unavailable when any required flag is off', async () => {
     isFeatureEnabled.mockImplementation(async (key: string) => key === 'EnableDeepResearch');
-    await expect(coreTutorialAvailable(['EnableDeepResearch', 'EnableDataLakes'])).resolves.toBe(false);
+    await expect(coreTutorialAvailable(['EnableDeepResearch', 'EnableDataLakes'], ctx)).resolves.toBe(false);
+  });
+
+  it('asks the Studio rule about this request for a Studio feature', async () => {
+    isStudioFeatureEnabled.mockResolvedValue(true);
+    await expect(coreTutorialAvailable([{ studioFeature: 'image' }], ctx)).resolves.toBe(true);
+    expect(isStudioFeatureEnabled).toHaveBeenCalledWith('image', req);
+    isStudioFeatureEnabled.mockResolvedValue(false);
+    await expect(coreTutorialAvailable([{ studioFeature: 'image' }], ctx)).resolves.toBe(false);
+  });
+
+  it('asks the injected check for a usable model', async () => {
+    usableModel.mockResolvedValue(true);
+    await expect(coreTutorialAvailable([{ usableModel: 'image' }], ctx)).resolves.toBe(true);
+    expect(usableModel).toHaveBeenCalledWith('image');
+    usableModel.mockResolvedValue(false);
+    await expect(coreTutorialAvailable([{ usableModel: 'image' }], ctx)).resolves.toBe(false);
+  });
+
+  it('passes a usable model it was told not to check, but still checks the rest', async () => {
+    isStudioFeatureEnabled.mockResolvedValue(false);
+    const unchecked = { req, usableModel: 'unchecked' as const };
+    await expect(coreTutorialAvailable([{ usableModel: 'image' }], unchecked)).resolves.toBe(true);
+    await expect(
+      coreTutorialAvailable([{ usableModel: 'image' }, { studioFeature: 'image' }], unchecked)
+    ).resolves.toBe(false);
+  });
+
+  it('needs every kind of requirement to pass together', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    isStudioFeatureEnabled.mockResolvedValue(true);
+    usableModel.mockResolvedValue(false);
+    await expect(
+      coreTutorialAvailable(['EnableDeepResearch', { studioFeature: 'image' }, { usableModel: 'image' }], ctx)
+    ).resolves.toBe(false);
   });
 });

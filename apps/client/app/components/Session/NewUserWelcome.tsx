@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Button, IconButton, Link, Sheet, Stack, Typography } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetOwnSessions } from '@client/app/hooks/data/sessions';
-import { useGetSettingsValue } from '@client/app/hooks/data/settings';
+import { useGetSettingsValue, useSettingsFromServer } from '@client/app/hooks/data/settings';
+import { useServerSettings } from '@client/app/contexts/UserSettingsContext';
 import { useSignupGrantCredits } from '@client/app/hooks/useSignupGrantCredits';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
 import { useSelectedModelCreditEstimate } from '@client/app/hooks/useSelectedModelCreditEstimate';
@@ -14,11 +15,18 @@ import { useChatInput } from '@client/app/hooks/useChatInput';
 import { APP_NAME, getBrandName } from '@client/config/general';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
-import { STARTER_PROMPTS, shouldShowNewUserWelcome, welcomeCanStart, welcomeCreditsLine } from './newUserWelcomeModel';
+import {
+  STARTER_PROMPTS,
+  isNewUserWelcomeDeciding,
+  shouldShowNewUserWelcome,
+  welcomeCanStart,
+  welcomeCreditsLine,
+} from './newUserWelcomeModel';
 import { isAwaitingEmailVerification } from '@client/app/utils/onboarding';
 import { claimFirstRunImpression } from '@client/app/utils/firstRunImpression';
 import SignupGrantStatus from '../subscription/SignupGrantStatus';
 import { TutorialOffer } from '../tutorial/core/TutorialOffer';
+import { useTutorialPicker } from '../tutorial/core/tutorialPickerStore';
 
 const dismissKey = (userId: string) => `newUserWelcomeDismissed:${userId}`;
 
@@ -39,7 +47,10 @@ function readDismissed(userId: string | undefined): boolean {
 const NewUserWelcome = () => {
   const { currentUser } = useUser();
   const userId = currentUser?.id;
-  const { data: sessions, isSuccess, isFetching } = useGetOwnSessions('');
+  const { data: sessions, isSuccess, isFetching, isError: sessionsFailed } = useGetOwnSessions('');
+  const { data: adminSettings, isError: adminSettingsFailed } = useSettingsFromServer();
+  const { serverSettings } = useServerSettings();
+  const setWelcomeDeciding = useTutorialPicker(s => s.setWelcomeDeciding);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
   const initialGrantCredits = useSignupGrantCredits();
   const balance = useEffectiveCredits();
@@ -86,11 +97,24 @@ const NewUserWelcome = () => {
     [sendPrompt, setChatInputValue, requestFocus, logEvent]
   );
 
-  const show = shouldShowNewUserWelcome({
+  const gate = {
     sessionsLoaded: isSuccess && !isFetching,
     sessionCount: sessions?.pages?.[0]?.data?.length ?? 0,
     dismissed,
+  };
+  const show = shouldShowNewUserWelcome(gate);
+  // The tour offer reads the admin settings from context, which folds them in a commit after the query lands.
+  // A failed load settles it too, so What's New is not held for the whole visit.
+  const deciding = isNewUserWelcomeDeciding({
+    ...gate,
+    sessionsLoaded: gate.sessionsLoaded || sessionsFailed,
+    adminSettingsLanded: serverSettings.length > 0 || adminSettings?.length === 0 || adminSettingsFailed,
   });
+  // A layout effect, like the offer's own claim, so it lands before What's New's passive effect in the same commit.
+  useLayoutEffect(() => {
+    setWelcomeDeciding(deciding);
+    return () => setWelcomeDeciding(false);
+  }, [deciding, setWelcomeDeciding]);
   useEffect(() => {
     if (!show || shownRef.current) return;
     shownRef.current = true;

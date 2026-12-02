@@ -40,6 +40,7 @@ import CreateKnowledgeFromUrl from '../../Knowledge/CreateKnowledgeFromUrl';
 import { useKnowledgeModal } from '../../Knowledge/KnowledgeModal';
 import TagForm from '../../Tag/Form';
 import { useFileBrowserInstance } from './instanceContext';
+import { isCoreTutorialWalkActive } from '../../tutorial/core/walkActive';
 import FileBrowserActions from './Actions';
 import FileBrowserFilter from './Filter';
 import { withGeneratedFilter } from './GeneratedFilterToggle';
@@ -332,6 +333,8 @@ const FileBrowserContent = () => {
     }
 
     const fileNames = applicableFiles.map(f => f.fileName).join(', ');
+    // A tour step after adding a file says "Press Send", and the default bottom-right toast sits on Send.
+    const toastOptions = isCoreTutorialWalkActive() ? { position: 'top-center' as const } : undefined;
     const newWorkBenchFiles = [...workBenchFiles, ...applicableFiles];
     const knowledgeIds = newWorkBenchFiles.map(f => f.id);
 
@@ -348,13 +351,14 @@ const FileBrowserContent = () => {
               t('file_browser.add_to_session_success', {
                 fileNames,
                 sessionName: formatSessionTitle(currentSession.name),
-              })
+              }),
+              toastOptions
             );
           },
         }
       );
     }
-    toast.success(t('file_browser.add_file_success', { fileNames }));
+    toast.success(t('file_browser.add_file_success', { fileNames }), toastOptions);
 
     setSelectedIds(new Set<string>());
     setOpen(false);

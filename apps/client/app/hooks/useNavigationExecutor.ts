@@ -6,7 +6,7 @@ import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.generated';
 import type { NavigationIntent } from '@bike4mind/common';
 
-// Builds without the OptiHashi overlay (open core) have no /opti route; an
+// Builds without the premium workspace overlay (open core) have no /opti route; an
 // Opti action intent must no-op there instead of navigating to a dead route.
 const optiRouteExists = premiumRoutes.some(route => route.path.startsWith('/opti'));
 

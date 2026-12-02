@@ -530,7 +530,7 @@ describe('planLifecycle absence graduation', () => {
     expect(result.diff[0]).toMatchObject({ modelId: 'gpt-5', kind: 'updated', changedKeys: ['lifecycle'] });
   });
 
-  it('keeps the superseded row credits on the row it appends', () => {
+  it('keeps the superseded row credits on the row it appends, crediting the lifecycle it moves to absence', () => {
     const held = new Map<string, ResolvedCatalogRecord>([
       [
         'gpt-5',
@@ -560,7 +560,11 @@ describe('planLifecycle absence graduation', () => {
       statesBeforeRun: new Map([['gpt-5', state({ modelId: 'gpt-5', missCount: 2, firstMissAt: twoDaysAgo })]]),
     });
 
-    expect(result.rows[0].contributors).toEqual(expect.arrayContaining(credits));
+    expect(result.rows[0].contributors).toEqual([
+      { group: 'identity', source: 'bedrock' },
+      { group: 'lifecycle', source: 'absence' },
+      { group: 'availability', source: 'bedrock' },
+    ]);
 
     // Blanket-crediting discovery would let the read path reclaim the group as its own verdict and
     // serve a model the provider declared uncallable.
@@ -609,8 +613,34 @@ describe('planLifecycle absence graduation', () => {
     expect(result.rows[0].ownedGroups).toContain('lifecycle');
     expect(result.rows[0].patch.lifecycle).toMatchObject({ status: 'deprecated', deprecationDate: '2026-07-26' });
     expect(result.rows[0].note).toContain(ABSENCE_NOTE_PREFIX);
+    expect(result.rows[0].contributors).toContainEqual({ group: 'lifecycle', source: 'absence' });
     expect(result.diff).toHaveLength(1);
     expect(result.diff[0].changedKeys).toContain('lifecycle');
+  });
+
+  it('keeps the source credit when the folded row already reports a sunset', () => {
+    const catalog = catalogPlan(
+      [
+        aggregator('models.dev', [
+          {
+            modelId: 'gpt-5',
+            patch: { lifecycle: { status: 'deprecated', deprecationDate: '2026-01-01' } },
+            lifecycleEvidence: 'typed',
+          },
+        ]),
+      ],
+      base
+    );
+    const result = plan({
+      base,
+      catalogPlan: catalog,
+      missed: ['gpt-5'],
+      statesBeforeRun: new Map([['gpt-5', state({ modelId: 'gpt-5', missCount: 2, firstMissAt: twoDaysAgo })]]),
+    });
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].note).toContain(ABSENCE_NOTE_PREFIX);
+    expect(result.rows[0].contributors).toContainEqual({ group: 'lifecycle', source: 'models.dev' });
   });
 
   it('waits when three misses are packed into less than 48h', () => {

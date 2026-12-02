@@ -1,4 +1,4 @@
-import { apiKeyUsageLogRepository } from '@bike4mind/database/auth';
+import { apiKeyUsageLogRepository } from '@bike4mind/database/models/auth/ApiKeyUsageLogModel';
 import type {
   ApiCompletionObservation,
   ApiKeyBillingOwnerType,

@@ -240,7 +240,6 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = new Set(userReadableSettingKeys());
       for (const adminOnly of [
         'sreAgentConfig',
-        'secopsTriageConfig',
         'contextTelemetryAlerts',
         'prReportIdentityMap',
         'prReportRepo',

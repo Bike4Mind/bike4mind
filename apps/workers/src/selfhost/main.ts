@@ -60,6 +60,7 @@ import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
 import { registerIntegrationHealthCheck } from './integrationHealthCheck';
+import { registerStatusTick } from './statusTick';
 import { registerLakeHealthSweep } from './lakeHealthSweep';
 import { registerHelpDatalakeIngest } from './helpDatalakeIngest';
 import { registerDriveLakeResyncPoll } from './driveLakeResyncPoll';
@@ -150,6 +151,7 @@ async function main() {
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);
   registerIntegrationHealthCheck(worker, bootLogger);
+  registerStatusTick(worker);
   registerLakeHealthSweep(worker);
   registerHelpDatalakeIngest(worker);
   registerDriveLakeResyncPoll(worker);

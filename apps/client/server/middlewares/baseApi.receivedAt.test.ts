@@ -41,11 +41,15 @@ vi.mock('next-connect', () => ({
 vi.mock('@server/middlewares/checkBlockedIP', () => ({
   checkBlockedIP: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/connect', () => ({
   connectDB: async () => {
     vi.setSystemTime(Date.now() + CONNECT_COST_MS);
   },
 }));
+// Never reached here; stubbed so the real models do not load against the @bike4mind/common mock below.
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({}));
 vi.mock('@server/middlewares/logging', () => ({ logging: h.observe('logging') }));
 vi.mock('@server/middlewares/deployRevision', () => ({ deployRevision: h.observe('deployRevision') }));
 vi.mock('@server/auth/auth', () => ({ authMiddleware: [h.observe('authMiddleware')], auth: h.observe('auth') }));

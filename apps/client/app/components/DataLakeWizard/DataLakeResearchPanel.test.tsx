@@ -1421,6 +1421,19 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.queryByTestId('datalake-research-schedule')).toBeNull();
     });
 
+    it('says scheduled runs wait for go-live only on a draft lake with an unpaused schedule', () => {
+      const spies = renderPanel({ configs: [config({ cadence: 'daily' })] });
+      expect(screen.queryByTestId('datalake-research-schedule-draft')).toBeNull();
+
+      spies.rerender({ lakeIsDraft: true });
+      expect(screen.getByTestId('datalake-research-schedule-draft').textContent).toBe(
+        'Scheduled runs start when the lake goes live.'
+      );
+
+      spies.rerender({ lakeIsDraft: true, configs: [config({ cadence: 'daily', schedulePaused: true })] });
+      expect(screen.queryByTestId('datalake-research-schedule-draft')).toBeNull();
+    });
+
     it('names the cadence, the next run time and the hold threshold on the config card', () => {
       renderPanel({
         configs: [

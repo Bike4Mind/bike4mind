@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -164,7 +165,7 @@ export interface IOptiPlanStep {
  */
 export interface IOptiPlanState {
   /**
-   * True once optihashi_decompose has run (recorded for the ledger's active check). The re-plan
+   * True once the decompose tool has run (recorded for the ledger's active check). The re-plan
    * block itself keys on a LOADED plan (`steps.length > 0`), not this flag alone -- a failed or
    * unparseable first decompose sets this with no captured steps and must stay re-runnable.
    */

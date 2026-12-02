@@ -333,6 +333,78 @@ describe('Connections page', () => {
   });
 });
 
+describe('a saved host whose connection stopped at an unknown host key', () => {
+  const unknownKey: HostConnectionState = {
+    status: 'failed',
+    failure: {
+      kind: 'sshFailed',
+      detail: 'ssh exited with code 255',
+      stderrTail:
+        'No ED25519 host key is known for [dev.example.com]:2222 and you have requested strict checking.\nHost key verification failed.',
+    },
+  };
+  const offer = {
+    host: 'dev.example.com',
+    port: 2222,
+    keyType: 'ssh-ed25519',
+    fingerprint: `SHA256:${'A'.repeat(43)}`,
+  };
+
+  it('offers the key to review instead of a reconnect that would stop at it again', async () => {
+    await mountWith(unknownKey);
+    expect(actionsShown()).toEqual(['reviewHostKey', 'remove']);
+    expect(textOf('connections-host-failure-next-step')).toMatch(/Review its host key/);
+  });
+
+  it('shows the key main read, and trusts exactly that key only on Trust', async () => {
+    const bridge = await mountWith(unknownKey);
+    bridge.management.hostKeyOffer = offer;
+    await click('connections-action-reviewHostKey-btn');
+    await settle();
+    expect(bridge.management.hostKeyReviews).toEqual([HOST_ID]);
+    expect(textOf('host-key-dialog-fingerprint')).toBe(offer.fingerprint);
+    expect(document.activeElement).toBe(byTestId('host-key-dialog-cancel-btn'));
+    expect(bridge.management.hostKeyTrusts).toEqual([]);
+    await click('host-key-dialog-trust-btn');
+    await settle();
+    expect(bridge.management.hostKeyTrusts).toEqual([{ hostId: HOST_ID, fingerprint: offer.fingerprint }]);
+    expect(byTestId('host-key-dialog')).toBeNull();
+  });
+
+  it('trusts nothing when cancelled', async () => {
+    const bridge = await mountWith(unknownKey);
+    bridge.management.hostKeyOffer = offer;
+    await click('connections-action-reviewHostKey-btn');
+    await settle();
+    await click('host-key-dialog-cancel-btn');
+    await settle();
+    expect(bridge.management.hostKeyTrusts).toEqual([]);
+    expect(byTestId('host-key-dialog')).toBeNull();
+  });
+
+  it("keeps the dialog open with main's reason when the machine then presents another key", async () => {
+    const bridge = await mountWith(unknownKey);
+    bridge.management.hostKeyOffer = offer;
+    bridge.management.hostKeyTrustError =
+      'The machine presented a different host key from the one shown, so nothing was trusted.';
+    await click('connections-action-reviewHostKey-btn');
+    await settle();
+    await click('host-key-dialog-trust-btn');
+    await settle();
+    expect(textOf('host-key-dialog-error')).toMatch(/different host key/);
+    expect(byTestId('host-key-dialog')).not.toBeNull();
+  });
+
+  it('says what is left to do outside the app when the key could not be read', async () => {
+    await mountWith(unknownKey);
+    await click('connections-action-reviewHostKey-btn');
+    await settle();
+    expect(textOf('host-key-dialog-error')).toMatch(/could not read the host key/);
+    expect(textOf('host-key-dialog-outside-step')).toMatch(/Connect once with ssh in a terminal/);
+    expect(byTestId('host-key-dialog-trust-btn')).toBeNull();
+  });
+});
+
 describe('summaries', () => {
   it('counts hosts and names what needs the user', () => {
     const entry = (state: HostConnectionState) => ({ hostId: 'a', label: 'a', kind: 'remote' as const, state });

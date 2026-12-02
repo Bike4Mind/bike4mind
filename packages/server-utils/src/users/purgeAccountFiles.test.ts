@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   openSearchEnabled: vi.fn(),
   cdnAdd: vi.fn(),
   cdnFlush: vi.fn(),
+  appPrefixDelete: vi.fn(),
+  storagePrefixes: [] as unknown[][],
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -112,7 +114,7 @@ vi.mock('@bike4mind/services', () => ({
 vi.mock('../utils/storage/index', () => ({
   getFilesStorage: () => ({ deletePermanently: h.fileDelete, deletePrefixPermanently: h.deletePrefix }),
   getGeneratedImageStorage: () => ({ deletePermanently: h.generatedDelete }),
-  getAppFilesStorage: () => ({ deletePermanently: h.appStorageDelete }),
+  getAppFilesStorage: () => ({ deletePermanently: h.appStorageDelete, deletePrefixPermanently: h.appPrefixDelete }),
 }));
 vi.mock('../files/generatedCopyStore', () => ({
   getGeneratedCopyStore: () => ({
@@ -125,9 +127,16 @@ vi.mock('../services/cdn/invalidateRouterCdn', async importActual => ({
   createCdnInvalidationBatch: () => ({ add: h.cdnAdd, flush: h.cdnFlush }),
 }));
 vi.mock('sst', () => ({ Resource: { historyImportBucket: { name: 'imports' } } }));
+vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
+  get premiumDataSubjectStoragePrefixes() {
+    return h.storagePrefixes;
+  },
+}));
 vi.mock('../callableFunctions/dataPins', () => ({ purgeCallableFunctionDataForUser: h.functionDataPurge }));
 
 import { findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
+
+const ownFolder = (id: string) => `overlay-files/custom/${id}/`;
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const assertLease = vi.fn();
@@ -138,6 +147,7 @@ const file = { id: 'f1', userId: 'u1', filePath: 'files/current', versions: [{ f
 
 beforeEach(() => {
   vi.resetAllMocks();
+  h.storagePrefixes = [];
   h.find.mockResolvedValue([]);
   h.personalWorkspaces.mockResolvedValue([]);
   h.appFind.mockResolvedValue([]);
@@ -184,6 +194,37 @@ describe('purgeAccountFiles', () => {
     expect(h.find).toHaveBeenCalledWith(
       expect.objectContaining({ $or: [{ userId: 'u1' }, { organizationId: { $in: [] } }] })
     );
+  });
+
+  it("permanently deletes the user's own overlay folders", async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
+    h.appPrefixDelete.mockResolvedValue(0);
+    await purgeAccountFiles('u1', options);
+    expect(h.appPrefixDelete.mock.calls).toEqual([['overlay-files/custom/u1/']]);
+    expect(h.functionDataPurge).toHaveBeenCalled();
+  });
+
+  it('fails the purge, deleting no overlay folder, when an overlay declares a malformed one', async () => {
+    h.storagePrefixes = [
+      [
+        { bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder },
+        { bucket: 'appFilesBucket', holds: 'malformed', prefixFor: () => 'overlay-files/defaults/' },
+      ],
+    ];
+    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('Invalid overlay storage prefix for: malformed');
+    expect(h.appPrefixDelete).not.toHaveBeenCalled();
+    expect(h.functionDataPurge).not.toHaveBeenCalled();
+  });
+
+  it('stops before deleting an overlay folder when the purge lease is lost', async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
+    assertLease.mockResolvedValue(undefined);
+    h.importPrefixDelete.mockImplementationOnce(async () => {
+      assertLease.mockRejectedValue(new Error('lease lost'));
+      return 0;
+    });
+    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('lease lost');
+    expect(h.appPrefixDelete).not.toHaveBeenCalled();
   });
 
   it("purges the account's callable function data", async () => {

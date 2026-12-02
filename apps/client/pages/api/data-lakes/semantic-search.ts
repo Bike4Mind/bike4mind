@@ -10,6 +10,7 @@ import { isSupportedEmbeddingModel } from '@bike4mind/common';
 import { resolveRetrievalLakeScope } from '@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope';
 import { runLakeSemanticSearch } from '@server/dataLakes/runLakeSemanticSearch';
 import { SEMANTIC_SEARCH_RATE_LIMIT } from '@server/dataLakes/semanticSearchRateLimit';
+import { resolveCallerFollowedLakeIds } from '@server/dataLakes/resolveCallerFollowedLakeIds';
 
 /**
  * POST /api/data-lakes/semantic-search
@@ -226,7 +227,14 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_QUERY_SCOPES })
       const isAborted = () => clientAborted;
 
       // --- Resolve accessible data lakes (this IS the access gate) ---
-      const scope = await resolveRetrievalLakeScope(req);
+      // Body `tags` naming a lake keep it, followed or not; otherwise unfollowed public lakes drop out.
+      const resolvedScope = await resolveRetrievalLakeScope(req);
+      const scope = dataLakeService.sessionNamesALake(resolvedScope, tags)
+        ? resolvedScope
+        : dataLakeService.dropUnfollowedPublic(
+            resolvedScope,
+            await resolveCallerFollowedLakeIds(req.user!.id, req.logger)
+          );
 
       const outcome = await runLakeSemanticSearch(req, {
         query,

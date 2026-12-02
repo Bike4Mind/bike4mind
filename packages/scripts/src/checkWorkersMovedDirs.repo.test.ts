@@ -173,7 +173,6 @@ const MOVED_MODULES = [
     to: 'apps/workers/src/deepAgent',
     stems: ['missionChatTools', 'wakeHandler'],
   },
-  { from: 'apps/client/server/services', to: 'apps/workers/src/services', stems: ['secopsTriageService'] },
   { from: 'apps/client/server/modelDiscovery', to: 'apps/workers/src/modelDiscovery', stems: ['metrics'] },
   { from: 'apps/client/server/cli', to: 'apps/workers/src/cli', stems: ['defineLambdaRoute'] },
   { from: 'apps/client/lib/userSubscriptions', to: 'apps/workers/src/lib/userSubscriptions', stems: ['serverUtils'] },

@@ -23,6 +23,7 @@ import {
 } from '@server/services/publish';
 // From the module, not the barrel: tests that hand-build a partial barrel mock (limits.test.ts) do not export these.
 import { planPublishVersions, versionsPushUpdate } from '@server/services/publish/planPublishVersions';
+import { mayManagePublication } from '@server/services/publish/publicationControl';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { meterCompletionBackend, type CompletionMeter } from '@bike4mind/services';
@@ -126,9 +127,8 @@ const handler = baseApi().post(
     const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).lean<ReviseArtifactLean>();
     if (!artifact) return res.status(404).json({ error: 'Not found' });
 
-    // Owner/admin only.
-    if (artifact.ownerId !== String(req.user.id) && !req.user.isAdmin) {
-      return res.status(403).json({ error: 'Only the owner may revise this artifact' });
+    if (!(await mayManagePublication(artifact, req.user))) {
+      return res.status(403).json({ error: "You don't have permission to manage this page" });
     }
     // v1 revises hosted bundles only (reply/fabfile snapshots have no index.html).
     if (artifact.source.kind !== 'bundle') {

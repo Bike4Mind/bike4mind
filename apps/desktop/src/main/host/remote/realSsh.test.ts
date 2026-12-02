@@ -44,7 +44,7 @@ describe.skipIf(!alias)('a real ssh connection', () => {
   });
 
   it('reaches b4m-host connect, or reports that it is not installed', async () => {
-    const transport = await createProcessTransport(await sshSpec(target));
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     try {
       const result = await transport.request('host/initialize', {
         clientId: 'real-ssh-e2e',
@@ -73,7 +73,9 @@ describe.skipIf(!install)('installing over a real ssh connection', () => {
       { packaged: false, appPath, build: scriptArtifactBuilder(appPath) },
       version
     )();
-    const installer = new HostInstaller({ scriptSpec: sshScriptSpec });
+    const installer = new HostInstaller({
+      scriptSpec: destination => sshScriptSpec(destination, { knownHostsFiles: [] }),
+    });
     await installer.stopDaemon(target);
     const probe = await installer.probe(target);
     await installer.install(target, artifact, probe);
@@ -83,7 +85,7 @@ describe.skipIf(!install)('installing over a real ssh connection', () => {
       installedVersions: [version],
     });
 
-    const transport = await createProcessTransport(await sshSpec(target));
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     try {
       const result = await transport.request('host/initialize', {
         clientId: 'real-ssh-e2e',
@@ -111,7 +113,7 @@ describe.skipIf(!alias)('1.4 client flows over a real ssh connection', () => {
   type Host = { transport: HostTransport; info: HostResult<'host/initialize'> };
 
   async function connect(): Promise<Host> {
-    const transport = await createProcessTransport(await sshSpec(target));
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     const info = (await transport.request('host/initialize', {
       clientId: `real-ssh-e2e-${Date.now()}-${Math.random()}`,
       clientName: 'real ssh e2e',

@@ -48,15 +48,14 @@ vi.mock('./SecurityDashboard/ScanSummaryTable', () => ({
     </div>
   ),
 }));
-vi.mock('./SecurityDashboard/IssueFilingCard', () => ({
-  IssueFilingCard: () => <div data-testid="issue-filing-card-stub" />,
-}));
-vi.mock('./SecurityDashboard/RecentFilingRunsCard', () => ({
-  RecentFilingRunsCard: () => <div data-testid="recent-filing-runs-stub" />,
-}));
 
+import { useUser } from '@client/app/contexts/UserContext';
 import { fakeAdminRouter } from './__tests__/fakeAdminRouter';
 import SecurityDashboard from './SecurityDashboard';
+
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
 
 const theme = extendTheme({ ...getThemeConfig() });
 const renderPage = () =>
@@ -73,6 +72,7 @@ describe('SecurityDashboard views', () => {
     Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false });
     mocks.query.refetch.mockClear();
     fakeAdminRouter.reset({ tab: 'security-dashboard' });
+    signIn({ isAdmin: true });
   });
 
   it('opens the incident view on a bare tab link', () => {
@@ -96,19 +96,15 @@ describe('SecurityDashboard views', () => {
     expect(screen.queryByTestId('waf-overview-stub')).not.toBeInTheDocument();
   });
 
-  it('orders the Scans view: issue filing, scans table, recent filing runs, then the panel selector and panel', () => {
+  it('orders the Scans view: scans table, then the panel selector and panel', () => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
     renderPage();
 
     const children = Array.from(screen.getByTestId('security-scans-view').children);
-    const order = [
-      'issue-filing-card-stub',
-      'scan-summary-stub',
-      'recent-filing-runs-stub',
-      'security-scans-panel-tabs',
-      'security-scans-web-panel',
-    ].map(testId => children.indexOf(screen.getByTestId(testId)));
-    expect(order).toEqual([0, 1, 2, 3, 4]);
+    const order = ['scan-summary-stub', 'security-scans-panel-tabs', 'security-scans-web-panel'].map(testId =>
+      children.indexOf(screen.getByTestId(testId))
+    );
+    expect(order).toEqual([0, 1, 2]);
   });
 
   it('opens Admin settings on the Security section from the header', () => {
@@ -209,5 +205,77 @@ describe('SecurityDashboard views', () => {
     renderPage();
     expect(screen.getByTestId(`security-scans-${scan}-updating`)).toHaveTextContent('Updating');
     expect(screen.queryByTestId(`security-scans-${scan}-loading`)).not.toBeInTheDocument();
+  });
+});
+
+describe('SecurityDashboard write controls for a delegate', () => {
+  const SCAN_CONTROLS = {
+    web: ['web-security-run-scan-btn', 'web-security-schedule-toggle'],
+    cloud: ['cloud-security-run-scan-btn', 'cloud-security-schedule-toggle'],
+    prowler: ['prowler-run-scan-btn'],
+  } as const;
+  const SNAPSHOT = { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' };
+  // A Joy Switch carries its testid on the root and the disabled flag on its input.
+  const isDisabled = (element: HTMLElement) =>
+    element.matches(':disabled') || element.querySelector('input')?.disabled === true;
+  const controlsFor = (scan: keyof typeof SCAN_CONTROLS) =>
+    SCAN_CONTROLS[scan].flatMap(testId => screen.queryAllByTestId(testId));
+
+  beforeEach(() => {
+    Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false });
+  });
+
+  it('disables Security settings for a support reader, since the Settings tab needs settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    fakeAdminRouter.reset({ tab: 'security-dashboard' });
+    renderPage();
+    const button = screen.getByTestId('security-dashboard-settings-btn');
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(fakeAdminRouter.navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens Security settings for a delegate holding settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    fakeAdminRouter.reset({ tab: 'security-dashboard' });
+    renderPage();
+    fireEvent.click(screen.getByTestId('security-dashboard-settings-btn'));
+    expect(fakeAdminRouter.search).toEqual({ tab: 'admin-settings', section: 'security' });
+  });
+
+  describe.each([
+    ['no', undefined],
+    ['a loaded', SNAPSHOT],
+  ] as const)('with %s scan', (_state, data) => {
+    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
+      'disables the %s scan and schedule controls for a support reader',
+      scan => {
+        mocks.query.data = data;
+        signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
+        renderPage();
+        const controls = controlsFor(scan);
+        expect(controls.length).toBeGreaterThan(0);
+        for (const control of controls) expect(isDisabled(control)).toBe(true);
+        expect(screen.getAllByTestId('admin-missing-permission-action')[0]).toHaveAttribute(
+          'aria-label',
+          expect.stringContaining('settings:manage')
+        );
+      }
+    );
+
+    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
+      'leaves the %s scan and schedule controls enabled for a settings manager',
+      scan => {
+        mocks.query.data = data;
+        signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
+        renderPage();
+        const controls = controlsFor(scan);
+        expect(controls.length).toBeGreaterThan(0);
+        for (const control of controls) expect(isDisabled(control)).toBe(false);
+        expect(screen.queryByTestId('admin-missing-permission-action')).not.toBeInTheDocument();
+      }
+    );
   });
 });

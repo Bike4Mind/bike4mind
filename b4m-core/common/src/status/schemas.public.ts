@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ALL_INCIDENT_STATUSES, INCIDENT_KINDS, INCIDENT_STATUSES, MAINTENANCE_STATUSES } from './isActive';
-import { isHttpsUrl } from './linkPolicy';
+import { isHttpOrHttpsUrl, isHttpsUrl } from './linkPolicy';
 import { BAR_CODES } from './uptimeDisplay';
 import { COMPONENT_IMPACTS, DISPLAY_STATES, OVERALL_IMPACTS, VENDOR_INDICATORS } from './stateOrder';
 import {
@@ -43,6 +43,7 @@ function buildPublicSchemas(mode: PublicSchemaMode) {
     .refine(value => CalendarDaySchema.safeParse(value).success, 'must be a real calendar day');
   const nullableTimestamp = timestamp.nullable();
   const httpsUrl = z.string().max(2048).refine(isHttpsUrl, 'must be an https URL');
+  const deploymentUrl = z.string().max(2048).refine(isHttpOrHttpsUrl, 'must be an http or https URL');
   const incidentId = z.string().regex(PUBLIC_INCIDENT_ID_PATTERN);
   const slug = z.string().regex(PUBLIC_SLUG_PATTERN);
   const count = z.number().int().nonnegative();
@@ -133,7 +134,7 @@ function buildPublicSchemas(mode: PublicSchemaMode) {
     externalIgnoredUntil: nullableTimestamp,
     page: obj({
       title: z.string().min(1).max(TEXT_LIMITS.title),
-      appUrl: httpsUrl,
+      appUrl: deploymentUrl,
       linkHosts: z.array(z.string().min(1).max(253)).max(200),
       supportEmail: z.string().max(SUPPORT_EMAIL_MAX_LENGTH).regex(SUPPORT_EMAIL_PATTERN).nullable().default(null),
     }),
@@ -226,7 +227,7 @@ function buildPublicSchemas(mode: PublicSchemaMode) {
   });
 
   const statusJson = obj({
-    page: obj({ name: z.string().max(TEXT_LIMITS.title), url: httpsUrl, updated_at: timestamp }),
+    page: obj({ name: z.string().max(TEXT_LIMITS.title), url: deploymentUrl, updated_at: timestamp }),
     status: obj({ indicator: z.enum(OVERALL_IMPACTS), description: z.string().max(200) }),
   });
 

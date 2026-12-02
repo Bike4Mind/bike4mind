@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   IQuestMasterPlanDocument,
   IQuestMasterPlanRepository,
@@ -13,7 +14,7 @@ import {
 import mongoose, { Model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { softDeletePlugin } from '../../utils/mongo';
-import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
+import { ForbiddenError, NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 
 export const QuestMasterDataSchema: Schema<QuestMasterData> = new Schema<QuestMasterData>(
