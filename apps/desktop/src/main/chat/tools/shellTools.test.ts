@@ -742,6 +742,8 @@ describe('shellApproval for a force push that names no branch', () => {
 
   it('still holds it when the branch is protected, unknown, or may change before the push', async () => {
     expect(await floorsForcePush('git checkout main && git push --force-with-lease')).toBe(true);
+    expect(await floorsForcePush('git push --force-with-lease & git checkout main')).toBe(true);
+    expect(await floorsForcePush('git push --force-with-lease & git config push.default matching')).toBe(true);
     expect(await floorsForcePush('git push --force-with-lease --tags')).toBe(true);
     git('switch', '-q', 'main');
     git('branch', '-q', '--set-upstream-to', 'origin/main');
