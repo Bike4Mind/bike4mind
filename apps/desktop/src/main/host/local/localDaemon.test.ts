@@ -110,6 +110,50 @@ describe('the local daemon host', () => {
     expect(await active()).toBe('1.1.0');
   });
 
+  describe('a different build of this release on this computer', () => {
+    const SOURCE_RUN = '1.1.0-dev.g1a2b3c4.dirty';
+    const CANARY = '1.1.0-canary.20261202093015.1a2b3c4d5e6f';
+
+    it('keeps it at startup, without the quiet replacement an older install gets', async () => {
+      await host(SOURCE_RUN).connector.prepare?.();
+      progress = [];
+      await host(CANARY).connector.prepare?.();
+      expect(await active()).toBe(SOURCE_RUN);
+      expect(progress).toEqual([]);
+    });
+
+    it('never updates it on its own when connected to it', async () => {
+      await host(SOURCE_RUN).connector.prepare?.();
+      const daemon = await fakeDaemon(fixture.root, SOURCE_RUN);
+      try {
+        const runningWork = vi.fn(async () => IDLE);
+        host(CANARY, runningWork).observe([connected(SOURCE_RUN)]);
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(runningWork).not.toHaveBeenCalled();
+        expect(await active()).toBe(SOURCE_RUN);
+      } finally {
+        await daemon.close();
+      }
+    });
+
+    it("installs this Desktop's build over it on the user's update, asking first while it has work", async () => {
+      await host(SOURCE_RUN).connector.prepare?.();
+      const daemon = await fakeDaemon(fixture.root, SOURCE_RUN);
+      try {
+        const busy = await host(CANARY, async () => BUSY).provisioner.update(LOCAL_HOST_ID, { force: false });
+        expect(busy).toEqual({ status: 'confirmationRequired', work: BUSY });
+        expect(await active()).toBe(SOURCE_RUN);
+
+        const result = await host(CANARY).provisioner.update(LOCAL_HOST_ID, { force: false });
+        expect(result).toEqual({ status: 'installed', version: CANARY, restarted: true });
+        expect(await active()).toBe(CANARY);
+        expect(reconnect).toHaveBeenCalledOnce();
+      } finally {
+        await daemon.close();
+      }
+    });
+  });
+
   describe('an update while the older daemon runs', () => {
     it('connects to the older daemon first, and needs consent while it has work', async () => {
       await host('1.0.0').connector.prepare?.();

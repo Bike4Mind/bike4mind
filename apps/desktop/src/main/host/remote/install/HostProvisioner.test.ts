@@ -525,6 +525,97 @@ describe('HostProvisioner.install and update', () => {
   });
 });
 
+describe('HostProvisioner relates builds as relateHostBuild does', () => {
+  const DESKTOP = '0.309.0-canary.20261202093015.1a2b3c4d5e6f';
+  const DEV = '0.309.0-dev.g1a2b3c4.dirty';
+  const at = (installed: string, daemon: HostProbe['daemon'] = { state: 'none' }) =>
+    machine({ installedVersions: [installed], launcher: { state: 'works', version: installed }, daemon });
+
+  it.each([
+    ['the same build', DESKTOP],
+    ['a later canary', '0.309.0-canary.20261203000000.0f9e8d7c6b5a'],
+    ['a higher core of any channel', '0.310.0-dev.g1a2b3c4.dirty'],
+    ['a different build of this release', DEV],
+    ['a release of this core', '0.309.0'],
+  ])('connects to %s as it is, never replacing it quietly', async (_name, installed) => {
+    const { provisioner, installer } = setup(at(installed), { consent: true, version: DESKTOP });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an earlier canary', '0.309.0-canary.20261201000000.0f9e8d7c6b5a'],
+    ['a lower core of any channel', '0.308.9-dev.g1a2b3c4.dirty'],
+  ])('updates %s quietly with consent', async (_name, installed) => {
+    const { provisioner, installer } = setup(at(installed), { consent: true, version: DESKTOP });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function));
+  });
+
+  it('installs this build over a different build of its release when the user asks, restarting the daemon', async () => {
+    const { provisioner, installer, reconnect } = setup(at(DEV, { state: 'running', version: DEV }), {
+      version: DESKTOP,
+    });
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: DESKTOP,
+      restarted: true,
+    });
+    expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
+      activate: false,
+    });
+    expect(installer.activate).toHaveBeenCalledWith('box', DESKTOP, expect.anything(), expect.any(Function));
+    expect(installer.stopDaemon).toHaveBeenCalledWith('box');
+    expect(reconnect).toHaveBeenCalledWith('h1');
+  });
+
+  it('waits for running work before replacing a different build, as an update does', async () => {
+    const { provisioner, installer } = setup(at(DEV, { state: 'running', version: DEV }), {
+      version: DESKTOP,
+      work: BUSY,
+    });
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'confirmationRequired',
+      work: BUSY,
+    });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it('restarts a different-build daemon behind a launcher already at this build when the user asks', async () => {
+    const { provisioner, installer } = setup(at(DESKTOP, { state: 'running', version: DEV }), { version: DESKTOP });
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: DESKTOP,
+      restarted: true,
+    });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).toHaveBeenCalledWith('box');
+  });
+
+  it('never replaces a different build on an update the app started', async () => {
+    const { provisioner, installer, runningWork } = setup(at(DEV, { state: 'running', version: DEV }), {
+      version: DESKTOP,
+    });
+    await expect(provisioner.update('h1', { force: false, startedBy: 'app' })).resolves.toEqual({
+      status: 'upToDate',
+      version: DEV,
+    });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+    expect(runningWork).not.toHaveBeenCalled();
+  });
+
+  it('still never installs over a host whose core is higher, even when the user asks', async () => {
+    const newer = '0.310.0-dev.g1a2b3c4.dirty';
+    const { provisioner, installer } = setup(at(newer, { state: 'running', version: newer }), { version: DESKTOP });
+    await expect(provisioner.update('h1', { force: true })).resolves.toEqual({ status: 'upToDate', version: newer });
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+});
+
 describe('queryRunningWork', () => {
   const CLIENT = { clientId: 'c', clientName: 'Desktop', clientVersion: VERSION };
   const log = () => undefined;

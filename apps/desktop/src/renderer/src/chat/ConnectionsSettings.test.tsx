@@ -56,6 +56,17 @@ const actionsShown = () =>
     .map(button => button.dataset.testid?.replace('connections-action-', '').replace('-btn', ''))
     .filter(Boolean);
 
+/** A source run of this Desktop's release on the machine: a different build, never ordered against it. */
+const DIFFERENT_BUILD = `${DESKTOP_VERSION}-dev.g1a2b3c4.dirty`;
+const differentBuild: HostConnectionState = {
+  ...current,
+  info: { ...current.info, hostVersion: DIFFERENT_BUILD },
+};
+const BUSY = {
+  status: 'confirmationRequired',
+  work: { kind: 'sessions', sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }] },
+} as const;
+
 const LOCAL = 'local';
 const localRow = () => allByTestId('connections-host').find(row => row.dataset.hostId === LOCAL) ?? null;
 const localOlder: HostConnectionState = {
@@ -136,6 +147,20 @@ describe('this computer in Connections', () => {
     expect(textOf('host-update-confirm-work')).toContain('1 session is running');
     await click('host-update-confirm-btn');
     expect(bridge.management.updates[1]).toEqual({ hostId: LOCAL, force: true });
+  });
+
+  it("offers this Desktop's version for a local daemon of a different build, through the update path", async () => {
+    const bridge = await mountWith(null, {
+      local: { status: 'connected', info: { ...fakeHostInfo(LOCAL), hostVersion: DIFFERENT_BUILD }, latencyMs: 0 },
+    });
+    expect(localRow()?.dataset.status).toBe('connected');
+    expect(textOf('connections-host-detail')).toBe(
+      `This machine has a different build of ${DESKTOP_VERSION} (${DIFFERENT_BUILD}). This Desktop is ${DESKTOP_VERSION}.`
+    );
+    expect(actionsShown()).toEqual(['installDesktopBuild']);
+    await click('connections-action-installDesktopBuild-btn');
+    expect(bridge.management.updates).toEqual([{ hostId: LOCAL, force: false }]);
+    expect(bridge.management.installs).toEqual([]);
   });
 
   it('shows a local runtime failure in its own words, never telling the user to install Node.js', async () => {
@@ -284,6 +309,53 @@ describe('Connections page', () => {
     await click('host-update-confirm-btn');
     expect(bridge.management.updates[1]).toEqual({ hostId: HOST_ID, force: true });
     expect(byTestId('host-update-confirm')).toBeNull();
+  });
+
+  it("shows a different build of this release as connected and usable, with Install this Desktop's version", async () => {
+    await mountWith(differentBuild);
+    expect(textOf('connections-host-status')).toBe('Connected');
+    expect(textOf('connections-host-detail')).toBe(
+      `This machine has a different build of ${DESKTOP_VERSION} (${DIFFERENT_BUILD}). This Desktop is ${DESKTOP_VERSION}.`
+    );
+    expect(actionsShown()).toEqual(['installDesktopBuild', 'reconnect', 'disconnect']);
+    expect(textOf('connections-action-installDesktopBuild-btn')).toBe("Install this Desktop's version");
+  });
+
+  it('installs over a different build only after asking about running work, then shows the host as current', async () => {
+    const bridge = await mountWith(differentBuild);
+    bridge.management.updateResults = [BUSY, { status: 'installed', version: DESKTOP_VERSION, restarted: true }];
+    await click('connections-action-installDesktopBuild-btn');
+    expect(bridge.management.updates).toEqual([{ hostId: HOST_ID, force: false }]);
+    expect(byTestId('host-update-confirm')?.textContent).toContain(
+      "Install this Desktop's version on devbox while it is working?"
+    );
+    expect(textOf('host-update-confirm-work')).toBe('1 session is running on it. Installing stops them.');
+    expect(textOf('host-update-confirm-btn')).toBe('Install and interrupt');
+    await click('host-update-confirm-btn');
+    expect(bridge.management.updates[1]).toEqual({ hostId: HOST_ID, force: true });
+    expect(byTestId('host-update-confirm')).toBeNull();
+
+    // Main reconnects to the build it just installed.
+    await act(async () => bridge.remote?.setState(current));
+    await settle();
+    expect(byTestId('connections-host-detail')).toBeNull();
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+  });
+
+  it("reads as Installing, not Updating, while it puts this Desktop's version on the machine", async () => {
+    const bridge = await mountWith(differentBuild);
+    let finish: (value: { status: 'installed'; version: string; restarted: boolean }) => void = () => undefined;
+    bridge.management.updateResults = [];
+    vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    await click('connections-action-installDesktopBuild-btn');
+    expect(textOf('connections-host-status')).toBe('Installing');
+    await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
+  });
+
+  it('offers no install over a host whose release is newer, whatever its channel', async () => {
+    await mountWith({ ...current, info: { ...current.info, hostVersion: '3.0.0-dev.g1a2b3c4.dirty' } });
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(textOf('connections-host-detail')).toContain('newer than this Desktop');
   });
 
   it('keeps everything running when the update question is declined', async () => {

@@ -21,6 +21,7 @@ const ACTION_LABEL: Record<HostAction, string> = {
   disconnect: 'Disconnect',
   install: 'Install',
   update: 'Update',
+  installDesktopBuild: "Install this Desktop's version",
   signIn: 'Sign in',
   signInApp: 'Sign in',
   remove: 'Remove',
@@ -29,12 +30,30 @@ const ACTION_LABEL: Record<HostAction, string> = {
 /** Actions that stop something are never the highlighted one. */
 const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
 
-function describeWork(work: HostRunningWork): string {
-  if (work.kind === 'unknown') {
-    return 'This host runs an older version, so what it is doing cannot be listed. Updating may interrupt work in progress.';
-  }
+/** The update-like actions, which replace the host program and so ask before interrupting work. */
+type ReplaceAction = 'update' | 'installDesktopBuild';
+
+const REPLACE_WORDS: Record<ReplaceAction, { title: string; confirm: string; unlisted: string; stops: string }> = {
+  update: {
+    title: 'Update',
+    confirm: 'Update and interrupt',
+    unlisted:
+      'This host runs an older version, so what it is doing cannot be listed. Updating may interrupt work in progress.',
+    stops: 'Updating stops them.',
+  },
+  installDesktopBuild: {
+    title: "Install this Desktop's version on",
+    confirm: 'Install and interrupt',
+    unlisted: 'What this host is doing cannot be listed. Installing may interrupt work in progress.',
+    stops: 'Installing stops them.',
+  },
+};
+
+function describeWork(work: HostRunningWork, action: ReplaceAction): string {
+  const words = REPLACE_WORDS[action];
+  if (work.kind === 'unknown') return words.unlisted;
   const count = work.sessions.length;
-  return `${count} ${count === 1 ? 'session is' : 'sessions are'} running on it. Updating stops them.`;
+  return `${count} ${count === 1 ? 'session is' : 'sessions are'} running on it. ${words.stops}`;
 }
 
 /** The one place Desktop asks before writing to a machine: what is written, and where. */
@@ -76,26 +95,30 @@ function InstallConsentDialog({
 function UpdateConfirmDialog({
   label,
   work,
+  action,
   onConfirm,
   onCancel,
 }: {
   label: string;
   work: HostRunningWork;
+  action: ReplaceAction;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
     <Modal open onClose={onCancel} data-testid="host-update-confirm">
       <ModalDialog size="md" sx={{ width: 440, maxWidth: 'calc(100vw - 32px)' }} color="warning" variant="outlined">
-        <DialogTitle>Update {label} while it is working?</DialogTitle>
+        <DialogTitle>
+          {REPLACE_WORDS[action].title} {label} while it is working?
+        </DialogTitle>
         <DialogContent>
           <Typography level="body-sm" data-testid="host-update-confirm-work">
-            {describeWork(work)}
+            {describeWork(work, action)}
           </Typography>
         </DialogContent>
         <DialogActions>
           <Button color="warning" onClick={onConfirm} data-testid="host-update-confirm-btn">
-            Update and interrupt
+            {REPLACE_WORDS[action].confirm}
           </Button>
           <Button variant="plain" color="neutral" onClick={onCancel} data-testid="host-update-cancel-btn">
             Not now
@@ -141,7 +164,7 @@ const unreachable = (action: never): never => {
   throw new Error(`Unhandled host action ${String(action)}`);
 };
 
-type Dialog = 'consent' | 'signIn' | 'remove' | 'update' | null;
+type Dialog = 'consent' | 'signIn' | 'remove' | ReplaceAction | null;
 
 export type HostActionsController = {
   actions: readonly HostAction[];
@@ -171,10 +194,11 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
     void hostOperations.install(entry.hostId);
   }, [entry.hostId]);
 
-  const update = useCallback(
-    async (force: boolean) => {
-      setDialog('update');
-      await hostOperations.update(entry.hostId, force);
+  /** An update, or this Desktop's build over a different one: the same path in main, asking before it interrupts work. */
+  const replace = useCallback(
+    async (action: ReplaceAction, force: boolean) => {
+      setDialog(action);
+      await hostOperations.update(entry.hostId, force, action === 'update' ? 'update' : 'install');
       if (hostOperations.get(entry.hostId).status !== 'needsConfirmation') setDialog(null);
     },
     [entry.hostId]
@@ -192,7 +216,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
       case 'install':
         return consented ? install() : setDialog('consent');
       case 'update':
-        return void update(false);
+      case 'installDesktopBuild':
+        return void replace(action, false);
       case 'signIn':
         return setDialog('signIn');
       case 'signInApp':
@@ -221,11 +246,12 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
         />
       )}
       {dialog === 'signIn' && <HostSignInSheet entry={entry} onClose={() => setDialog(null)} />}
-      {dialog === 'update' && operation.status === 'needsConfirmation' && (
+      {(dialog === 'update' || dialog === 'installDesktopBuild') && operation.status === 'needsConfirmation' && (
         <UpdateConfirmDialog
           label={entry.label}
           work={operation.work}
-          onConfirm={() => void update(true)}
+          action={dialog}
+          onConfirm={() => void replace(dialog, true)}
           onCancel={() => {
             hostOperations.dismiss(entry.hostId);
             setDialog(null);

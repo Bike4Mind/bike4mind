@@ -20,7 +20,16 @@ import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
 /** Everything the panel does not offer: Add and Remove belong to Settings > Connections. */
-const PANEL_ACTIONS = ['connect', 'reconnect', 'disconnect', 'update', 'signIn', 'signInApp', 'install'] as const;
+const PANEL_ACTIONS = [
+  'connect',
+  'reconnect',
+  'disconnect',
+  'update',
+  'installDesktopBuild',
+  'signIn',
+  'signInApp',
+  'install',
+] as const;
 
 function PanelRow({ label, value, testId }: { label: string; value: string; testId: string }) {
   return (
