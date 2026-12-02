@@ -125,7 +125,7 @@ describe('SessionEventLog', () => {
       log.append({ type: 'start', sessionId: session, messageId });
       log.append({ type: 'done', sessionId: session, messageId: 'another-reply', content: '' } as ChatStreamEvent);
       expect(log.turnCursor(session, false)).toEqual({ epoch: 'e', seq: 0 });
-      log.append({ type: 'error', sessionId: session, messageId, error: 'boom' } as ChatStreamEvent);
+      log.append({ type: 'error', sessionId: session, messageId, message: 'boom' });
       expect(log.turnCursor(session, false)).toBeNull();
 
       log.append({ type: 'start', sessionId: session, messageId: 'reply-2' });
