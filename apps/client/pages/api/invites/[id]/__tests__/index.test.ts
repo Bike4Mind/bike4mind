@@ -335,6 +335,41 @@ describe('GET /api/invites/[id] - Space preview', () => {
     expect(res._getData()).not.toContain('Guild');
   });
 
+  it('adds the preview for a named invite the caller has not yet answered', async () => {
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: ['A@x.com'], accepted: [], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getJSONData().spacePreview).toEqual(preview);
+  });
+
+  it('adds no preview for a recipient who accepted and is no longer a member', async () => {
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: ['a@x.com'], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().spacePreview).toBeNull();
+  });
+
+  it('keeps the preview for an accepted recipient who is still a member', async () => {
+    getSpaceInvitePreview.mockResolvedValue({ ...preview, viewerIsMember: true });
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: ['a@x.com'], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getJSONData().spacePreview).toMatchObject({ viewerIsMember: true });
+  });
+
   it('reveals no Space details while EnableSpaces is off', async () => {
     flags.spaces = false;
     resolveRedeemableInvite.mockResolvedValue(spaceLink);

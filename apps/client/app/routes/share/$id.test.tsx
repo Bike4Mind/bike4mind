@@ -307,6 +307,24 @@ describe('SharePage', () => {
       expect(screen.queryByLabelText('Accept')).toBeNull();
     });
 
+    it('offers Refuse on a single named Space invite and calls the refuse mutation', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue({ ...(spaceLink as object), isLinkOnly: false } as never);
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('space-join-refuse-btn'));
+
+      await vi.waitFor(() => expect(inviteMutations.refuse).toHaveBeenCalledWith('abc'));
+      await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/' }));
+    });
+
+    it('offers no Refuse on a Space link', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
+      renderPage();
+
+      await screen.findByTestId('space-join-btn');
+      expect(screen.queryByTestId('space-join-refuse-btn')).toBeNull();
+    });
+
     it('joins with the single-invite call and opens the Space', async () => {
       vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
       renderPage();

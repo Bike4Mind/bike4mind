@@ -10,13 +10,21 @@ import SpaceJoinLanding from './SpaceJoinLanding';
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const acceptMock = vi.hoisted(() => vi.fn());
+const acceptOptions = vi.hoisted(() => ({
+  current: undefined as { toastsError?: (e: unknown) => boolean } | undefined,
+}));
+const refuseMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => ({ success: vi.fn() }));
 
 vi.mock('sonner', () => ({ toast: toastMock }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateMock }));
 vi.mock('@client/app/hooks/data/invites', () => ({
-  useAcceptDocument: () => ({ mutateAsync: acceptMock }),
+  useAcceptDocument: (options: { toastsError?: (e: unknown) => boolean }) => {
+    acceptOptions.current = options;
+    return { mutateAsync: acceptMock };
+  },
+  useRefuseDocument: () => ({ mutateAsync: refuseMock }),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -56,6 +64,7 @@ describe('SpaceJoinLanding', () => {
     acceptMock.mockReset().mockResolvedValue({ type: 'Space', documentId: 'space-1' });
     navigateMock.mockReset();
     toastMock.success.mockReset();
+    refuseMock.mockReset().mockResolvedValue(undefined);
   });
 
   it('shows the Space name, owner, member count and description in a labelled dialog', () => {
@@ -125,6 +134,11 @@ describe('SpaceJoinLanding', () => {
     ['This space is full', 403, 'This space is full'],
     ['You cannot join this space', 403, "You can't join this space"],
     ['Space not found', 404, 'This space is not available'],
+    [
+      'This invite is limited to verified email addresses at example.com',
+      403,
+      "This invite isn't open to your account",
+    ],
   ])('explains a refused join (%s) and does not navigate', async (message, status, title) => {
     rejectWith(message, status);
     renderLanding();
@@ -136,12 +150,27 @@ describe('SpaceJoinLanding', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('shows a generic retry message for an unmapped failure', async () => {
+  it('shows a generic retry message for an unmapped failure, with the hook asked not to toast', async () => {
     acceptMock.mockRejectedValue(new Error('boom'));
     renderLanding();
     fireEvent.click(screen.getByTestId('space-join-btn'));
 
     expect(await screen.findByTestId('space-join-error')).toHaveTextContent('Something went wrong');
+    expect(acceptOptions.current?.toastsError?.(new Error('boom'))).toBe(false);
+  });
+
+  it('shows Refuse for a named invite and refuses then closes', async () => {
+    const onClose = renderLanding({ ...(makeInvite() as object), isLinkOnly: false } as never);
+    fireEvent.click(screen.getByTestId('space-join-refuse-btn'));
+
+    await vi.waitFor(() => expect(refuseMock).toHaveBeenCalledWith('tok'));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(acceptMock).not.toHaveBeenCalled();
+  });
+
+  it('shows no Refuse for a share link', () => {
+    renderLanding();
+    expect(screen.queryByTestId('space-join-refuse-btn')).toBeNull();
   });
 
   it('says the space is unavailable when no preview came back', () => {

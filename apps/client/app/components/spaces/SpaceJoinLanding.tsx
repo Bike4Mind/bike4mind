@@ -1,4 +1,4 @@
-import { useAcceptDocument } from '@client/app/hooks/data/invites';
+import { useAcceptDocument, useRefuseDocument } from '@client/app/hooks/data/invites';
 import {
   acceptOutcomeScreen,
   describeAcceptFailure,
@@ -30,9 +30,21 @@ const SpaceJoinLanding = ({ inviteId, invite, onClose }: SpaceJoinLandingProps) 
   const accept = useAcceptDocument({
     onSettled: () => setLoading(false),
     isPublic: true,
-    toastsError: error => !describeAcceptFailure(error),
+    toastsError: () => false,
     toastsSuccess: false,
   });
+
+  const refuse = useRefuseDocument({ onSettled: () => setLoading(false), isPublic: true });
+
+  const decline = async () => {
+    setLoading(true);
+    try {
+      await refuse.mutateAsync(inviteId);
+      onClose();
+    } catch {
+      // the hook already toasted the failure
+    }
+  };
 
   const openSpace = () => navigate({ to: '/spaces/$id', params: { id: spaceId } });
 
@@ -129,6 +141,17 @@ const SpaceJoinLanding = ({ inviteId, invite, onClose }: SpaceJoinLandingProps) 
               </Button>
             ) : (
               <>
+                {invite.isLinkOnly !== true && (
+                  <Button
+                    data-testid="space-join-refuse-btn"
+                    variant="outlined"
+                    color="danger"
+                    disabled={loading}
+                    onClick={decline}
+                  >
+                    Refuse
+                  </Button>
+                )}
                 <Button
                   data-testid="space-join-cancel-btn"
                   variant="plain"

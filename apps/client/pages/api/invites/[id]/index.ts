@@ -21,7 +21,7 @@ import {
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { sharingService } from '@bike4mind/services';
-import { InviteType, NotFoundError } from '@bike4mind/common';
+import { InviteType, NotFoundError, isLinkOnlyInvite } from '@bike4mind/common';
 import { recordOrganizationAuditEventSafe } from '@bike4mind/server-utils/utils/organizationAudit';
 
 const handler = baseApi()
@@ -64,7 +64,13 @@ const handler = baseApi()
       const details = await getInviteDetails(invite, true);
       const view = filterInviteRecipientsToSelf(details, req.user.email);
       if (invite.type === InviteType.Space) {
-        view.spacePreview = await getSpaceInvitePreview(invite.documentId, req.user.id);
+        // A redeemable link, a still-pending named invite, or a current member may see the Space;
+        // someone who accepted and was later removed may not.
+        const email = req.user.email?.toLowerCase();
+        const stillPending = !!email && (invite.recipients?.pending ?? []).some(r => r.toLowerCase() === email);
+        const preview = await getSpaceInvitePreview(invite.documentId, req.user.id);
+        view.spacePreview =
+          preview && (isLinkOnlyInvite(invite) || stillPending || preview.viewerIsMember) ? preview : null;
       }
       return res.json(view);
     })
