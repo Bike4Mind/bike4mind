@@ -141,9 +141,6 @@ const ecsSecretNames = [
   'GA_SERVICE_ACCOUNT_KEY',
   'YOUTUBE_API_KEY',
   'LINKEDIN_CLIENT_SECRET',
-  'OPTIHASHI_API_TOKEN',
-  'OPTIHASHI_WEBHOOK_SECRET',
-  'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
   'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
   'OVERWATCH_INGEST_KEY',
   'SLACK_WEBHOOK_URL',
@@ -463,12 +460,7 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
     NEXT_PUBLIC_CDN_URL: cdnUrlForLambdaEnv(),
-    // External instance-service, consumed by a premium overlay tool that reads these as
-    // plain env (linking alone only exposes SST_RESOURCE_*). URL + bearer resolve from
-    // secrets; both default 'not-configured', so the consumer degrades to its fallback
-    // until ops sets them. No dependency on the service resource (which is created later)
-    // — the URL is a secret, sidestepping any creation-order coupling.
-    OPTIHASHI_INSTANCE_SERVICE_URL: secrets.OPTIHASHI_INSTANCE_SERVICE_URL.value,
+    // Read as plain env by a premium tool, which linking alone does not provide; deployed stages get it as an ECS task secret.
     ...($dev ? { OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value } : {}),
     ...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),
     // Internal SearXNG (infra/searxng.ts), only where it is deployed. Set only on the VPC Lambdas

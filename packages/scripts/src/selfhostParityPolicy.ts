@@ -323,7 +323,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
-    '06cbb7b563bc2d64ca374dfa3d53dcc23f96bc95c80084c9f00eca29967a4796',
+    '94cecca0dfa9f0164a3e541e48ddddd2fb37b633802bddf651698c94d31d80d6',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -461,7 +461,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'queue:infra/queues.ts:agentContinuationQueue',
-    '946cf9f4952fb9a59bdec62d3600b7c8a59c04ea951bcc9631a5627e624d277b',
+    'be731d9cccfddde95c07a993daf9e21f6bc6e698c3f3a3414cdc81d73d9ae087',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -783,7 +783,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:accountDataExportQueue',
-    'd5f1b02a432b3df3ba1699234547a7654213bcb9f67308ae90dbe9b31e50f356',
+    '21e8d01247c07f7b74c622887b5b2df753382c47473f6eddd590e30609a54439',
     {
       source: 'apps/workers/src/selfhost/accountDataExportQueue.ts',
       symbol: 'registerAccountDataExportQueue',
@@ -1352,7 +1352,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    '96973f59b9834c5e342ee436d32b9a021151ce9d3cfe42c1ac1a8cd9d4ad37c5',
+    '16402dd626139276a4848189e08bed130e47a18796984c4533805e2fd1370cc2',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

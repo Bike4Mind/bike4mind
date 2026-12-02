@@ -184,17 +184,9 @@ export const secrets = {
   // End-to-end token refresh requires OAuth callback routes in #8079.
   LINKEDIN_CLIENT_ID: new sst.Secret('LINKEDIN_CLIENT_ID', 'not-configured'),
   LINKEDIN_CLIENT_SECRET: new sst.Secret('LINKEDIN_CLIENT_SECRET', 'not-configured'),
-  // OptiHashi external-compute integration
-  OPTIHASHI_API_URL: new sst.Secret('OPTIHASHI_API_URL', 'not-configured'),
-  OPTIHASHI_API_TOKEN: new sst.Secret('OPTIHASHI_API_TOKEN', 'not-configured'),
-  OPTIHASHI_WEBHOOK_SECRET: new sst.Secret('OPTIHASHI_WEBHOOK_SECRET', 'not-configured'),
-  // Previous webhook secret for zero-downtime key rotation; set to old value when rotating
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: new sst.Secret('OPTIHASHI_WEBHOOK_SECRET_PREVIOUS', 'not-configured'),
-  // External instance-service (internal Fargate) — URL + bearer token, subscriber-fanout
-  // pattern. 'not-configured' disables consumption (the consumer degrades gracefully).
-  OPTIHASHI_INSTANCE_SERVICE_URL: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_URL', 'not-configured'),
+  // Bearer token for an internal service, plus the previous one for zero-downtime rotation.
+  // 'not-configured' disables consumption.
   OPTIHASHI_INSTANCE_SERVICE_TOKEN: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_TOKEN', 'not-configured'),
-  // Previous token for zero-downtime rotation; set to old value when rotating.
   OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS: new sst.Secret(
     'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
     'not-configured'

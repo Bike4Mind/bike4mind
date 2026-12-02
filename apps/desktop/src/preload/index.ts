@@ -20,7 +20,7 @@ import type {
 } from '@shared/chat';
 import type { CookieImportRequest, CookieImportState } from '@shared/browserCookies';
 import type { HostNotificationDelivery } from '@shared/hostBridge';
-import type { HostEntry, HostInstallProgressEvent } from '@shared/hostConnection';
+import type { HostEntry, HostInstallProgressEvent, ManualHostAddState } from '@shared/hostConnection';
 import type { ClaudeImportState } from '@shared/claudeImport';
 import type { DevLogRecord } from '@shared/devLog';
 import type { OrchestrateMiniPayload } from '@shared/orchestrateMini';
@@ -82,6 +82,32 @@ const api: DesktopApi = {
     sshAliases: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshAliases),
     describeSshAliases: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshDescribeAll),
     addSshHost: alias => ipcRenderer.invoke(IPC_CHANNELS.hostSshAdd, alias),
+    sshHostRoutes: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshRoutes),
+    addManualSshHost: input => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualAdd, input),
+    cancelManualSshHost: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualCancel),
+    confirmManualSshHostKey: fingerprint => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualConfirmKey, fingerprint),
+    reviewSshHostKey: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostSshReviewKey, hostId),
+    trustSshHostKey: (hostId, fingerprint) => ipcRenderer.invoke(IPC_CHANNELS.hostSshTrustKey, hostId, fingerprint),
+    onManualSshHostAdd: listener => {
+      // Main sends whole states with a growing revision, so the snapshot and the events can arrive in either order.
+      let latest = -1;
+      const deliver = (state: ManualHostAddState) => {
+        if (state.revision <= latest) return;
+        latest = state.revision;
+        listener(state);
+      };
+      const handler = (_event: unknown, state: ManualHostAddState) => deliver(state);
+      let live = true;
+      ipcRenderer.on(IPC_CHANNELS.hostSshManualChanged, handler);
+      ipcRenderer
+        .invoke(IPC_CHANNELS.hostSshManualState)
+        .then((state: ManualHostAddState) => live && deliver(state))
+        .catch((error: unknown) => console.warn('Could not read the host being added', error));
+      return () => {
+        live = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.hostSshManualChanged, handler);
+      };
+    },
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
     onInstallProgress: (listener, onSnapshot) => {
