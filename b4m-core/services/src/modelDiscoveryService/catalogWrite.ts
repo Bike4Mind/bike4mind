@@ -281,6 +281,15 @@ export function planCatalogWrites(input: CatalogWriteInput): CatalogWritePlan {
   return { diff, rows, dropped, sightedModelIds };
 }
 
+/** The `sightedModelIds` planCatalogWrites returns, for a caller that needs them before it plans. */
+export function providerSightings(contributions: readonly SourceContribution[]): Set<string> {
+  const sighted = new Set<string>();
+  for (const candidate of collectCandidates(contributions, []).values()) {
+    if (candidate.sawProvider) sighted.add(candidate.modelId);
+  }
+  return sighted;
+}
+
 function collectCandidates(
   contributions: readonly SourceContribution[],
   dropped: DroppedSourceRecord[]

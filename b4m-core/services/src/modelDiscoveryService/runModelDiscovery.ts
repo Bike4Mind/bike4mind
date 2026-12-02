@@ -29,8 +29,9 @@ import {
 } from '@bike4mind/llm-adapters';
 import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
+import { findAbsenceRecoveries } from './absenceRecovery';
 import { modelListChanges } from './modelListImpact';
-import { planCatalogWrites, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
+import { planCatalogWrites, providerSightings, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
 import {
   detectListingShrink,
   detectParserRowShifts,
@@ -857,7 +858,23 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     kind: source.kind,
     records: (results.get(source.name)?.result as DiscoverySourceOk).records ?? [],
   }));
-  const { rows: inForce, rejected } = await db.catalog.rowsInForceWithRejects(effectiveAt);
+  const { rows: storedInForce, rejected } = await db.catalog.rowsInForceWithRejects(effectiveAt);
+  // A model sighted again after an absence-only deprecation is planned as if the graduation never
+  // happened, so this run's sources speak over its earlier lifecycle rather than the graduation's.
+  const recoveries = await findAbsenceRecoveries(
+    storedInForce,
+    providerSightings(contributions),
+    db.catalog,
+    ctx.logger
+  );
+  const recovered = new Map(recoveries.map(recovery => [recovery.modelId, recovery.row] as const));
+  const inForce = storedInForce.map(row => (row.source === 'discovery' && recovered.get(row.modelId)) || row);
+  for (const recovery of recoveries) {
+    ctx.logger.info(
+      `${LOG_PREFIX} ${recovery.modelId} sighted again; undoing its absence deprecation of ` +
+        recovery.graduatedAt.toISOString()
+    );
+  }
   const base = resolveCatalogRecords(inForce.filter(row => row.source !== 'operator'));
   const staticModelIds = await adapterModelIds();
   // Static models with no row are in the catalog too: counting them as new lets one aggregator sunset them.
@@ -872,6 +889,7 @@ async function planPass(input: PassInput): Promise<PassPlan> {
   // it can never propose over an operator row, but the lifecycle constraints
   // have to read what an operator decided (sec 8 auto-remap).
   const resolvedInForce = resolveCatalogRecords(inForce);
+  const resolvedAtPassStart = recoveries.length > 0 ? resolveCatalogRecords(storedInForce) : resolvedInForce;
   const operatorOwnedModelIds = new Set(inForce.filter(row => row.source === 'operator').map(row => row.modelId));
   const presentationOwnedElsewhere = presentationOwnedOutsideDiscovery(inForce, staticModelIds);
   const priorDiscoveryGroups = discoveryGroupsInForce(inForce);
@@ -970,13 +988,14 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     autoRemap: ctx.autoRemap,
     operatorOwnedModelIds,
     staticModelIds,
+    absenceRecoveries: recoveries,
     runStartedAt: effectiveAt,
     runId,
   });
 
   return {
     catalog,
-    resolvedInForce,
+    resolvedInForce: resolvedAtPassStart,
     prices,
     lifecycle,
     absence,

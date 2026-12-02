@@ -530,7 +530,7 @@ describe('planLifecycle absence graduation', () => {
     expect(result.diff[0]).toMatchObject({ modelId: 'gpt-5', kind: 'updated', changedKeys: ['lifecycle'] });
   });
 
-  it('keeps the superseded row credits on the row it appends', () => {
+  it('keeps the superseded row credits on the row it appends, crediting the lifecycle it moves to absence', () => {
     const held = new Map<string, ResolvedCatalogRecord>([
       [
         'gpt-5',
@@ -560,7 +560,11 @@ describe('planLifecycle absence graduation', () => {
       statesBeforeRun: new Map([['gpt-5', state({ modelId: 'gpt-5', missCount: 2, firstMissAt: twoDaysAgo })]]),
     });
 
-    expect(result.rows[0].contributors).toEqual(expect.arrayContaining(credits));
+    expect(result.rows[0].contributors).toEqual([
+      { group: 'identity', source: 'bedrock' },
+      { group: 'lifecycle', source: 'absence' },
+      { group: 'availability', source: 'bedrock' },
+    ]);
 
     // Blanket-crediting discovery would let the read path reclaim the group as its own verdict and
     // serve a model the provider declared uncallable.

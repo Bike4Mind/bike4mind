@@ -1,5 +1,15 @@
-import { ModelBackend, type SettingKey } from '@bike4mind/common';
+import { ModelBackend, toModelInfo, type RenderableModelRecord, type SettingKey } from '@bike4mind/common';
+import { mergeCatalogWithDrops, resolveCatalogRecords } from '@bike4mind/llm-adapters';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ENRICHED_GROUPS,
+  FOUNDATION_ID,
+  GRADUATED,
+  PROFILE_ID,
+  appendProductionAbsenceHistory,
+  appendSeedRow,
+  profileRecord,
+} from './__fixtures__/absenceHistory';
 import {
   FakeAdminSettingsRepository,
   FakeCacheRepository,
@@ -795,6 +805,8 @@ describe('runModelDiscovery', () => {
             { group: 'limits', source: 'openai' },
           ])
         );
+        // The deprecation is the absence protocol's, not the provider's that listed the model before.
+        expect(graduation.contributors).toContainEqual({ group: 'lifecycle', source: 'absence' });
       });
 
       it('plans the graduation but writes nothing in report mode', async () => {
@@ -998,6 +1010,196 @@ describe('runModelDiscovery', () => {
           expect(warning).toContain('21 Bedrock profile id(s) frozen');
           expect(warning).toContain('(+1 more)');
         });
+      });
+    });
+
+    describe('absence recovery', () => {
+      const RECOVERY_AT = new Date('2026-12-01T10:00:00Z');
+      const READ_CTX = { apiKeys: null, isSelfHost: false, bedrockReachable: true };
+      const foundation: DiscoveredModel = {
+        modelId: FOUNDATION_ID,
+        patch: profileRecord({ id: FOUNDATION_ID, name: 'Claude Sonnet 4.6' }),
+      };
+      const bedrockListing = (extra: DiscoverySource[] = [], settings: Partial<Record<SettingKey, unknown>> = {}) =>
+        harness(
+          [
+            stubSource({
+              name: 'bedrock',
+              kind: 'provider',
+              records: [foundation],
+              authoritativeFor: [ModelBackend.Bedrock],
+            }),
+            ...extra,
+          ],
+          settings
+        );
+      const toRecoveryRun = (harnessed: Harness) => harnessed.advance(RECOVERY_AT.getTime() - START.getTime());
+
+      /** The profile id as the read path sees it: the merged lifecycle, and the date /api/models hides it from. */
+      const readProfile = async (harnessed: Harness) => {
+        const { rows } = await harnessed.catalog.rowsInForceWithRejects(new Date(8_640_000_000_000_000));
+        const own = rows.filter(row => row.modelId === PROFILE_ID);
+        return {
+          lifecycle: resolveCatalogRecords(own).get(PROFILE_ID)?.record.lifecycle,
+          servedDeprecationDate: mergeCatalogWithDrops(
+            [toModelInfo(profileRecord() as RenderableModelRecord)],
+            own,
+            READ_CTX
+          ).models[0].deprecationDate,
+        };
+      };
+      const profileRowsAt = (harnessed: Harness, effectiveFrom: Date) =>
+        harnessed.catalog.rows.filter(
+          row => row.modelId === PROFILE_ID && row.effectiveFrom.getTime() === effectiveFrom.getTime()
+        );
+
+      it('heals the graduation-repair-restatement sequence on the next run that sights the profile', async () => {
+        const bedrock = bedrockListing();
+        await appendProductionAbsenceHistory(bedrock.catalog);
+        toRecoveryRun(bedrock);
+
+        expect(await readProfile(bedrock)).toEqual({ lifecycle: GRADUATED, servedDeprecationDate: '2026-08-03' });
+
+        const result = await runModelDiscovery(bedrock.adapters, bedrock.options);
+
+        const [recovery] = profileRowsAt(bedrock, RECOVERY_AT);
+        expect(recovery).toMatchObject({
+          source: 'discovery',
+          note: 'discovery:absence-recovery@2026-12-01T10:00:00.000Z',
+          ownedGroups: ENRICHED_GROUPS,
+        });
+        expect(recovery.patch).not.toHaveProperty('lifecycle');
+        expect(await readProfile(bedrock)).toEqual({
+          lifecycle: { status: 'active' },
+          servedDeprecationDate: undefined,
+        });
+        expect(result.diff).toContainEqual(
+          expect.objectContaining({ modelId: PROFILE_ID, changedKeys: ['lifecycle'], lifecycleStatus: 'active' })
+        );
+        expect(result.metrics.ModelsDeprecated).toBe(0);
+        expect(bedrock.infos).toContainEqual(expect.stringContaining(`${PROFILE_ID} sighted again`));
+
+        const written = bedrock.catalog.rows.length;
+        bedrock.advance(DAY);
+        await runModelDiscovery(bedrock.adapters, bedrock.options);
+        expect(bedrock.catalog.rows).toHaveLength(written);
+      });
+
+      it('restores the lifecycle an OpenAI model held before a graduation once the provider lists it again', async () => {
+        await missFor(bench, 3);
+        expect(resolveCatalogRecords(bench.catalog.rows.slice(1)).get('gpt-6')?.record.lifecycle).toMatchObject({
+          status: 'deprecated',
+        });
+
+        bench.adapters.sources = [openaiSource()];
+        bench.advance(DAY);
+        const result = await runModelDiscovery(bench.adapters, bench.options);
+
+        const [introduced, graduation, recovery] = bench.catalog.rows;
+        expect(graduation.note).toMatch(/^discovery:absence@/);
+        expect(recovery.note).toMatch(/^discovery:absence-recovery@/);
+        expect(recovery.patch.lifecycle).toEqual(introduced.patch.lifecycle);
+        expect(recovery.ownedGroups).toEqual(graduation.ownedGroups);
+        expect(resolveCatalogRecords([recovery]).get('gpt-6')?.record.lifecycle).toEqual({ status: 'active' });
+        expect(result.absence.sighted).toEqual(['gpt-6']);
+      });
+
+      it('keeps an operator lifecycle in force over a recovered model', async () => {
+        const bedrock = bedrockListing();
+        await appendProductionAbsenceHistory(bedrock.catalog);
+        await bedrock.catalog.append({
+          modelId: PROFILE_ID,
+          source: 'operator',
+          patch: { lifecycle: { status: 'deprecated', deprecationDate: '2026-10-01' } },
+          ownedGroups: ['lifecycle'],
+          effectiveFrom: new Date('2026-09-15T00:00:00Z'),
+          note: 'retired by hand',
+        });
+        toRecoveryRun(bedrock);
+
+        await runModelDiscovery(bedrock.adapters, bedrock.options);
+
+        expect(profileRowsAt(bedrock, RECOVERY_AT)).toHaveLength(1);
+        expect(await readProfile(bedrock)).toEqual({
+          lifecycle: { status: 'deprecated', deprecationDate: '2026-10-01' },
+          servedDeprecationDate: '2026-10-01',
+        });
+      });
+
+      it('leaves a seed deprecation standing under the recovery', async () => {
+        const bedrock = bedrockListing();
+        await appendProductionAbsenceHistory(bedrock.catalog);
+        const seedSunset = { status: 'deprecated' as const, deprecationDate: '2026-11-15' };
+        await appendSeedRow(bedrock.catalog, seedSunset, new Date('2026-10-01T00:00:00Z'));
+        toRecoveryRun(bedrock);
+
+        await runModelDiscovery(bedrock.adapters, bedrock.options);
+
+        expect(profileRowsAt(bedrock, RECOVERY_AT)).toHaveLength(1);
+        expect(await readProfile(bedrock)).toEqual({ lifecycle: seedSunset, servedDeprecationDate: '2026-11-15' });
+      });
+
+      it('lets a sunset two aggregators report this run land over the recovered lifecycle', async () => {
+        const vendorSunset = { status: 'deprecated' as const, deprecationDate: '2026-11-20' };
+        const bedrock = bedrockListing(
+          ['litellm', 'models.dev'].map(name =>
+            stubSource({
+              name,
+              kind: 'aggregator',
+              records: [{ modelId: PROFILE_ID, lifecycleEvidence: 'typed', patch: { lifecycle: vendorSunset } }],
+            })
+          )
+        );
+        await appendProductionAbsenceHistory(bedrock.catalog);
+        toRecoveryRun(bedrock);
+
+        const result = await runModelDiscovery(bedrock.adapters, bedrock.options);
+
+        const [row] = profileRowsAt(bedrock, RECOVERY_AT);
+        expect(row.note).toBe(
+          'discovery:litellm+models.dev@2026-12-01T10:00:00.000Z+discovery:absence-recovery@2026-12-01T10:00:00.000Z'
+        );
+        expect(row.patch.lifecycle).toEqual(vendorSunset);
+        expect(await readProfile(bedrock)).toEqual({ lifecycle: vendorSunset, servedDeprecationDate: '2026-11-20' });
+        expect(result.lifecycle.transitions).toContainEqual(
+          expect.objectContaining({ modelId: PROFILE_ID, from: 'active', to: 'deprecated', signal: 'typed' })
+        );
+      });
+
+      it('keeps a model the provider still omits deprecated, with the lifecycle credited to absence', async () => {
+        await missFor(bench, 3);
+        bench.adapters.sources = [
+          openaiSource([]),
+          stubSource({
+            name: 'models.dev',
+            kind: 'aggregator',
+            records: [{ modelId: 'gpt-6', patch: { maxOutputTokens: 64_000 } }],
+          }),
+        ];
+        bench.advance(DAY);
+
+        const result = await runModelDiscovery(bench.adapters, bench.options);
+
+        const restated = bench.catalog.rows.at(-1);
+        expect(restated?.note).toMatch(/^discovery:models\.dev@/);
+        expect(restated?.patch.lifecycle).toMatchObject({ status: 'deprecated' });
+        expect(restated?.contributors).toContainEqual({ group: 'lifecycle', source: 'absence' });
+        expect(bench.catalog.rows.some(row => row.note?.includes('absence-recovery'))).toBe(false);
+        expect(result.absence.missed).toEqual(['gpt-6']);
+      });
+
+      it('plans the recovery but writes nothing in report mode', async () => {
+        const reporting = bedrockListing([], { modelDiscoveryMode: 'report' });
+        await appendProductionAbsenceHistory(reporting.catalog);
+        const written = reporting.catalog.rows.length;
+        toRecoveryRun(reporting);
+
+        const result = await runModelDiscovery(reporting.adapters, reporting.options);
+
+        expect(result.diff).toContainEqual(
+          expect.objectContaining({ modelId: PROFILE_ID, changedKeys: ['lifecycle'] })
+        );
+        expect(reporting.catalog.rows).toHaveLength(written);
       });
     });
 
