@@ -1,4 +1,5 @@
 import type { HostBridgeApi } from './hostBridge';
+import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -657,6 +658,16 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
+  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // are refused on them.
+  installedAppsList: 'installed-apps:list',
+  installedAppsRefresh: 'installed-apps:refresh',
+  installedAppsOpen: 'installed-apps:open',
+  installedAppsUninstall: 'installed-apps:uninstall',
+  /** main -> renderer push whenever the list or a window's running state changes. */
+  installedAppsChanged: 'installed-apps:changed',
+  /** An installed app's `window.b4m` (preload/installedApp.ts); answers only installed-app main frames. */
+  installedAppBridgeRequest: 'installed-app:bridge-request',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -906,6 +917,15 @@ export interface DesktopApi {
     onPullsChanged(listener: (pulls: ModelPull[]) => void): () => void;
     /** Called with the id of the server (`local` for this computer) whose models changed. */
     onInstalledChanged(listener: (serverId: string) => void): () => void;
+  };
+  /** Installed apps (main/apps): the install UI's data and actions; no app content reaches here. */
+  installedApps: {
+    list(): Promise<InstalledAppsSnapshot>;
+    /** Re-read the install records from the server, then the list. */
+    refresh(): Promise<InstalledAppsSnapshot>;
+    open(appId: string): Promise<InstalledAppOpenResult>;
+    uninstall(appId: string): Promise<InstalledAppUninstallResult>;
+    onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
   };
   auth: {
     getState(): Promise<AuthState>;

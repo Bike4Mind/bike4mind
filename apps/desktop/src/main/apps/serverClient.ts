@@ -1,0 +1,40 @@
+import type { AppId } from '@bike4mind/common';
+
+/**
+ * The installed-apps endpoints as the runtime needs them. Responses are returned RAW (`unknown`):
+ * install records go through the tolerant client read and bundle descriptors through
+ * readAppBundle, both of which must see exactly what the server sent.
+ */
+export type InstalledAppsServer = {
+  /** One page of `GET /api/v1/installed-apps`. */
+  listInstalledApps(cursor: string | null): Promise<unknown>;
+  /** `DELETE /api/v1/installed-apps/{appId}`: revoke the install for every device. */
+  revokeInstalledApp(appId: AppId): Promise<unknown>;
+  /** `GET /api/v1/installed-apps/{appId}/bundle`: the descriptor plus short-lived download URLs. */
+  fetchBundle(appId: AppId): Promise<unknown>;
+  /** Download one bundle file from a URL the bundle response gave. Never sends credentials. */
+  downloadFile(url: string): Promise<Uint8Array>;
+};
+
+/**
+ * Why a server call failed, so the runtime can name the refusal: `signed_out` (no session, or it
+ * was revoked), `network` (no response at all) or `http` (the server answered with an error).
+ */
+export type InstalledAppsServerFailure =
+  { kind: 'signed_out' } | { kind: 'network'; message: string } | { kind: 'http'; status: number; message: string };
+
+export class InstalledAppsServerError extends Error {
+  constructor(readonly failure: InstalledAppsServerFailure) {
+    super(failure.kind === 'signed_out' ? 'Not signed in' : failure.message);
+    this.name = 'InstalledAppsServerError';
+  }
+}
+
+export function serverFailureOf(error: unknown): InstalledAppsServerFailure {
+  if (error instanceof InstalledAppsServerError) return error.failure;
+  return { kind: 'network', message: error instanceof Error ? error.message : String(error) };
+}
+
+export const INSTALLED_APPS_PATH = '/api/v1/installed-apps';
+/** The list endpoint's page size cap (PaginationQuerySchema). */
+export const INSTALLED_APPS_PAGE_LIMIT = 100;

@@ -39,6 +39,7 @@ import { persistConsoleWarnings } from './logFile';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
 import { registerSkinScheme } from './mods/skinProtocol';
 import { registerSkins } from './mods';
+import { registerInstalledApps, registerInstalledAppScheme } from './apps';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
@@ -62,6 +63,7 @@ registerMediaScheme();
 registerArtifactScheme();
 registerModelScheme();
 registerSkinScheme();
+registerInstalledAppScheme();
 
 const mainWindowState = new MainWindowStateStore(join(app.getPath('userData'), 'main-window.json'));
 
@@ -207,6 +209,10 @@ void app.whenReady().then(async () => {
   // asks it whether encryption is available on its first access.
   const auth = registerAuth();
   registerSessionHandoff(auth, app.getPath('userData'));
+  // Not awaited: its IPC waits for start-up itself, and no app window opens until asked for.
+  void registerInstalledApps({ auth, userData: app.getPath('userData'), onAuthStateChanged }).catch((error: unknown) =>
+    console.error('Installed apps failed to start', error)
+  );
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),

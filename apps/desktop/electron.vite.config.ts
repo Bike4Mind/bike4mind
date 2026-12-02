@@ -104,6 +104,8 @@ export default defineConfig(({ mode }) => {
             index: resolve(__dirname, 'src/preload/index.ts'),
             mini: resolve(__dirname, 'src/preload/mini.ts'),
             orchestrateMini: resolve(__dirname, 'src/preload/orchestrateMini.ts'),
+            // Every installed app's window (main/apps); the same import-nothing rule applies.
+            installedApp: resolve(__dirname, 'src/preload/installedApp.ts'),
           },
         },
       },
