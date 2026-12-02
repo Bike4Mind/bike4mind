@@ -546,7 +546,7 @@ describe('skipping a step', () => {
     renderRunner(t, [], { skippable: true });
     begin('ask');
     fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(SKIP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(SKIP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
   });
 
@@ -582,6 +582,7 @@ describe('jumping from the journey panel', () => {
     expect(t.advance.mock.calls.map(([input]) => input.turn)).toEqual([0, 1, 2]);
     expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'wrap', status: 'in_progress' });
     expect(useTutorialStore.getState().pendingJump).toBeNull();
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -679,7 +680,7 @@ describe('jumping from the journey panel', () => {
     jumpTo('wrap');
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('answer'));
     expect(landOn).toHaveBeenCalledWith('wrap', 's1');
-    expect(mockToast).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, { position: 'bottom-left' });
   });
 
   it('goes back to an earlier step', async () => {
@@ -697,7 +698,7 @@ describe('jumping from the journey panel', () => {
     renderRunner(t, undefined, { using: twoTurns });
     begin('intro');
     jumpTo('wrap');
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(JUMP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(JUMP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('intro');
   });
 
@@ -758,7 +759,7 @@ describe('jumping from the journey panel', () => {
     jumpTo('ask');
     await act(async () => fail(new Error('409')));
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('ask'));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
   });
 
   it('leaves a jump into another module for that module', () => {
@@ -1517,9 +1518,9 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
     expect(onChanged).toHaveBeenCalledTimes(1);
-    const [message, options] = mockToast.mock.calls.at(-1)!;
+    const [message, options] = mockToast.info.mock.calls.at(-1)!;
     expect(message).toBe(notice);
-    expect(options).toMatchObject({ testId: 'tutorial-updated-notice' });
+    expect(options).toMatchObject({ position: 'bottom-left', testId: 'tutorial-updated-notice' });
     expect(Boolean(options.action)).toBe(offersStart);
   });
 
@@ -1546,6 +1547,7 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(t.position).toHaveBeenCalled());
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -1570,8 +1572,8 @@ describe('a module that moved under a running walk', () => {
     renderRunner(t, undefined, { onChanged });
     beginAt('intro');
     act(() => useTutorialStore.getState().requestJump({ moduleId: 'demo', stepId: 'wrap' }));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(notice, expect.anything()));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(notice, expect.anything()));
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
     expect(useTutorialStore.getState().active).toBeNull();
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
