@@ -13,6 +13,7 @@ import { hostCommands, useHostCommandError } from '../host/hostCommands';
 import { hostActions, type HostAction } from '../host/hostPresentation';
 import { hostOperations, installsStartedByApp, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
+import { SavedHostKeyReview } from './HostKeyDialog';
 import { HostSignInSheet } from './HostSignInSheet';
 
 const ACTION_LABEL: Record<HostAction, string> = {
@@ -24,6 +25,7 @@ const ACTION_LABEL: Record<HostAction, string> = {
   installDesktopBuild: "Install this Desktop's version",
   signIn: 'Sign in',
   signInApp: 'Sign in',
+  reviewHostKey: 'Review host key',
   remove: 'Remove',
 };
 
@@ -143,7 +145,8 @@ function RemoveConfirmDialog({
         <DialogTitle>Remove {label}?</DialogTitle>
         <DialogContent>
           <Typography level="body-sm">
-            Its projects leave the sidebar. Nothing on that machine is changed; add it again any time.
+            Its projects leave the sidebar, and any host key you trusted for it in Desktop is forgotten, so adding it
+            again asks you to check the key again. Nothing on that machine is changed.
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -163,7 +166,7 @@ const unreachable = (action: never): never => {
   throw new Error(`Unhandled host action ${String(action)}`);
 };
 
-type Dialog = 'consent' | 'signIn' | 'remove' | ReplaceAction | null;
+type Dialog = 'consent' | 'signIn' | 'remove' | ReplaceAction | 'hostKey' | null;
 
 export type HostActionsController = {
   actions: readonly HostAction[];
@@ -221,6 +224,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
         return setDialog('signIn');
       case 'signInApp':
         return void hostCommands.signInApp(hostId);
+      case 'reviewHostKey':
+        return setDialog('hostKey');
       case 'remove':
         return setDialog('remove');
       default:
@@ -245,6 +250,7 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
         />
       )}
       {dialog === 'signIn' && <HostSignInSheet entry={entry} onClose={() => setDialog(null)} />}
+      {dialog === 'hostKey' && <SavedHostKeyReview hostId={entry.hostId} onClose={() => setDialog(null)} />}
       {(dialog === 'update' || dialog === 'installDesktopBuild') && operation.status === 'needsConfirmation' && (
         <UpdateConfirmDialog
           label={entry.label}

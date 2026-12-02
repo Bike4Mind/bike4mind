@@ -80,8 +80,11 @@ export class HostInstaller implements HostInstallDriver {
   }
 
   /** What the machine has; rejects with HostInstallError when ssh fails or the answer cannot be read. */
-  async probe(alias: string): Promise<HostProbe> {
-    const result = await this.run(alias, PROBE_SCRIPT, { timeoutMs: this.timeouts.probeMs });
+  async probe(alias: string, options: { signal?: AbortSignal } = {}): Promise<HostProbe> {
+    options.signal?.throwIfAborted();
+    const result = await this.run(alias, PROBE_SCRIPT, { timeoutMs: this.timeouts.probeMs, signal: options.signal });
+    // A cancelled probe ends like a failed one; the caller asked to stop, so that is what it hears.
+    options.signal?.throwIfAborted();
     const ssh = sshFailure(result, alias);
     if (ssh) throw new HostInstallError(ssh);
     const probe = result.code === 0 && !result.timedOut ? parseHostProbe(result.lines) : null;

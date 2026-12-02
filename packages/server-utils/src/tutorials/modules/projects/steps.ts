@@ -31,9 +31,13 @@ export const PROJECTS_STEPS: TutorialStep[] = [
     type: 'guided-point',
     placement: 'left',
     avoid: '[data-testid="create-project-submit-btn"]',
-    params: { fill: { testid: 'name-input', value: 'Website refresh' }, completeWhen: { route: '^/projects/[^/]+' } },
+    // A rerun of the tutorial finds the earlier run's project, so the sample name takes a free suffix.
+    params: {
+      fill: { testid: 'name-input', value: 'Website refresh', uniqueAmong: 'projects' },
+      completeWhen: { route: '^/projects/[^/]+' },
+    },
     title: 'Name it',
-    body: 'A sample name, Website refresh, is filled in. Change it if you like, then press Create Project.',
+    body: 'A sample name is filled in. Change it if you like, then press Create Project.',
   },
   {
     id: 'projects-files-tab',

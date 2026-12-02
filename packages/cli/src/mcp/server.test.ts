@@ -109,6 +109,16 @@ describe('restrictToolsToKeyScopes', () => {
     expect(await listedTools([scope])).toEqual(expect.arrayContaining(tools));
   });
 
+  it('lists discover_lakes but not the follow writes for a key that holds only datalake:read', async () => {
+    const names = await listedTools(['datalake:read']);
+    expect(names).toContain('discover_lakes');
+    expect(names).not.toContain('follow_lake');
+    expect(names).not.toContain('move_research_site');
+    expect(await listedTools(['datalake:write'])).toEqual(
+      expect.arrayContaining(['discover_lakes', 'follow_lake', 'unfollow_lake', 'move_research_site'])
+    );
+  });
+
   it('hides the project read tools from a key that holds only projects:write', async () => {
     const names = await listedTools(['projects:write']);
     expect(names).not.toContain('list_projects');

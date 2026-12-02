@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ghReadFiles, repositoryWrite, writesOwnRepository, type GitReader } from './ownRepository';
+import { ghReadFiles, impliedPushBranch, repositoryWrite, writesOwnRepository, type GitReader } from './ownRepository';
 
 const cwd = '/work/proj';
 const words = (command: string) => command.split(' ');
@@ -213,5 +213,61 @@ describe('writesOwnRepository', () => {
   it('refuses a default gh target when GH_REPO overrides it', async () => {
     vi.stubEnv('GH_REPO', 'other/app');
     expect(await writesOwnRepository(push('gh pr create'), gitWith({ ...origin, remote: 'origin' }))).toBe(false);
+  });
+});
+
+describe('impliedPushBranch', () => {
+  const gitWith =
+    (answers: Record<string, string>): GitReader =>
+    async (_cwd, args) =>
+      answers[args.join(' ')] ?? null;
+  const tracking = {
+    'rev-parse --abbrev-ref --symbolic-full-name @{push}': 'origin/feat/x',
+    'symbolic-ref --short refs/remotes/origin/HEAD': 'origin/main',
+  };
+  const push = (command: string) => {
+    const write = repositoryWrite(words(command), cwd);
+    if (write?.kind !== 'push') throw new Error(`not a push: ${command}`);
+    return write;
+  };
+
+  it('reads the branch a push with no refspec sends, for the default push settings', async () => {
+    expect(await impliedPushBranch(push('git push --force-with-lease'), gitWith(tracking))).toBe('feat/x');
+    expect(await impliedPushBranch(push('git push -f origin'), gitWith(tracking))).toBe('feat/x');
+    for (const pushDefault of ['simple', 'current', 'upstream', 'tracking']) {
+      const git = gitWith({ ...tracking, 'config --get push.default': pushDefault });
+      expect(await impliedPushBranch(push('git push --force-with-lease'), git), pushDefault).toBe('feat/x');
+    }
+  });
+
+  it('reads no branch when git may send another one, several, or one it cannot name', async () => {
+    const unresolved: [string, Record<string, string>][] = [
+      ['git push --force-with-lease', { ...tracking, 'config --get push.default': 'matching' }],
+      ['git push --force-with-lease', { ...tracking, 'config --get push.default': 'nothing' }],
+      [
+        'git push --force-with-lease',
+        { ...tracking, 'config --get-all remote.origin.push': 'refs/heads/*:refs/heads/*' },
+      ],
+      ['git push --force-with-lease', { ...tracking, 'config --get remote.origin.mirror': 'true' }],
+      [
+        'git push --force-with-lease',
+        { ...tracking, 'symbolic-ref --short refs/remotes/origin/HEAD': 'origin/feat/x' },
+      ],
+      ['git push --force-with-lease', { 'symbolic-ref --short refs/remotes/origin/HEAD': 'origin/main' }],
+      [
+        'git push --force-with-lease',
+        { ...tracking, 'rev-parse --abbrev-ref --symbolic-full-name @{push}': '@{push}' },
+      ],
+      ['git push -f fork', tracking],
+      ['git push -f --tags', tracking],
+      ['git push -f --follow-tags', tracking],
+      ['git push -f origin feat/x', tracking],
+    ];
+    for (const [command, answers] of unresolved) {
+      expect(
+        await impliedPushBranch(push(command), gitWith(answers)),
+        `${command} ${JSON.stringify(answers)}`
+      ).toBeNull();
+    }
   });
 });

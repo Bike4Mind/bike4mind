@@ -28,7 +28,7 @@ const TEMPLATE_ICONS: Record<WatchOverall, readonly [string, string]> = {
 };
 
 /**
- * macOS gets the lantern templates, tinted by the system for a light or dark menu bar. Bundled
+ * macOS gets the Bike4Mind mark templates, tinted by the system for a light or dark menu bar. Bundled
  * assets lose the @2x naming convention, so both scales are added to one image by hand. Elsewhere
  * template images are not a thing, so every state shows the app icon and the tooltip carries it.
  */

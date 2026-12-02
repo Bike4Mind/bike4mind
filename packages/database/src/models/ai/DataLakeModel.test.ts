@@ -1152,6 +1152,38 @@ describe('DataLakeRepository.findPublicLakes — public discover catalog', () =>
     return { privateLake, archivedPub };
   };
 
+  it('pages by a (name, id) keyset without skipping or repeating same-named lakes', async () => {
+    for (const slug of ['dup-a', 'dup-b', 'dup-c']) {
+      await dataLakeRepository.create(baseLake({ slug, name: 'Same Name', isPublic: true }));
+    }
+    await dataLakeRepository.create(baseLake({ slug: 'zulu', name: 'Zulu', isPublic: true }));
+    await dataLakeRepository.create(baseLake({ slug: 'aardvark', name: 'Aardvark', isPublic: true }));
+
+    const seen: string[] = [];
+    let after: { name: string; id: string } | undefined;
+    for (let page = 0; page < 5; page++) {
+      const { lakes, total } = await dataLakeRepository.findPublicLakes(viewer(), { limit: 2, after });
+      expect(total).toBe(5);
+      if (lakes.length === 0) break;
+      seen.push(...lakes.map(l => l.slug));
+      const last = lakes[lakes.length - 1];
+      after = { name: last.name, id: last.id };
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+    expect(seen[0]).toBe('aardvark');
+    expect(seen[4]).toBe('zulu');
+  });
+
+  it('answers an empty page for a keyset id that is not an ObjectId', async () => {
+    await seedMixed();
+    const { lakes, total } = await dataLakeRepository.findPublicLakes(viewer(), {
+      after: { name: 'Alpha Lake', id: 'not-an-id' },
+    });
+    expect(lakes).toEqual([]);
+    expect(total).toBe(2);
+  });
+
   it('returns only active, public lakes whose gate the caller passes', async () => {
     await seedMixed();
     const { lakes, total } = await dataLakeRepository.findPublicLakes(viewer());

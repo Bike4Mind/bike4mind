@@ -45,6 +45,7 @@ import {
   NOTEBOOK_ID_PATTERN,
 } from './b4mApiClient.js';
 import { RESEARCH_TOOL_META, registerResearchTools } from './researchTools.js';
+import { LAKE_FOLLOW_TOOL_META, registerLakeFollowTools } from './lakeFollowTools.js';
 import { FUNCTION_TOOL_META, registerFunctionTools } from './functionTools.js';
 import { logger } from '../utils/Logger.js';
 
@@ -133,9 +134,11 @@ export const TOOL_META: ToolMeta[] = [
     title: 'List data lakes',
     description:
       "List the data lakes the caller can reach. Pass a lake's id as dataLakeId to create_notebook to ground a notebook in it. " +
-      'The research config and proposal tools need canManage: true on the lake.',
+      'The research config and proposal tools need canManage: true on the lake. accessReason says why the caller can ' +
+      'see each lake (owner, manager, organization, shared, tag, followed or public); following a lake does not change this list.',
     scope: 'datalake:read',
   },
+  ...LAKE_FOLLOW_TOOL_META,
   { name: 'list_files', title: 'List files', description: "Search the caller's files.", scope: 'files:read' },
   {
     name: 'get_file',
@@ -547,6 +550,8 @@ function lakeSummary(l: RawDataLake) {
     status: l.status,
     fileCount: l.file_count,
     canManage: l.can_manage,
+    accessReason: l.access_reason,
+    ...(l.is_followed === undefined ? {} : { isFollowed: l.is_followed }),
   };
 }
 
@@ -1560,6 +1565,7 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     { title: meta('list_lakes').title, description: meta('list_lakes').description, inputSchema: listLakesShape },
     args => run('datalake:read', () => listLakes(client, args))
   );
+  registerLakeFollowTools(server, client, run);
 
   server.registerTool(
     'list_files',

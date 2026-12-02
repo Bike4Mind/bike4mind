@@ -100,14 +100,15 @@ import { topUpOrg } from '@server/admin/creditGrants/topUpOrg';
 
 const BODY = { credits: 100, idempotencyKey: 'idem-key-12345', reason: 'Support goodwill top-up' };
 
-function call(options: { isAdmin?: boolean; body?: object; id?: string }) {
+function call(options: { isAdmin?: boolean; impersonated?: boolean; body?: object; id?: string }) {
   const { req, res } = createMocks({
     method: 'POST',
     query: { id: options.id ?? 'org-1' },
     body: options.body ?? BODY,
   });
-  (req as unknown as { user: { isAdmin: boolean; id: string; username: string } }).user = {
+  (req as unknown as { user: { isAdmin: boolean; id: string; username: string; impersonatedBy?: string } }).user = {
     isAdmin: options.isAdmin ?? true,
+    ...(options.impersonated && { impersonatedBy: 'admin-2' }),
     id: 'admin-1',
     username: 'admin',
   };
@@ -380,7 +381,7 @@ describe('POST /api/admin/organizations/[id]/top-up - approval gate', () => {
   it('holds a top-up to an organization the admin belongs to for credits:approve_self_grant', async () => {
     approvalMocks.policy.mockResolvedValueOnce(POLICY);
     mockOrgFindById.mockResolvedValue({ id: 'org-1', userId: 'admin-1', name: 'Acme' });
-    const { res, run } = call({});
+    const { res, run } = call({ impersonated: true });
     await run();
     expect(res._getStatusCode()).toBe(202);
     expect(approvalMocks.request).toHaveBeenCalledWith(
@@ -401,7 +402,7 @@ describe('POST /api/admin/organizations/[id]/top-up - approval gate', () => {
     ['only an admin', { userId: 'owner-1', adminUserIds: ['admin-1'] }],
   ])('holds a top-up with approvals disabled when the admin is %s', async (_label, org) => {
     mockOrgFindById.mockResolvedValue({ id: 'org-1', name: 'Acme', ...org });
-    const { res, run } = call({});
+    const { res, run } = call({ impersonated: true });
     await run();
     expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: true });
     expect(res._getStatusCode()).toBe(202);
@@ -411,6 +412,16 @@ describe('POST /api/admin/organizations/[id]/top-up - approval gate', () => {
       DISABLED_POLICY
     );
     expect(mockAddCredits).not.toHaveBeenCalled();
+  });
+
+  it('runs a Super Admin top-up to their own organization at once, since they hold credits:self_grant', async () => {
+    mockOrgFindById.mockResolvedValue({ id: 'org-1', name: 'Acme', userId: 'admin-1' });
+    const { res, run } = call({});
+    await run();
+    expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: false });
+    expect(res._getStatusCode()).toBe(200);
+    expect(approvalMocks.request).not.toHaveBeenCalled();
+    expect(mockAddCredits).toHaveBeenCalled();
   });
 
   it('holds an impersonated self-grant even when the account holds credits:self_grant', async () => {

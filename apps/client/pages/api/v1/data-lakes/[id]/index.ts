@@ -23,6 +23,8 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { loadRegistryLakeStats, toPublicDataLake } from '@server/dataLakes/toPublicDataLake';
+import { lakeAccessReason } from '@server/dataLakes/lakeAccessReason';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 
 const handler = nextRouteForContract(getDataLakeContract, {
   rateLimit: rateLimit({
@@ -45,7 +47,22 @@ const handler = nextRouteForContract(getDataLakeContract, {
       logger: req.logger,
     });
     const liveStats = await loadRegistryLakeStats(lake, { fabFiles: fabFileRepository, logger: req.logger });
-    return res.json(toPublicDataLake(lake, liveStats, dataLakeService.canManageLake(lake, ctx, grants)));
+    const canManage = dataLakeService.canManageLake(lake, ctx, grants);
+    const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
+    const reason = lakeAccessReason(
+      {
+        id: lake.id,
+        isOwn: dataLakeService.isEffectiveOwner(lake, ctx, grants),
+        canManage,
+        organizationId: lake.organizationId,
+        requiredUserTag: lake.requiredUserTag,
+        requiredEntitlement: lake.requiredEntitlement,
+      },
+      caller
+    );
+    return res.json(
+      toPublicDataLake(lake, liveStats, canManage, { reason, isFollowed: followedLakeIds?.includes(lake.id) })
+    );
   });
 
 export const config = {
