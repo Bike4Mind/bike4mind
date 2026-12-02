@@ -32,8 +32,8 @@ export function useAdminAssistantSession(enabled: boolean): AdminAssistantSessio
     queryKey: ADMIN_ASSISTANT_SESSION_QUERY_KEY,
     queryFn: fetchOrCreateCurrentSession,
     enabled,
-    // The fetch can create a session, so it does not run on every focus. It still goes stale after
-    // an hour so a long-open panel picks up the fresh conversation the server hands out near expiry.
+    // The fetch can create a session, so it does not run on focus. After an hour a remount or reconnect
+    // refetches, picking up the conversation the server hands out near expiry.
     staleTime: 60 * 60_000,
     refetchOnWindowFocus: false,
     retry: 1,

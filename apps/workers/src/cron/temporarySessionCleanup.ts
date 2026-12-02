@@ -132,7 +132,7 @@ async function deleteSessionArtifacts(sessionId: string) {
   if (artifactIds.length === 0) return;
   await ArtifactContent.deleteMany({ artifactId: { $in: artifactIds } });
   await ArtifactVersion.deleteMany({ artifactId: { $in: artifactIds } });
-  await Artifact.deleteMany({ sessionId });
+  await Artifact.deleteMany({ id: { $in: artifactIds } });
 }
 
 async function deleteAttachment(file: InstanceType<typeof FabFile>, logger: Logger) {
