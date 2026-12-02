@@ -294,6 +294,32 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/[type]/[id]/index.ts', []],
   // The access checks routes outside this repo load through @server/entitlements.
   ['apps/client/server/entitlements/index.ts', []],
+  // Called by the browser on app load.
+  ['apps/client/pages/api/inbox/index.ts', []],
+  ['apps/client/pages/api/websocket/ticket.ts', []],
+  ['apps/client/pages/api/users/[id]/userInvites.ts', []],
+  ['apps/client/pages/api/help/index.ts', []],
+  ['apps/client/pages/api/sessions/shared.ts', []],
+  ['apps/client/pages/api/sessions/favorites.ts', []],
+  ['apps/client/pages/api/sessions/[id]/index.ts', []],
+  ['apps/client/pages/api/files/index.ts', []],
+  ['apps/client/pages/api/agents/index.ts', []],
+  ['apps/client/pages/api/help/recently-viewed.ts', []],
+  ['apps/client/pages/api/organizations/index.ts', []],
+  ['apps/client/pages/api/organizations/domain-suggestions.ts', []],
+  ['apps/client/pages/api/users/[id]/friend-requests.ts', []],
+  ['apps/client/pages/api/users/[id]/activities/index.ts', []],
+  ['apps/client/pages/api/gears/status.ts', []],
+  ['apps/client/pages/api/stripe/subscription-plans.ts', []],
+  // callerModelList lists models through getAvailableModels, which lives in the llm-adapters root.
+  ['apps/client/pages/api/models.ts', ['@bike4mind/llm-adapters']],
+  ['apps/client/pages/api/models/stats.ts', []],
+  ['apps/client/pages/api/modals/index.ts', []],
+  ['apps/client/pages/api/entitlements/index.ts', []],
+  ['apps/client/pages/api/v1/whats-new.ts', []],
+  ['apps/client/pages/api/analytics/log-event.ts', []],
+  ['apps/client/pages/api/analytics/visit.ts', []],
+  ['apps/client/pages/api/analytics/page.ts', []],
 ];
 
 describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = []) => {
@@ -307,6 +333,15 @@ describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = 
   it.each(FIRST_USE_PACKAGES.filter(pkg => !allowedFirstUse.includes(pkg)))('does not load %s', pkg => {
     const chain = closure.packages.get(pkg);
     expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it('reaches no models barrel or domain index', () => {
+    const dir = path.join(REPO_ROOT, 'packages/database/src');
+    const barrels = [...closure.files.keys()].filter(
+      file => file.startsWith(dir + path.sep) && /^(models\/(.+\/)?)?index\.ts$/.test(path.relative(dir, file))
+    );
+    const chains = barrels.map(file => describeChain(closure.files.get(file))).join('\n');
+    expect(barrels, `import models from @bike4mind/database/models/<domain>/<Name>Model:${chains}`).toEqual([]);
   });
 });
 
