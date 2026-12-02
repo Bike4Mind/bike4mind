@@ -150,8 +150,7 @@ describe('POST /api/v1/text-refinements', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(422);
     // The envelope defineNextRoute's ZodError path emits: a readable sentence naming the field.
-    expect(res._getJSONData()).toMatchObject({
-      name: 'UnprocessableEntityError',
+    expect(res._getJSONData()).toEqual({
       error: expect.stringContaining('at "text"'),
       request_id: expect.any(String),
     });
@@ -166,8 +165,7 @@ describe('POST /api/v1/text-refinements', () => {
     const { req, res } = post(body);
     await handler(req, res);
     expect(res._getStatusCode()).toBe(422);
-    expect(res._getJSONData()).toMatchObject({
-      name: 'UnprocessableEntityError',
+    expect(res._getJSONData()).toEqual({
       error: expect.stringContaining(`at "${field}"`),
       request_id: expect.any(String),
     });
