@@ -660,7 +660,8 @@ const adminAuditAlertsCron = runsScheduledJobs
 
 // Detection Clear-Case Digest - posts ungraded detections whose case brief concludes likely abuse to the
 // security Slack webhook (AdminSettings SlackSecurityAlertsWebhookUrl; unset = off) once a day. A failed
-// post throws into the DLQ; tomorrow's run posts a fresh digest. APP_URL builds the Detections links.
+// post or a degraded brief build throws into the DLQ; the next run does not re-cover that day, so its
+// cases are reviewed on the Detections page. APP_URL builds the Detections links.
 const detectionClearCaseDigest =
   runsScheduledJobs && detectionClearCaseDigestDeadLetter
     ? new sst.aws.Cron('detectionClearCaseDigest', {

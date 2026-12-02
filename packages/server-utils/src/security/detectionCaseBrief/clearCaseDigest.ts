@@ -4,7 +4,8 @@ import { isLikelyAbuse, type UnreviewedCase } from './unreviewedCaseBriefs';
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
  * one line per ungraded likely_abuse case with its brief headline, its masked emails and a link to the
- * Detections page, then counts only for the rest. Masked emails are the only account detail it carries.
+ * Detections page, then counts only for the rest. The only per-account field it carries is the masked
+ * email; a headline may name an email domain, which the masked email already shows.
  */
 
 export const CLEAR_CASE_DIGEST_MAX_LINES = 20;

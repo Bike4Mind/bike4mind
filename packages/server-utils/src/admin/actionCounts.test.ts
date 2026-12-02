@@ -118,7 +118,6 @@ describe('computeAdminActionCounts access gating', () => {
     expect(Object.keys(counts).sort()).toEqual([
       'approvals',
       'deadLetters',
-      'likelyAbuseDetections',
       'publishedPages',
       'signupDomainHolds',
       'signupRiskReview',
@@ -136,6 +135,7 @@ describe('computeAdminActionCounts access gating', () => {
     expect(Object.keys(counts).sort()).toEqual(
       [
         'heldSignupGrants',
+        'likelyAbuseDetections',
         'modelLifecycle',
         'publishedPages',
         'signupDomainHolds',
@@ -272,52 +272,79 @@ describe('dead letters count', () => {
 });
 
 describe('likelyAbuseDetections count', () => {
-  const supportReader = { id: 'r', isAdmin: false, adminPermissions: ['support:read'] };
+  const moderator = { id: 'r', isAdmin: false, adminPermissions: ['users:moderate'] };
   const brief = (conclusion: string) => ({ brief: { conclusion } });
+  const briefs = (cases: unknown[], deviceBaselineFailed = false) => ({
+    cases,
+    accounts: new Map(),
+    truncated: false,
+    deviceBaselineFailed,
+  });
 
   it('counts only ungraded detections whose brief concludes likely_abuse', async () => {
-    m.loadUnreviewedCaseBriefs.mockResolvedValue({
-      cases: [brief('likely_abuse'), brief('needs_review'), brief('likely_abuse'), brief('likely_legitimate')],
-      accounts: new Map(),
-      truncated: false,
-    });
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs([brief('likely_abuse'), brief('needs_review'), brief('likely_abuse'), brief('likely_legitimate')])
+    );
 
-    const counts = await computeAdminActionCounts(supportReader, 'r', NOW);
+    const counts = await computeAdminActionCounts(moderator, 'r', NOW);
 
     expect(counts.likelyAbuseDetections).toBe(2);
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
   });
 
   it('builds the briefs at most once a minute per instance and caps the count', async () => {
-    m.loadUnreviewedCaseBriefs.mockResolvedValue({
-      cases: Array.from({ length: ADMIN_ACTION_COUNT_CAP + 5 }, () => brief('likely_abuse')),
-      accounts: new Map(),
-      truncated: false,
-    });
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs(Array.from({ length: ADMIN_ACTION_COUNT_CAP + 5 }, () => brief('likely_abuse')))
+    );
 
-    const first = await computeAdminActionCounts(supportReader, 'r', NOW);
-    const withinMinute = await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 59_000));
+    const first = await computeAdminActionCounts(moderator, 'r', NOW);
+    const withinMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 59_000));
     expect(first.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
     expect(withinMinute.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(1);
 
-    await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 60_000));
+    await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 60_000));
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
   });
 
-  it('is null when the briefs cannot be built, and retries on the next poll', async () => {
-    m.loadUnreviewedCaseBriefs.mockRejectedValueOnce(new Error('db down'));
+  it('is unknown, not zero, when the device baseline could not be read', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('needs_review')], true));
 
-    const failed = await computeAdminActionCounts(supportReader, 'r', NOW);
-    const next = await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 1_000));
+    const counts = await computeAdminActionCounts(moderator, 'r', NOW);
 
-    expect(failed.likelyAbuseDetections).toBeNull();
-    expect(next.likelyAbuseDetections).toBe(0);
+    expect(counts.likelyAbuseDetections).toBeNull();
   });
 
-  it('is hidden from a delegate without support:read', async () => {
+  it('is null when the briefs cannot be built, and holds that for a minute before retrying', async () => {
+    m.loadUnreviewedCaseBriefs.mockRejectedValueOnce(new Error('db down')).mockResolvedValue(briefs([]));
+
+    const failed = await computeAdminActionCounts(moderator, 'r', NOW);
+    const withinMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 1_000));
+    const afterMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 60_000));
+
+    expect(failed.likelyAbuseDetections).toBeNull();
+    expect(withinMinute.likelyAbuseDetections).toBeNull();
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
+    expect(afterMinute.likelyAbuseDetections).toBe(0);
+  });
+
+  it('gives up on a build slower than its budget instead of holding up the other badges', async () => {
+    vi.useFakeTimers();
+    try {
+      m.loadUnreviewedCaseBriefs.mockReturnValue(new Promise(() => {}));
+
+      const pending = computeAdminActionCounts(moderator, 'r', NOW);
+      await vi.advanceTimersByTimeAsync(8_000);
+
+      expect((await pending).likelyAbuseDetections).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is hidden from a delegate who cannot grade detections', async () => {
     const counts = await computeAdminActionCounts(
-      { id: 'd', isAdmin: false, adminPermissions: ['settings:manage'] },
+      { id: 'd', isAdmin: false, adminPermissions: ['support:read'] },
       'd',
       NOW
     );

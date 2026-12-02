@@ -22,6 +22,11 @@ export type UnreviewedCaseBriefs = {
   accounts: ReadonlyMap<string, DetectionCaseAccount>;
   /** True when more ungraded detections matched than the window holds. */
   truncated: boolean;
+  /**
+   * True when the device baseline could not be read. Briefs then carry no device links, so none can
+   * conclude likely_abuse: a reader must treat the conclusions as unknown, not as "nothing found".
+   */
+  deviceBaselineFailed: boolean;
 };
 
 export type UnreviewedCaseBriefsDeps = {
@@ -48,14 +53,18 @@ export async function loadUnreviewedCaseBriefs(
 ): Promise<UnreviewedCaseBriefs> {
   const listed = await deps.listUnreviewedSince(input.since ?? EVERY_DETECTION, SHADOW_DETECTION_LIST_LIMIT + 1);
   const items = listed.slice(0, SHADOW_DETECTION_LIST_LIMIT);
-  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false };
+  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, deviceBaselineFailed: false };
 
   const { accounts, burstPeers } = await deps.listContext(items);
+  let deviceBaselineFailed = false;
   const { caseAccounts, briefs } = await deps.loadBriefs({
     items,
     burstPeers,
     accounts,
-    onDeviceSpreadError: input.onDeviceSpreadError,
+    onDeviceSpreadError: error => {
+      deviceBaselineFailed = true;
+      input.onDeviceSpreadError(error);
+    },
   });
   const briefById = new Map(briefs.map(entry => [entry.detectionId, entry.brief]));
   const cases = items.flatMap(item => {
@@ -66,6 +75,7 @@ export async function loadUnreviewedCaseBriefs(
     cases,
     accounts: new Map(caseAccounts.map(account => [account.userId, account])),
     truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT,
+    deviceBaselineFailed,
   };
 }
 

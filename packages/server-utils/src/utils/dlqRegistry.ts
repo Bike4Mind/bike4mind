@@ -680,10 +680,10 @@ const DLQ_REGISTRY = [
     sourceQueue: null,
     replay: 'unsafe',
     description: 'Retains failed daily detection clear-case digest invocations for inspection.',
-    replayNote: 'No SQS replay destination; the next daily run posts a fresh digest.',
+    replayNote:
+      "No SQS replay destination. Each run covers the 24h before its scheduled time, so a failed day's cases are not in the next digest: review them on the Detections page.",
     owner: 'Security ops',
     describe: noEntity,
-    staleWhen: 'superseded-schedule',
   },
   {
     label: 'image-moderation-review-sweep',

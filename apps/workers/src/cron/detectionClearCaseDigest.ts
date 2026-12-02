@@ -2,8 +2,10 @@
  * Posts the daily digest of ungraded likely_abuse detections to the security Slack webhook
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
- * the Detections page shows. A failed post throws, so the run lands in the DLQ.
- * Schedule: daily (infra/cron.ts detectionClearCaseDigest). APP_URL builds the links.
+ * the Detections page shows. A failed post, or briefs built without the device baseline (which can
+ * never conclude likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
+ * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
+ * consecutive runs tile. APP_URL builds the links.
  */
 import { toAbsoluteUrl } from '@bike4mind/common';
 import { adminSettingsRepository, connectDB } from '@bike4mind/database';
@@ -15,6 +17,7 @@ import {
 } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { getSettingsMap, getSettingsValue, postMessageToSlack } from '@bike4mind/utils';
+import type { ScheduledEvent } from 'aws-lambda';
 import { Resource } from 'sst';
 
 const logger = new Logger({ metadata: { service: 'detectionClearCaseDigest' } });
@@ -40,7 +43,8 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   if (!webhookUrl) return { status: 'disabled' };
 
   const since = new Date(deps.now().getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated } = await deps.loadBriefs(since);
+  const { cases, accounts, truncated, deviceBaselineFailed } = await deps.loadBriefs(since);
+  if (deviceBaselineFailed) throw new Error('Detection briefs were built without the device baseline');
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
@@ -59,7 +63,13 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   };
 }
 
-const liveDeps = (): ClearCaseDigestDeps => ({
+/** The scheduled time of an EventBridge run; a hand invocation without one uses the current time. */
+export function scheduledTime(event: Partial<Pick<ScheduledEvent, 'time'>> | undefined): Date {
+  const scheduled = event?.time ? new Date(event.time) : null;
+  return scheduled && Number.isFinite(scheduled.getTime()) ? scheduled : new Date();
+}
+
+const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
   readWebhookUrl: async () => {
     const settings = await getSettingsMap(
       { adminSettings: adminSettingsRepository },
@@ -77,12 +87,12 @@ const liveDeps = (): ClearCaseDigestDeps => ({
     }),
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
-  now: () => new Date(),
+  now: () => scheduledAt,
 });
 
-export const handler = async () => {
+export const handler = async (event?: Partial<Pick<ScheduledEvent, 'time'>>) => {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));
-  const result = await runDetectionClearCaseDigest(liveDeps());
+  const result = await runDetectionClearCaseDigest(liveDeps(scheduledTime(event)));
   logger.info('[detectionClearCaseDigest] done', result);
   return result;
 };

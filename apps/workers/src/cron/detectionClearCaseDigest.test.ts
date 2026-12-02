@@ -7,7 +7,12 @@ vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', ()
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%' } }));
 
-import { DIGEST_WINDOW_HOURS, runDetectionClearCaseDigest, type ClearCaseDigestDeps } from './detectionClearCaseDigest';
+import {
+  DIGEST_WINDOW_HOURS,
+  runDetectionClearCaseDigest,
+  scheduledTime,
+  type ClearCaseDigestDeps,
+} from './detectionClearCaseDigest';
 
 const NOW = new Date('2026-12-02T15:00:00Z');
 
@@ -31,6 +36,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
       };
 
 const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
+  deviceBaselineFailed: false,
   cases: conclusions.map((conclusion, index) => ({
     item: {
       id: String(index),
@@ -108,5 +114,24 @@ describe('runDetectionClearCaseDigest', () => {
     await runDetectionClearCaseDigest(d);
 
     expect(d.postMessage.mock.calls[0][1]).not.toContain('<');
+  });
+
+  it('throws instead of reporting a quiet day when the briefs lack the device baseline', async () => {
+    const d = deps({ loadBriefs: vi.fn(async () => ({ ...briefs('needs_review'), deviceBaselineFailed: true })) });
+
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('device baseline');
+    expect(d.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('scheduledTime', () => {
+  it('uses the EventBridge scheduled time so consecutive windows tile', () => {
+    expect(scheduledTime({ time: '2026-12-02T15:00:00Z' })).toEqual(new Date('2026-12-02T15:00:00Z'));
+  });
+
+  it('falls back to the current time for a hand invocation', () => {
+    const before = Date.now();
+    expect(scheduledTime(undefined).getTime()).toBeGreaterThanOrEqual(before);
+    expect(scheduledTime({ time: 'not a date' }).getTime()).toBeGreaterThanOrEqual(before);
   });
 });

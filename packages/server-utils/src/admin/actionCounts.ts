@@ -51,7 +51,8 @@ export type AdminActionCountContext = {
 export type AdminActionCounter = {
   /** The access needed to read the queue. */
   access: AdminActionCountAccess;
-  count: (context: AdminActionCountContext) => Promise<number>;
+  /** null: the count is unknown right now (the badge hides), without it being an error. */
+  count: (context: AdminActionCountContext) => Promise<number | null>;
   oldestAt?: () => Promise<Date | null>;
 };
 
@@ -87,28 +88,54 @@ const countDeadLetters = async ({ now, cap }: AdminActionCountContext): Promise<
 };
 
 const LIKELY_ABUSE_CACHE_MS = 60_000;
+/** Bounds how long one cold build can hold up the whole action-counts response (ms). */
+const LIKELY_ABUSE_BUILD_TIMEOUT_MS = 8_000;
 
-let likelyAbuseCache: { total: number; expiresAt: number } | null = null;
+/** `total: null` caches a failed or degraded build too, so a struggling DB is retried once a minute. */
+let likelyAbuseCache: { total: number | null; expiresAt: number } | null = null;
 
 export const resetLikelyAbuseCountCacheForTests = (): void => {
   likelyAbuseCache = null;
 };
 
+async function buildLikelyAbuseTotal(): Promise<number | null> {
+  const { cases, deviceBaselineFailed } = await loadUnreviewedCaseBriefs({
+    onDeviceSpreadError: error =>
+      Logger.warn('[Admin] Detection device baseline unreadable; likely-abuse count unknown', {
+        errorName: error instanceof Error ? error.name : typeof error,
+      }),
+  });
+  // Without the baseline no brief can conclude likely_abuse, so a 0 here would be a false all-clear.
+  return deviceBaselineFailed ? null : cases.filter(isLikelyAbuse).length;
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Ungraded detections whose case brief concludes likely_abuse. A brief takes a handful of batched reads
- * over the whole Detections window, so one result per instance serves every admin's poll for a minute.
+ * over the whole Detections window, so one result per instance (or one failure) serves every admin's
+ * poll for a minute, and a slow build gives up rather than delay every other badge.
  */
-const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext): Promise<number> => {
+const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext): Promise<number | null> => {
   if (!likelyAbuseCache || likelyAbuseCache.expiresAt <= now.getTime()) {
-    const { cases } = await loadUnreviewedCaseBriefs({
-      onDeviceSpreadError: error =>
-        Logger.warn('[Admin] Detection device baseline unreadable; counting briefs without device links', {
-          errorName: error instanceof Error ? error.name : typeof error,
-        }),
-    });
-    likelyAbuseCache = { total: cases.filter(isLikelyAbuse).length, expiresAt: now.getTime() + LIKELY_ABUSE_CACHE_MS };
+    const expiresAt = now.getTime() + LIKELY_ABUSE_CACHE_MS;
+    try {
+      likelyAbuseCache = {
+        total: await withTimeout(buildLikelyAbuseTotal(), LIKELY_ABUSE_BUILD_TIMEOUT_MS),
+        expiresAt,
+      };
+    } catch (error) {
+      likelyAbuseCache = { total: null, expiresAt };
+      throw error;
+    }
   }
-  return Math.min(likelyAbuseCache.total, cap);
+  return likelyAbuseCache.total === null ? null : Math.min(likelyAbuseCache.total, cap);
 };
 
 /** The permissions a viewer could decide an approval under; see canDecideAs in approvals/service.ts. */
@@ -147,7 +174,8 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
     count: ({ cap }) => userRepository.countPendingRiskReviews({ limit: cap }),
   },
   likelyAbuseDetections: {
-    access: 'support:read',
+    // Grading a detection takes users:moderate (pages/api/admin/shadow-detections/verdict.ts).
+    access: 'users:moderate',
     count: countLikelyAbuseDetections,
   },
   approvals: {
