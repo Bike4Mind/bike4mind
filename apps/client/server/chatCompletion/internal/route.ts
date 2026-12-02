@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { FlaggedContentError, isExpectedCompletionError } from '@bike4mind/utils';
 import { timingSafeEqual } from 'crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -99,6 +100,8 @@ export async function handleQuestProcessingFailure(
       err: updateErr,
     });
   }
+  // Outside the try: the processor may have settled the quest itself even when the write above failed.
+  await settleFeatureOperationFromQuest(questId, logger);
 }
 
 /**

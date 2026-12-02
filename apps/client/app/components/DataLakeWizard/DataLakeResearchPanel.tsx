@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -11,6 +11,9 @@ import {
   FormLabel,
   Input,
   Link,
+  Modal,
+  ModalClose,
+  ModalDialog,
   Option,
   Select,
   Stack,
@@ -21,6 +24,8 @@ import {
 import type {
   IDataLakeResearchConfigResponse,
   IDataLakeResearchRunDocument,
+  ModelInfo,
+  ModelName,
   ResearchPreset,
   ResearchItemRuleAction,
   ResearchDropBucket,
@@ -65,6 +70,7 @@ import {
   upgradeLegacyResearchLevers,
 } from '@bike4mind/common';
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
+import ModelSelection from '@client/app/components/Session/ModelSelection';
 import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels';
 
 import { SiteListsEditor } from './research/SiteListsEditor';
@@ -98,6 +104,8 @@ export interface DataLakeResearchPanelProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Absent, the held line shows no link: the host has no Proposals tab to open. */
   onReviewProposals?: () => void;
+  /** The scheduler skips a lake that is not live, so a draft lake's schedule says when it will start. */
+  lakeIsDraft?: boolean;
 }
 
 interface ItemRuleDraft {
@@ -455,6 +463,25 @@ const draftToInput = (draft: ConfigDraft): ResearchConfigInput => ({
   cadence: draft.cadence,
   reviewBacklogLimit: parseNumber(draft.reviewBacklogLimit, RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT),
 });
+
+const SITE_LIST_FIELDS = ['trustedDomains', 'reviewDomains', 'blockedDomains'] as const;
+type SiteListField = (typeof SITE_LIST_FIELDS)[number];
+
+const sameSiteList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+
+/** The site lists the form changed from what it opened with; the others may have moved since (card moves). */
+const editedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft): SiteListField[] =>
+  SITE_LIST_FIELDS.filter(field => !sameSiteList(draft[field], baseline[field]));
+
+/** The draft as the server would see it: lists the form did not touch come from the saved config. */
+const withSavedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft, saved: ConfigDraft | undefined): ConfigDraft => {
+  if (!saved) return draft;
+  const edited = new Set(editedSiteLists(draft, baseline));
+  const next = { ...draft };
+  for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) next[field] = saved[field];
+  return next;
+};
 
 /** The proposal limit also bounds auto-admits (they are proposals first), so the lower number wins. */
 const autoAdmitCapHint = (cap: string, proposalLimit: string): string => {
@@ -901,12 +928,13 @@ const JUDGED_BUCKETS: Record<
 };
 
 /** Names the judge model on a run's meta line, or null when the judge never ran. */
-const judgeLabel = (run: IDataLakeResearchRunDocument): string | null => {
+const judgeLabel = (run: IDataLakeResearchRunDocument, labels: ReadonlyMap<string, string>): string | null => {
   if (!run.judgeModel) return null;
+  const name = labels.get(run.judgeModel) ?? run.judgeModel;
   const { totals } = run;
   const judged = Object.keys(JUDGED_BUCKETS).some(key => (totals[key as keyof ResearchRunTotals] ?? 0) > 0);
-  if (judged) return `judged by ${run.judgeModel}`;
-  if (totals.judgeFailed > 0) return `judge ${run.judgeModel} unavailable`;
+  if (judged) return `judged by ${name}`;
+  if (totals.judgeFailed > 0) return `judge ${name} unavailable`;
   return null;
 };
 
@@ -939,12 +967,14 @@ export function DataLakeResearchPanel({
   onStartRun,
   onDirtyChange,
   onReviewProposals,
+  lakeIsDraft = false,
 }: DataLakeResearchPanelProps) {
   // null = the form is closed; '' = creating; an id = editing that config.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ConfigDraft>(emptyDraft);
   const [draftBaseline, setDraftBaseline] = useState<ConfigDraft>(emptyDraft);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   // Bumped each time the form opens, so a save settling late can tell whether its own session is still
   // the one on screen. `editingId` cannot: every create is '', and re-editing a row reuses its id.
@@ -989,6 +1019,7 @@ export function DataLakeResearchPanel({
   const runInFlight = !!activeRun;
   const configById = useMemo(() => new Map((configs ?? []).map(config => [config.id, config])), [configs]);
   const modelLabelById = useMemo(() => new Map(modelOptions.map(option => [option.id, option.label])), [modelOptions]);
+  const isResearchModel = useCallback((model: ModelInfo) => modelLabelById.has(model.id), [modelLabelById]);
   // The config's own `lastRunAt` is stamped when the run is queued; the newest run row, when this
   // page has it, carries the time the run began, which is what the history below shows.
   const lastRunAtByConfig = useMemo(() => {
@@ -1058,8 +1089,19 @@ export function DataLakeResearchPanel({
     if (submittedId === null) return;
     const session = formSession.current;
     const input = draftToInput(draft);
+    // An edit sends only the site lists it changed, so a move made elsewhere while the form was open survives.
+    const sent: ResearchConfigInput = { ...input };
+    if (submittedId) {
+      const edited = new Set(editedSiteLists(draft, draftBaseline));
+      for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) delete sent[field];
+      const saved = configById.get(submittedId);
+      if (saved) {
+        const effective = withSavedSiteLists(draft, draftBaseline, draftFromConfig(saved));
+        sent.autoAdmitTrusted = draft.autoAdmitTrusted && effective.trustedDomains.length > 0;
+      }
+    }
     try {
-      if (submittedId) await onUpdate(submittedId, input);
+      if (submittedId) await onUpdate(submittedId, sent);
       else await onCreate(input);
     } catch {
       // The mutation toasts its own refusal; staying open keeps the draft for a retry.
@@ -1090,12 +1132,14 @@ export function DataLakeResearchPanel({
 
   const formOpen = editingId !== null;
   const saveBusy = editingId ? savingConfigId === editingId : !!isCreating;
-  const errors = validateDraft(draft);
+  const editedConfig = editingId ? configById.get(editingId) : undefined;
+  const errors = validateDraft(
+    withSavedSiteLists(draft, draftBaseline, editedConfig ? draftFromConfig(editedConfig) : undefined)
+  );
   const duplicateRows = duplicateRuleRows(draft.itemRules);
   const missingRequired =
     !draft.name.trim() || !draft.query.trim() || (draft.source === 'feed' && !draft.feedUrl.trim());
   const canSave = !missingRequired && Object.keys(errors).length === 0;
-  const editedConfig = editingId ? configById.get(editingId) : undefined;
   // A run reads the SAVED config, so running mid-edit would run something other than what is on screen.
   const hasUnsavedEdits = !!editedConfig && JSON.stringify(draft) !== JSON.stringify(draftFromConfig(editedConfig));
   // A saved model this picker no longer lists (retired, disabled, filtered) must still render as
@@ -1256,6 +1300,11 @@ export function DataLakeResearchPanel({
                       ? `Paused. Runs ${SCHEDULE_CADENCE_LABEL[cadence]} when resumed.`
                       : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
                   </Typography>
+                  {lakeIsDraft && !schedulePaused && (
+                    <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-draft">
+                      Scheduled runs start when the lake goes live.
+                    </Typography>
+                  )}
                   {atOrOverBacklogLimit && !schedulePaused && (
                     <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-held">
                       {`Held: ${pendingProposals} proposals are waiting. Scheduled runs resume when fewer than ${reviewBacklogLimit} are waiting.`}
@@ -1560,30 +1609,79 @@ export function DataLakeResearchPanel({
             >
               <FormControl size="sm">
                 <FormLabel>Relevance model</FormLabel>
-                <Select
-                  value={draft.model}
-                  onChange={(_e, value) => setField('model')(value ?? '')}
-                  slotProps={{ button: { 'data-testid': 'datalake-research-model-select' } }}
+                <Button
+                  variant="outlined"
+                  color="neutral"
+                  size="sm"
+                  onClick={() => setModelPickerOpen(true)}
+                  data-testid="datalake-research-model-select"
+                  sx={{ justifyContent: 'flex-start', fontWeight: 'normal' }}
                 >
-                  <Option value="">{defaultModelLabel}</Option>
-                  {orphanModelId && (
-                    <Option value={orphanModelId} disabled>
-                      {`${orphanModelId} (not offered for research)`}
-                    </Option>
-                  )}
-                  {modelOptions.map(option => (
-                    <Option key={option.id} value={option.id}>
-                      {option.label}
-                    </Option>
-                  ))}
-                </Select>
+                  {draft.model ? (modelLabelById.get(draft.model) ?? draft.model) : defaultModelLabel}
+                </Button>
+                {orphanModelId && (
+                  <FormHelperText data-testid="datalake-research-model-orphan">
+                    {`"${orphanModelId}" is no longer offered for research. Pick another model or use the default.`}
+                  </FormHelperText>
+                )}
                 <FormHelperText>
                   {draft.source === 'feed'
                     ? 'Judges each new feed item.'
                     : 'Judges each search result before it is fetched.'}{' '}
-                  Models are listed in recommended order, not by price. A cheaper model costs less per run and reads
-                  less carefully.
+                  A cheaper model costs less per run and reads less carefully.
                 </FormHelperText>
+                {modelPickerOpen && (
+                  <Modal
+                    open
+                    onClose={() => setModelPickerOpen(false)}
+                    sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ModalDialog
+                      data-testid="datalake-research-model-modal"
+                      sx={{
+                        width: 'min(820px, 92vw)',
+                        height: '85vh',
+                        maxWidth: '92vw',
+                        maxHeight: 'none',
+                        p: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <ModalClose data-testid="datalake-research-model-close" />
+                      <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
+                        <ModelSelection
+                          model={(draft.model || RESEARCH_RELEVANCE_MODEL_DEFAULT) as ModelName}
+                          setModel={id =>
+                            setField('model')(!draft.model && id === RESEARCH_RELEVANCE_MODEL_DEFAULT ? '' : id)
+                          }
+                          hideManageModels
+                          onSelectionComplete={() => setModelPickerOpen(false)}
+                          imageModel={false}
+                          modelFilter="text"
+                          isModelSelectable={isResearchModel}
+                          stickyHeader={
+                            <Stack direction="row" alignItems="center" spacing={1} sx={{ pr: 5, pb: 1 }}>
+                              <Typography level="title-md" sx={{ flex: 1 }}>
+                                Relevance model
+                              </Typography>
+                              <Button
+                                size="sm"
+                                variant="plain"
+                                onClick={() => {
+                                  setField('model')('');
+                                  setModelPickerOpen(false);
+                                }}
+                                data-testid="datalake-research-model-use-default"
+                              >
+                                Use default
+                              </Button>
+                            </Stack>
+                          }
+                        />
+                      </Box>
+                    </ModalDialog>
+                  </Modal>
+                )}
               </FormControl>
 
               {draft.cadence !== 'off' && (
@@ -1856,7 +1954,7 @@ export function DataLakeResearchPanel({
                     {runConfigLabel(run, configById)}
                   </Typography>
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-run-when">
-                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run)]
+                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run, modelLabelById)]
                       .filter(Boolean)
                       .join(' \u00b7 ')}
                   </Typography>

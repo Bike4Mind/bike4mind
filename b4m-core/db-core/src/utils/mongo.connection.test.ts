@@ -12,11 +12,6 @@ const { connection, connect, ping, logger } = vi.hoisted(() => {
 
 vi.mock('mongoose', () => ({ default: { connection, connect } }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { withMetadata: () => logger, info: vi.fn() } }));
-vi.mock('../certs/documentdb-cert-manager', () => ({
-  isDocumentDBConnection: (url: string) => url.includes('docdb'),
-  getDocumentDBCertificate: () => ({ certPath: '/tmp/test-ca.pem', certExists: true }),
-  addCertificateToUri: (url: string) => `${url}?tlsCAFile=/tmp/test-ca.pem`,
-}));
 
 const atlasUrl = 'mongodb://atlas.example/test';
 const networkError = () =>
@@ -36,7 +31,7 @@ describe('connectDB connection lifecycle', () => {
       'VERCEL',
       'MONGODB_MAX_IDLE_TIME_MS',
       'MONGODB_MAX_POOL_SIZE',
-      'USE_DOCUMENTDB_COMPATIBILITY',
+      'MONGODB_MIGRATOR_BUILDS_INDEXES',
     ]) {
       vi.stubEnv(key, undefined);
     }
@@ -78,36 +73,6 @@ describe('connectDB connection lifecycle', () => {
     expect(ping).not.toHaveBeenCalled();
   });
 
-  it('preserves DocumentDB expiry and retryable-write settings', async () => {
-    const { connectDB } = await import('./mongo');
-    await connectDB('mongodb://docdb.example/test');
-    expect(connect).toHaveBeenCalledWith(
-      'mongodb://docdb.example/test?tlsCAFile=/tmp/test-ca.pem',
-      expect.objectContaining({ maxIdleTimeMS: 30_000, retryWrites: false })
-    );
-  });
-
-  it('warns once per process that DocumentDB is deprecated', async () => {
-    const { connectDB, DOCUMENTDB_DEPRECATION_WARNING } = await import('./mongo');
-    await connectDB('mongodb://docdb.example/test');
-    connection.readyState = 0;
-    await connectDB('mongodb://docdb.example/test');
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(DOCUMENTDB_DEPRECATION_WARNING);
-  });
-
-  it('warns that DocumentDB is deprecated when the compatibility flag is on', async () => {
-    vi.stubEnv('USE_DOCUMENTDB_COMPATIBILITY', 'true');
-    const { connectDB, DOCUMENTDB_DEPRECATION_WARNING } = await import('./mongo');
-    await connectDB(atlasUrl);
-    expect(logger.warn).toHaveBeenCalledWith(DOCUMENTDB_DEPRECATION_WARNING);
-  });
-
-  it('does not warn about DocumentDB on a MongoDB connection', async () => {
-    const { connectDB, DOCUMENTDB_DEPRECATION_WARNING } = await import('./mongo');
-    await connectDB(atlasUrl);
-    expect(logger.warn).not.toHaveBeenCalledWith(DOCUMENTDB_DEPRECATION_WARNING);
-  });
-
   it.each(['0', '15000'])('honors the idle-time environment override %s', async idleTime => {
     vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', 'test-function');
     vi.stubEnv('MONGODB_MAX_IDLE_TIME_MS', idleTime);
@@ -121,6 +86,34 @@ describe('connectDB connection lifecycle', () => {
     const { connectDB } = await import('./mongo');
     await connectDB(atlasUrl);
     expect(connect.mock.calls[0][1]).toMatchObject({ maxIdleTimeMS: Number(idleTime), minPoolSize: 1 });
+  });
+
+  it('skips on-connect collection and index builds where the migrator builds them', async () => {
+    vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', 'test-function');
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', 'true');
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl);
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: false, autoCreate: false });
+  });
+
+  it.each([
+    ['a Lambda on a stage without the migrator', 'test-function', undefined],
+    ['a long-running process', undefined, undefined],
+    ['an unrecognised flag value', 'test-function', '1'],
+  ])('keeps on-connect index builds for %s', async (_label, functionName, flag) => {
+    vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', functionName);
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', flag);
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl);
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true });
+    expect(connect.mock.calls[0][1]).not.toHaveProperty('autoCreate');
+  });
+
+  it('lets a caller turn the on-connect builds back on', async () => {
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', 'true');
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl, undefined, { autoIndex: true, autoCreate: true });
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true, autoCreate: true });
   });
 
   it('merges caller pool overrides last', async () => {

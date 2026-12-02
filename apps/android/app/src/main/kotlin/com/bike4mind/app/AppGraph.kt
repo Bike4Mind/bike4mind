@@ -8,13 +8,16 @@ import com.bike4mind.app.calendar.BusyBlockPermissionStore
 import com.bike4mind.app.calendar.BusyBlockSyncWorker
 import com.bike4mind.app.calendar.CalendarBusyBlockReader
 import com.bike4mind.app.capture.MediaAudioRecorder
+import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
+import com.bike4mind.app.media.downloadStorageFile
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
 import com.bike4mind.app.storage.KeystoreTokenStore
 import com.bike4mind.client.apis.AIApi
 import com.bike4mind.client.apis.AccountApi
+import com.bike4mind.client.apis.ArtifactsApi
 import com.bike4mind.client.apis.SessionsApi
 import com.bike4mind.client.models.GetClientConfigResponse200
 import com.bike4mind.kit.account.AccountDeletionController
@@ -36,6 +39,10 @@ import com.bike4mind.kit.capture.ComposerAttachments
 import com.bike4mind.kit.capture.TranscriptionWire
 import com.bike4mind.kit.capture.TurnSender
 import com.bike4mind.kit.capture.VoiceDictation
+import com.bike4mind.kit.artifacts.ArtifactDetailController
+import com.bike4mind.kit.artifacts.ArtifactDocuments
+import com.bike4mind.kit.artifacts.ArtifactListController
+import com.bike4mind.kit.artifacts.ArtifactsRepository
 import com.bike4mind.kit.auth.AuthApi
 import com.bike4mind.kit.auth.AuthSession
 import com.bike4mind.kit.auth.AuthorizationRequest
@@ -52,7 +59,10 @@ import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.media.FileMediaListCache
+import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
+import com.bike4mind.kit.media.MediaExportController
+import com.bike4mind.kit.media.MediaExporter
 import com.bike4mind.kit.media.MediaFirstPageStore
 import com.bike4mind.kit.media.MediaGalleryController
 import com.bike4mind.kit.media.MediaItem
@@ -68,6 +78,11 @@ import com.bike4mind.kit.push.PushRegistrationCoordinator
 import com.bike4mind.kit.push.PushTokenWire
 import com.bike4mind.kit.realtime.RealtimeConnection
 import com.bike4mind.kit.sessions.SessionsRepository
+import com.bike4mind.kit.studio.FileGenerationStore
+import com.bike4mind.kit.studio.GenerationTracker
+import com.bike4mind.kit.studio.StudioCreateController
+import com.bike4mind.kit.studio.StudioModelCatalog
+import com.bike4mind.kit.studio.StudioWire
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
@@ -77,6 +92,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 
 /**
  * Every long-lived object, wired once per server. Twin of apps/ios Bike4Mind/AppModel.swift: the screens get
@@ -110,6 +126,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         SessionsApi(environment.baseUrl, engine) { transport.install(it) },
         AIApi(environment.baseUrl, engine) { transport.install(it) },
     )
+    private val artifacts = ArtifactsRepository(ArtifactsApi(environment.baseUrl, engine) { transport.install(it) })
     private val briefs = BriefWire(environment, http)
     private val busyBlocks = BusyBlocksWire(environment, http)
     val busyBlockPermissions = BusyBlockPermissionStore(appContext)
@@ -182,19 +199,56 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     fun busyBlockBrief(scope: CoroutineScope) =
         BusyBlockBriefController(busyBlocks, busyBlockSyncer, scope) { enabled -> BusyBlockSyncWorker.follow(appContext, enabled) }
 
+    fun artifactList(scope: CoroutineScope) = ArtifactListController(artifacts, scope)
+
+    fun artifactDetail(id: String, scope: CoroutineScope) = ArtifactDetailController(id, artifacts, scope)
+
+    /** The artifact in the web app, for the types (and the moments) the native viewer cannot draw. */
+    fun artifactFullVersionUrl(id: String): String = ArtifactDocuments.fullVersionUrl(environment, id)
+
     fun mediaGallery(scope: CoroutineScope) = MediaGalleryController(media, mediaFirstPages, scope)
 
     fun mediaDetail(item: MediaItem, scope: CoroutineScope) = MediaDetailController(item, media, scope)
+
+    val mediaGallerySaver = MediaGallerySaver(appContext)
+
+    /** xml/capture_paths.xml shares this folder with the share sheet. */
+    private val mediaExports = File(appContext.cacheDir, "exports")
+
+    fun mediaExport(scope: CoroutineScope) = MediaExportController(
+        MediaExporter(media, { url, target -> downloadStorageFile(storageHttp, url, target) }, mediaExports),
+        mediaGallerySaver::save,
+        scope,
+    )
+
+    fun lineage(fileId: String, scope: CoroutineScope) = LineageController(fileId, media, scope)
+
+    private val studio = StudioWire(environment, http)
+
+    // Generations outlive the Studio screen that started them, so they are followed from this scope.
+    private val studioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The Studio model lists for this account, kept for the session. */
+    private val studioModels = StudioModelCatalog(studio::models, { session.accessToken()?.let(AccountProfile::userId) })
+
+    /** What Studio is making; resumed when Studio opens, one store per server like the tokens. */
+    val generations = GenerationTracker(studio, FileGenerationStore(File(appContext.filesDir, "studio"), environment), studioScope)
+
+    fun studioCreate(scope: CoroutineScope) = StudioCreateController(studio, studioModels, generations, scope)
 
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see
      * this one's gallery, from memory or disk, and its calendar trigger must never write to the next account.
      */
     suspend fun onSessionEnded() {
+        val generationReset = generations.beginReset()
         BusyBlockSyncWorker.endSession(appContext, busyBlockSyncer::reset)
         capture.discardAll()
         mediaFirstPages.invalidate()
+        studioModels.invalidate()
+        generationReset.await()
         mediaImages.clear()
+        withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
     }
 
     fun settings(scope: CoroutineScope) = SettingsController(account, scope)
@@ -296,6 +350,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     fun close() {
         agentRunMonitor.stopAll()
         agentRunScope.cancel()
+        studioScope.cancel()
         authHttp.close()
         http.close()
         storageHttp.close()

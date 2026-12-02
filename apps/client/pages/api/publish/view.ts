@@ -7,7 +7,7 @@ import { checkShareGrant, checkVisibility, toPublishUser } from '@server/service
 import { parsePublishPath, segmentsFromViewerPathname } from '@server/services/publish/parsePublishPath';
 import { requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
-import type { PublishVisibility } from '@bike4mind/common';
+import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { hasQualifyingSocialParty } from '@server/services/gears/socialParty';
 
 /** Record an admitted signed-in view reported by the bundle wrapper widget.
@@ -24,6 +24,7 @@ type ViewLean = {
   publicId: string;
   ownerId: string;
   verifiedExternalViewCount?: number;
+  tier: PublishScopeTier;
   scopeId: string;
   visibility: PublishVisibility;
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
@@ -60,7 +61,9 @@ const handler = baseApi({ auth: false })
           : { publicId: resolved.publicId, 'source.kind': resolved.kind, deletedAt: null };
 
     const artifact = await PublishedArtifact.findOne(query)
-      .select('publicId ownerId scopeId visibility accessGate.kind accessGate.allowedDomains verifiedExternalViewCount')
+      .select(
+        'publicId ownerId tier scopeId visibility accessGate.kind accessGate.allowedDomains verifiedExternalViewCount'
+      )
       .lean<ViewLean>();
     if (!artifact) return res.status(404).json({ error: 'Not found' });
 

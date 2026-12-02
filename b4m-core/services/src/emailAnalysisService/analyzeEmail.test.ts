@@ -15,7 +15,7 @@ describe('emailAnalysisService - analyzeEmail', () => {
     mockAdapters = {
       llm: {
         backend: {
-          currentModel: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+          currentModel: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
           complete: vi.fn(),
           getModelInfo: vi.fn(),
         },
@@ -85,7 +85,7 @@ John`,
 
       // Verify complete is called correctly
       expect(mockAdapters.llm.backend.complete).toHaveBeenCalledWith(
-        ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+        ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
         expect.arrayContaining([
           expect.objectContaining({
             role: 'user',

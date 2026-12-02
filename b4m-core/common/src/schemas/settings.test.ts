@@ -218,7 +218,7 @@ describe('releaseNotesConfig', () => {
   it('defaults to disabled', () => {
     expect(settingsMap.releaseNotesConfig.schema.parse('{}')).toEqual({
       enabled: false,
-      modelId: 'gpt-4o-mini',
+      modelId: 'gpt-6-luna',
       embargoHours: 12,
       denylist: [],
     });
@@ -240,7 +240,6 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = new Set(userReadableSettingKeys());
       for (const adminOnly of [
         'sreAgentConfig',
-        'secopsTriageConfig',
         'contextTelemetryAlerts',
         'prReportIdentityMap',
         'prReportRepo',

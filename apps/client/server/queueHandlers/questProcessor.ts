@@ -1,5 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -31,6 +32,7 @@ import {
   fallbackLakeSettingsRepository,
   latticeModelRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
@@ -184,6 +186,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -398,6 +401,7 @@ export async function processQuest(
         ...(frozen ? { errorCode: SPEND_FROZEN_ERROR_CODE } : {}),
       });
       await liveActivity.end('failed');
+      await settleFeatureOperationFromQuest(params.questId, logger);
       return;
     }
 
@@ -494,6 +498,7 @@ export async function processQuest(
     throw error;
   }
   await liveActivity.end();
+  await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({
     user,

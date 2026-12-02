@@ -28,8 +28,8 @@ vi.mock('../models/Subscription', () => ({
     findActiveSubscriptionsByOwners: findActiveSubscriptionsByOwnersMock,
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findPlanHolderOrgIds: findPlanHolderOrgIdsMock },
 }));
 vi.mock('@bike4mind/utils', () => ({

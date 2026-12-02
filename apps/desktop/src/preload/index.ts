@@ -1,4 +1,4 @@
-import type { RolePolicy, TaskAction } from '@shared/orchestration';
+import type { RolePolicy } from '@shared/orchestration';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
@@ -7,6 +7,7 @@ import type { AccountSelection } from '@shared/account';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type {
   ChatArtifactPublishProgress,
+  ChatArtifactListQuery,
   ChatArtifactPublishRequest,
   ChatAttachmentInput,
   ChatFilePathAction,
@@ -83,10 +84,19 @@ const api: DesktopApi = {
     addSshHost: alias => ipcRenderer.invoke(IPC_CHANNELS.hostSshAdd, alias),
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
-    onInstallProgress: listener => {
+    onInstallProgress: (listener, onSnapshot) => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
+      let live = true;
       ipcRenderer.on(IPC_CHANNELS.hostInstallProgress, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      // Main replies after every step it sent before computing the snapshot, and sends later steps after it.
+      ipcRenderer
+        .invoke(IPC_CHANNELS.hostInstallProgressReplay)
+        .then((unfinished: HostInstallProgressEvent[]) => live && onSnapshot(unfinished))
+        .catch((error: unknown) => console.warn('Could not read install progress', error));
+      return () => {
+        live = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      };
     },
   },
   library: {
@@ -282,6 +292,8 @@ const api: DesktopApi = {
     },
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
+    getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
+    setShellSandbox: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),
@@ -289,8 +301,6 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatSetModelSettings, modelId, settings),
     getModelLoadOffer: (modelId: string, draftTokens?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetModelLoadOffer, modelId, draftTokens),
-    setSessionPinned: (sessionId: string, pinned: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionPinned, sessionId, pinned),
     setSessionOrchestratorLabel: (sessionId: string, label: OrchestratorLabel) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionOrchestratorLabel, sessionId, label),
     setSessionOrchestrate: (sessionId: string, orchestrate: boolean, budgetCredits?: number) =>
@@ -301,13 +311,13 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatRaiseRunBudget, sessionId, budgetCredits),
     getRolePolicy: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetRolePolicy),
     setRolePolicy: (policy: RolePolicy) => ipcRenderer.invoke(IPC_CHANNELS.chatSetRolePolicy, policy),
-    taskAction: (sessionId: string, action: TaskAction) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatTaskAction, sessionId, action),
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
     exportSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.chatListSessions),
     createSession: (request?: CreateSessionRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatCreateSession, request),
+    continueAsLocalCopy: (sessionId: string, attachmentIds?: readonly string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatContinueAsLocalCopy, sessionId, attachmentIds),
     updateProject: (request: UpdateProjectRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatUpdateProject, request),
     pickProjectDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.chatPickProjectDirectory),
     launchSignals: () => ipcRenderer.invoke(IPC_CHANNELS.chatLaunchSignals),
@@ -330,9 +340,6 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.chatLoopChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLoopChanged, handler);
     },
-    clearContext: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatClearContext, sessionId),
-    compactContext: (sessionId: string, focus?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatCompactContext, sessionId, focus),
     suggestNextPrompt: (sessionId: string, model?: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSuggestNextPrompt, sessionId, model ?? null),
     getRunSpend: (rootSessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetRunSpend, rootSessionId),
@@ -365,8 +372,12 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatReadFilePath, sessionId, path),
     filePathAction: (sessionId: string, path: string, action: ChatFilePathAction) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatFilePathAction, sessionId, path, action),
-    listArtifacts: () => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts),
+    listArtifacts: (query?: ChatArtifactListQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts, query),
+    artifactCounts: () => ipcRenderer.invoke(IPC_CHANNELS.chatArtifactCounts),
     readArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifact, artifactId),
+    listArtifactVersions: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifactVersions, artifactId),
+    readArtifactVersion: (artifactId: string, version: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactVersion, artifactId, version),
     publishArtifact: (request: ChatArtifactPublishRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatPublishArtifact, request),
     readArtifactPublishState: (artifactId: string) =>
@@ -579,6 +590,12 @@ const api: DesktopApi = {
       const handler = () => listener();
       ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
+    },
+    watchWebChat: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.claudeImportWatchWebChat, sessionId),
+    onSessionUpdated: listener => {
+      const handler = (_event: unknown, sessionId: string) => listener(sessionId);
+      ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
     },
   },
   pullRequests: {

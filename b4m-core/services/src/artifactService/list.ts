@@ -11,6 +11,8 @@ const listArtifactsSchema = z.object({
   sessionId: z.string().optional(),
   identifier: z.string().min(1).optional(),
   tags: z.array(z.string()).optional(),
+  /** Rows carrying any of these tags are left out; combines with `tags` on the same field. */
+  excludeTags: z.array(z.string()).optional(),
   search: z.string().optional(),
   limit: z.number().min(1).max(100).prefault(20),
   offset: z.number().min(0).prefault(0),
@@ -40,6 +42,7 @@ export const list = async (userId: string, parameters: ListArtifactsParameters, 
     sessionId,
     identifier,
     tags,
+    excludeTags,
     search,
     limit,
     offset,
@@ -62,9 +65,10 @@ export const list = async (userId: string, parameters: ListArtifactsParameters, 
   if (identifier !== undefined) {
     Object.assign(filter, identifierFilter(identifier));
   }
-  if (tags && tags.length > 0) {
-    filter.tags = { $in: tags };
-  }
+  const tagFilter: Record<string, string[]> = {};
+  if (tags && tags.length > 0) tagFilter.$in = tags;
+  if (excludeTags && excludeTags.length > 0) tagFilter.$nin = excludeTags;
+  if (Object.keys(tagFilter).length > 0) filter.tags = tagFilter;
 
   // Handle deleted artifacts
   if (!includeDeleted) {

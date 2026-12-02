@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +48,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.briefs.Brief
+import com.bike4mind.kit.briefs.BriefController
 import com.bike4mind.kit.briefs.BriefDecision
 import com.bike4mind.kit.briefs.BriefDecisionEdit
 import com.bike4mind.kit.briefs.BriefDecisionOutcome
@@ -119,55 +120,69 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.brief_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) },
                 actions = {
-                    TextButton(
+                    TopBarIconButton(
+                        icon = R.drawable.ic_mic,
+                        label = stringResource(R.string.brief_followup_dictate),
                         onClick = {
                             val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                             if (allowed) model.dictation.start() else microphone.launch(Manifest.permission.RECORD_AUDIO)
                         },
                         enabled = !state.composing,
                         modifier = Modifier.testTag("brief-followup-dictate-btn"),
-                    ) { Text(stringResource(R.string.brief_followup_dictate)) }
-                    TextButton(onClick = controller::load, modifier = Modifier.testTag("brief-refresh-btn")) { Text(stringResource(R.string.action_refresh)) }
+                    )
                 },
             )
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // The first load shows its own spinner; after that a pull reloads whatever is on screen.
+        PullToRefreshBox(
+            isRefreshing = state.refreshing && !state.loading,
+            onRefresh = controller::load,
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("brief-pull-refresh"),
+        ) {
             val brief = state.brief
-            when {
-                state.loading && brief == null -> Centered(tag = "brief-loading") { CircularProgressIndicator() }
-                brief == null && state.error != null -> Notice(
-                    title = stringResource(R.string.brief_load_failed),
-                    body = state.error,
-                    action = stringResource(R.string.action_try_again) to controller::load,
-                    tag = "brief-error",
-                    actionTag = "brief-retry-btn",
-                )
-                brief == null -> Notice(
-                    title = stringResource(R.string.brief_empty_title),
-                    body = stringResource(R.string.brief_empty_body),
-                    action = stringResource(R.string.brief_compose) to controller::compose,
-                    tag = "brief-empty",
-                    actionTag = "brief-compose-btn",
-                )
-                else -> BriefContent(
-                    brief,
-                    state,
-                    onCompose = controller::compose,
-                    onLoad = controller::load,
-                    onOpenSession = onOpenSession,
-                    followUps = FollowUpActions(
-                        busy = state.followUpBusy,
-                        errors = state.followUpErrors,
-                        onResolve = { decision, outcome -> controller.resolveFollowUp(decision, outcome, handOff) },
-                        onEdit = { decision, edit, onSaved -> controller.editFollowUp(decision, edit, onSaved) },
-                        onOpenMail = handOff,
-                    ),
-                )
-            }
+            // Only a non-empty ready brief scrolls by itself; every other state is a notice.
+            val scrolls = brief != null && brief.status == BriefStatus.READY && !brief.isEmpty
+            if (scrolls) BriefBody(state, controller, onOpenSession, handOff) else Pullable { BriefBody(state, controller, onOpenSession, handOff) }
         }
+    }
+}
+
+@Composable
+private fun BriefBody(state: BriefState, controller: BriefController, onOpenSession: (String) -> Unit, handOff: (BriefDraftReply) -> Unit) {
+    val brief = state.brief
+    when {
+        state.loading && brief == null -> Centered(tag = "brief-loading") { CircularProgressIndicator() }
+        brief == null && state.error != null -> Notice(
+            title = stringResource(R.string.brief_load_failed),
+            body = state.error,
+            action = stringResource(R.string.action_try_again) to controller::load,
+            tag = "brief-error",
+            actionTag = "brief-retry-btn",
+        )
+        brief == null -> Notice(
+            title = stringResource(R.string.brief_empty_title),
+            body = stringResource(R.string.brief_empty_body),
+            action = stringResource(R.string.brief_compose) to controller::compose,
+            tag = "brief-empty",
+            actionTag = "brief-compose-btn",
+        )
+        else -> BriefContent(
+            brief,
+            state,
+            onCompose = controller::compose,
+            onLoad = controller::load,
+            onOpenSession = onOpenSession,
+            followUps = FollowUpActions(
+                busy = state.followUpBusy,
+                errors = state.followUpErrors,
+                onResolve = { decision, outcome -> controller.resolveFollowUp(decision, outcome, handOff) },
+                onEdit = { decision, edit, onSaved -> controller.editFollowUp(decision, edit, onSaved) },
+                onOpenMail = handOff,
+            ),
+        )
     }
 }
 

@@ -16,14 +16,13 @@ const { getSettingsMapMock, findActiveUserSubscriptions, findActiveSubscriptions
     };
   });
 
-const { findBySidMock, findByClientIds } = vi.hoisted(() => ({ findBySidMock: vi.fn(), findByClientIds: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  authSessionRepository: { findBySid: findBySidMock },
-  oauthClientRepository: { findByClientIds },
+const { findByClientIds } = vi.hoisted(() => ({ findByClientIds: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({ oauthClientRepository: { findByClientIds } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findPlanHolderOrgIds },
 }));
-vi.mock('@bike4mind/utils', async () => {
+vi.mock('@bike4mind/utils/settings', async () => {
   const { getSettingsValue } = await import('../../../../b4m-core/utils/src/settings');
   return { getSettingsMap: getSettingsMapMock, getSettingsValue };
 });
@@ -491,31 +490,29 @@ describe('assertApiKeyAccessAllowed', () => {
 });
 
 describe('assertCliSessionAllowed', () => {
+  const CLI_SESSION = { createdVia: 'device', clientId: 'b4m-cli' };
+  const BROWSER_SESSION = { createdVia: 'otc', clientId: null };
+
   it('refuses a device-flow CLI session the setting denies', async () => {
-    findBySidMock.mockResolvedValue({ createdVia: 'device', clientId: 'b4m-cli' });
-    const error = await gate.assertCliSessionAllowed(USER, 'sid-1').catch((error: unknown) => error);
+    const error = await gate.assertCliSessionAllowed(USER, CLI_SESSION).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(ForbiddenError);
     expect((error as Error).message).toBe(gate.CLI_ACCESS_DENIED_MESSAGE);
-    expect(findBySidMock).toHaveBeenCalledWith('sid-1');
   });
 
   it('admits a device-flow CLI session for a credit buyer', async () => {
-    findBySidMock.mockResolvedValue({ createdVia: 'device', clientId: 'b4m-cli' });
-    await expect(gate.assertCliSessionAllowed(CREDIT_BUYER, 'sid-1')).resolves.toBeUndefined();
-    await expect(
-      gate.assertCliSessionAllowed(CREDIT_BUYER, undefined, { requireApiAccess: true })
-    ).resolves.toBeUndefined();
+    await expect(gate.assertCliSessionAllowed(CREDIT_BUYER, CLI_SESSION)).resolves.toBeUndefined();
+    await expect(gate.assertCliSessionAllowed(CREDIT_BUYER, null, { requireApiAccess: true })).resolves.toBeUndefined();
   });
 
   it.each(OAUTH_DEVICE_CLIENT_IDS)('refuses a session identified only by known client %s', async clientId => {
-    findBySidMock.mockResolvedValue({ createdVia: 'legacy-migration', clientId });
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      gate.assertCliSessionAllowed(USER, { createdVia: 'legacy-migration', clientId })
+    ).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it('leaves browser sessions alone without reading settings or subscriptions', async () => {
     setMode('disabled');
-    findBySidMock.mockResolvedValue({ createdVia: 'otc', clientId: null });
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).resolves.toBeUndefined();
+    await expect(gate.assertCliSessionAllowed(USER, BROWSER_SESSION)).resolves.toBeUndefined();
     expect(getSettingsMapMock).not.toHaveBeenCalled();
     expect(findActiveUserSubscriptions).not.toHaveBeenCalled();
   });
@@ -525,62 +522,36 @@ describe('assertCliSessionAllowed', () => {
       kind === 'standalone' ? row.tier === undefined : row.tier !== undefined
     );
     if (!plan?.priceId) throw new Error('Missing test plan');
-    findBySidMock.mockResolvedValue({ createdVia: 'device', clientId: 'b4m-cli' });
     findActiveUserSubscriptions.mockResolvedValue([{ priceId: plan.priceId }]);
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).resolves.toBeUndefined();
+    await expect(gate.assertCliSessionAllowed(USER, CLI_SESSION)).resolves.toBeUndefined();
   });
 
   it('admits every CLI session under all', async () => {
     setMode('all');
-    findBySidMock.mockResolvedValue({ createdVia: 'device', clientId: 'b4m-cli' });
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).resolves.toBeUndefined();
+    await expect(gate.assertCliSessionAllowed(USER, CLI_SESSION)).resolves.toBeUndefined();
   });
 
   it('preserves admin and developer bypass on dedicated CLI surfaces', async () => {
     setMode('disabled');
-    await gate.assertCliSessionAllowed(ADMIN, 'sid-1', { requireApiAccess: true });
-    await gate.assertCliSessionAllowed({ ...USER, tags: ['developer'] }, 'sid-1', { requireApiAccess: true });
-    expect(findBySidMock).not.toHaveBeenCalled();
+    await gate.assertCliSessionAllowed(ADMIN, CLI_SESSION, { requireApiAccess: true });
+    await gate.assertCliSessionAllowed({ ...USER, tags: ['developer'] }, CLI_SESSION, { requireApiAccess: true });
     expect(getSettingsMapMock).not.toHaveBeenCalled();
   });
 
   it('leaves legacy sidless browser sessions alone', async () => {
-    await gate.assertCliSessionAllowed(USER, undefined);
-    expect(findBySidMock).not.toHaveBeenCalled();
+    await gate.assertCliSessionAllowed(USER, null);
     expect(getSettingsMapMock).not.toHaveBeenCalled();
   });
 
-  it('rejects a missing session instead of treating it as a browser session', async () => {
-    findBySidMock.mockResolvedValue(null);
-    await expect(gate.assertCliSessionAllowed(USER, 'missing-sid')).rejects.toMatchObject({
-      statusCode: 401,
-      message: 'Session expired',
-    });
-    expect(getSettingsMapMock).not.toHaveBeenCalled();
+  it.each([null, BROWSER_SESSION])('enforces dedicated API policy for session %o', async session => {
+    await expect(gate.assertCliSessionAllowed(USER, session, { requireApiAccess: true })).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
+    expect(findActiveUserSubscriptions).toHaveBeenCalledWith(USER.id);
   });
-
-  it('propagates session lookup failures rather than allowing or denying as unpaid', async () => {
-    const failure = new Error('session lookup down');
-    findBySidMock.mockRejectedValue(failure);
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).rejects.toBe(failure);
-    expect(getSettingsMapMock).not.toHaveBeenCalled();
-  });
-
-  it.each([undefined, 'browser-sid'])(
-    'enforces dedicated API policy for token sid=%s without a session lookup',
-    async sid => {
-      findBySidMock.mockResolvedValue({ createdVia: 'otc', clientId: null });
-      await expect(gate.assertCliSessionAllowed(USER, sid, { requireApiAccess: true })).rejects.toBeInstanceOf(
-        ForbiddenError
-      );
-      expect(findBySidMock).not.toHaveBeenCalled();
-      expect(findActiveUserSubscriptions).toHaveBeenCalledWith(USER.id);
-    }
-  );
 
   it('propagates strict org subscription failures for a CLI session', async () => {
-    findBySidMock.mockResolvedValue({ createdVia: 'device', clientId: 'b4m-cli' });
     findPlanHolderOrgIds.mockRejectedValue(new Error('org lookup down'));
-    await expect(gate.assertCliSessionAllowed(USER, 'sid-1')).rejects.toThrow('org lookup down');
+    await expect(gate.assertCliSessionAllowed(USER, CLI_SESSION)).rejects.toThrow('org lookup down');
   });
 });

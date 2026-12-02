@@ -329,14 +329,19 @@ describe('check-no-smart-punctuation.sh', () => {
 
   // The two guards are wired side by side in both entry points, and this guard's header comment
   // reasons about the pair. A future PR dropping or reordering one should break a test rather than
-  // quietly reduce coverage.
+  // quietly reduce coverage. CI reaches them through scripts/repo-guards.sh.
   describe('both guards stay co-wired in the hook and CI', () => {
     // Matches the `bash scripts/...` invocation rather than the bare filename, so a comment that
     // merely mentions a guard cannot satisfy the assertion while the call itself is gone.
-    it.each(['.husky/pre-commit', '.github/workflows/ci.yml'])('%s invokes both guards', relPath => {
+    it.each(['.husky/pre-commit', 'scripts/repo-guards.sh'])('%s invokes both guards', relPath => {
       const contents = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
       expect(contents).toMatch(/bash\s+scripts\/check-no-control-bytes\.sh/);
       expect(contents).toMatch(/bash\s+scripts\/check-no-smart-punctuation\.sh/);
+    });
+
+    it('runs scripts/repo-guards.sh from ci.yml', () => {
+      const ci = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+      expect(ci).toMatch(/bash\s+scripts\/repo-guards\.sh/);
     });
   });
 

@@ -226,6 +226,48 @@ describe('seedModelPrices (round-trip)', () => {
     expect(history[0].note).toBe(SEED_NOTE);
   });
 
+  describe('a discovery row newer than the last seed row', () => {
+    const appendSeedThenDiscovery = async (seededPricing: (typeof seed.entries)[number]['pricing']) => {
+      const target = seed.entries[0];
+      await modelPriceRepository.append({
+        modelId: target.modelId,
+        unit: 'per_token',
+        pricing: seededPricing,
+        effectiveFrom: new Date('2020-01-01T00:00:00Z'),
+        note: SEED_NOTE,
+      });
+      await modelPriceRepository.append({
+        modelId: target.modelId,
+        unit: 'per_token',
+        pricing: { '1000': { input: 99e-6, output: 99e-6 } },
+        effectiveFrom: new Date('2020-02-01T00:00:00Z'),
+        note: `${DISCOVERY_PRICE_NOTE_PREFIX}openai@2020-02-01T00:00:00.000Z`,
+        repricedBy: 'model-discovery',
+      });
+      return target;
+    };
+
+    it('stays in force when the literal is unchanged since that seed row', async () => {
+      const target = await appendSeedThenDiscovery(seed.entries[0].pricing);
+
+      await seedModelPrices(modelPriceRepository);
+
+      const history = await modelPriceRepository.historyForModel(target.modelId);
+      expect(history).toHaveLength(2);
+      expect(history[0].repricedBy).toBe('model-discovery');
+    });
+
+    it('is superseded once the literal changes', async () => {
+      const target = await appendSeedThenDiscovery({ '1000': { input: 7e-6, output: 7e-6 } });
+
+      await seedModelPrices(modelPriceRepository);
+
+      const history = await modelPriceRepository.historyForModel(target.modelId);
+      expect(history).toHaveLength(3);
+      expect(history[0].note).toBe(SEED_NOTE);
+    });
+  });
+
   describe('a row discovery recorded from an adapter literal', () => {
     const literalNote = (at: string) => `${DISCOVERY_PRICE_NOTE_PREFIX}${ADAPTER_LITERAL_PRICE_SOURCE}@${at}`;
 

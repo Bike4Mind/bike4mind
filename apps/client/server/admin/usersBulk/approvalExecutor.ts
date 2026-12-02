@@ -21,6 +21,7 @@ export const executeApprovedUsersBulk: ApprovalExecutor = async (params, { req, 
   await assertCanRunUsersBulkAction(req, request.action.type, {
     blocks: blocksEmailDomains(request.action),
     tags: tagsAddedBy(request.action),
+    target: request.target,
   });
   const selfIds = [...new Set([...selfIdsOf(req.user), ...approval.requestedBy.selfIds])];
   // Delegated-admin accounts stay in the cohort only when both admins could act on them; a cohort the

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { normalizeDomainEntry } from '@bike4mind/common';
@@ -50,6 +51,26 @@ describe('ChipListInput', () => {
     expect(input).toHaveValue('');
   });
 
+  it('tells the user which entry was rejected and clears the message on the next keystroke', () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ChipListInput
+          testId="chips"
+          values={[]}
+          onChange={() => {}}
+          normalize={raw => normalizeDomainEntry(raw) || null}
+          rejectedMessage="Enter a site name."
+        />
+      </CssVarsProvider>
+    );
+    const input = screen.getByTestId('chips-input');
+    fireEvent.change(input, { target: { value: 'hello world' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('chips-rejected')).toHaveTextContent('Enter a site name. Not added: hello world');
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(screen.queryByTestId('chips-rejected')).toBeNull();
+  });
+
   it('puts ariaLabel on the input', () => {
     render(
       <CssVarsProvider theme={appTheme}>
@@ -59,9 +80,11 @@ describe('ChipListInput', () => {
     expect(screen.getByTestId('chips-input')).toHaveAttribute('aria-label', 'Never use');
   });
 
-  it('removes a chip', () => {
+  // userEvent, not fireEvent: only userEvent refuses to click through `pointer-events: none`,
+  // which Joy puts on the Chip end decorator that hosts the remove button.
+  it('removes a chip on a pointer click', async () => {
     render(<Harness initial={['a.com', 'b.org']} />);
-    fireEvent.click(within(screen.getByTestId('chips-chips')).getByTestId('chips-remove-a.com'));
+    await userEvent.click(within(screen.getByTestId('chips-chips')).getByTestId('chips-remove-a.com'));
     expect(chipTexts()).toEqual(['b.org']);
   });
 

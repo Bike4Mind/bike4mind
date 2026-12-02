@@ -26,6 +26,7 @@ import { dispatch as generationCallbackDispatch } from '@workers/queueHandlers/g
 import { dispatch as generationJobDispatch } from '@workers/queueHandlers/generationJob';
 import { modelDiscoveryIntervalMs, runScheduledDiscovery } from '@bike4mind/server-utils/modelDiscovery/scheduledRun';
 import { isDiscoveryDriver, startDiscoveryOnStartup } from '@bike4mind/server-utils/modelDiscovery/startupLeg';
+import { warnExpiringModels } from '@workers/modelDiscovery/warnExpiringModels';
 import { runStuckBatchSweep } from '@workers/cron/dataLakeBatchReconcile';
 import { runResearchScheduleTick } from '@workers/cron/dataLakeResearchSchedule';
 import { SelfHostWorker } from './selfHostWorker';
@@ -59,6 +60,7 @@ import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
 import { registerIntegrationHealthCheck } from './integrationHealthCheck';
+import { registerStatusTick } from './statusTick';
 import { registerLakeHealthSweep } from './lakeHealthSweep';
 import { registerHelpDatalakeIngest } from './helpDatalakeIngest';
 import { registerDriveLakeResyncPoll } from './driveLakeResyncPoll';
@@ -149,6 +151,7 @@ async function main() {
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);
   registerIntegrationHealthCheck(worker, bootLogger);
+  registerStatusTick(worker);
   registerLakeHealthSweep(worker);
   registerHelpDatalakeIngest(worker);
   registerDriveLakeResyncPoll(worker);
@@ -403,6 +406,8 @@ async function main() {
   }
 
   worker.start();
+
+  void warnExpiringModels(bootLogger);
 
   // registerScheduledTask arms an interval and does not fire on registration,
   // so without this a fresh container waits a full interval for its first run.

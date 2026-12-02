@@ -5,7 +5,7 @@ import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
 import type { ProductionsApi } from './productions';
-import type { RolePolicy, TaskAction } from './orchestration';
+import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
@@ -44,7 +44,11 @@ import type {
   AttachmentUploadResult,
   BackgroundProcessInfo,
   ChatArtifactContent,
+  ChatArtifactCounts,
   ChatArtifactLibrary,
+  ChatArtifactListQuery,
+  ChatArtifactVersionContent,
+  ChatArtifactVersions,
   ChatArtifactPublish,
   ChatArtifactPublishProgress,
   ChatArtifactPublishRequest,
@@ -68,14 +72,15 @@ import type {
   ChatVideoJob,
   ChatVideoLinkResult,
   CreateCodeSessionRequest,
-  ContextBoundaryResult,
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
+  ShellSandboxSetting,
   StartSideChatResult,
   ToolAccessState,
   UpdateProjectRequest,
   UpdateProjectResult,
+  ContinueAsLocalCopyResult,
 } from './chat';
 import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './modelSettings';
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
@@ -179,6 +184,8 @@ export const IPC_CHANNELS = {
   hostUpdate: 'host:update',
   /** main -> renderer: one step of an install or update of a remote host program. */
   hostInstallProgress: 'host:install-progress',
+  /** Each host's latest unfinished install step, for a renderer that starts listening late. */
+  hostInstallProgressReplay: 'host:install-progress-replay',
   /** main -> renderer: the whole host list, on every change of any host's connection state. */
   hostStateChanged: 'host:state-changed',
   studioGet: 'studio:get',
@@ -248,22 +255,24 @@ export const IPC_CHANNELS = {
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
+  /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
+  chatGetShellSandbox: 'chat:get-shell-sandbox',
+  chatSetShellSandbox: 'chat:set-shell-sandbox',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
   chatGetModelLoadOffer: 'chat:get-model-load-offer',
-  chatSetSessionPinned: 'chat:set-session-pinned',
   chatSetSessionOrchestratorLabel: 'chat:set-session-orchestrator-label',
   chatSetSessionOrchestrate: 'chat:set-session-orchestrate',
   chatRaiseRunBudget: 'chat:raise-run-budget',
   chatGetRolePolicy: 'chat:get-role-policy',
   chatSetRolePolicy: 'chat:set-role-policy',
-  chatTaskAction: 'chat:task-action',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
   chatLaunchSignals: 'chat:launch-signals',
@@ -277,12 +286,6 @@ export const IPC_CHANNELS = {
   chatLoopCommand: 'chat:loop-command',
   chatGetLoop: 'chat:get-loop',
   chatLoopChanged: 'chat:loop-changed',
-  /**
-   * The two context commands. Renderer -> main only, and deliberately NOT reachable from a
-   * tool: see the renderer's commands.ts for why a slash command is not a model capability.
-   */
-  chatClearContext: 'chat:clear-context',
-  chatCompactContext: 'chat:compact-context',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -303,6 +306,9 @@ export const IPC_CHANNELS = {
   chatFilePathAction: 'chat:file-path-action',
   chatListArtifacts: 'chat:list-artifacts',
   chatReadArtifact: 'chat:read-artifact',
+  chatArtifactCounts: 'chat:artifact-counts',
+  chatListArtifactVersions: 'chat:list-artifact-versions',
+  chatReadArtifactVersion: 'chat:read-artifact-version',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   /** main -> renderer push, one per publish step. */
@@ -386,10 +392,13 @@ export const IPC_CHANNELS = {
   claudeImportSetWebSettings: 'claude:set-web-import',
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
+  claudeImportWatchWebChat: 'claude:watch-web-chat',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
   claudeImportedSessionsChanged: 'claude:imported-sessions-changed',
+  /** One synced chat's transcript moved (a live reply); the sidebar does not need to re-list. */
+  claudeImportedSessionUpdated: 'claude:imported-session-updated',
   updateGetState: 'update:get-state',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
@@ -987,6 +996,10 @@ export interface DesktopApi {
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
+    /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
+    getShellSandbox(): Promise<ShellSandboxSetting>;
+    /** Answers with what was saved. */
+    setShellSandbox(enabled: boolean): Promise<ShellSandboxSetting>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
@@ -998,8 +1011,6 @@ export interface DesktopApi {
      * model's own draft count). Null for an id that is not one.
      */
     getModelLoadOffer(modelId: string, draftTokens?: number): Promise<ModelLoadOffer | null>;
-    /** Pin a conversation to the top of the sidebar. Null when the session is gone. */
-    setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null>;
     /** Override the sidebar's orchestrator label ('auto' clears it). Null when the session is gone. */
     setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null>;
     /** `budgetCredits` caps the run Orchestrate starts; only read when it turns on. */
@@ -1012,7 +1023,6 @@ export interface DesktopApi {
     raiseRunBudget(sessionId: string, budgetCredits: number): Promise<RaiseRunBudgetResult>;
     getRolePolicy(): Promise<RolePolicy>;
     setRolePolicy(policy: RolePolicy): Promise<RolePolicy>;
-    taskAction(sessionId: string, action: TaskAction): Promise<ChatSessionSummary>;
     /**
      * Asks this machine's user, in a native dialog, the question session/setArchived answered
      * with; null when they cancel. Local only, whichever host the session lives on.
@@ -1025,6 +1035,11 @@ export interface DesktopApi {
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /**
+     * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
+     * `attachmentIds`: the refused send's files, copied into the new conversation.
+     */
+    continueAsLocalCopy(sessionId: string, attachmentIds?: readonly string[]): Promise<ContinueAsLocalCopyResult>;
     /**
      * Ground a Code session that already exists: its first directory, or a different directory,
      * branch or workspace choice. Refused while the session is busy - see UpdateProjectResult.
@@ -1056,18 +1071,6 @@ export interface DesktopApi {
     loopCommand(sessionId: string, args: string): Promise<LoopResult>;
     getLoop(sessionId: string): Promise<LoopState | null>;
     onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): () => void;
-    /**
-     * `/clear`: insert a context boundary, carrying nothing across. Instant - no model involved.
-     * Nothing is deleted; the transcript keeps every message and folds the earlier ones away.
-     */
-    clearContext(sessionId: string): Promise<ContextBoundaryResult>;
-    /**
-     * `/compact`: summarise the conversation and insert a boundary carrying that summary.
-     *
-     * One round trip on the session's own model. Refused while a turn is streaming, and on ANY
-     * failure the conversation is left exactly as it was - see ChatService.compactContext.
-     */
-    compactContext(sessionId: string, focus?: string): Promise<ContextBoundaryResult>;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every
@@ -1135,15 +1138,21 @@ export interface DesktopApi {
     /** Copy or reveal a path a reply names, under the same checks as opening it. Never rejects. */
     filePathAction(sessionId: string, path: string, action: ChatFilePathAction): Promise<ChatFilePathActionResult>;
     /**
-     * Every artifact this account has made from a desktop client, newest first.
+     * One page of this account's artifacts, from every client, narrowed by the query.
      *
      * Read from the SERVER, not from the local session files, so it spans machines and shows
      * whatever the current body is. Never rejects: an offline or signed-out read comes back as
-     * `error` on the result, which the panel renders (see ChatArtifactLibrary).
+     * `error` on the result, which the place renders (see ChatArtifactLibrary).
      */
-    listArtifacts(): Promise<ChatArtifactLibrary>;
+    listArtifacts(query?: ChatArtifactListQuery): Promise<ChatArtifactLibrary>;
+    /** How many artifacts the account has per origin. Never rejects. */
+    artifactCounts(): Promise<ChatArtifactCounts>;
     /** One artifact's body, fetched when the user opens its row. Never rejects. */
     readArtifact(artifactId: string): Promise<ChatArtifactContent>;
+    /** Every stored version of one artifact, newest first. Never rejects. */
+    listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
+    /** One stored version's body. Never rejects. */
+    readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
@@ -1436,6 +1445,9 @@ export interface DesktopApi {
     remove(kind: ClaudeImportKind): Promise<ClaudeRemoveResult>;
     onStateChanged(listener: (state: ClaudeImportState) => void): () => void;
     onSessionsChanged(listener: () => void): () => void;
+    /** Which chat this window shows (null for none), so a synced web chat is followed live. */
+    watchWebChat(sessionId: string | null): Promise<void>;
+    onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {
     /**

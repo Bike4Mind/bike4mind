@@ -1393,7 +1393,7 @@ export interface paths {
     };
     /**
      * List a session's quests
-     * @description Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessionQuests'];
     put?: never;
@@ -3477,11 +3477,6 @@ export interface components {
       error: string;
       /** @description Correlation id, mirrors the X-Request-ID header. */
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
     };
     /**
      * @description Outcome fields of the quest polled at `GET /api/v1/quests/{id}` after this ACK. A finished turn that failed is `status: "done"` with `type: "error"` and the failure text in `reply`, so a caller reading `reply` alone cannot tell a failure from an answer - check `type` first, and also treat a terminal `status: "stopped"` (a missing session, a user-cancelled turn) as failure even though it never sets `type`. `errorCode` is an optional refinement of `type: "error"`, present only for a classified failure; credit exhaustion arrives here as `insufficient_credits`, the same vocabulary the synchronous 422s on `/api/ai/music`, `/api/ai/sound-effects` and `/api/ai/tts` use, and a spending pause that lands after the ACK arrives as `spend_frozen`. A quest that settled before the in-chat QuestMaster plan was retired can still carry `free_quest_limit_reached`; no current turn raises it. `QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current throw site on this endpoint raises it as a quest errorCode: its only one, the embed chat route's pre-flight 422, fires outside the process try/catch that would classify it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that prompt moderation refuses arrives as `content_blocked`; do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or overload - have NO `errorCode`; its absence does not mean success, only that the failure is unclassified. A recovered stuck quest that still has renderable content is not a failure at all: it keeps `type: "message"` even though it did not finish, so a caller gets the content rather than an error. `fallbackInfo` is present only when the requested model failed and another model produced the reply: `fallbackModel` answered, `primaryModel` is what was asked for, and `reason` is the error from the first failed attempt on the requested model. The poll body carries further fields not modelled here, including `images`, `files`, `toolPayloads`, `promptMeta`, and the attachment report (`attachmentNotices`/`attachmentDelivery`) - only the outcome subset is modelled here.
@@ -3766,11 +3761,6 @@ export interface components {
     sendChatMessageResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -3805,11 +3795,6 @@ export interface components {
     sendChatMessageResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'output_budget_exhausted';
       quest_id?: string;
@@ -3826,11 +3811,6 @@ export interface components {
     UpgradeRequiredResponse: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'upgrade_required';
       client_name: string;
@@ -3839,22 +3819,12 @@ export interface components {
     sendChatMessageResponse502: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       quest_id: string;
       sessionId?: string;
     };
     sendChatMessageResponse504: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'request_timeout';
       quest_id: string;
@@ -3919,11 +3889,6 @@ export interface components {
     startAgentExecutionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
@@ -4009,11 +3974,6 @@ export interface components {
     ScopeForbiddenResponse: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended';
       suspension?: {
@@ -4224,7 +4184,6 @@ export interface components {
       | {
           error: string;
           request_id?: string;
-          name?: string;
         };
     executeToolResponse422:
       | {
@@ -4239,7 +4198,6 @@ export interface components {
       | {
           error: string;
           request_id?: string;
-          name?: string;
         };
     executeToolResponse500:
       | {
@@ -4254,7 +4212,6 @@ export interface components {
       | {
           error: string;
           request_id?: string;
-          name?: string;
         };
     /**
      * @example {
@@ -4282,11 +4239,6 @@ export interface components {
     searchWebResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -4316,11 +4268,6 @@ export interface components {
     searchWebResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -4352,11 +4299,6 @@ export interface components {
     fetchWebPageResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -4386,11 +4328,6 @@ export interface components {
     fetchWebPageResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -4468,6 +4405,8 @@ export interface components {
             name: string;
             arguments?: string;
             id?: string;
+            /** @description Gemini only, and only when the model returned one. A client that runs the tool itself sends it back unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later never see that call or its result. */
+            thought_signature?: string;
           }[];
           usage?: {
             inputTokens?: number;
@@ -4530,11 +4469,6 @@ export interface components {
     createCompletionResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'invalid_request'
@@ -4552,11 +4486,6 @@ export interface components {
     createCompletionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -4591,22 +4520,12 @@ export interface components {
     createCompletionResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'run_not_found';
     };
     createCompletionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -4618,11 +4537,6 @@ export interface components {
     createCompletionResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured';
     };
@@ -4706,6 +4620,7 @@ export interface components {
                   input: {
                     [key: string]: unknown;
                   };
+                  thought_signature?: string;
                 } & {
                   [key: string]: unknown;
                 })
@@ -4840,7 +4755,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -5004,11 +4919,6 @@ export interface components {
     createSessionTurnResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'invalid_request'
@@ -5026,11 +4936,6 @@ export interface components {
     createSessionTurnResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -5065,11 +4970,6 @@ export interface components {
     createSessionTurnResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -5192,11 +5092,6 @@ export interface components {
     createCompletionRunResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'billing_organization_mismatch';
     };
@@ -5278,22 +5173,12 @@ export interface components {
     getCompletionRunEvaluationResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'billing_organization_mismatch';
     };
     getCompletionRunEvaluationResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'run_not_found';
     };
@@ -5408,7 +5293,7 @@ export interface components {
          * @description `turn` when sent without one.
          * @enum {string}
          */
-        purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
       }[];
       /** @description Grouped by the model each request asked for, which is not always the model that ran. */
       byModel: {
@@ -5453,22 +5338,12 @@ export interface components {
     getCompletionRunUsageResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'billing_organization_mismatch';
     };
     getCompletionRunUsageResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'run_not_found';
     };
@@ -5548,33 +5423,18 @@ export interface components {
     raiseCompletionRunBudgetResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'billing_organization_mismatch';
     };
     raiseCompletionRunBudgetResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'run_not_found';
     };
     raiseCompletionRunBudgetResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'run_budget_not_raised';
     };
@@ -5706,11 +5566,6 @@ export interface components {
     synthesizeSpeechResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5729,11 +5584,6 @@ export interface components {
     synthesizeSpeechResponse401: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5752,11 +5602,6 @@ export interface components {
     synthesizeSpeechResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -5793,11 +5638,6 @@ export interface components {
     synthesizeSpeechResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5825,11 +5665,6 @@ export interface components {
     synthesizeSpeechResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5848,11 +5683,6 @@ export interface components {
     synthesizeSpeechResponse429: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5871,11 +5701,6 @@ export interface components {
     synthesizeSpeechResponse502: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5894,11 +5719,6 @@ export interface components {
     synthesizeSpeechResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5917,11 +5737,6 @@ export interface components {
     synthesizeSpeechResponse504: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       provider?: 'openai' | 'elevenlabs';
       /** @enum {string} */
@@ -5976,7 +5791,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -6025,11 +5840,6 @@ export interface components {
     generateMusicResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -6062,11 +5872,6 @@ export interface components {
     generateMusicResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -6199,11 +6004,6 @@ export interface components {
     generateSoundEffectResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -6241,11 +6041,6 @@ export interface components {
     generateSoundEffectResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -6257,11 +6052,6 @@ export interface components {
     generateSoundEffectResponse502: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'request_timeout';
       jobId?: string;
@@ -6270,11 +6060,6 @@ export interface components {
     generateSoundEffectResponse504: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'request_timeout';
       jobId?: string;
@@ -6315,7 +6100,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -6612,7 +6397,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6766,7 +6551,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6926,7 +6711,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -7000,11 +6785,6 @@ export interface components {
     approvePendingActionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'action_replaced' | 'action_expired' | 'action_already_resolved';
     };
@@ -7026,11 +6806,6 @@ export interface components {
     denyPendingActionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'action_replaced' | 'action_expired' | 'action_already_resolved';
     };
@@ -7735,11 +7510,6 @@ export interface components {
     createAssistantInstructionResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'instruction_limit_reached';
     };
@@ -8494,7 +8264,7 @@ export interface components {
             requires_input_image: boolean;
           };
         } | null;
-        /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+        /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
         credits_per_1m_tokens: {
           /** @description Credits per 1M input tokens. */
           input: number;
@@ -8547,11 +8317,6 @@ export interface components {
     generateImageResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
@@ -8735,7 +8500,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -8773,11 +8538,6 @@ export interface components {
     editImageResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
@@ -8905,7 +8665,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -8994,11 +8754,6 @@ export interface components {
       error: string;
       request_id?: string;
       /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
-      /**
        * @description Stable refusal code: `storage_limit_exceeded` (your total storage), `org_storage_limit_exceeded` (the organization limit), or `file_too_large` (the per-file size limit). Branch on this, not on the message.
        * @enum {string}
        */
@@ -9018,11 +8773,6 @@ export interface components {
     createImageJobResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
@@ -9046,11 +8796,6 @@ export interface components {
     createImageJobResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_mode'
@@ -9081,11 +8826,6 @@ export interface components {
     createImageJobResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_mode'
@@ -9184,7 +8924,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -9380,11 +9120,6 @@ export interface components {
     cancelImageJobResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_mode'
@@ -9427,11 +9162,6 @@ export interface components {
     createFileUploadResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /**
        * @description Stable refusal code: `storage_limit_exceeded` (your total storage), `org_storage_limit_exceeded` (the organization limit), or `file_too_large` (the per-file size limit). Branch on this, not on the message.
        * @enum {string}
@@ -9769,22 +9499,12 @@ export interface components {
     createEmbeddingsResponse401: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'insufficient_credits' | 'provider_not_configured' | 'provider_rejected';
     };
     createEmbeddingsResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -9814,22 +9534,12 @@ export interface components {
     createEmbeddingsResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'insufficient_credits' | 'provider_not_configured' | 'provider_rejected';
     };
     createEmbeddingsResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'insufficient_credits' | 'provider_not_configured' | 'provider_rejected';
     };
@@ -9927,22 +9637,12 @@ export interface components {
     createTextRefinementResponse401: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured' | 'provider_rejected';
     };
     createTextRefinementResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -9972,11 +9672,6 @@ export interface components {
     createTextRefinementResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -9988,11 +9683,6 @@ export interface components {
     createTextRefinementResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured' | 'provider_rejected';
     };
@@ -10128,11 +9818,6 @@ export interface components {
     createDecisionResponse401: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -10152,11 +9837,6 @@ export interface components {
     createDecisionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -10186,11 +9866,6 @@ export interface components {
     createDecisionResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -10210,11 +9885,6 @@ export interface components {
     createDecisionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -10234,11 +9904,6 @@ export interface components {
     createDecisionResponse502: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -10258,11 +9923,6 @@ export interface components {
     createDecisionResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -10894,11 +10554,6 @@ export interface components {
     searchSessionsResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -10928,11 +10583,6 @@ export interface components {
     searchSessionsResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -11239,11 +10889,6 @@ export interface components {
     searchDataLakeResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -11273,11 +10918,6 @@ export interface components {
     searchDataLakeResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -11289,11 +10929,6 @@ export interface components {
     searchDataLakeResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured';
     };
@@ -11847,11 +11482,6 @@ export interface components {
     startDataLakeResearchRunResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -11881,11 +11511,6 @@ export interface components {
     startDataLakeResearchRunResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -12730,11 +12355,6 @@ export interface components {
     createVideoGenerationResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -12769,11 +12389,6 @@ export interface components {
     createVideoGenerationResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_duration'
@@ -12800,11 +12415,6 @@ export interface components {
     createVideoGenerationResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_duration'
@@ -12883,7 +12493,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -13158,11 +12768,6 @@ export interface components {
     cancelMusicGenerationResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_duration'
@@ -13256,11 +12861,6 @@ export interface components {
       error: string;
       request_id?: string;
       /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
-      /**
        * @description Stable refusal code: `storage_limit_exceeded` (your total storage), `org_storage_limit_exceeded` (the organization limit), or `file_too_large` (the per-file size limit). Branch on this, not on the message.
        * @enum {string}
        */
@@ -13280,11 +12880,6 @@ export interface components {
     createMusicGenerationResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'account_suspended'
@@ -13319,11 +12914,6 @@ export interface components {
     createMusicGenerationResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'unsupported_duration'
@@ -13376,7 +12966,7 @@ export interface components {
          * @description What the request was for. Treated as `turn` when absent.
          * @enum {string}
          */
-        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool';
+        purpose?: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
         /** @description Your own id for the worker's task within the run. */
         taskId?: string;
         /** @description Your own id for this attempt at the task; retries get new ids. */
@@ -13640,11 +13230,6 @@ export interface components {
     cancelSceneCompositionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'invalid_request'
@@ -13737,11 +13322,6 @@ export interface components {
       error: string;
       request_id?: string;
       /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
-      /**
        * @description Stable refusal code: `storage_limit_exceeded` (your total storage), `org_storage_limit_exceeded` (the organization limit), or `file_too_large` (the per-file size limit). Branch on this, not on the message.
        * @enum {string}
        */
@@ -13761,11 +13341,6 @@ export interface components {
     createSceneCompositionResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'invalid_request'
@@ -13780,11 +13355,6 @@ export interface components {
     createSceneCompositionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'invalid_request'
@@ -13987,11 +13557,6 @@ export interface components {
     listVoicesResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured';
     };
@@ -14035,11 +13600,6 @@ export interface components {
     createVoiceSessionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -14069,11 +13629,6 @@ export interface components {
     createVoiceSessionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -14085,11 +13640,6 @@ export interface components {
     createVoiceSessionResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured';
     };
@@ -14231,6 +13781,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14269,6 +13821,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -14293,6 +13849,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14327,6 +13885,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14384,6 +13946,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14418,6 +13982,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14454,6 +14022,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14532,6 +14104,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email] --> C[Done]"
@@ -14566,6 +14140,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14605,6 +14183,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14643,6 +14223,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -14728,22 +14312,12 @@ export interface components {
     publishArtifactResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'storage_limit_exceeded';
     };
     publishArtifactResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Present when the rendered page failed validation: what was rejected and where. */
       violations?: {
         type: string;
@@ -14820,22 +14394,12 @@ export interface components {
     republishArtifactResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'storage_limit_exceeded';
     };
     republishArtifactResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Present when the rendered page failed validation: what was rejected and where. */
       violations?: {
         type: string;
@@ -14871,11 +14435,6 @@ export interface components {
     createTranscriptionUploadResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -14907,11 +14466,6 @@ export interface components {
     createTranscriptionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -14941,11 +14495,6 @@ export interface components {
     createTranscriptionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -14957,11 +14506,6 @@ export interface components {
     createTranscriptionResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'provider_not_configured';
     };
@@ -15375,11 +14919,6 @@ export interface components {
     generateAgentAvatarResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -15409,11 +14948,6 @@ export interface components {
     generateAgentAvatarResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -15434,11 +14968,6 @@ export interface components {
     generateAgentDescriptionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -15468,11 +14997,6 @@ export interface components {
     generateAgentDescriptionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -15488,11 +15012,6 @@ export interface components {
     generateAgentSystemPromptResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -15522,11 +15041,6 @@ export interface components {
     generateAgentSystemPromptResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -15542,11 +15056,6 @@ export interface components {
     enhanceAgentFieldResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -15576,11 +15085,6 @@ export interface components {
     enhanceAgentFieldResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -15614,11 +15118,6 @@ export interface components {
     transferAgentCreditsResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -15662,11 +15161,6 @@ export interface components {
     createAgentFromContextResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'spend_frozen';
       suspension?: {
@@ -15696,11 +15190,6 @@ export interface components {
     createAgentFromContextResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
@@ -16220,11 +15709,6 @@ export interface components {
     submitSkillMarketListingVersionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'stale_base' | 'pending_by_other';
     };
@@ -16255,11 +15739,6 @@ export interface components {
     importSkillMarketListingResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'version_changed' | 'local_changes' | 'name_taken';
       /** @description With `name_taken`: a free name to retry with. */
@@ -16710,11 +16189,6 @@ export interface components {
     postSlackMessageResponse401: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'slack_bot_not_in_channel' | 'slack_channel_archived' | 'slack_channel_restricted' | 'provider_rejected';
@@ -16722,11 +16196,6 @@ export interface components {
     postSlackMessageResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?:
         'slack_bot_not_in_channel' | 'slack_channel_archived' | 'slack_channel_restricted' | 'provider_rejected';
@@ -16793,55 +16262,30 @@ export interface components {
     mintPersonaResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
     mintPersonaResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
     mintPersonaResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
     mintPersonaResponse429: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
     mintPersonaResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
@@ -16857,22 +16301,12 @@ export interface components {
     deletePersonaResponse404: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
     deletePersonaResponse429: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'persona_endpoint_off';
     };
@@ -17003,11 +16437,6 @@ export interface components {
       error: string;
       request_id?: string;
       /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
-      /**
        * @description `review_conflict`: the interface changed since `review_hash` was read. `not_reviewed`: nothing to withdraw.
        * @enum {string}
        */
@@ -17081,11 +16510,6 @@ export interface components {
     invokeFunctionResponse403: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'account_suspended' | 'review_required';
       suspension?: {
@@ -17108,11 +16532,6 @@ export interface components {
     invokeFunctionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Each input that does not fit `input_schema`. */
       problems?: {
         /** @description The field, as a dotted path from the inputs, such as `span`. */
@@ -17123,11 +16542,6 @@ export interface components {
     invokeFunctionResponse502: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /**
        * @description How the call ended.
        * @enum {string}
@@ -17182,11 +16596,6 @@ export interface components {
     invokeFunctionResponse504: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode: 'request_timeout';
       /** @description What the call ran on: the code, inputs, runtime, and packages, by hash and version. */
@@ -17533,11 +16942,6 @@ export interface components {
     createFunctionResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -17549,11 +16953,6 @@ export interface components {
     createFunctionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -17565,11 +16964,6 @@ export interface components {
     createFunctionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -17974,11 +17368,6 @@ export interface components {
     saveFunctionCodeResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -17990,11 +17379,6 @@ export interface components {
     saveFunctionCodeResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18006,11 +17390,6 @@ export interface components {
     saveFunctionCodeResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18127,11 +17506,6 @@ export interface components {
     updateFunctionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18246,11 +17620,6 @@ export interface components {
     setFunctionExamplesResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18262,11 +17631,6 @@ export interface components {
     setFunctionExamplesResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18278,11 +17642,6 @@ export interface components {
     setFunctionExamplesResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18378,11 +17737,6 @@ export interface components {
     runFunctionTestsResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18394,11 +17748,6 @@ export interface components {
     runFunctionTestsResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18410,11 +17759,6 @@ export interface components {
     runFunctionTestsResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18426,11 +17770,6 @@ export interface components {
     runFunctionTestsResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18531,11 +17870,6 @@ export interface components {
     pinFunctionDataResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18547,11 +17881,6 @@ export interface components {
     pinFunctionDataResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18563,11 +17892,6 @@ export interface components {
     pinFunctionDataResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18761,11 +18085,6 @@ export interface components {
     setFunctionSourcesResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18777,11 +18096,6 @@ export interface components {
     setFunctionSourcesResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18793,11 +18107,6 @@ export interface components {
     setFunctionSourcesResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18973,11 +18282,6 @@ export interface components {
     promoteFunctionResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -18989,11 +18293,6 @@ export interface components {
     promoteFunctionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -19005,11 +18304,6 @@ export interface components {
     promoteFunctionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -19021,11 +18315,6 @@ export interface components {
     promoteFunctionResponse503: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -19142,11 +18431,6 @@ export interface components {
     shareFunctionResponse400: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -19158,11 +18442,6 @@ export interface components {
     shareFunctionResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -19174,11 +18453,6 @@ export interface components {
     shareFunctionResponse422: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @description Why the request was refused, such as `version_changed` or `not_live`. */
       code?: string;
       /** @description Each field of the contract or the examples that has a problem. */
@@ -21211,6 +20485,29 @@ export interface operations {
       };
       /** @description The fetch failed, or an unexpected server error. */
       500: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page-reading service could not be reached. Nothing is charged; retry later. */
+      502: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
@@ -27268,6 +26565,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description List the models a call billed to this organization can use (its model policy applies). Omitted: the organization a call with no `organization_id` bills. You must be a member. */
+        organization_id?: string;
       };
       header?: never;
       path?: never;
@@ -27298,6 +26597,29 @@ export interface operations {
           'application/json': components['schemas']['listModelsResponse200'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists, or its holder left it. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -27309,15 +26631,27 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold any of the required scopes, or the account is suspended (`errorCode: account_suspended`). */
+      /** @description The caller cannot bill the named `organization_id`, or an organization-billed API key named another one (`errorCode: "billing_organization_mismatch"`). */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description The path does not serve this HTTP method. */
@@ -32094,6 +31428,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for. */
+        order?: 'asc' | 'desc';
       };
       header?: never;
       path: {
@@ -32103,7 +31439,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description One page of quests, oldest first. */
+      /** @description One page of quests, in the requested `order` (oldest first by default). */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -32196,7 +31532,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were given, with the same `order`. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -1,5 +1,131 @@
 # @bike4mind/services
 
+## 32.0.0
+
+### Major Changes
+
+- [#9134](https://github.com/Bike4Mind/bike4mind/pull/9134) [`0665f05`](https://github.com/Bike4Mind/bike4mind/commit/0665f0542a4a90b8263b95d6caa91d03cd7a38cf) Thanks [@vinchi777](https://github.com/vinchi777)! - remove AWS DocumentDB support
+
+### Minor Changes
+
+- [#9007](https://github.com/Bike4Mind/bike4mind/pull/9007) [`65625ea`](https://github.com/Bike4Mind/bike4mind/commit/65625ea8e673024a09afeffc9a9e6e9a720afb51) Thanks [@maconard](https://github.com/maconard)! - bill DeepSeek at its off-peak rates outside peak hours
+
+- [#9024](https://github.com/Bike4Mind/bike4mind/pull/9024) [`fa7481f`](https://github.com/Bike4Mind/bike4mind/commit/fa7481f3743e65ad67fbbf75a2b3f52c673dceda) Thanks [@ken-b4m](https://github.com/ken-b4m)! - follow public lakes, and keep unfollowed ones out of the list and unscoped retrieval
+
+- [#9133](https://github.com/Bike4Mind/bike4mind/pull/9133) [`ca999d5`](https://github.com/Bike4Mind/bike4mind/commit/ca999d56ee3e394c9fbc5b28cc58845bb0da80e3) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - support Deep Research in core tutorials
+
+- [#9207](https://github.com/Bike4Mind/bike4mind/pull/9207) [`1acc81f`](https://github.com/Bike4Mind/bike4mind/commit/1acc81fcedca898293b9b922f139647ebd0a2f35) Thanks [@onoya](https://github.com/onoya)! - add an Artifacts place to the App Rail
+
+- [#9236](https://github.com/Bike4Mind/bike4mind/pull/9236) [`578e3be`](https://github.com/Bike4Mind/bike4mind/commit/578e3be7126ef5e3be9e1de71e221dab42abf7bc) Thanks [@ken-b4m](https://github.com/ken-b4m)! - discover cards with follow, and following groups in the lake list
+
+### Patch Changes
+
+- [#8817](https://github.com/Bike4Mind/bike4mind/pull/8817) [`ce1cc1d`](https://github.com/Bike4Mind/bike4mind/commit/ce1cc1dc0e940e67658c94db85cdca5e78b5ebf9) Thanks [@onoya](https://github.com/onoya)! - evaluate math expressions in an isolated mathjs instance
+
+- [#8916](https://github.com/Bike4Mind/bike4mind/pull/8916) [`87b23ad`](https://github.com/Bike4Mind/bike4mind/commit/87b23ad339bd01f0e2ab498742bd76b9b93d5528) Thanks [@vinchi777](https://github.com/vinchi777)! - pass a departing member's org-namespace pages to the billing owner
+
+- [#9031](https://github.com/Bike4Mind/bike4mind/pull/9031) [`3d1cc42`](https://github.com/Bike4Mind/bike4mind/commit/3d1cc424dec94dafb680abd578914bdf7ca29013) Thanks [@onoya](https://github.com/onoya)! - answer an unreachable scraping provider with a 502 logged at warn
+
+- [#9046](https://github.com/Bike4Mind/bike4mind/pull/9046) [`103cb5f`](https://github.com/Bike4Mind/bike4mind/commit/103cb5f138fc5b79ea46577cb94f980d0a8849c0) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - read attached slide decks and long documents in sections
+
+- [#9047](https://github.com/Bike4Mind/bike4mind/pull/9047) [`bbc1311`](https://github.com/Bike4Mind/bike4mind/commit/bbc131147770eae268dcfda72932362f91a73a69) Thanks [@jarlacut](https://github.com/jarlacut)! - replace explicit any in ResearchModeService
+
+- [#9220](https://github.com/Bike4Mind/bike4mind/pull/9220) [`23523f4`](https://github.com/Bike4Mind/bike4mind/commit/23523f437db22752dce3370ae1eee9f611fbf1f4) Thanks [@onoya](https://github.com/onoya)! - resolve a payer per chat request
+
+- [#9230](https://github.com/Bike4Mind/bike4mind/pull/9230) [`c4f380b`](https://github.com/Bike4Mind/bike4mind/commit/c4f380b7135002d8610cebc120862d899cf32b80) Thanks [@maconard](https://github.com/maconard)! - cut cold-start imports on /api/identify and /api/sessions
+
+- [#9238](https://github.com/Bike4Mind/bike4mind/pull/9238) [`1d8fd15`](https://github.com/Bike4Mind/bike4mind/commit/1d8fd157ab631e5b15c73da839fe94a633a191f8) Thanks [@maconard](https://github.com/maconard)! - cut cold-start imports on serverConfig, sessions and the token check
+
+- [#9288](https://github.com/Bike4Mind/bike4mind/pull/9288) [`75fcd03`](https://github.com/Bike4Mind/bike4mind/commit/75fcd0364f2c42964d4277f138bd738cecb8447c) Thanks [@maconard](https://github.com/maconard)! - restore a model that a missed listing deprecated once the provider lists it again
+
+- [#9291](https://github.com/Bike4Mind/bike4mind/pull/9291) [`cd26653`](https://github.com/Bike4Mind/bike4mind/commit/cd26653a8c63490ecacf223ea9e11f420d5502da) Thanks [@onoya](https://github.com/onoya)! - exclude rotating exchange keys from the new-account key census
+
+- Updated dependencies [[`e7dd6e2`](https://github.com/Bike4Mind/bike4mind/commit/e7dd6e2bd27a2098694b6cfefaf40bbba9159d9f), [`d7b7ec8`](https://github.com/Bike4Mind/bike4mind/commit/d7b7ec811c2defd95ed4c138a23a74bb71897d72), [`65625ea`](https://github.com/Bike4Mind/bike4mind/commit/65625ea8e673024a09afeffc9a9e6e9a720afb51), [`fa7481f`](https://github.com/Bike4Mind/bike4mind/commit/fa7481f3743e65ad67fbbf75a2b3f52c673dceda), [`d852c41`](https://github.com/Bike4Mind/bike4mind/commit/d852c41b7268f24d1f067adc8a3bc929b7b4c61b), [`3d1cc42`](https://github.com/Bike4Mind/bike4mind/commit/3d1cc424dec94dafb680abd578914bdf7ca29013), [`103cb5f`](https://github.com/Bike4Mind/bike4mind/commit/103cb5f138fc5b79ea46577cb94f980d0a8849c0), [`c29c68f`](https://github.com/Bike4Mind/bike4mind/commit/c29c68f6b838cc67b4e453c1c0e9551bd704a7ee), [`67b0e15`](https://github.com/Bike4Mind/bike4mind/commit/67b0e150981a9ef0131149b09a713bc7e4c970b8), [`b8d7602`](https://github.com/Bike4Mind/bike4mind/commit/b8d76025d00b80321bd20c620e6e7ae3605006c4), [`cf55a54`](https://github.com/Bike4Mind/bike4mind/commit/cf55a54b0ee860148fdbe2b89473ec4fd4a27931), [`af2e267`](https://github.com/Bike4Mind/bike4mind/commit/af2e26796b7be0798c6bdfbc9bea80770a1e5736), [`c2c575d`](https://github.com/Bike4Mind/bike4mind/commit/c2c575d2e472c1dd7b28b3e549d9bd2f9868b0a4), [`56b9bf9`](https://github.com/Bike4Mind/bike4mind/commit/56b9bf9974d654f76f08f324749fab12826d7e4e), [`8ca828a`](https://github.com/Bike4Mind/bike4mind/commit/8ca828ab268bd17d57ad6615c8ac9cbcf2b7064c), [`ca999d5`](https://github.com/Bike4Mind/bike4mind/commit/ca999d56ee3e394c9fbc5b28cc58845bb0da80e3), [`0665f05`](https://github.com/Bike4Mind/bike4mind/commit/0665f0542a4a90b8263b95d6caa91d03cd7a38cf), [`2b667d4`](https://github.com/Bike4Mind/bike4mind/commit/2b667d451d36d2e8535c449518643b7b12dd4291), [`5390c03`](https://github.com/Bike4Mind/bike4mind/commit/5390c03a460d8c0920085255b4ef11e93a2c3760), [`8648d96`](https://github.com/Bike4Mind/bike4mind/commit/8648d96cc713ea6ddb131295387605d0f268b47f), [`8eb7192`](https://github.com/Bike4Mind/bike4mind/commit/8eb7192221a5de77e12ab0bb7386553c6d049165), [`b1a3b9a`](https://github.com/Bike4Mind/bike4mind/commit/b1a3b9a84a80f97da029722db26a00df0dbf838a), [`cf2e973`](https://github.com/Bike4Mind/bike4mind/commit/cf2e97327231bbb826aa84408a5f82fa6ae81e00), [`dd911d4`](https://github.com/Bike4Mind/bike4mind/commit/dd911d4ab6b3b9e3ae630c69b3dee519c8ba8232), [`1c484ef`](https://github.com/Bike4Mind/bike4mind/commit/1c484ef3277297456117eb95fe8779423bc10974), [`c4f380b`](https://github.com/Bike4Mind/bike4mind/commit/c4f380b7135002d8610cebc120862d899cf32b80), [`6829c9b`](https://github.com/Bike4Mind/bike4mind/commit/6829c9b330a67b2434514cf27f94ede6e5a186cd), [`a9105f0`](https://github.com/Bike4Mind/bike4mind/commit/a9105f055407c3ea042eada90eb22f526c7270d6), [`578e3be`](https://github.com/Bike4Mind/bike4mind/commit/578e3be7126ef5e3be9e1de71e221dab42abf7bc), [`c04b19d`](https://github.com/Bike4Mind/bike4mind/commit/c04b19d1c0f6089fe53538b2b95ce981c4efb5f1), [`1d8fd15`](https://github.com/Bike4Mind/bike4mind/commit/1d8fd157ab631e5b15c73da839fe94a633a191f8), [`8557233`](https://github.com/Bike4Mind/bike4mind/commit/855723357f45a565a61c2ac212cf95c1c111c565), [`e7dd6e2`](https://github.com/Bike4Mind/bike4mind/commit/e7dd6e2bd27a2098694b6cfefaf40bbba9159d9f)]:
+  - @bike4mind/common@32.0.0
+  - @bike4mind/llm-adapters@2.12.0
+  - @bike4mind/fab-pipeline@4.0.0
+  - @bike4mind/utils@13.2.1
+  - @bike4mind/db-core@1.0.0
+  - @bike4mind/mcp@2.3.0
+  - @bike4mind/auth@1.5.10
+  - @bike4mind/agents@1.9.1
+
+## 31.4.0
+
+### Minor Changes
+
+- [#8439](https://github.com/Bike4Mind/bike4mind/pull/8439) [`0a11ae6`](https://github.com/Bike4Mind/bike4mind/commit/0a11ae605598c600f3d51e4deb62065a18d26572) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform admin view of Spaces
+
+- [#8724](https://github.com/Bike4Mind/bike4mind/pull/8724) [`dfecf69`](https://github.com/Bike4Mind/bike4mind/commit/dfecf69cdfe3df0de6970f3328d97c22940320e1) Thanks [@onoya](https://github.com/onoya)! - add a turns endpoint that adds a turn to a notebook and streams it
+
+- [#8772](https://github.com/Bike4Mind/bike4mind/pull/8772) [`8e4a569`](https://github.com/Bike4Mind/bike4mind/commit/8e4a569357272d671b762be3c59c93277747b014) Thanks [@maconard](https://github.com/maconard)! - add public authoring routes under a functions:author key scope
+
+- [#8783](https://github.com/Bike4Mind/bike4mind/pull/8783) [`1329bd2`](https://github.com/Bike4Mind/bike4mind/commit/1329bd23f5444fa7b44c2c4e73a9ad907a478e1f) Thanks [@maconard](https://github.com/maconard)! - add a signed-in audience and OAuth functions scopes
+
+- [#8796](https://github.com/Bike4Mind/bike4mind/pull/8796) [`2453f23`](https://github.com/Bike4Mind/bike4mind/commit/2453f237a085b6e78cec6e9d93c4ce012d263b69) Thanks [@onoya](https://github.com/onoya)! - emit metrics and alarm when vector search falls back to the scan
+
+- [#8830](https://github.com/Bike4Mind/bike4mind/pull/8830) [`a6b3653`](https://github.com/Bike4Mind/bike4mind/commit/a6b36532571495644d3edda9b741dbb8addc9b69) Thanks [@onoya](https://github.com/onoya)! - switch provider credentials per provider at runtime with a static-key fallback
+
+- [#9006](https://github.com/Bike4Mind/bike4mind/pull/9006) [`b360410`](https://github.com/Bike4Mind/bike4mind/commit/b3604106f71b32aa8fb396024a28021034e624d5) Thanks [@ken-b4m](https://github.com/ken-b4m)! - three coloured research site lists with chip input
+
+- [#9017](https://github.com/Bike4Mind/bike4mind/pull/9017) [`1849bc7`](https://github.com/Bike4Mind/bike4mind/commit/1849bc735a273800607ed4daae2eb2f4e5013f88) Thanks [@maconard](https://github.com/maconard)! - sync the fallback model catalog with live provider data
+
+- [#9022](https://github.com/Bike4Mind/bike4mind/pull/9022) [`dd8660a`](https://github.com/Bike4Mind/bike4mind/commit/dd8660a46738eea094e9205ec065cb57b04947ef) Thanks [@ken-b4m](https://github.com/ken-b4m)! - proposal cards lead with the site and teach the site lists
+
+### Patch Changes
+
+- [#8713](https://github.com/Bike4Mind/bike4mind/pull/8713) [`d4e65b6`](https://github.com/Bike4Mind/bike4mind/commit/d4e65b69222066bd392d3cc231f5344c9829dab0) Thanks [@vinchi777](https://github.com/vinchi777)! - remove every grant a revoke covers and re-check access on use
+
+- [#8748](https://github.com/Bike4Mind/bike4mind/pull/8748) [`4180964`](https://github.com/Bike4Mind/bike4mind/commit/4180964575eea65d6543a503e4d8093e7667afed) Thanks [@vinchi777](https://github.com/vinchi777)! - scope tavern agent memory and embed-key agent binding to the agent's owner
+
+- [#8778](https://github.com/Bike4Mind/bike4mind/pull/8778) [`8ba1580`](https://github.com/Bike4Mind/bike4mind/commit/8ba1580c80a10547984d0e1935c4e2a4d5a02fb4) Thanks [@jjmarfa](https://github.com/jjmarfa)! - delete stored objects only after the database transaction commits
+
+- [#8797](https://github.com/Bike4Mind/bike4mind/pull/8797) [`4d28840`](https://github.com/Bike4Mind/bike4mind/commit/4d2884014b15a29fceb01bcf32ed094bb83133e4) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - read contributed tool names as open strings
+
+- [#8825](https://github.com/Bike4Mind/bike4mind/pull/8825) [`94eb687`](https://github.com/Bike4Mind/bike4mind/commit/94eb68739c6e58b014690a1e41026caacff26dae) Thanks [@onoya](https://github.com/onoya)! - reject access tokens whose session or impersonating admin is no longer valid
+
+- [#8833](https://github.com/Bike4Mind/bike4mind/pull/8833) [`0779974`](https://github.com/Bike4Mind/bike4mind/commit/0779974e408d7b86d8e8f9c9a27890dce6a32f20) Thanks [@julsanchez](https://github.com/julsanchez)! - gate global write on update access and lake tag joins on file ownership
+
+- [#8899](https://github.com/Bike4Mind/bike4mind/pull/8899) [`726860d`](https://github.com/Bike4Mind/bike4mind/commit/726860d474a18b85c864b939262456dece646001) Thanks [@vinchi777](https://github.com/vinchi777)! - verify storage key ownership on notebook import, modal image copy and signing keys
+
+- [#8900](https://github.com/Bike4Mind/bike4mind/pull/8900) [`0370fc9`](https://github.com/Bike4Mind/bike4mind/commit/0370fc91fd4c52c5ef5773106ef2af850640a87a) Thanks [@vinchi777](https://github.com/vinchi777)! - confirm staged actions as their requester and limit scheduled-turn tools
+
+- [#8903](https://github.com/Bike4Mind/bike4mind/pull/8903) [`0818094`](https://github.com/Bike4Mind/bike4mind/commit/081809406fd6773503e02440a1eb2a9d140fd41a) Thanks [@vinchi777](https://github.com/vinchi777)! - key leave, invites and audit events to the canonical org id
+
+- [#8906](https://github.com/Bike4Mind/bike4mind/pull/8906) [`01195ec`](https://github.com/Bike4Mind/bike4mind/commit/01195ec64b7985147d331e983f27103c42700dd2) Thanks [@vinchi777](https://github.com/vinchi777)! - scope system-role prompt content to the acting user
+
+- [#8907](https://github.com/Bike4Mind/bike4mind/pull/8907) [`b6cca0c`](https://github.com/Bike4Mind/bike4mind/commit/b6cca0cfe704215d4c061992d44e97712fc08cac) Thanks [@vinchi777](https://github.com/vinchi777)! - run Notion page writes through the Confirm card
+
+- [#8908](https://github.com/Bike4Mind/bike4mind/pull/8908) [`1f22182`](https://github.com/Bike4Mind/bike4mind/commit/1f221826023e1a3b1830fe5c98039f59d685ce58) Thanks [@vinchi777](https://github.com/vinchi777)! - scope lake history file names and research data files to their owners
+
+- [#8910](https://github.com/Bike4Mind/bike4mind/pull/8910) [`2eea2ce`](https://github.com/Bike4Mind/bike4mind/commit/2eea2ce52069e2ed6d2650e90cf0da6ed9a6e77d) Thanks [@vinchi777](https://github.com/vinchi777)! - reserve built-in lake ids as slugs and resolve them to the registry
+
+- [#8911](https://github.com/Bike4Mind/bike4mind/pull/8911) [`450ae54`](https://github.com/Bike4Mind/bike4mind/commit/450ae5426b177c596780e420d46389fbba0e7dd3) Thanks [@vinchi777](https://github.com/vinchi777)! - keep other owners' and shared files when a lake is deleted
+
+- [#8912](https://github.com/Bike4Mind/bike4mind/pull/8912) [`db501c9`](https://github.com/Bike4Mind/bike4mind/commit/db501c9978006002209c9d9df6582adfbe5d67bc) Thanks [@vinchi777](https://github.com/vinchi777)! - refuse self-service rejoin after an administrator removes a member
+
+- [#8939](https://github.com/Bike4Mind/bike4mind/pull/8939) [`2001e0c`](https://github.com/Bike4Mind/bike4mind/commit/2001e0ca18cf375632c0c56247e89ab25ce21f2d) Thanks [@vinchi777](https://github.com/vinchi777)! - fetch only URLs the conversation contains in web_fetch and edit_image
+
+- [#8943](https://github.com/Bike4Mind/bike4mind/pull/8943) [`d96232a`](https://github.com/Bike4Mind/bike4mind/commit/d96232acee53eda8d013b8b16a48f334c1c1e278) Thanks [@onoya](https://github.com/onoya)! - read the Anthropic and OpenAI platform keys from admin settings, not the stage secrets
+
+- [#8959](https://github.com/Bike4Mind/bike4mind/pull/8959) [`6e964ba`](https://github.com/Bike4Mind/bike4mind/commit/6e964ba877dd49c1f9694dc2f2eca797c66c37c8) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - share one contributed tool name set and tighten tool-name schemas
+
+- [#8987](https://github.com/Bike4Mind/bike4mind/pull/8987) [`67de881`](https://github.com/Bike4Mind/bike4mind/commit/67de881d3c6adc77abf7bf700f93b045b9635186) Thanks [@maconard](https://github.com/maconard)! - stream the Gemini thought signature for client-run tool loops
+
+- [#8991](https://github.com/Bike4Mind/bike4mind/pull/8991) [`9170957`](https://github.com/Bike4Mind/bike4mind/commit/9170957dbe963445cb5eed306070e4c2f335b14a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - research run follow-ups
+
+- [#8992](https://github.com/Bike4Mind/bike4mind/pull/8992) [`379aa89`](https://github.com/Bike4Mind/bike4mind/commit/379aa89fc104b46ca5bcd01eec4f0f17fb56d050) Thanks [@ken-b4m](https://github.com/ken-b4m)! - page research search results up to max results
+
+- Updated dependencies [[`0a11ae6`](https://github.com/Bike4Mind/bike4mind/commit/0a11ae605598c600f3d51e4deb62065a18d26572), [`01ee40e`](https://github.com/Bike4Mind/bike4mind/commit/01ee40e615015120e09df279363dfc8d2778116b), [`c42cd52`](https://github.com/Bike4Mind/bike4mind/commit/c42cd527ecc531e3b90a258250b055975ca3c102), [`a9d174f`](https://github.com/Bike4Mind/bike4mind/commit/a9d174f928dcd0a78691353b080baaae2b3856bc), [`5631682`](https://github.com/Bike4Mind/bike4mind/commit/5631682e8c2cc252f19814795033c9bdfc4dfa46), [`e27f44a`](https://github.com/Bike4Mind/bike4mind/commit/e27f44ac47362e73d9960347a7a19770f04c81c0), [`d4e65b6`](https://github.com/Bike4Mind/bike4mind/commit/d4e65b69222066bd392d3cc231f5344c9829dab0), [`dfecf69`](https://github.com/Bike4Mind/bike4mind/commit/dfecf69cdfe3df0de6970f3328d97c22940320e1), [`ad1f64d`](https://github.com/Bike4Mind/bike4mind/commit/ad1f64dc3c48af6fdcfbbcd35054df1cf272b89d), [`ee61e38`](https://github.com/Bike4Mind/bike4mind/commit/ee61e3894af50f043f64368cfa27e1a6a41db7f8), [`b4ae328`](https://github.com/Bike4Mind/bike4mind/commit/b4ae328aec44cae4dcdb8ced1e7d2894b7d190ef), [`40e9f9b`](https://github.com/Bike4Mind/bike4mind/commit/40e9f9bd99e1b475a7dbcca2f20d413f84fc8cd4), [`ca34567`](https://github.com/Bike4Mind/bike4mind/commit/ca3456735946639dc7410c4330a94a2adbe382ce), [`7dd7b37`](https://github.com/Bike4Mind/bike4mind/commit/7dd7b377eed6f68b380f4ac6e21fa776b0df2278), [`8e4a569`](https://github.com/Bike4Mind/bike4mind/commit/8e4a569357272d671b762be3c59c93277747b014), [`4f9efe5`](https://github.com/Bike4Mind/bike4mind/commit/4f9efe5271c043a3df6c16324cadb3068a243bb2), [`1329bd2`](https://github.com/Bike4Mind/bike4mind/commit/1329bd23f5444fa7b44c2c4e73a9ad907a478e1f), [`6588bae`](https://github.com/Bike4Mind/bike4mind/commit/6588bae659420dfc5083f1f2022dd77f9962cfb8), [`4d28840`](https://github.com/Bike4Mind/bike4mind/commit/4d2884014b15a29fceb01bcf32ed094bb83133e4), [`a6b3653`](https://github.com/Bike4Mind/bike4mind/commit/a6b36532571495644d3edda9b741dbb8addc9b69), [`8bd1b29`](https://github.com/Bike4Mind/bike4mind/commit/8bd1b298d664836db7eb07ac8ed166b04ac98e4e), [`715ed35`](https://github.com/Bike4Mind/bike4mind/commit/715ed35c9f99e61ad2327b65c054988b99cd3188), [`f5254f7`](https://github.com/Bike4Mind/bike4mind/commit/f5254f7a0983d5749ff4f48d70af574fffb79184), [`726860d`](https://github.com/Bike4Mind/bike4mind/commit/726860d474a18b85c864b939262456dece646001), [`01195ec`](https://github.com/Bike4Mind/bike4mind/commit/01195ec64b7985147d331e983f27103c42700dd2), [`b6cca0c`](https://github.com/Bike4Mind/bike4mind/commit/b6cca0cfe704215d4c061992d44e97712fc08cac), [`1f22182`](https://github.com/Bike4Mind/bike4mind/commit/1f221826023e1a3b1830fe5c98039f59d685ce58), [`446367a`](https://github.com/Bike4Mind/bike4mind/commit/446367a2d0a6874d4ee28784e3f1f83b23b26633), [`2eea2ce`](https://github.com/Bike4Mind/bike4mind/commit/2eea2ce52069e2ed6d2650e90cf0da6ed9a6e77d), [`450ae54`](https://github.com/Bike4Mind/bike4mind/commit/450ae5426b177c596780e420d46389fbba0e7dd3), [`db501c9`](https://github.com/Bike4Mind/bike4mind/commit/db501c9978006002209c9d9df6582adfbe5d67bc), [`2001e0c`](https://github.com/Bike4Mind/bike4mind/commit/2001e0ca18cf375632c0c56247e89ab25ce21f2d), [`d96232a`](https://github.com/Bike4Mind/bike4mind/commit/d96232acee53eda8d013b8b16a48f334c1c1e278), [`6e964ba`](https://github.com/Bike4Mind/bike4mind/commit/6e964ba877dd49c1f9694dc2f2eca797c66c37c8), [`67de881`](https://github.com/Bike4Mind/bike4mind/commit/67de881d3c6adc77abf7bf700f93b045b9635186), [`9170957`](https://github.com/Bike4Mind/bike4mind/commit/9170957dbe963445cb5eed306070e4c2f335b14a), [`379aa89`](https://github.com/Bike4Mind/bike4mind/commit/379aa89fc104b46ca5bcd01eec4f0f17fb56d050), [`53e4144`](https://github.com/Bike4Mind/bike4mind/commit/53e41442e004dc831bcd9f5d773ec4fb0379cea7), [`5127967`](https://github.com/Bike4Mind/bike4mind/commit/51279676cfaad18e0b469111e6de08887917a463), [`3c34650`](https://github.com/Bike4Mind/bike4mind/commit/3c34650085388241d0d51c6701f861e838ceb990), [`3831bd4`](https://github.com/Bike4Mind/bike4mind/commit/3831bd44d38ed984b7e4a64a488033f8c3642ba4), [`1849bc7`](https://github.com/Bike4Mind/bike4mind/commit/1849bc735a273800607ed4daae2eb2f4e5013f88), [`089012e`](https://github.com/Bike4Mind/bike4mind/commit/089012ec2fd3ad27a661083eaecb14789feb4138), [`dd8660a`](https://github.com/Bike4Mind/bike4mind/commit/dd8660a46738eea094e9205ec065cb57b04947ef), [`c65ef47`](https://github.com/Bike4Mind/bike4mind/commit/c65ef47960196b9faf6f53af006b272a13c119d0)]:
+  - @bike4mind/common@31.5.0
+  - @bike4mind/llm-adapters@2.11.0
+  - @bike4mind/mcp@2.2.16
+  - @bike4mind/agents@1.9.0
+  - @bike4mind/auth@1.5.9
+  - @bike4mind/fab-pipeline@3.3.6
+  - @bike4mind/utils@13.2.0
+  - @bike4mind/db-core@0.10.4
+
 ## 31.3.3
 
 ### Patch Changes

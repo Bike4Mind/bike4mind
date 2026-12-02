@@ -3,7 +3,11 @@ import { CONTEXT_NOTICE_KINDS } from '../chat';
 import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
 import { attachmentMethods } from './attachments';
+import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
+import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
   backgroundProcessPayloadSchema,
@@ -99,6 +103,10 @@ export const hostMethods = {
       clientName: z.string(),
       clientVersion: z.string(),
       protocol: hostProtocolVersionSchema,
+      // Since 1.6: the client capabilities this connection serves (see clientRequests). Optional
+      // and additive: this schema strips keys it does not know, as every host before 1.6 does,
+      // so an older host ignores the field and sends nothing back.
+      clientCapabilities: clientCapabilitiesSchema.optional(),
     }),
     result: hostInfoSchema,
   },
@@ -229,8 +237,13 @@ export const hostMethods = {
     params: z.object({ directory: z.string() }),
     result: z.object({ inspection: projectInspectionPayloadSchema }),
   },
+  // `scope: 'webChat'` lists what a chat synced with the web can send on. Optional, so no version
+  // bump: a host that predates it strips the unknown key and answers with its usual list.
   'model/list': {
-    params: z.object({ force: z.union([z.boolean(), z.literal('local')]).optional() }),
+    params: z.object({
+      force: z.union([z.boolean(), z.literal('local')]).optional(),
+      scope: z.literal('webChat').optional(),
+    }),
     result: z.object({ models: chatModelCatalogPayloadSchema }),
   },
   'draft/defaults': { params: noParams, result: z.object({ defaults: newSessionDefaultsPayloadSchema }) },
@@ -242,7 +255,11 @@ export const hostMethods = {
   },
   ...attachmentMethods,
   ...sessionSettingsMethods,
+  ...clientFocusMethods,
   ...turnRevisionMethods,
+  ...turnCursorMethods,
+  ...usageMethods,
+  ...sessionActionsMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */

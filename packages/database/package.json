@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/database",
-  "version": "0.4.38",
+  "version": "0.4.40",
   "private": true,
   "type": "module",
   "main": "dist/index.mjs",
@@ -45,6 +45,18 @@
     "./hearth": {
       "types": "./dist/models/hearth/index.d.mts",
       "default": "./dist/models/hearth/index.mjs"
+    },
+    "./models/*": {
+      "types": "./dist/models/*.d.mts",
+      "default": "./dist/models/*.mjs"
+    },
+    "./connect": {
+      "types": "./dist/priceCatalogBootstrap.d.mts",
+      "default": "./dist/priceCatalogBootstrap.mjs"
+    },
+    "./ability": {
+      "types": "./dist/utils/ability.d.mts",
+      "default": "./dist/utils/ability.mjs"
     }
   },
   "scripts": {
@@ -53,7 +65,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:repo": "REPO_TEST_LANE=repo vitest run",
     "test:coverage": "vitest run --coverage",

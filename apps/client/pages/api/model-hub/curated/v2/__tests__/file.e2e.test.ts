@@ -27,10 +27,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
   isDevelopment: () => false,
   isProduction: () => false,
 }));
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn(),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 type ApiRes = ServerResponse & { status(code: number): ApiRes; send(body: unknown): void; json(body: unknown): void };
 

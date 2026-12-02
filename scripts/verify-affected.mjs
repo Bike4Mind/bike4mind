@@ -3,19 +3,25 @@
 // The local "verify before pushing" loop: typecheck (tsgo, the same
 // `typecheck` CI gates on), test and lint only what this branch changed against
 // $TURBO_SCM_BASE (default origin/main). CI's test-shards job makes the same selection for a PR
-// (scripts/ci-affected-tests.mjs, through selectAffected below).
+// (scripts/ci-affected-tests.mjs, through selectAffected below). Every run also starts with CI's
+// repo guards except actionlint (scripts/repo-guards.sh), and a run with `test` adds the repo-scan
+// tests (see planRepoChecks).
 //
-//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--dry] [turbo args...]
+//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--no-guards] [--dry] [turbo args...]
 //
 // Package selection is the packages owning a changed file plus their dependents, widened by the
 // cross-package inputs in turbo.json: @bike4mind/workers typechecks apps/client source,
 // server-utils tests read apps/client/pages, and so on. Neither --affected nor a [ref] filter
 // follows those edges, so a client-only change would skip workers. Unknown arguments go to turbo
 // (e.g. --concurrency=4).
+//
+// A passing run records what it checked in a per-worktree stamp (see STAMP_FILE). The pre-push hook
+// passes --skip-if-verified, which skips the whole run when the stamp already covers the working
+// tree being pushed, so a branch verified before `git commit && git push` is not checked twice.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -115,8 +121,24 @@ export function planLint(changedFiles, fileExists) {
   return files.length ? { mode: 'files', files } : { mode: 'skip' };
 }
 
+// The checks package selection cannot scope. The guards are CI's `repo-guards` job minus actionlint;
+// the repo-scan tests (`*.repo.test.*`, CI's misc leg) read files outside their package, such as
+// apps/workers, and import built core packages that the affected `test` run may not have built.
+// With no merge-base the guards get an empty base and skip their changed-lines checks.
+export function planRepoChecks({ tasks, guards }, mergeBase, concurrency = []) {
+  return {
+    guards: guards ? ['bash', ['scripts/repo-guards.sh', '--base', mergeBase ?? '']] : null,
+    repoScan: tasks.includes('test')
+      ? [
+          ['pnpm', ['run', 'turbo:core:build', ...concurrency]],
+          ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
+        ]
+      : [],
+  };
+}
+
 export function parseArgs(argv) {
-  const options = { tasks: DEFAULT_TASKS, lint: true, dry: false, turboArgs: [] };
+  const options = { tasks: DEFAULT_TASKS, lint: true, guards: true, dry: false, skipIfVerified: false, turboArgs: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--tasks') {
@@ -124,7 +146,9 @@ export function parseArgs(argv) {
       options.tasks = argv[++i].split(',').filter(Boolean);
     } else if (arg.startsWith('--tasks=')) options.tasks = arg.slice('--tasks='.length).split(',').filter(Boolean);
     else if (arg === '--no-lint') options.lint = false;
+    else if (arg === '--no-guards') options.guards = false;
     else if (arg === '--dry') options.dry = true;
+    else if (arg === '--skip-if-verified') options.skipIfVerified = true;
     else options.turboArgs.push(arg);
   }
   return options;
@@ -132,6 +156,73 @@ export function parseArgs(argv) {
 
 function git(args) {
   return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean);
+}
+
+// Lives in the worktree's own git dir, so worktrees never share one and it is never committed.
+const STAMP_FILE = 'b4m-verify-stamp.json';
+
+// Turbo args that do not narrow what a run checks; a run with any other turbo arg (a --filter, say)
+// checked less than its tasks imply, so it leaves no stamp.
+export function keepsFullCoverage(turboArgs) {
+  for (let i = 0; i < turboArgs.length; i++) {
+    const arg = turboArgs[i];
+    if (arg === '--concurrency') i++;
+    else if (!(arg.startsWith('--concurrency=') || arg === '--continue' || arg === '--force')) return false;
+  }
+  return true;
+}
+
+// What a run checks: the content of the working tree (tracked and untracked files, not ignored ones),
+// the merge-base that picked the affected packages, and which checks ran.
+export function stampFor(options, tree, mergeBase) {
+  return { tree, mergeBase: mergeBase ?? null, tasks: options.tasks, guards: options.guards, lint: options.lint };
+}
+
+export function stampCovers(stamp, wanted) {
+  if (!stamp || stamp.tree !== wanted.tree || stamp.mergeBase !== wanted.mergeBase) return false;
+  if ((wanted.guards && !stamp.guards) || (wanted.lint && !stamp.lint)) return false;
+  return Array.isArray(stamp.tasks) && wanted.tasks.every(task => stamp.tasks.includes(task));
+}
+
+function stampPath() {
+  return resolve(repoRoot, git(['rev-parse', '--git-path', STAMP_FILE])[0]);
+}
+
+function readStamp() {
+  try {
+    return JSON.parse(readFileSync(stampPath(), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn(`verify: ignoring an unreadable stamp (${error.message}).`);
+    return null;
+  }
+}
+
+function removeStamp() {
+  try {
+    unlinkSync(stampPath());
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+// The tree object the working tree would commit as: `git add --all` into a throwaway copy of the
+// index, so the real index and staging are untouched. After `git commit`, it equals HEAD^{tree}.
+// Null when it cannot be computed, which means no stamp is written or trusted.
+function workingTreeHash() {
+  const dir = mkdtempSync(join(tmpdir(), 'b4m-verify-'));
+  try {
+    const index = join(dir, 'index');
+    const realIndex = resolve(repoRoot, git(['rev-parse', '--git-path', 'index'])[0]);
+    if (existsSync(realIndex)) copyFileSync(realIndex, index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    execFileSync('git', ['add', '--all'], { cwd: repoRoot, env, stdio: 'ignore' });
+    return execFileSync('git', ['write-tree'], { cwd: repoRoot, env, encoding: 'utf8' }).trim();
+  } catch (error) {
+    console.warn(`verify: cannot hash the working tree, so no verify stamp is used (${error.message}).`);
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function changedFilesSince(mergeBase) {
@@ -172,6 +263,14 @@ function concurrencyArgs(turboArgs) {
   return [`--concurrency=${process.env.TURBO_CONCURRENCY || '25%'}`];
 }
 
+// The user's own --concurrency (either form), or the default, for a turbo run that takes no other
+// turbo args.
+export function forwardedConcurrency(turboArgs) {
+  const i = turboArgs.findIndex(arg => arg === '--concurrency' || arg.startsWith('--concurrency='));
+  if (i === -1) return concurrencyArgs([]);
+  return turboArgs[i] === '--concurrency' ? turboArgs.slice(i, i + 2) : [turboArgs[i]];
+}
+
 function run(command, args, dry) {
   console.log(`\n$ ${[command, ...args].join(' ')}`);
   if (dry) return;
@@ -191,9 +290,23 @@ function main() {
     console.warn(`verify: no merge-base with ${base}; running the full graph and full lint.`);
   }
 
+  const tree = options.dry ? null : workingTreeHash();
+  if (options.skipIfVerified && tree && stampCovers(readStamp(), stampFor(options, tree, mergeBase))) {
+    console.log(
+      `verify: \`pnpm verify\` already passed on this exact tree; skipping. Delete ${stampPath()} to force a rerun.`
+    );
+    return;
+  }
+  // A run that would stamp clears the old stamp first, so a failing run never leaves one behind.
+  const stamps = tree !== null && keepsFullCoverage(options.turboArgs);
+  if (stamps) removeStamp();
+
   const changedFiles = mergeBase ? changedFilesSince(mergeBase) : [];
   const turbo = readTurboJson();
   const fullRun = !mergeBase || needsFullRun(changedFiles, turbo);
+  const repoChecks = planRepoChecks(options, mergeBase, forwardedConcurrency(options.turboArgs));
+
+  if (repoChecks.guards) run(...repoChecks.guards, options.dry);
 
   if (options.tasks.length) {
     const filters = [];
@@ -221,11 +334,22 @@ function main() {
     }
   }
 
-  if (!options.lint) return;
-  const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };
-  if (lint.mode === 'skip') console.log('\nverify: no lintable files changed; skipping lint.');
-  else if (lint.mode === 'full') run('pnpm', ['run', 'lint:check'], options.dry);
-  else run('pnpm', ['run', 'lint:check:files', '--no-warn-ignored', ...lint.files], options.dry);
+  for (const command of repoChecks.repoScan) run(...command, options.dry);
+
+  if (options.lint) {
+    const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };
+    if (lint.mode === 'skip') console.log('\nverify: no lintable files changed; skipping lint.');
+    else if (lint.mode === 'full') run('pnpm', ['run', 'lint:check'], options.dry);
+    else run('pnpm', ['run', 'lint:check:files', '--no-warn-ignored', ...lint.files], options.dry);
+  }
+
+  if (!stamps) return;
+  // A file edited while the checks ran means they may have checked neither version.
+  if (workingTreeHash() !== tree) {
+    console.warn('verify: the working tree changed during the run, so it is not stamped as verified.');
+    return;
+  }
+  writeFileSync(stampPath(), `${JSON.stringify(stampFor(options, tree, mergeBase))}\n`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

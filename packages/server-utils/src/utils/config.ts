@@ -97,7 +97,8 @@ const Config = {
   MAIL_PORT: Resource.MAIL_PORT.value,
   MAIL_USERNAME: Resource.MAIL_USERNAME.value,
   MAIL_PASSWORD: Resource.MAIL_PASSWORD.value,
-  ANTHROPIC_API_KEY: Resource.ANTHROPIC_API_KEY.value,
+  // Read only to drain in-flight batches (batchAnthropicKeys); platform completions use the admin-setting key.
+  ANTHROPIC_API_KEY: readOptionalSecret('ANTHROPIC_API_KEY', () => Resource.ANTHROPIC_API_KEY.value),
   ANTHROPIC_ADMIN_API_KEY: readOptionalSecret('ANTHROPIC_ADMIN_API_KEY', () => Resource.ANTHROPIC_ADMIN_API_KEY.value),
   TURNSTILE_SECRET_KEY: readOptionalSecret('TURNSTILE_SECRET_KEY', () => Resource.TURNSTILE_SECRET_KEY.value),
   OPENAI_ADMIN_API_KEY: readOptionalSecret('OPENAI_ADMIN_API_KEY', () => Resource.OPENAI_ADMIN_API_KEY.value),
@@ -118,17 +119,6 @@ const Config = {
   SECRET_ENCRYPTION_KEY_PREVIOUS: readOptionalSecret(
     'SECRET_ENCRYPTION_KEY_PREVIOUS',
     () => Resource.SECRET_ENCRYPTION_KEY_PREVIOUS.value
-  ),
-  // OptiHashi external-compute integration
-  OPTIHASHI_API_URL: readOptionalSecret('OPTIHASHI_API_URL', () => Resource.OPTIHASHI_API_URL.value),
-  OPTIHASHI_API_TOKEN: readOptionalSecret('OPTIHASHI_API_TOKEN', () => Resource.OPTIHASHI_API_TOKEN.value),
-  OPTIHASHI_WEBHOOK_SECRET: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET.value
-  ),
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET_PREVIOUS.value
   ),
   // Overwatch analytics integration
   OVERWATCH_INGEST_ENABLED: readOptionalSecret(

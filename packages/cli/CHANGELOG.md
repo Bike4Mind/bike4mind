@@ -1,5 +1,35 @@
 # @bike4mind/cli
 
+## 5.2.0
+
+### Minor Changes
+
+- [#9235](https://github.com/Bike4Mind/bike4mind/pull/9235) [`a9105f0`](https://github.com/Bike4Mind/bike4mind/commit/a9105f055407c3ea042eada90eb22f526c7270d6) Thanks [@ken-b4m](https://github.com/ken-b4m)! - server-advertised tool manifest for overlay MCP tools
+
+### Patch Changes
+
+- [#9243](https://github.com/Bike4Mind/bike4mind/pull/9243) [`24a7a20`](https://github.com/Bike4Mind/bike4mind/commit/24a7a20713dead6d56d63e5c9e8d593f6ea157eb) Thanks [@bike4mind-release-bot](https://github.com/apps/bike4mind-release-bot)! - raise overrides past new high/critical advisories
+
+## 5.1.0
+
+### Minor Changes
+
+- [#9017](https://github.com/Bike4Mind/bike4mind/pull/9017) [`1849bc7`](https://github.com/Bike4Mind/bike4mind/commit/1849bc735a273800607ed4daae2eb2f4e5013f88) Thanks [@maconard](https://github.com/maconard)! - sync the fallback model catalog with live provider data
+
+### Patch Changes
+
+- [#8761](https://github.com/Bike4Mind/bike4mind/pull/8761) [`b4ae328`](https://github.com/Bike4Mind/bike4mind/commit/b4ae328aec44cae4dcdb8ced1e7d2894b7d190ef) Thanks [@maconard](https://github.com/maconard)! - match REST on the 401, rate cost, problems list, call log, and key scopes
+
+- [#8764](https://github.com/Bike4Mind/bike4mind/pull/8764) [`40e9f9b`](https://github.com/Bike4Mind/bike4mind/commit/40e9f9bd99e1b475a7dbcca2f20d413f84fc8cd4) Thanks [@maconard](https://github.com/maconard)! - say why a call or save is refused and what a function reads
+
+- [#8765](https://github.com/Bike4Mind/bike4mind/pull/8765) [`ca34567`](https://github.com/Bike4Mind/bike4mind/commit/ca3456735946639dc7410c4330a94a2adbe382ce) Thanks [@maconard](https://github.com/maconard)! - let a share's recipient review and call the function on every surface
+
+- [#8789](https://github.com/Bike4Mind/bike4mind/pull/8789) [`faf9ace`](https://github.com/Bike4Mind/bike4mind/commit/faf9acee4a7fe84df8024a210f98b42a17c65d71) Thanks [@maconard](https://github.com/maconard)! - list a tool for an admin key only where the server accepts admin
+
+- [#8991](https://github.com/Bike4Mind/bike4mind/pull/8991) [`9170957`](https://github.com/Bike4Mind/bike4mind/commit/9170957dbe963445cb5eed306070e4c2f335b14a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - research run follow-ups
+
+- [#8992](https://github.com/Bike4Mind/bike4mind/pull/8992) [`379aa89`](https://github.com/Bike4Mind/bike4mind/commit/379aa89fc104b46ca5bcd01eec4f0f17fb56d050) Thanks [@ken-b4m](https://github.com/ken-b4m)! - page research search results up to max results
+
 ## 5.0.1
 
 ### Patch Changes

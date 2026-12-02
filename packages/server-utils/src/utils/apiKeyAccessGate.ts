@@ -4,9 +4,10 @@ import {
   hasDeveloperUserTag,
   type AdminApiKeyAccess,
 } from '@bike4mind/common';
-import { adminSettingsRepository, authSessionRepository, oauthClientRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { ForbiddenError, UnauthorizedError } from './errors';
+import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { ForbiddenError } from './errors';
 import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 import { subscriptionRepository } from '../models/Subscription';
 import { getActiveSubscriptionsForUser, type ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
@@ -202,21 +203,18 @@ function isDeviceClientSession(session: { createdVia?: string; clientId?: string
 
 /**
  * Shared web surfaces gate device sessions; dedicated API/CLI surfaces gate every JWT,
- * including browser tokens and legacy sidless tokens. Session metadata comes from the server.
+ * including browser tokens and legacy sidless tokens. `session` is the token's AuthSession row,
+ * already loaded and liveness-checked by the caller (cli/auth.ts verifyJwtToken); null for a
+ * sid-less token.
  */
 export async function assertCliSessionAllowed(
   user: ApiKeyAccessUser,
-  sid: string | undefined,
+  session: { createdVia?: string; clientId?: string | null } | null,
   options: { requireApiAccess?: boolean } = {}
 ): Promise<void> {
   if (user.isAdmin || hasDeveloperUserTag(user.tags)) return;
 
-  if (!options.requireApiAccess) {
-    if (!sid) return;
-    const session = await authSessionRepository.findBySid(sid);
-    if (!session) throw new UnauthorizedError('Session expired');
-    if (!isDeviceClientSession(session)) return;
-  }
+  if (!options.requireApiAccess && !isDeviceClientSession(session)) return;
 
   if (!(await isApiKeyAccessAllowed(user))) {
     throw new ForbiddenError(CLI_ACCESS_DENIED_MESSAGE);

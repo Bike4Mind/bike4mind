@@ -712,7 +712,7 @@ describe('incidents', () => {
     ).toThrow(StatusProjectionError);
     expect(() =>
       projectPublicSnapshot(
-        makeProjectionInput({ page: { title: 'Status', appUrl: 'http://app.example.com', linkHosts: [] } })
+        makeProjectionInput({ page: { title: 'Status', appUrl: 'javascript:alert(1)', linkHosts: [] } })
       )
     ).toThrow(StatusProjectionError);
   });

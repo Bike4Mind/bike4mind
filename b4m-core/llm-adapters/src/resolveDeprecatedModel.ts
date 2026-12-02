@@ -1,5 +1,5 @@
 import { Logger } from '@bike4mind/observability';
-import type { ModelInfo, SupersededModelInfo } from '@bike4mind/common';
+import { isModelDeprecated, type ModelInfo, type SupersededModelInfo } from '@bike4mind/common';
 import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
 /**
  * Runtime safety net for deprecated model IDs.
@@ -19,6 +19,7 @@ import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
  * mapping here, enforced by a test in resolveDeprecatedModel.test.ts. A model
  * hidden from the picker is still reachable through a session's pinned
  * `lastUsedModel`, so hiding it without mapping it strands existing sessions.
+ * A mapping for a model still served waits for its date (REDIRECT_NOT_BEFORE).
  *
  * Mappings must not silently raise a user's cost. Where the modern equivalent
  * is more expensive than what the user chose, prefer the cheapest CURRENT
@@ -38,21 +39,21 @@ import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
  */
 export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Bedrock models
-  'anthropic.claude-3-5-sonnet-20240620-v1:0': 'global.anthropic.claude-sonnet-4-6',
-  'anthropic.claude-3-opus-20240229-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-3-5-sonnet-20241022-v2:0': 'global.anthropic.claude-sonnet-4-6',
-  'us.anthropic.claude-3-7-sonnet-20250219-v1:0': 'global.anthropic.claude-sonnet-4-6',
+  'anthropic.claude-3-5-sonnet-20240620-v1:0': 'global.anthropic.claude-sonnet-5-5',
+  'anthropic.claude-3-opus-20240229-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-3-5-sonnet-20241022-v2:0': 'global.anthropic.claude-sonnet-5-5',
+  'us.anthropic.claude-3-7-sonnet-20250219-v1:0': 'global.anthropic.claude-sonnet-5-5',
   // Haiku 5.5, not 4.5: 3 Haiku is $0.25/$1.25 per 1M and 4.5 is $1/$5, a 4x raise. Haiku 5.5 is
   // $0.10/$0.50 up to 100K prompt tokens and $0.50/$2.50 beyond, so only a prompt over 100K costs more.
   'anthropic.claude-3-haiku-20240307-v1:0': 'global.anthropic.claude-haiku-5-5',
   // Haiku 5.5, not 4.5: 3.5 Haiku is $0.80/$4.00 per 1M and 4.5 is $1/$5, a raise. Haiku 5.5 is
   // $0.10/$0.50 up to 100K prompt tokens and $0.50/$2.50 beyond, cheaper in every tier.
   'us.anthropic.claude-3-5-haiku-20241022-v1:0': 'global.anthropic.claude-haiku-5-5',
-  // Superseded within the Bedrock Claude family by the current Sonnet 4.6 / Opus 4.8;
+  // Superseded within the Bedrock Claude family by the current Sonnet 5.5 / Opus 5.5;
   // successors are no more expensive.
-  'us.anthropic.claude-opus-4-20250514-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-opus-4-1-20250805-v1:0': 'global.anthropic.claude-opus-4-8',
-  'us.anthropic.claude-sonnet-4-20250514-v1:0': 'global.anthropic.claude-sonnet-4-6',
+  'us.anthropic.claude-opus-4-20250514-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-opus-4-1-20250805-v1:0': 'global.anthropic.claude-opus-5-5',
+  'us.anthropic.claude-sonnet-4-20250514-v1:0': 'global.anthropic.claude-sonnet-5-5',
   // Legacy on Bedrock, so discovery hides it. Sonnet 5.5 is Anthropic's named replacement and
   // cheaper to serve ($3.30/$16.50 -> $2/$10 per 1M), with a 128K output cap against 4.5's 64K.
   'us.anthropic.claude-sonnet-4-5-20250929-v1:0': 'global.anthropic.claude-sonnet-5-5',
@@ -68,6 +69,8 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   'claude-opus-4-20250514': 'claude-opus-4-8',
   'claude-opus-4-1-20250805': 'claude-opus-4-8',
   'claude-3-opus-20240229': 'claude-opus-4-8',
+  // Deprecated by Anthropic on 2026-11-23; Opus 4.8 is the same price ($5/$25 per 1M).
+  'claude-opus-4-5-20251101': 'claude-opus-4-8',
   'claude-3-haiku-20240307': 'claude-haiku-5-5',
   'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
   // OpenAI-hosted models retired from the API (https://platform.openai.com/docs/deprecations).
@@ -100,6 +103,9 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   'grok-2-vision-1212': 'grok-4.5',
   'grok-beta': 'grok-4.5',
   'grok-vision-beta': 'grok-4.5',
+  // Deprecated by xAI on 2026-05-15. Cheaper below a 200K prompt ($2/$6 against $3/$15 per 1M);
+  // above it Grok 4.5's input rate is $4, accepted for the only current Grok 4 successor.
+  'grok-4-0709': 'grok-4.5',
   // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves kimi-k2.5, so a pinned
   // session hard-fails without this. K2.6 is the capability successor and the cheapest current
   // direct Kimi ($0.95/$4 against k2.5's $0.60/$3 per 1M) - a modest increase, and the only
@@ -109,9 +115,41 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // so Grok 4.5 is the only current xAI reasoning model left. It is a raise over Grok 3 Mini
   // Fast ($0.60/$4 -> $2/$6 per 1M), accepted because the alternative is a dead redirect.
   'grok-3-mini-fast': 'grok-4.5',
-  // Deliberately NOT mapped: `grok-3-mini` ($0.30/$0.50, can_think) is deprecated, not retired, and has no
-  // cheaper replacement. Mapping it to grok-4.5 would raise input cost 6.7x and output 12x
-  // for a user who explicitly chose the budget tier.
+  // Deprecated by xAI on 2026-02-28 with no cheaper successor. Grok 4.5 raises input cost 6.7x and
+  // output 12x ($0.30/$0.50 -> $2/$6 per 1M), accepted so a budget pin does not land on a retired model.
+  'grok-3-mini': 'grok-4.5',
+  // Scheduled OpenAI and Google sunsets, each held until its date by REDIRECT_NOT_BEFORE.
+  // OpenAI names gpt-6.1-sol, superseded at the same price by 6.2 Sol: $2/$10 against $1.25/$10 per 1M.
+  'gpt-5': 'gpt-6.2-sol',
+  // Luna, OpenAI's cheapest current model, is its named replacement for nano, 4o and 4o mini. For mini
+  // OpenAI names 6.1 Terra ($1/$5 per 1M); Luna keeps mini's vision, tools and context for less.
+  // Nano rises from $0.05/$0.40 to $0.10/$0.50 per 1M; the other three get cheaper.
+  'gpt-5-mini': 'gpt-6-luna',
+  'gpt-5-nano': 'gpt-6-luna',
+  'gpt-4o': 'gpt-6-luna',
+  'gpt-4o-mini': 'gpt-6-luna',
+  // OpenAI names the 2.6 Sunburst/Flare pair, which the catalog does not ship; 2.5 Sunburst is the same price.
+  'gpt-image-2': 'gpt-image-2.5-sunburst',
+  // Google names 3.1 Flash-Lite Image, which the catalog does not serve. 3.1 Flash Image is the
+  // served flash-tier successor, at $0.50/$60 against $0.30/$30 per 1M.
+  'gemini-2.5-flash-image': 'gemini-3.1-flash-image',
+};
+
+/**
+ * Map keys whose table entry is still served (not disabled) and carries a future deprecationDate,
+ * with that date. The static map holds each until the same UTC day getAvailableModels stops listing
+ * it (isModelDeprecated), so a model still served is never redirected early. Must equal the entry's
+ * deprecationDate, which resolveDeprecatedModel.test.ts enforces. Image ids resolve through
+ * SCHEDULED_IMAGE_MODEL_SUNSETS in common/src/schemas/openai.ts, which must agree with this.
+ */
+export const REDIRECT_NOT_BEFORE: Readonly<Record<string, string>> = {
+  'gpt-5': '2026-12-11',
+  'gpt-5-mini': '2026-12-11',
+  'gpt-5-nano': '2026-12-11',
+  'gpt-4o': '2027-01-14',
+  'gpt-4o-mini': '2027-01-14',
+  'gpt-image-2': '2027-02-10',
+  'gemini-2.5-flash-image': '2027-03-15',
 };
 
 /**
@@ -143,8 +181,14 @@ export function replacedByOverlayEntries(): ReadonlyMap<string, string> {
  */
 const MAX_RESOLUTION_HOPS = 5;
 
+const staticSuccessorOf = (modelId: string): string | undefined => {
+  const notBefore = REDIRECT_NOT_BEFORE[modelId];
+  if (notBefore && !isModelDeprecated({ deprecationDate: notBefore })) return undefined;
+  return DEPRECATED_MODEL_MAP[modelId];
+};
+
 const successorOf = (modelId: string): string | undefined =>
-  replacedByOverlay.get(modelId) ?? DEPRECATED_MODEL_MAP[modelId];
+  replacedByOverlay.get(modelId) ?? staticSuccessorOf(modelId);
 
 /**
  * The resolution walk without the operator warning. Index builders resolve every
@@ -188,16 +232,19 @@ const SUNSET_STATUSES: ReadonlySet<string> = new Set(['deprecated', 'retired']);
 /**
  * The overlay getAvailableModels installs: every catalog model that is both
  * sunset and names a successor. An active model carrying a replacedBy hint is a
- * plan for later, so it must not redirect traffic today.
+ * plan for later, so it must not redirect traffic today. Neither does a
+ * deprecated row whose deprecationDate is still ahead: it waits for that UTC day,
+ * like REDIRECT_NOT_BEFORE. A retired row redirects whatever its dates say.
  */
 export function catalogSuccessors(
-  lifecycles: ReadonlyMap<string, { status?: string; replacedBy?: string }>
+  lifecycles: ReadonlyMap<string, { status?: string; replacedBy?: string; deprecationDate?: string }>,
+  now: Date = new Date()
 ): Map<string, string> {
   const successors = new Map<string, string>();
   for (const [modelId, lifecycle] of lifecycles) {
-    if (lifecycle.replacedBy && SUNSET_STATUSES.has(lifecycle.status ?? '')) {
-      successors.set(modelId, lifecycle.replacedBy);
-    }
+    if (!lifecycle.replacedBy || !SUNSET_STATUSES.has(lifecycle.status ?? '')) continue;
+    if (lifecycle.status === 'deprecated' && lifecycle.deprecationDate && !isModelDeprecated(lifecycle, now)) continue;
+    successors.set(modelId, lifecycle.replacedBy);
   }
   return successors;
 }

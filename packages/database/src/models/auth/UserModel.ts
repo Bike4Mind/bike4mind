@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   THROTTLE_SOURCES,
   SUSPENSION_REASON_CATEGORIES,
@@ -13,7 +14,7 @@ import {
   type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import {
   ADMIN_PERMISSIONS,
   AuthStrategy,
@@ -55,14 +56,14 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
-import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { emailTokenStoredValues } from '@bike4mind/utils/emailToken';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
-import { executeFacetCompatible } from '../../utils/documentdb-compat';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
 import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
@@ -591,7 +592,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.existsOtherUserWithValue('username', username, excludeUserId);
   }
 
-  // A regex rather than .collation() for DocumentDB portability (see existsOtherUserWithValue).
+  // A regex rather than .collation(), for the reason given on existsOtherUserWithValue.
   // A null emailVerifiedAt is a legacy verified row from before the field was written.
   async existsVerifiedUserOnEmailDomain(domain: string, verifiedBefore: Date): Promise<boolean> {
     const normalized = domain.trim().toLowerCase();
@@ -607,9 +608,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return (await this.model.exists(filter)) !== null;
   }
 
-  // An anchored case-insensitive regex instead of .collation(): DocumentDB has no collation
-  // support (see documentdb-compat.ts), so this is the one form that matches the same rows on
-  // both engines. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
+  // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
+  // it into a collation lookup is a separate change. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
   private async existsOtherUserWithValue(
     field: 'email' | 'username',
     value: string,
@@ -1159,8 +1159,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { findSessionIdsByUserId: deps.findSessionIdsByUserId }
     );
 
-    // Execute with DocumentDB compatibility
-    const result = await executeFacetCompatible(this.model, pipeline, facetStages);
+    const result = await this.model.aggregate([...pipeline, { $facet: facetStages }] as unknown as PipelineStage[]);
 
     const totalCount = result[0]?.totalCount?.[0]?.count ?? 0;
     const totalPages = Math.ceil(totalCount / limit);
@@ -2515,6 +2514,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // security-relevant mutations (password reset, MFA change, OAuth unlink)
     // to invalidate every previously-issued token server-side.
     tokenVersion: { type: Number, default: 0 },
+    // Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts).
+    roleAssignmentVersion: { type: Number, select: false },
     // force password change on first login (admin-created users)
     forcePasswordChangeRequired: { type: Boolean, default: false },
 
@@ -2799,9 +2800,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
 
 // The permissions the user's admin roles carry, resolved per request into $locals by
 // packages/server-utils/src/auth/adminRoles.ts. A virtual so toJSON() carries it to the self view
-// while save() never persists it; undefined when roles were not resolved for this read.
+// while save() never persists it; undefined when roles were not resolved for this read. A
+// lean({ virtuals: true }) read runs this getter on a plain object, which has no $locals.
 UserSchema.virtual('roleAdminPermissions').get(function () {
-  return this.$locals.roleAdminPermissions;
+  return this.$locals?.roleAdminPermissions;
 });
 
 // Dedupe key for an authProviders entry: strategy and id joined by a U+0000 delimiter, a

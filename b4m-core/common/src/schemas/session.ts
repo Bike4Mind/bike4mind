@@ -289,8 +289,15 @@ export const CreateSessionRequestSchema = z.object({
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
-/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention, nothing more. */
-export const ListSessionQuestsQuerySchema = PaginationQuerySchema;
+/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention plus the listing order. */
+export const ListSessionQuestsQuerySchema = PaginationQuerySchema.extend({
+  order: z
+    .enum(['asc', 'desc'])
+    .default('asc')
+    .describe(
+      'Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for.'
+    ),
+});
 
 export type ListSessionQuestsQuery = z.infer<typeof ListSessionQuestsQuerySchema>;
 

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/llm-adapters",
-  "version": "2.10.3",
+  "version": "2.12.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -43,6 +43,36 @@
         "types": "./dist/modelSizing.d.cts",
         "default": "./dist/modelSizing.cjs"
       }
+    },
+    "./endUserId": {
+      "import": {
+        "types": "./dist/endUserId.d.mts",
+        "default": "./dist/endUserId.mjs"
+      },
+      "require": {
+        "types": "./dist/endUserId.d.cts",
+        "default": "./dist/endUserId.cjs"
+      }
+    },
+    "./modelDataProviders": {
+      "import": {
+        "types": "./dist/modelDataProviders.d.mts",
+        "default": "./dist/modelDataProviders.mjs"
+      },
+      "require": {
+        "types": "./dist/modelDataProviders.d.cts",
+        "default": "./dist/modelDataProviders.cjs"
+      }
+    },
+    "./resolveDeprecatedModel": {
+      "import": {
+        "types": "./dist/resolveDeprecatedModel.d.mts",
+        "default": "./dist/resolveDeprecatedModel.mjs"
+      },
+      "require": {
+        "types": "./dist/resolveDeprecatedModel.d.cts",
+        "default": "./dist/resolveDeprecatedModel.cjs"
+      }
     }
   },
   "files": [
@@ -54,7 +84,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },

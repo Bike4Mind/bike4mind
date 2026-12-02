@@ -396,4 +396,65 @@ class BriefControllerTest {
         runCurrent()
         assertEquals(listOf(BriefDecisionOutcome.DISMISS), api.resolveCalls)
     }
+
+    @Test
+    fun aLoadIsRefreshingUntilItsFetchEndsNotThroughThePoll() = runTest {
+        val api = FakeApi().apply {
+            responseDelayMillis = 1_000
+            byId["b1"] = ArrayDeque(listOf(brief("b1", BriefStatus.COMPOSING)))
+        }
+        val controller = controller(api, briefId = "b1")
+        controller.load()
+        runCurrent()
+        assertTrue(controller.state.value.refreshing)
+
+        advanceTimeBy(1_001)
+        assertFalse(controller.state.value.refreshing)
+        assertTrue(controller.state.value.composing)
+    }
+
+    @Test
+    fun aFailedLoadStopsRefreshing() = runTest {
+        val api = FakeApi().apply { failure = ApiException(503) }
+        val controller = controller(api)
+        controller.load()
+        runCurrent()
+
+        assertFalse(controller.state.value.refreshing)
+        assertTrue(controller.state.value.error != null)
+    }
+
+    @Test
+    fun aComposeThatCancelsALoadStopsRefreshing() = runTest {
+        val api = FakeApi().apply {
+            neverRespond = true
+            byId["b1"] = ArrayDeque(listOf(brief("b1", BriefStatus.READY)))
+            composed = brief("b2", BriefStatus.READY)
+        }
+        val controller = controller(api, briefId = "b1")
+        controller.load()
+        runCurrent()
+        assertTrue(controller.state.value.refreshing)
+
+        controller.compose()
+        runCurrent()
+        assertFalse(controller.state.value.refreshing)
+    }
+
+    @Test
+    fun aSecondLoadStaysRefreshingAfterCancellingTheFirst() = runTest {
+        val api = FakeApi().apply {
+            responseDelayMillis = 1_000
+            byId["b1"] = ArrayDeque(listOf(brief("b1", BriefStatus.READY)))
+        }
+        val controller = controller(api, briefId = "b1")
+        controller.load()
+        runCurrent()
+        controller.load()
+        runCurrent()
+        assertTrue(controller.state.value.refreshing)
+
+        advanceTimeBy(1_001)
+        assertFalse(controller.state.value.refreshing)
+    }
 }

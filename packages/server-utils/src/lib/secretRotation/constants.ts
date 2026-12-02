@@ -136,7 +136,8 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
 
   // ── External AI/LLM API Keys ───────────────────────────────────────────────
   ANTHROPIC_API_KEY: {
-    description: 'Anthropic Claude API key (system fallback; primary path uses per-user keys)',
+    description:
+      'Anthropic Claude API key (deployment secret; no longer a completion fallback, read only to drain in-flight batches)',
     rotationIntervalDays: 90,
     isAutomatic: false,
     rotationProcess: 'Generate new key in Anthropic console and update SST Secret',
@@ -197,21 +198,6 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
     rotationIntervalDays: 180,
     isAutomatic: false,
     rotationProcess: 'Generate new token in npm account settings and update SST Secret',
-  },
-
-  // ── OptiHashi Compute Integration ──────────────────────────────────────────
-  OPTIHASHI_API_TOKEN: {
-    description: 'OptiHashi external-compute API token',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess: 'Rotate in the compute provider dashboard and update SST Secret',
-  },
-  OPTIHASHI_WEBHOOK_SECRET: {
-    description: 'OptiHashi compute webhook signing secret',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess:
-      'Copy current value to OPTIHASHI_WEBHOOK_SECRET_PREVIOUS, generate new secret, update webhook in the compute provider dashboard, then update SST Secret',
   },
 
   // ── Third-party Integrations ───────────────────────────────────────────────

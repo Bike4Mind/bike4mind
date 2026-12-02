@@ -23,6 +23,7 @@ import {
   TabPanel,
   Tabs,
   Textarea,
+  Typography,
 } from '@mui/joy';
 import { toast } from 'sonner';
 import {
@@ -34,6 +35,8 @@ import {
   useDeleteDataLakeResearchConfig,
   useLakeConfigHistory,
   useUndoLakeConfigChange,
+  useLakeProposalHostCounts,
+  useMoveResearchSite,
   useReviewDataLakeProposal,
   reviewProposalFailureMessage,
   serverRefusalMessage,
@@ -58,7 +61,7 @@ import {
   MIN_PASSAGE_TOKEN_TARGET,
   OVERSIZED_PASSAGE_TOKEN_THRESHOLD,
 } from '@bike4mind/common';
-import type { DataLakeGroundingMode, DataLakeOrigin } from '@bike4mind/common';
+import type { DataLakeGroundingMode, DataLakeOrigin, DataLakeStatus } from '@bike4mind/common';
 import { useStartChatWithLakes } from '@client/app/hooks/useStartChatWithLake';
 import { gateWriteWidensReadership } from '@bike4mind/services/lakeGateWideningRule';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
@@ -155,6 +158,8 @@ export interface EditableLake {
   canManage: boolean;
   /** Owner per isEffectiveOwner, server-computed (see ManageableDataLakeConfig.isOwn). Gates who may widen sharing. */
   isOwn: boolean;
+  /** Lifecycle status; absent reads as live. */
+  status?: DataLakeStatus;
   /**
    * Lifetime embedding-spend meter, ALWAYS present (defaulted to 0) when canManage - its
    * presence, not its value, is the signal that gates the Spend tab (see
@@ -247,10 +252,16 @@ export function DataLakeSettingsModal({
   const showProposalsTab = !!lake?.canManage && !proposals.isForbidden;
   // Research (#1682) is fetched only while its tab is open, like spend and history: unlike the
   // Proposals queue there is nothing about it the tab label needs to count.
+  // The Proposals tab reads the same configs and runs, to show which site list a card's host is on.
+  const needsResearchData = tab === 'research' || tab === 'proposals';
   const researchConfigs = useDataLakeResearchConfigs(lake?.id ?? null, {
-    enabled: !!lake?.canManage && tab === 'research',
+    enabled: !!lake?.canManage && needsResearchData,
   });
-  const researchRuns = useDataLakeResearchRuns(lake?.id ?? null, { enabled: !!lake?.canManage && tab === 'research' });
+  const researchRuns = useDataLakeResearchRuns(lake?.id ?? null, { enabled: !!lake?.canManage && needsResearchData });
+  const proposalHostCounts = useLakeProposalHostCounts(lake?.id ?? null, {
+    enabled: !!lake?.canManage && tab === 'proposals',
+  });
+  const moveResearchSite = useMoveResearchSite(lake?.id ?? '');
   const createResearchConfig = useCreateDataLakeResearchConfig(lake?.id ?? '');
   const updateResearchConfig = useUpdateDataLakeResearchConfig(lake?.id ?? '');
   const deleteResearchConfig = useDeleteDataLakeResearchConfig(lake?.id ?? '');
@@ -322,7 +333,6 @@ export function DataLakeSettingsModal({
   // The radio edits this; Save applies it. Re-seeded with the form, so Cancel discards it.
   const [draftVisibility, setDraftVisibility] = useState<LakeVisibilityChoice>('private');
   const [researchDirty, setResearchDirty] = useState(false);
-  const [proposalsDirty, setProposalsDirty] = useState(false);
   // Snapshotted with the form, not rebuilt from the live `lake`: a background refetch that brings in
   // someone else's rename would otherwise count as an edit here.
   const [seed, setSeed] = useState<ReturnType<typeof formSeed> | null>(null);
@@ -365,7 +375,10 @@ export function DataLakeSettingsModal({
   const boundPromptListed = activatable.some(prompt => prompt.promptId === preferredSystemPromptId);
   // Platform kill-switch: read only to explain a disabled toggle, never to hide it -
   // an owner who already opted in should still see and be able to see their own choice.
-  const { EnableLakeMemory: lakeMemoryPlatformEnabled } = useFeatureFlags(['EnableLakeMemory']);
+  const { EnableLakeMemory: lakeMemoryPlatformEnabled, EnableLakeFollow: lakeFollowEnabled } = useFeatureFlags([
+    'EnableLakeMemory',
+    'EnableLakeFollow',
+  ]);
 
   // Seed the form once per opened lake, keyed on id (NOT the object): `lake` is now derived
   // from the live list, so it changes identity on every refetch - keying on id keeps a
@@ -420,7 +433,7 @@ export function DataLakeSettingsModal({
   // Escape, the backdrop and the close button all come through here; Cancel and a successful save
   // close directly, since both are the user deciding what happens to the edits.
   const requestClose = () => {
-    if (settingsDirty || researchDirty || proposalsDirty) setConfirmDiscardOpen(true);
+    if (settingsDirty || researchDirty) setConfirmDiscardOpen(true);
     else onClose();
   };
   const discardAndClose = () => {
@@ -967,14 +980,12 @@ export function DataLakeSettingsModal({
                     }
                   />
                 </TabPanel>
-                {/* Kept mounted, guarded and keyed like the Research panel below, because a
-                    half-typed decline reason is this panel's own state too. It reports that
-                    reason as dirty state, and an unmount here would lose the text. */}
+                {/* Kept mounted like the Research panel below: a skipped card holds its decline for a
+                    few seconds, and an unmount would send it early. */}
                 {showProposalsTab && (
                   <TabPanel value="proposals" sx={{ p: 0 }} keepMounted>
                     <DataLakeProposalsPanel
                       key={lake?.id}
-                      onDirtyChange={setProposalsDirty}
                       view={proposalsView}
                       onViewChange={view => {
                         if (lake?.id) setProposalsViewFor({ lakeId: lake.id, view });
@@ -999,6 +1010,10 @@ export function DataLakeSettingsModal({
                       }
                       onRestore={proposalId => reviewProposal.mutate({ proposalId, decision: 'restore' })}
                       pendingCanonicalSourceKeys={pendingCanonicalSourceKeys}
+                      configs={researchConfigs.data}
+                      runs={researchRuns.data}
+                      hostCounts={proposalHostCounts.data}
+                      onMoveSite={(move, options) => moveResearchSite.mutate(move, options)}
                     />
                   </TabPanel>
                 )}
@@ -1030,6 +1045,7 @@ export function DataLakeSettingsModal({
                       onStartRun={configId => startResearchRun.mutate(configId)}
                       onDirtyChange={setResearchDirty}
                       onReviewProposals={showProposalsTab ? () => setTab('proposals') : undefined}
+                      lakeIsDraft={lake?.status === 'draft'}
                     />
                   </TabPanel>
                 )}
@@ -1111,6 +1127,12 @@ export function DataLakeSettingsModal({
           <DialogContent>
             Every file in <b>{lake?.name}</b> becomes readable by all users across the app, in every organization. You
             stay the only person who can manage or add files, and you can switch it back to private at any time.
+            {lakeFollowEnabled && (
+              <Typography level="body-sm" sx={{ mt: 1 }} data-testid="datalake-publish-confirm-discover-note">
+                People can find it in Discover and follow it. Its Discover card also shows up to three of its trusted
+                research sites.
+              </Typography>
+            )}
           </DialogContent>
           <DialogActions>
             <Button

@@ -151,6 +151,7 @@ export default function DataLakeManagerPanel() {
           requiredPassageTokenTarget: l.requiredPassageTokenTarget ?? null,
           canManage: !!l.canManage,
           isOwn: !!l.isOwn,
+          status: l.status,
           embeddingSpendMicroUsd: l.embeddingSpendMicroUsd,
         }
       : null;

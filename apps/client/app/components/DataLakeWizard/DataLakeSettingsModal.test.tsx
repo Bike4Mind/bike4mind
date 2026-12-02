@@ -80,6 +80,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useUndoLakeConfigChange: () => ({ mutate: vi.fn(), isPending: false, variables: undefined }),
   useDataLakeProposals: (...args: unknown[]) => useDataLakeProposalsMock(...args),
   useReviewDataLakeProposal: () => ({ mutate: reviewProposalMutate, isPending: false, variables: undefined }),
+  useLakeProposalHostCounts: () => ({ data: undefined }),
+  useMoveResearchSite: () => ({ mutate: vi.fn(), isPending: false }),
   useGetDataLakes: (...args: unknown[]) => useGetDataLakesMock(...args),
   useGetDataLakesWithRetrievability: (...args: unknown[]) => useGetDataLakesMock(...args),
   // The research tab (#1682). Mocked here rather than in its own file because the modal
@@ -153,9 +155,15 @@ vi.mock('sonner', () => ({
 // Platform lake-memory flag: on by default so the toggle's helper text describes the feature
 // rather than "disabled platform-wide" - the platform-off suite below overrides it per test.
 const lakeMemoryPlatformEnabled = vi.fn(() => true);
+const lakeFollowEnabled = vi.fn(() => false);
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useFeatureFlags: (features: string[]) =>
-    Object.fromEntries(features.map(f => [f, f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : false])),
+    Object.fromEntries(
+      features.map(f => [
+        f,
+        f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : f === 'EnableLakeFollow' ? lakeFollowEnabled() : false,
+      ])
+    ),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -476,10 +484,33 @@ describe('DataLakeSettingsModal - visibility applies on Save', () => {
 
     expect(visibilityMutate).not.toHaveBeenCalled();
     expect(screen.getByTestId('datalake-publish-confirm')).toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-publish-confirm-discover-note')).toBeNull();
 
     await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
     expect(visibilityMutate).toHaveBeenCalledTimes(1);
     expect(visibilityMutate.mock.calls[0][0]).toMatchObject({ id: 'lake-2', visibility: 'public' });
+  });
+
+  it('with lake follow on, the confirm says people can find and follow the lake', async () => {
+    lakeFollowEnabled.mockReturnValue(true);
+    try {
+      const user = userEvent.setup({ delay: null });
+      render(
+        <Wrapper>
+          <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+        </Wrapper>
+      );
+      await user.click(screen.getByRole('radio', { name: 'Public' }));
+      await user.click(screen.getByTestId('datalake-settings-save-btn'));
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'People can find it in Discover and follow it.'
+      );
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'Its Discover card also shows up to three of its trusted research sites.'
+      );
+    } finally {
+      lakeFollowEnabled.mockReturnValue(false);
+    }
   });
 
   it('cancelling the confirm posts nothing and leaves Save enabled', async () => {
@@ -1450,9 +1481,8 @@ describe('DataLakeSettingsModal - Proposals tab visibility', () => {
     expect(screen.getByTestId('datalake-settings-save-btn')).toBeInTheDocument();
   });
 
-  // Same shape as the Research draft: the half-typed reason is this panel's own state, so an
-  // unmount loses it.
-  it('keeps a half-typed decline reason while the curator visits another tab', async () => {
+  // The held decline is this panel's own state, so an unmount would send it early.
+  it('keeps a skipped card in its reason window while the curator visits another tab', async () => {
     withQueue([queued()]);
     const user = userEvent.setup({ delay: null });
     render(
@@ -1463,48 +1493,10 @@ describe('DataLakeSettingsModal - Proposals tab visibility', () => {
 
     await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
     await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await typeIn(user, screen.getByTestId('datalake-proposal-decline-reason'), 'Paywalled');
-
     await user.click(screen.getByTestId('datalake-settings-tab-settings'));
     await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
 
-    expect(screen.getByTestId('datalake-proposal-decline-reason')).toHaveValue('Paywalled');
-  });
-
-  it('asks before discarding an unsaved decline reason', async () => {
-    withQueue([queued()]);
-    const user = userEvent.setup({ delay: null });
-    const onClose = vi.fn();
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={manageableLake} onClose={onClose} />
-      </Wrapper>
-    );
-
-    await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
-    await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await typeIn(user, screen.getByTestId('datalake-proposal-decline-reason'), 'Paywalled');
-    await user.click(screen.getByTestId('datalake-settings-close-btn'));
-
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('datalake-discard-confirm')).toBeInTheDocument();
-  });
-
-  it('closes without asking when a decline was opened but no reason typed', async () => {
-    withQueue([queued()]);
-    const user = userEvent.setup({ delay: null });
-    const onClose = vi.fn();
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={manageableLake} onClose={onClose} />
-      </Wrapper>
-    );
-
-    await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
-    await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await user.click(screen.getByTestId('datalake-settings-close-btn'));
-
-    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByTestId('datalake-proposal-skipped')).toBeInTheDocument();
   });
 });
 

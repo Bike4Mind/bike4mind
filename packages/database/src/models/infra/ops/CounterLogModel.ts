@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,
@@ -18,7 +19,6 @@ import utc from 'dayjs/plugin/utc';
 // Ensure UTC plugin is available (it should already be extended in @bike4mind/utils)
 dayjs.extend(utc);
 import BaseRepository from '@bike4mind/db-core';
-import { executeFacetCompatible, convertPipelineForDocumentDB } from '../../../utils/documentdb-compat';
 import { CreditTransaction } from '../../billing/CreditTransactionModel';
 
 export interface ICounterLogModel extends mongoose.Model<ICounterLogDocument, {}, {}>, ICounterLogRepository {}
@@ -119,15 +119,6 @@ export type YoungAccountSpender = {
   currentCredits: number;
 };
 
-/**
- * In-window AI credit spend split by channel (CreditTransaction.source): `api` is third-party API
- * use, `chat` the interactive surfaces (web, cli, desktop). Agent, system and unclassified rows are
- * in neither, so a post-turn system charge never reads as chat.
- */
-export type SpendChannels = { apiCredits: number; chatCredits: number };
-
-const CHAT_SOURCES = ['web', 'cli', 'desktop'] as const;
-
 export type YoungAccountSpendSummary = {
   totalCredits: number;
   accountCount: number;
@@ -206,52 +197,23 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
   /** In-window AI credit spend per user, for the given leaderboard candidates only. */
   private async findCreditsSpentByUsers(userIds: string[], start: Date, end: Date): Promise<Map<string, number>> {
     if (userIds.length === 0) return new Map();
-    const spend = await CreditTransaction.aggregate<{ _id: string; creditsSpent: number }>(
-      convertPipelineForDocumentDB([
-        {
-          $match: {
-            ownerType: 'User',
-            ownerId: { $in: userIds },
-            type: { $in: [...AI_USAGE_TRANSACTION_TYPES] },
-            createdAt: { $gte: start, $lte: end },
-          },
+    const spend = await CreditTransaction.aggregate<{ _id: string; creditsSpent: number }>([
+      {
+        $match: {
+          ownerType: 'User',
+          ownerId: { $in: userIds },
+          type: { $in: [...AI_USAGE_TRANSACTION_TYPES] },
+          createdAt: { $gte: start, $lte: end },
         },
-        { $group: { _id: '$ownerId', creditsSpent: { $sum: { $abs: '$credits' } } } },
-      ])
-    ).allowDiskUse(true);
+      },
+      { $group: { _id: '$ownerId', creditsSpent: { $sum: { $abs: '$credits' } } } },
+    ]).allowDiskUse(true);
     return new Map(spend.map(({ _id, creditsSpent }) => [String(_id), creditsSpent]));
-  }
-
-  /** In-window AI spend per user split by channel; users with no AI spend are absent. */
-  async findSpendChannelsByUsers(userIds: string[], start: Date, end: Date): Promise<Record<string, SpendChannels>> {
-    if (userIds.length === 0) return {};
-    const rows = await CreditTransaction.aggregate<{ _id: string } & SpendChannels>(
-      convertPipelineForDocumentDB([
-        {
-          $match: {
-            ownerType: 'User',
-            ownerId: { $in: userIds },
-            type: { $in: [...AI_USAGE_TRANSACTION_TYPES] },
-            createdAt: { $gte: start, $lt: end },
-          },
-        },
-        {
-          $group: {
-            _id: '$ownerId',
-            apiCredits: { $sum: { $cond: [{ $eq: ['$source', 'api'] }, { $abs: '$credits' }, 0] } },
-            chatCredits: { $sum: { $cond: [{ $in: ['$source', [...CHAT_SOURCES]] }, { $abs: '$credits' }, 0] } },
-          },
-        },
-      ])
-    ).allowDiskUse(true);
-    return Object.fromEntries(
-      rows.map(row => [String(row._id), { apiCredits: row.apiCredits, chatCredits: row.chatCredits }])
-    );
   }
 
   async findYoungAccountSpend(start: Date, end: Date, limit: number): Promise<YoungAccountSpendSummary> {
     const rows = await CreditTransaction.aggregate<YoungAccountSpender>(
-      convertPipelineForDocumentDB(buildYoungAccountSpendPipeline(start, end))
+      buildYoungAccountSpendPipeline(start, end)
     ).allowDiskUse(true);
     return {
       totalCredits: rows.reduce((sum, row) => sum + row.creditsSpent, 0),
@@ -300,7 +262,7 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       },
     ];
 
-    const result = this.model.aggregate(convertPipelineForDocumentDB(pipeline), {
+    const result = this.model.aggregate(pipeline, {
       allowDiskUse: true, // For large datasets
       hint: { datetime: 1 }, // Use the datetime index for initial filtering
     });
@@ -346,7 +308,7 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       },
     ];
 
-    return this.model.aggregate(convertPipelineForDocumentDB(pipeline), {
+    return this.model.aggregate(pipeline, {
       allowDiskUse: true, // For large datasets
       hint: { datetime: 1 }, // Use the datetime index for initial filtering
     });
@@ -1168,16 +1130,7 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       ];
     }
 
-    // Convert facet stages to DocumentDB-compatible format
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const convertedFacetStages: any = {};
-    Object.entries(facetStages).forEach(([key, stages]) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      convertedFacetStages[key] = convertPipelineForDocumentDB(stages as any[]);
-    });
-
-    // Execute the aggregation with DocumentDB compatibility
-    const result = await executeFacetCompatible(this.model, [], convertedFacetStages);
+    const result = await this.model.aggregate([{ $facet: facetStages }]);
 
     // Process the results to match the expected format (similar to the original $project stage)
     if (result && result.length > 0) {
@@ -1309,7 +1262,7 @@ const CounterLogSchema = new mongoose.Schema<ICounterLog>(
           },
         ];
 
-        const result = this.aggregate(convertPipelineForDocumentDB(pipeline));
+        const result = this.aggregate(pipeline);
         return result;
       },
       findAllWithUserByDateRange: async function (
@@ -1349,7 +1302,7 @@ const CounterLogSchema = new mongoose.Schema<ICounterLog>(
           },
         ];
 
-        return this.aggregate(convertPipelineForDocumentDB(pipeline));
+        return this.aggregate(pipeline);
       },
       findRecentByUserIdAndCounterNamesAndHasMetadata: async function (
         userId: string,

@@ -127,7 +127,7 @@ are independent of account risk reviews.
 |--------|---------|
 | User | Avatar, name (or username or email), and email |
 | Status | **Suspended** (banned), **Restricted** (moderated), **New** (recently created), or **Active** |
-| Plan | User level |
+| Plan | **Paid**: an active or past due Stripe subscription on the account, or on an organization the user owns, belongs to or manages. These are the subscriptions the Revenue page counts, but Revenue counts subscriptions and this column counts people: every owner, member and manager of a paying organization is Paid. **Comped**: an active admin grant and no paid subscription. **Free**: neither. Admins who cannot read subscriptions see a dash here and cannot filter by plan. The user level is separate and shows on the profile page. |
 | Signed up | Account creation date |
 | Last active | Most recent activity |
 | Credits | Current credit balance |
@@ -261,7 +261,7 @@ Click **Filter** to add a filter chip. Each chip shows its current value; click 
 | Filter | Values |
 |--------|--------|
 | Status | Active, Suspended, Restricted |
-| Plan | DemoUser, PaidUser, VIPUser, ManagerUser, AdminUser |
+| Plan | Paid, Comped, Free (as in the Plan column) |
 | Risk | High, Medium, Low (users with no risk assessment match none of these) |
 | Signed up | Last hour, day, week, or month |
 | Sign-in method | Email, Google, GitHub, Facebook, Okta, SAML |

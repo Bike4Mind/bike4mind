@@ -1484,8 +1484,8 @@ async function cosineSearch(
   // Kept regardless of whether a chunk could be SCORED. When scoring rejects everything - a file whose
   // chunks all sit in another embedding space - this is real content the caller can still hand over, at
   // the same order of memory as the top-K. The alternative is leaning on the raw-content read, which
-  // cannot decode every format that CAN be chunked (a vectorized .pptx has chunks but getFileContent
-  // throws on it), so the attachment would reach the model as nothing at all.
+  // cannot decode every format that CAN be chunked (a vectorized file of a mime type getFileContent
+  // rejects as unsupported still has chunks), so the attachment would reach the model as nothing at all.
   const head: Array<{ chunkId: string; content: string; score: number }> = [];
   let scanned = 0;
   let scanTruncated = false;

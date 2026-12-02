@@ -8,6 +8,7 @@ vi.mock('openai', () => ({
   },
 }));
 
+import { Logger } from '@bike4mind/observability';
 import { generateAIInsights } from './aiInsights';
 
 describe('generateAIInsights', () => {
@@ -16,5 +17,17 @@ describe('generateAIInsights', () => {
 
     expect(await generateAIInsights({ logs: [], metrics: {} }, 'key')).toBe('insight');
     expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }));
+  });
+
+  it('warns with the model and finish_reason when the reply is empty', async () => {
+    const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+    openAiCreate.mockResolvedValue({ choices: [{ message: { content: '' }, finish_reason: 'length' }] });
+
+    expect(await generateAIInsights({ logs: [], metrics: {} }, 'key')).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ model: expect.any(String), finishReason: 'length' })
+    );
+    warn.mockRestore();
   });
 });

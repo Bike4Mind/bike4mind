@@ -17,6 +17,8 @@ type ReasonPickerProps = {
   'data-testid': string;
   label?: string;
   autoFocus?: boolean;
+  /** Rows the note grows to before it scrolls; raise it for a long prefilled reason. */
+  maxRows?: number;
   /**
    * False while the endpoint behind this action has no reason field: the helper then says the
    * reason is not stored instead of promising an audit entry.
@@ -40,6 +42,7 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
   'data-testid': testId,
   label = 'Reason',
   autoFocus,
+  maxRows = 4,
   audited = true,
   minLength,
   disabled = false,
@@ -79,7 +82,7 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
       <Textarea
         disabled={disabled}
         minRows={2}
-        maxRows={4}
+        maxRows={maxRows}
         autoFocus={autoFocus}
         placeholder={
           value.preset

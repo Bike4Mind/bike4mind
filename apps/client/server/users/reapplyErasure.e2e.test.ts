@@ -18,7 +18,9 @@ import {
   OrganizationGeneratedObject,
   OrganizationRetentionEstimate,
   OrganizationAuditEventModel,
+  LakeFollow,
   erasureRecordRepository,
+  oauthClientRoleAssignmentRepository,
   realtimeConnectionRepository,
 } from '@bike4mind/database';
 import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
@@ -202,6 +204,7 @@ async function seedAccount() {
       },
       { upsert: true }
     );
+    await raw(LakeFollow).insertOne({ userId: String(userId), dataLakeId: 'lake-1', source: 'user' });
     await raw(Organization).insertOne({ _id: orgId, name: 'Personal', userId: String(userId), personal: true });
     await raw(Session).insertOne({
       _id: new mongoose.Types.ObjectId(),
@@ -218,6 +221,7 @@ const restoreAccount = async (id: string, insertRows: () => Promise<void>) => {
   await raw(User).deleteMany({ _id: new mongoose.Types.ObjectId(id) });
   await raw(Organization).deleteMany({ userId: id });
   await raw(Session).deleteMany({ userId: id });
+  await raw(LakeFollow).deleteMany({ userId: id });
   await insertRows();
 };
 const rowCounts = async () => ({
@@ -283,6 +287,20 @@ describe('reapplyErasure after a simulated restore', () => {
       subscribers: [{ connectionId: 'erased-connection' }, { connectionId: 'bystander-connection' }],
     });
 
+    const assignedBy = new mongoose.Types.ObjectId().toString();
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: bystander.id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+
     const result = await reapplyErasure(id, { record: record!, logger });
     if (initiatedBy === 'self') {
       expect(effects.deleteImportPrefix).toHaveBeenCalledExactlyOnceWith(
@@ -294,6 +312,10 @@ describe('reapplyErasure after a simulated restore', () => {
     }
 
     expect(result.ownedOrganizationIds).toEqual([]);
+    expect(await oauthClientRoleAssignmentRepository.listByUser(id)).toEqual([]);
+    expect((await oauthClientRoleAssignmentRepository.listByUser(bystander.id)).map(row => row.role)).toEqual([
+      'editor',
+    ]);
     expect(await FeedbackAiModel.countDocuments()).toBe(1);
     expect(await FeedbackNoteModel.countDocuments()).toBe(1);
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: id })).toBe(0);
@@ -302,6 +324,8 @@ describe('reapplyErasure after a simulated restore', () => {
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrgAlertNotificationModel.countDocuments({ subjectUserId: bystander.id })).toBe(1);
     expect(await Inbox.collection.countDocuments({ receiverId: bystander.id, organizationAlert: true })).toBe(1);
+    expect(await LakeFollow.countDocuments({ userId: id })).toBe(0);
+    expect(await LakeFollow.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: id })).toBe(0);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: bystander.id })).toBe(1);
     expect((await OrganizationGeneratedObject.findOne({ key: mediaKey }).lean())?.userId).toBe('deleted-account');

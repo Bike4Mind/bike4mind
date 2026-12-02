@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   IMcpConnectionDocument,
   IMcpConnectionRepository,
@@ -915,9 +916,8 @@ class McpConnectionRepository extends BaseRepository<ConnectionDoc> implements I
 
   /**
    * Take the refresh lease when it is free or expired. Atomic, so of N concurrent callers exactly
-   * one wins. Uses the app clock for `now` and `until`: a pipeline update could use `$$NOW`, but
-   * DOCUMENTDB_COMPATIBILITY_NOTES.md does not establish pipeline-update support, so instances are
-   * assumed NTP-synced and the 30 s TTL absorbs ordinary skew.
+   * one wins. Uses the app clock for `now` and `until` rather than a pipeline update's `$$NOW`, so
+   * instances are assumed NTP-synced and the 30 s TTL absorbs ordinary skew.
    */
   async acquireRefreshLease(
     id: string,

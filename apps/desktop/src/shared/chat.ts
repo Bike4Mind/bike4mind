@@ -11,13 +11,20 @@ import type { RootPolicy, ModelSelection, WorkerTask } from './orchestration';
  */
 
 import type { GithubRef } from './githubRefs';
-import type { GenerationJobState, PlanProgress, PromptCacheTtl, ValidationViolation } from '@bike4mind/common';
+import type {
+  GenerationJobState,
+  OffPeakPricing,
+  PlanProgress,
+  PromptCacheTtl,
+  ValidationViolation,
+} from '@bike4mind/common';
 import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-settings';
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
+import type { LocalCopyReason } from './webLinkedChat';
 
 export {
   localModelId,
@@ -335,6 +342,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'chat-allowance' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
+  | { kind: 'floor'; reason: string }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
@@ -605,7 +614,30 @@ export interface ChatArtifactSummary {
   type: string;
   /** ISO timestamp from the server row. */
   createdAt: string;
+  /** ISO timestamp; equal to createdAt on a row never edited. */
+  updatedAt: string;
   description?: string;
+  /** Made by a desktop client (tagged `desktop`, see ArtifactPublisher) or anywhere else. */
+  origin: ChatArtifactOrigin;
+  /** The server's current version number, when the row carries one. */
+  currentVersion?: number;
+  /** The local session a desktop artifact was made in, from `metadata.desktopSessionId`. */
+  desktopSessionId?: string;
+}
+
+export type ChatArtifactOrigin = 'desktop' | 'web';
+
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+
+/** One page of the account's artifacts; every field is optional and narrows the server query. */
+export interface ChatArtifactListQuery {
+  offset?: number;
+  limit?: number;
+  search?: string;
+  type?: string;
+  origin?: ChatArtifactOrigin;
+  sortBy?: ChatArtifactSortBy;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /**
@@ -613,13 +645,43 @@ export interface ChatArtifactSummary {
  *
  * `error` set means the library could not be READ - offline, signed out, server error - and
  * says nothing about what is stored. An empty list with no error is the other case: the server
- * answered and this account has no desktop artifact yet. The panel distinguishes them, because
- * "try again" is only useful advice for the first.
+ * answered and nothing matches. The place distinguishes them, because "try again" is only useful
+ * advice for the first.
  */
 export interface ChatArtifactLibrary {
   artifacts: ChatArtifactSummary[];
   /** Total matching rows on the server, which may exceed what `artifacts` holds. */
   total: number;
+  /** Whether a later page exists past this one. */
+  hasMore: boolean;
+  error?: string;
+}
+
+/** How many artifacts the account has per origin, for the place's sidebar. */
+export interface ChatArtifactCounts {
+  all: number;
+  desktop: number;
+  web: number;
+  error?: string;
+}
+
+export interface ChatArtifactVersionSummary {
+  version: number;
+  /** ISO timestamp. */
+  createdAt: string;
+  versionTag?: string;
+  changeDescription?: string;
+}
+
+/** The answer to `listArtifactVersions`, newest first. */
+export interface ChatArtifactVersions {
+  versions: ChatArtifactVersionSummary[];
+  error?: string;
+}
+
+/** The answer to `readArtifactVersion`: one version's body, or why it could not be fetched. */
+export interface ChatArtifactVersionContent {
+  version?: { version: number; content: string; createdAt: string };
   error?: string;
 }
 
@@ -908,6 +970,8 @@ export interface ChatMessage {
   childReport?: ChatChildReport;
   /** The child this settled report is from. Set even when `childReport` is withheld from a hosted parent. */
   reportedChildId?: string;
+  /** A notice the startup sweep left about work the host stopped under; see host/recovery/startupSweep. */
+  hostStopped?: true;
   /**
    * Set with `system` on the notice a spawned session leaves when it starts waiting on the user,
    * so the thread can fold every notice from one child into its live card (ChildSessionCards).
@@ -1222,6 +1286,8 @@ export interface ChatModelOption {
   disabled?: boolean;
   /** USD per token by context tier, as the server's catalog publishes it. Absent when unpriced. */
   pricing?: Record<number, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+  /** The server's time-of-day discount on `pricing` (ModelInfo.offPeak), which then holds the peak rates. */
+  offPeak?: OffPeakPricing;
   /** The generation settings this model takes, built in main; see shared/generation.ts. */
   controls?: ModelControls;
   /** An Ollama model's weights blob sha256, from /api/show; ties a copy under another name to its curated build. */
@@ -1412,6 +1478,12 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  * output can raise it; see ChatService.setApprovalMode and HostContext.
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
+
+/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+export interface ShellSandboxSetting {
+  enabled: boolean;
+  available: boolean;
+}
 
 /**
  * What a Code session is grounded in, once the user has chosen it.
@@ -2025,7 +2097,15 @@ export type SendMessageResult =
        * started by the same click on another surface; a card can drop itself rather than alarm.
        */
       busy?: true;
+      /**
+       * A synced web chat cannot take this turn on the server (see linkedSendBlocker). Nothing
+       * was stored; the renderer offers to continue in a local copy instead.
+       */
+      localCopy?: LocalCopyReason;
     };
+
+/** A synced web chat copied into a new local conversation; the synced one is left as it was. */
+export type ContinueAsLocalCopyResult = { ok: true; session: ChatSessionSummary } | { ok: false; error: string };
 
 /**
  * The answer to `/clear` and `/compact`.
@@ -2037,7 +2117,10 @@ export type SendMessageResult =
  * `ok: true` carries the session as it now stands, so the window that asked draws the boundary
  * without a second read.
  */
-export type ContextBoundaryResult = { ok: true; session: ChatSession } | { ok: false; error: string };
+export type ContextBoundaryResult =
+  | { ok: true; session: ChatSession }
+  /** `localCopy`: refused because the session is a synced web chat; see SendMessageResult. */
+  | { ok: false; error: string; localCopy?: LocalCopyReason };
 
 /**
  * Folders the tools are allowed to touch.
@@ -2409,6 +2492,17 @@ export const SERVER_CREDENTIALS_STOP = 'server_credentials';
  */
 export const RUN_BUDGET_STOP = 'run_budget_exhausted';
 
+/**
+ * The stop reason of a turn the host was not running to finish: it stopped (crashed, was killed,
+ * or the machine went down) while the turn was in flight, and the startup sweep
+ * (host/recovery/startupSweep) marked it. Resumable: only settled replies are stored, so the
+ * transcript ends on the user's prompt or on a complete round, as an expired session's does.
+ */
+export const HOST_STOPPED_STOP = 'host_stopped';
+
+/** How a turn stopped with HOST_STOPPED_STOP reads wherever it is shown. */
+export const HOST_STOPPED_LABEL = 'Interrupted: the host stopped';
+
 /** What raising a run budget did: how many paused sessions it continued, or why it was refused. */
 export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; error: string };
 
@@ -2418,5 +2512,10 @@ export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; 
  * budget-stopped one does, or on the user's own prompt.
  */
 export function isResumableStop(reason?: string): boolean {
-  return isTurnBudgetStop(reason) || reason === SESSION_EXPIRED_STOP || reason === RUN_BUDGET_STOP;
+  return (
+    isTurnBudgetStop(reason) ||
+    reason === SESSION_EXPIRED_STOP ||
+    reason === RUN_BUDGET_STOP ||
+    reason === HOST_STOPPED_STOP
+  );
 }

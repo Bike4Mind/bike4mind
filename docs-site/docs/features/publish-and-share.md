@@ -49,6 +49,8 @@ Every published item has a visibility tier. They form an ordered ladder from mos
 
 Defaults depend on where you publish (your **user** space defaults to _private_; an **organization** space defaults to _organization_). You can change an item's visibility any time from your published-artifacts list — making a private item public, or taking a public one back to private.
 
+On an **organization** space, you manage the pages you publish there (edit, share, restore, delete) only while you are a member of that organization, and the organization's owner and managers can manage them too. If you leave the organization, you lose control of the pages you published into it.
+
 :::tip
 A **public** link works for anyone, even logged out. A **private/project/organization** link requires the viewer to be signed in and authorized — anonymous visitors get a 401.
 :::

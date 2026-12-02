@@ -227,7 +227,7 @@ const handleOktaCallback = async (req: Request, res: Response) => {
       return res.redirect('/login?error=email_required');
     }
 
-    // Trust anchor (mirrors the SAML strategy in server/auth/auth.ts): an Okta tenant may
+    // Trust anchor (mirrors the SAML strategy in server/auth/passportProviders.ts): an Okta tenant may
     // only assert addresses in the domain its IDP row is registered for. This binds the
     // asserted EMAIL, so it guards the Stage-2 email/username lookup below - a rogue tenant
     // cannot resolve a victim by asserting that victim's address from another tenant. The

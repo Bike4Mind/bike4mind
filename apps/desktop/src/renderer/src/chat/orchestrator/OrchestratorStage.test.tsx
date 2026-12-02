@@ -126,10 +126,15 @@ describe('OrchestratorStage', () => {
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
       expect(empty.textContent).toContain('Every quest is done and its agent archived.');
-      expect(el('orchestrator-archived-agents').textContent).toContain('2 archived agents');
-      const buttons = empty.querySelectorAll<HTMLButtonElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
-      expect([...buttons].map(button => button.textContent)).toEqual(['Fix the parser', 'Write the docs']);
-      act(() => buttons[1].click());
+      const toggle = el('orchestrator-archived-agents');
+      expect(toggle.textContent).toBe('2 archived agents');
+      // One line under the stage, whatever the count: the titles stay in a menu until it is opened.
+      expect(document.querySelectorAll('[data-testid="orchestrator-archived-agent-open-btn"]')).toHaveLength(0);
+      act(() => toggle.click());
+      // The menu portals to document.body.
+      const items = document.querySelectorAll<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      expect([...items].map(item => item.textContent)).toEqual(['Fix the parser', 'Write the docs']);
+      act(() => items[1].click());
       expect(actions.open).toHaveBeenCalledWith('a1');
     });
 
@@ -160,6 +165,66 @@ describe('OrchestratorStage', () => {
       expect(el('orchestrator-empty-state').textContent).toContain(
         'No tasks yet. Describe the work and the Manager will split it across the team.'
       );
+    });
+  });
+
+  describe('header', () => {
+    it('lists archived agents beside the counts while agents run, one click from each', async () => {
+      await renderStage(FIXTURE, { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(toggle.textContent).toBe('1 archived');
+      expect(query('orchestrator-archived-agents')).toBeNull();
+      act(() => toggle.click());
+      const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      expect(item?.textContent).toBe('Write the docs');
+      act(() => item?.click());
+      expect(actions.open).toHaveBeenCalledWith('a1');
+    });
+
+    it('shows only the archived count while presenting', async () => {
+      await renderStage(FIXTURE, {
+        archivedAgents: [{ id: 'a1', title: 'Secret task' }],
+        presenter: { on: true, onToggle: vi.fn() },
+      });
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
+      expect(document.body.textContent).not.toContain('Secret task');
+    });
+
+    it('leaves the archived menu out when nothing was archived', async () => {
+      await renderStage(FIXTURE);
+      expect(query('orchestrator-header-archived-agents')).toBeNull();
+    });
+  });
+
+  describe('hidden composer', () => {
+    const composer = (extra: Partial<NonNullable<OrchestratorStageProps['composer']>> = {}) => ({
+      hide: true,
+      onToggleHide: vi.fn(),
+      tucked: true,
+      onReveal: vi.fn(),
+      ...extra,
+    });
+
+    it('offers a Message button that brings the composer back', async () => {
+      const value = composer();
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-show-composer-btn').click());
+      expect(value.onReveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no Message button while the composer is out', async () => {
+      await renderStage(FIXTURE, { composer: composer({ tucked: false }) });
+      expect(query('orchestrator-show-composer-btn')).toBeNull();
+    });
+
+    it('toggles the preference from the view menu', async () => {
+      const value = composer({ hide: false, tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-view-menu-btn').click());
+      const toggle = el('orchestrator-hide-composer-toggle');
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      act(() => toggle.click());
+      expect(value.onToggleHide).toHaveBeenCalledWith(true);
     });
   });
 

@@ -6,7 +6,8 @@ const { createHash } = require('node:crypto');
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { beforePack, packHostArtifact, requireVersion } = require('./host-artifact.cjs');
+const beforePack = require('./before-pack.cjs');
+const { RuntimeMissingError, packHostArtifact, requireVersion, runCli } = require('./host-artifact.cjs');
 
 function fakeBuild() {
   const root = mkdtempSync(join(tmpdir(), 'b4m-host-artifact-'));
@@ -67,11 +68,132 @@ test('refuses a build without the entry and a version that is not one', () => {
   }
 });
 
-test('beforePack builds the host with the version being packaged', async () => {
-  const built = [];
-  await beforePack({ packager: { appInfo: { version: '0.3.1' } } }, version => {
-    built.push(version);
-    return { version, tarball: { size: 1 } };
+const NODE = {
+  version: '24.22.3',
+  platform: 'win32-arm64',
+  archiveSha256: 'a'.repeat(64),
+  binarySha256: 'b'.repeat(64),
+};
+
+test('the manifest round-trips the Node runtime entry, and leaves it out without one', () => {
+  const { root, source, out } = fakeBuild();
+  try {
+    const withNode = packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out, node: NODE });
+    const written = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+    assert.deepEqual(written, withNode);
+    assert.deepEqual(written.node, NODE);
+
+    const withoutNode = packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out });
+    assert.equal('node' in JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')), false);
+    // The runtime entry is the only difference: the tarball itself is unchanged.
+    assert.deepEqual(withoutNode.tarball, withNode.tarball);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('refuses a Node runtime entry that is not one', () => {
+  const { root, source, out } = fakeBuild();
+  try {
+    for (const node of [
+      null,
+      {},
+      { ...NODE, archiveSha256: 'xyz' },
+      { ...NODE, binarySha256: undefined },
+      { ...NODE, version: 'v24.22.3' },
+      { ...NODE, platform: '../x' },
+    ]) {
+      assert.throws(
+        () => packHostArtifact({ sourceDir: source, version: '1.0.0', outDir: out, node }),
+        /Not a Node runtime entry/
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('beforePack prepares the runtime, then builds the host with the version being packaged and that runtime', async () => {
+  const calls = [];
+  const context = { electronPlatformName: 'win32', packager: { appInfo: { version: '0.3.1' } } };
+  await beforePack(context, {
+    prepare: async received => {
+      calls.push(['prepare', received]);
+      return NODE;
+    },
+    build: (version, options) => {
+      calls.push(['build', version, options]);
+      return { version, tarball: { size: 1 } };
+    },
   });
-  assert.deepEqual(built, ['0.3.1']);
+  assert.deepEqual(calls, [
+    ['prepare', context],
+    ['build', '0.3.1', { node: NODE }],
+  ]);
+});
+
+test('beforePack fails, and builds nothing, when the runtime cannot be prepared', async () => {
+  let built = false;
+  await assert.rejects(
+    beforePack(
+      { packager: { appInfo: { version: '0.3.1' } } },
+      {
+        prepare: async () => {
+          throw new Error('No Node runtime is pinned for darwin-x64');
+        },
+        build: () => {
+          built = true;
+        },
+      }
+    ),
+    /No Node runtime is pinned/
+  );
+  assert.equal(built, false);
+});
+
+test('build without --node-runtime builds exactly as before, and never prepares a runtime', async () => {
+  const calls = [];
+  const manifest = await runCli(['build', '--version', '1.2.3'], {
+    build: (...args) => {
+      calls.push(args);
+      return { version: '1.2.3' };
+    },
+    prepare: async () => assert.fail('prepared a runtime'),
+  });
+  assert.deepEqual(calls, [['1.2.3']]);
+  assert.deepEqual(manifest, { version: '1.2.3' });
+});
+
+test('build --node-runtime prepares the runtime first and names it in the manifest', async () => {
+  const calls = [];
+  await runCli(['build', '--version', '1.2.3', '--node-runtime'], {
+    build: (...args) => calls.push(args),
+    prepare: async () => NODE,
+  });
+  assert.deepEqual(calls, [['1.2.3', { node: NODE }]]);
+});
+
+test('build --node-runtime with no runtime builds nothing and names the command to run', async () => {
+  let built = false;
+  await assert.rejects(
+    runCli(['build', '--version', '1.2.3', '--node-runtime'], {
+      build: () => {
+        built = true;
+      },
+      prepare: async () => {
+        throw new Error('fetch failed');
+      },
+    }),
+    error =>
+      error instanceof RuntimeMissingError &&
+      /fetch failed/.test(error.message) &&
+      error.message.includes('node scripts/host-artifact.cjs build --version 1.2.3 --node-runtime')
+  );
+  assert.equal(built, false);
+});
+
+test('build refuses arguments it does not know', async () => {
+  for (const argv of [[], ['build'], ['build', '--version'], ['build', '--version', '1.2.3', '--other']]) {
+    await assert.rejects(runCli(argv, { build: () => assert.fail('built') }), /Usage: host-artifact.cjs build/);
+  }
 });

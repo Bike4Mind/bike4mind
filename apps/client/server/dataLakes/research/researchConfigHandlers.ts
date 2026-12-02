@@ -37,6 +37,11 @@ export const UpdateResearchConfigInput = ResearchLeversInput.merge(ResearchSched
   name: z.string().optional(),
 });
 
+export const MoveResearchSiteInput = z.object({
+  domain: z.string().trim().min(1).max(2048),
+  list: z.enum(['trusted', 'review', 'blocked', 'none']),
+});
+
 const db = {
   dataLakeResearchConfigs: dataLakeResearchConfigRepository,
   lakeConfigSnapshots: lakeConfigSnapshotRepository,
@@ -135,5 +140,25 @@ export async function deleteLakeResearchConfig(
 
     await dataLakeResearchService.deleteResearchConfig(configId, lake, actor, grants, { db, logger: req.logger });
     await dataLakeRepository.touchIfStable(lake.id);
+  });
+}
+
+export async function moveLakeResearchSite(
+  req: Request,
+  lakeId: string,
+  configId: string,
+  ctx: AccessContext,
+  parseInput: () => z.infer<typeof MoveResearchSiteInput>
+): Promise<IDataLakeResearchConfigDocument> {
+  return withTransaction(async () => {
+    const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
+    const input = parseInput();
+
+    const result = await dataLakeResearchService.moveResearchSite(configId, lake, input, actor, grants, {
+      db,
+      logger: req.logger,
+    });
+    await dataLakeRepository.touchIfStable(lake.id);
+    return result;
   });
 }

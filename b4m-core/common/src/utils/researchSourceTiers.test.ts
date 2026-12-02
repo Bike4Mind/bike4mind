@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   cleanResearchItemRuleCondition,
   deriveLegacyAllowedDomains,
+  hostMatchesDomain,
   canonicalItemRules,
   isSameDomainSet,
   normalizeDomainEntry,
@@ -41,6 +42,21 @@ describe('normalizeDomainEntry', () => {
     expect(normalizeDomainEntry('https://www.Example.com/x')).toBe('example.com');
     expect(normalizeDomainEntry('www.com')).toBe('www.com');
     expect(normalizeDomainEntry('https://')).toBe('');
+  });
+
+  it('rejects text that cannot be a hostname instead of keeping its percent-encoded form', () => {
+    expect(normalizeDomainEntry('hello world')).toBe('');
+    expect(normalizeDomainEntry('bad site name')).toBe('');
+    expect(normalizeDomainEntry('not a domain \u{1F600}')).toBe('');
+    expect(normalizeDomainEntry('a<b>c')).toBe('');
+    expect(normalizeDomainEntry('100%.com')).toBe('');
+  });
+
+  it('keeps ports, wildcards, IPv4 and internationalized names', () => {
+    expect(normalizeDomainEntry('*.Example.com:8080/path')).toBe('example.com');
+    expect(normalizeDomainEntry('192.168.0.1')).toBe('192.168.0.1');
+    expect(normalizeDomainEntry('my_site.example.com')).toBe('my_site.example.com');
+    expect(normalizeDomainEntry('bücher.example')).toBe('xn--bcher-kva.example');
   });
 });
 
@@ -321,5 +337,14 @@ describe('cleanResearchItemRuleCondition', () => {
         { condition: 'abc', action: 'block' },
       ])
     ).toEqual([{ condition: 'abc', action: 'block' }]);
+  });
+});
+
+describe('hostMatchesDomain', () => {
+  it('matches the host itself and its subdomains on label boundaries only', () => {
+    expect(hostMatchesDomain('example.com', 'example.com')).toBe(true);
+    expect(hostMatchesDomain('blog.example.com', 'example.com')).toBe(true);
+    expect(hostMatchesDomain('evil-example.com', 'example.com')).toBe(false);
+    expect(hostMatchesDomain('example.com', '')).toBe(false);
   });
 });

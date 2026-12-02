@@ -27,6 +27,8 @@ export const APPROVAL_REASON_CODES = [
   'wsl-management',
   'unreadable',
   'unreadable-wsl',
+  // A run outside the macOS sandbox the model asked for (sandboxRouting.ts).
+  'sandbox-escape',
   // The gate's own reasons (ChatService.awaitApproval).
   'ask-rule',
   'loop',
@@ -36,6 +38,17 @@ export const APPROVAL_REASON_CODES = [
   'tool-asks-in-auto',
   'tool-asks-in-full',
   'part-undecided',
+  // Hard-floor items a shell command reports (permissions/hardFloor.ts).
+  'delete-outside-folders',
+  'git-clean',
+  'publish',
+  'force-push',
+  'remote-delete',
+  'credential-outbound',
+  'credential-write',
+  'environment-dump',
+  // A command the hard floor refuses outright, before any card.
+  'refused',
   // A tool that asks by design: a folder request, an MCP server config, a question to the user.
   'interactive',
   // A card was shown but no cause was recorded; logged rather than omitted so gaps are countable.

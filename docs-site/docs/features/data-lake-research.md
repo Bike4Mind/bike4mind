@@ -46,7 +46,7 @@ Choose **Advanced settings** to change the details.
 
 | Setting | What it does |
 | --- | --- |
-| **Relevance model** | The model that judges each result. A cheaper model costs less per run and reads less carefully. |
+| **Relevance model** | The model that judges each result, picked from the same model list as chat. A cheaper model costs less per run and reads less carefully. |
 | **Search results** | How many results one run looks at, from 1 to 50. For a feed it is **Feed items per run**. |
 | **Proposals per run** | The most proposals one run adds to the queue, from 1 to 25. |
 | **Only results from the last** | A recency limit in days, up to 366. Leave it blank for any age. |

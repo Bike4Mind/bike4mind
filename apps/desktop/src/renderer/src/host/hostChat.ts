@@ -7,13 +7,14 @@ import type {
   ChatQueuedMessage,
   ChatSession,
   ChatSessionSummary,
+  ContextBoundaryResult,
   ProjectInspection,
   RecentFolder,
   SendMessageRequest,
   SendMessageResult,
 } from '@shared/chat';
 import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/ipc';
-import type { TaskDecisionAnswer } from '@shared/orchestration';
+import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
 import { HOST_ERROR_CODES, HostRequestError, type HostParams, type HostResult } from '@shared/hostProtocol';
@@ -52,6 +53,15 @@ async function asTurnResult(call: Promise<SendMessageResult>): Promise<SendMessa
   }
 }
 
+/** A context command's refusal as the host reports one, so a lost host reads like a busy one. */
+async function asBoundaryResult(call: Promise<ContextBoundaryResult>): Promise<ContextBoundaryResult> {
+  try {
+    return await call;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /**
  * The renderer's chat calls over the host protocol. A call about a session goes to the host that
  * session lives on (see hostForSession); a call with no session yet (a new session, a project
@@ -59,6 +69,9 @@ async function asTurnResult(call: Promise<SendMessageResult>): Promise<SendMessa
  * Failures reject with HostRequestError, whose message is the host's. pickProjectDirectory is not
  * here: it is a native picker, valid only for the local host (see HostFolderPicker for the rest).
  */
+/** Mirrors the host's `session/compact` limit; a longer focus hint is cut rather than refused. */
+const COMPACT_FOCUS_MAX_LENGTH = 8000;
+
 export function createHostChat(client: HostClient, local: () => LocalDesktop) {
   return {
     /** Null when the session is gone (deleted elsewhere, or a stale id). */
@@ -161,6 +174,38 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return asTurnResult(client.request(hostForSession(sessionId), 'turn/regenerate', { sessionId }));
     },
 
+    /** `/clear`: a boundary after which the model sees nothing earlier. Never rejects. */
+    clearContext(sessionId: string): Promise<ContextBoundaryResult> {
+      return asBoundaryResult(client.request(hostForSession(sessionId), 'session/clearContext', { sessionId }));
+    },
+
+    /** `/compact`: summarises the conversation and carries only the summary across. Never rejects. */
+    compactContext(sessionId: string, focus?: string): Promise<ContextBoundaryResult> {
+      return asBoundaryResult(
+        client.request(hostForSession(sessionId), 'session/compact', {
+          sessionId,
+          ...(focus ? { focus: focus.slice(0, COMPACT_FOCUS_MAX_LENGTH) } : {}),
+        })
+      );
+    },
+
+    /** Null when the session is gone. */
+    async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+      try {
+        const { summary } = await client.request(hostForSession(sessionId), 'session/setPinned', { sessionId, pinned });
+        return summary;
+      } catch (error) {
+        if (error instanceof HostRequestError && error.code === HOST_ERROR_CODES.sessionNotFound) return null;
+        throw error;
+      }
+    },
+
+    /** The user's decision about the task the worker session `sessionId` runs; rejects with the host's reason. */
+    async taskAction(sessionId: string, action: UserTaskAction): Promise<ChatSessionSummary> {
+      const { summary } = await client.request(hostForSession(sessionId), 'task/action', { sessionId, action });
+      return summary;
+    },
+
     /** Applies every setting in `patch` or none; the summary as it then stands. */
     async configureSession(sessionId: string, patch: SessionSettingsChange): Promise<ChatSessionSummary> {
       try {
@@ -257,6 +302,12 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     /** `force` skips the host's cache; `'local'` re-reads device and server models but keeps the hosted list. */
     async listModels(force?: boolean | 'local'): Promise<ChatModelCatalog> {
       const { models } = await client.request(hostForSession(), 'model/list', force === undefined ? {} : { force });
+      return models;
+    },
+
+    /** What a chat synced with the web can send on; see ModelCatalog.listWebChat. */
+    async listWebChatModels(force = false): Promise<ChatModelCatalog> {
+      const { models } = await client.request(hostForSession(), 'model/list', { scope: 'webChat', force });
       return models;
     },
 

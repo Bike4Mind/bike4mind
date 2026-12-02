@@ -589,7 +589,7 @@ export class ModalManagementToolServer implements AdminTool {
           result = await updateModal(toolParams.modalId, toolParams, context.user.id);
           break;
         case 'delete':
-          result = await deleteModal(toolParams.modalId);
+          result = await deleteModal(toolParams.modalId, toolParams);
           break;
         default:
           return { success: false, error: `Unknown action: ${toolParams.action}` };

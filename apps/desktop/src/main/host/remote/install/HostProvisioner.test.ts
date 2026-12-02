@@ -3,7 +3,7 @@ import type { HostInstallProgressEvent, HostRunningWork } from '@shared/hostConn
 import { HostConnectError, type HostTransport } from '@shared/hostProtocol';
 import { hostInfo } from '../../__fixtures__/fakeHost';
 import { HostNeedsUserError } from '../../handshake';
-import type { HostArtifact } from './hostArtifact';
+import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import { HostInstallError } from './HostInstaller';
 import type { HostProbe } from './hostProbe';
 import { HostProvisioner, queryRunningWork, type HostProvisionerOptions } from './HostProvisioner';
@@ -285,13 +285,17 @@ describe('HostProvisioner.install and update', () => {
   });
 
   it('returns the running work and changes nothing without confirmation', async () => {
-    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }), {
-      work: BUSY,
-    });
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } }),
+      {
+        work: BUSY,
+      }
+    );
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).not.toHaveBeenCalled();
     expect(installer.stopDaemon).not.toHaveBeenCalled();
     expect(reconnect).not.toHaveBeenCalled();
@@ -299,13 +303,14 @@ describe('HostProvisioner.install and update', () => {
 
   it('keeps a version staged when work starts during the upload, and the host connectable', async () => {
     const daemon = { state: 'running', version: '1.0.0' } as const;
-    const { provisioner, installer, runningWork } = setup(machine({ daemon }));
+    const { provisioner, installer, runningWork, phases } = setup(machine({ daemon }));
     await provisioner.beforeConnect('h1', 'box');
     runningWork.mockResolvedValueOnce({ kind: 'sessions', sessions: [] }).mockResolvedValueOnce(BUSY);
     await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
       status: 'confirmationRequired',
       work: BUSY,
     });
+    expect(phases().at(-1)).toBe('confirmationRequired');
     expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
       activate: false,
     });
@@ -469,6 +474,29 @@ describe('HostProvisioner.install and update', () => {
     });
   });
 
+  it('reports a source build that could not prepare the local runtime as runtimeMissing', async () => {
+    const { installer } = setup(machine());
+    const provisioner = new HostProvisioner({
+      installer,
+      artifact: async () => {
+        throw new HostArtifactRuntimeMissingError('No Node runtime for the local host');
+      },
+      version: VERSION,
+      hosts: {
+        installTarget: () => ({ alias: 'box', installConsent: true }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect: () => undefined,
+      runningWork: async () => ({ kind: 'unknown' }),
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
+      status: 'failed',
+      failure: { kind: 'runtimeMissing', detail: 'No Node runtime for the local host' },
+    });
+  });
+
   it('rejects for a host it has no alias for, recording no consent', async () => {
     const { provisioner, consent } = setup(machine());
     await expect(provisioner.update('other', { force: false })).rejects.toThrow('no SSH alias');
@@ -510,6 +538,7 @@ describe('queryRunningWork', () => {
         return answer();
       },
       onNotification: () => () => undefined,
+      onRequest: () => () => undefined,
       onClose: () => () => undefined,
       close,
     };

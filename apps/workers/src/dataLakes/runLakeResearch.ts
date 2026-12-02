@@ -714,7 +714,13 @@ export async function runLakeResearch(
 
     let result: Awaited<ReturnType<typeof dataLakeResearchService.executeResearchRun>>;
     try {
-      result = await dataLakeResearchService.executeResearchRun(claimed.levers, runId, ports, storedFeedCursor);
+      result = await dataLakeResearchService.executeResearchRun(
+        claimed.levers,
+        runId,
+        ports,
+        storedFeedCursor,
+        claimed.configId
+      );
     } catch (error) {
       if (!(error instanceof dataLakeResearchService.FeedUnavailableError)) throw error;
       // Settled, not rethrown: an SQS retry would hit the same dead feed. The schedule tries again next cadence.

@@ -71,7 +71,6 @@ import {
   redactNestedSecrets,
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
-import { SecopsTriageConfigSchema } from '../types/entities/SecopsTriageTypes';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
@@ -373,6 +372,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeDrivePoll',
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
+  'EnableLakeFollow',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -812,9 +812,6 @@ export const SettingKeySchema = z.enum([
   // SRE AGENT SETTINGS
   'sreAgentConfig',
 
-  // SECOPS TRIAGE SETTINGS
-  'secopsTriageConfig',
-
   // PER-USER API RATE LIMITS, TUNABLE PER SUBSCRIPTION TIER
   'apiRateLimitFreePerMin',
   'apiRateLimitBasicPerMin',
@@ -1224,8 +1221,8 @@ export interface BaseSetting {
    * Opt-in: allow a NON-ADMIN authenticated caller to read this setting through
    * GET /api/settings/fetch. Fail-closed and independent of `isSensitive`: that flag is
    * opt-OUT, so an operational setting nobody remembered to tag (sreAgentConfig,
-   * secopsTriageConfig, contextTelemetryAlerts, prReportIdentityMap) was served to every
-   * user. Tag a setting here only when non-admin client code actually reads it.
+   * contextTelemetryAlerts, prReportIdentityMap) was served to every user. Tag a setting
+   * here only when non-admin client code actually reads it.
    * Experimental-group flags and `publicSafe` keys are readable already -- see
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
@@ -3238,7 +3235,7 @@ export const settingsMap = {
     // Anthropic-hosted twin.
     // This is the authoritative default returned by getSettingsValue() when no AdminSettings override exists.
     defaultValue:
-      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_SONNET_BEDROCK,
+      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     description: 'The default AI model to use for API requests when no model is specified.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -3536,6 +3533,17 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 96,
     dependsOn: 'EnableDataLakeGitHub',
+  }),
+  EnableLakeFollow: makeBooleanSetting({
+    key: 'EnableLakeFollow',
+    name: 'Data Lakes: Follow public lakes',
+    defaultValue: false,
+    description:
+      "When on, a public lake appears in a user's lake list and ambient chat retrieval only if they own it, were given access, hold its tag, or follow it. Off by default: every public lake is listed and searched for everyone.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
   }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
@@ -8430,7 +8438,7 @@ export const settingsMap = {
   OrgFeedbackSummaryModel: makeStringSetting({
     key: 'OrgFeedbackSummaryModel',
     name: 'Organization Feedback Summary Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
     description: 'The AI model used for organization feedback summaries. The selected provider must be configured.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -8459,8 +8467,8 @@ export const settingsMap = {
   EmailAnalysisModel: makeStringSetting({
     key: 'EmailAnalysisModel',
     name: 'Email Analysis Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
-    description: 'The AI model to use for email analysis. Defaults to Claude 4.5 Haiku via Bedrock.',
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
+    description: 'The AI model to use for email analysis. Defaults to Claude Haiku 5.5 via Bedrock.',
     options: CHAT_MODELS,
     category: 'AI',
     order: 201,
@@ -8903,17 +8911,6 @@ export const settingsMap = {
     category: 'Admin',
     order: 121,
     schema: ContextTelemetryAlertsSchema,
-  }),
-  secopsTriageConfig: makeObjectSetting({
-    key: 'secopsTriageConfig',
-    name: 'SecOps Triage Config',
-    hideFromSettingsList: true, // edited from the Security page's Scans view
-    defaultValue: SecopsTriageConfigSchema.parse({}),
-    description:
-      'Configuration for SecOps triage: files a GitHub issue for each critical or high finding reported by a security scan through the system GitHub connection, and closes it when the finding is gone. Disabled by default.',
-    category: 'SecOps',
-    order: 131,
-    schema: SecopsTriageConfigSchema,
   }),
   overwatchRollupSync: makeObjectSetting({
     key: 'overwatchRollupSync',

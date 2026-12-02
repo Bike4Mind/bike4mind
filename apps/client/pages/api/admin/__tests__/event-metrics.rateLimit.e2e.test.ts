@@ -67,9 +67,9 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 // read is stubbed: filling a window means running the allowed request count for real.
 vi.mock('@bike4mind/database', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
   CounterLog: { find: mockRefs.findCounterLogs },
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 import { Cache, cacheRepository } from '@bike4mind/database';
 import handler, { EVENT_METRICS_RATE_LIMIT as ROUTE_LIMIT } from '@pages/api/admin/event-metrics';

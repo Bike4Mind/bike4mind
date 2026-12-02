@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { IMongoDocument, LAKE_MEMORY_PROVENANCE_SOURCE_PREFIXES } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

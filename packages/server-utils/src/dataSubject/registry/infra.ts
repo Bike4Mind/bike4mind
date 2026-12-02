@@ -150,6 +150,15 @@ export const infraHolders = {
         ...AUDIT_LOG,
         where: { 'target.kind': 'user' },
       },
+      // Written by apps/client/pages/api/admin/oauth-clients/[id]/roles/[key].ts, capped at 100 ids
+      // (`removedUserIdsTruncated` flags the rest).
+      {
+        path: 'details.removedUserIds',
+        matchBy: 'userId',
+        action: 'retain',
+        ...AUDIT_LOG,
+        where: { action: 'oauth_client.role_removed' },
+      },
     ],
     secretPaths: ['related.impersonationSessionId'],
     // Written by `approvalAuditDetails` (server/admin/approvals/auditWriter.ts) and the team grant in
@@ -321,6 +330,10 @@ export const infraHolders = {
   DlqFailure: {
     kind: 'noUserData',
     note: 'Queue failure metadata keyed by SQS message ID, not a user reference. Thrown error text may contain incidental identifiers and expires after 15 days.',
+  },
+  DlqFixLink: {
+    kind: 'holder',
+    references: [{ path: 'attachedBy', matchBy: 'userId', action: 'anonymize' }],
   },
   // `messageBody` is the replayed queue message and may carry user content; it is not scanned.
   DlqReplayLog: {
@@ -560,7 +573,6 @@ export const infraHolders = {
       },
     ],
   },
-  SecopsTriageRun: { kind: 'noUserData', note: 'Platform security triage run summary.' },
   SecretRotation: {
     kind: 'holder',
     references: [

@@ -20,6 +20,9 @@ const server = vi.hoisted(() => ({
 }));
 const apiGet = vi.hoisted(() => vi.fn());
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: apiGet } }));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) => Object.fromEntries(features.map(f => [f, false])),
+}));
 // dataLakes.ts value-imports these for its other hooks; same stubs as dataLakes.test.ts.
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 vi.mock('@client/app/components/Credits/AccountSelector', () => {

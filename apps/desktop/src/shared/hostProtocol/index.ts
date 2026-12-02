@@ -1,4 +1,6 @@
 export * from './attachments';
+export * from './clientRequests';
+export * from './pendingRequests';
 export * from './cursor';
 export * from './envelope';
 export * from './framing';
@@ -6,6 +8,9 @@ export * from './guards';
 export * from './methodRequirements';
 export * from './methods';
 export * from './payloads';
+export * from './sessionActions';
 export * from './sessionSettings';
 export * from './transport';
+export * from './turnCursor';
+export * from './usage';
 export * from './version';

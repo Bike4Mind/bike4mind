@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ipcMain, type WebContents } from 'electron';
+import { app, ipcMain, type WebContents } from 'electron';
 import type { AuthState } from '@shared/auth';
 import type { AttachmentUploadResult, ChatAttachmentInput } from '@shared/chat';
 import type { HostBridgeResponse } from '@shared/hostBridge';
@@ -7,28 +7,27 @@ import type { HostEntry } from '@shared/hostConnection';
 import { hostEntryServes } from '@shared/hostServes';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { accountOf } from '../../host/auth/hostAccount';
-import {
-  HostServer,
-  createInProcessTransport,
-  type HostControl,
-  type HostEventSource,
-  type HostServerLogger,
-  type HostServerRuntime,
-} from '../../host/server';
+import { createInProcessTransport, type HostServer, type HostServerLogger } from '../../host/server';
 import type { ShrinkImage } from '../chat/attachments';
+import { desktopScreen } from '../chat/screen/desktopScreen';
 import { appWindows } from '../windows';
 import { AttachmentUploader } from './AttachmentUploader';
-import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint, type SystemSignals } from './ConnectionManager';
+import { screenCaptureHandlers } from './screenCaptureHandlers';
+import {
+  ConnectionManager,
+  LOCAL_HOST_ID,
+  type HostClientEndpoint,
+  type HostConnector,
+  type SystemSignals,
+} from './ConnectionManager';
 
 export type LocalHost = {
-  runtime: HostServerRuntime;
-  events: HostEventSource;
+  /** This machine's host as composeHost built it, control included. */
+  server: HostServer;
   logger: HostServerLogger;
 };
 
 export type HostConnectionsOptions = {
-  /** The local host's `host/*` side; the handshake every host goes through needs it. */
-  control: HostControl;
   auth: { getState(): AuthState };
   onAuthStateChanged(listener: (state: AuthState) => void): () => void;
   version: string;
@@ -39,6 +38,11 @@ export type HostConnectionsOptions = {
     /** The native file picker, parented to the asking window; the paths it chose, or none. */
     pickFiles(sender: WebContents): Promise<string[]>;
   };
+  /**
+   * Serves the local host from the local daemon (main/host/local) instead of the in-process
+   * server; omitted while the local daemon flag is off.
+   */
+  localConnector?: HostConnector;
 };
 
 const LOCAL_HOST_LABEL = 'This computer';
@@ -72,8 +76,7 @@ function broadcast(hosts: HostEntry[]): void {
  * is checked again; a local host shares Desktop's sign-in and is left alone.
  */
 export function registerHostConnections(local: LocalHost, options: HostConnectionsOptions): ConnectionManager {
-  const { logger } = local;
-  const server = new HostServer(local.runtime, local.events, logger, options.control);
+  const { server, logger } = local;
   const manager = new ConnectionManager({
     // A fresh id per launch: a host tells this run's connections from an earlier run's.
     client: { clientId: randomUUID(), clientName: 'Bike4Mind Desktop', clientVersion: options.version },
@@ -85,9 +88,14 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     log: message => logger.warn(message),
   });
   manager.onStateChanged(broadcast);
+  // Registered before any connection opens: a connection lists what is registered then.
+  manager.clientRequests.register(
+    'screenCapture',
+    screenCaptureHandlers(desktopScreen(), undefined, message => logger.warn(message))
+  );
   manager.register(
     LOCAL_HOST_ID,
-    {
+    options.localConnector ?? {
       connect: async () =>
         createInProcessTransport(server, error =>
           logger.warn(
@@ -98,6 +106,8 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     { label: LOCAL_HOST_LABEL, kind: 'local' }
   );
 
+  // Where the local host sends its next client request.
+  app.on('browser-window-focus', (_event, window) => manager.windowFocused(window.webContents.id));
   ipcMain.handle(
     IPC_CHANNELS.hostRequest,
     (event, hostId: unknown, method: unknown, params: unknown): Promise<HostBridgeResponse> =>

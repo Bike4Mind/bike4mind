@@ -141,6 +141,13 @@ const routeFor = (
     case 'queue/sendNow':
       return route('sendQueuedMessageNow', p => [p.sessionId, p.queuedId]);
     case 'model/list':
+      if (params.scope === 'webChat') {
+        return route(
+          'listWebChatModels',
+          p => [p.force === true],
+          r => ({ models: r })
+        );
+      }
       return route(
         'listModels',
         p => (p.force === undefined ? [] : [p.force]),
@@ -181,6 +188,30 @@ const routeFor = (
         'editMessage',
         p => [{ sessionId: p.sessionId, messageId: p.messageId, text: p.text }],
         r => r
+      );
+    case 'session/clearContext':
+      return route(
+        'clearContext',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'session/compact':
+      return route(
+        'compactContext',
+        p => [p.sessionId, p.focus ?? ''],
+        r => r
+      );
+    case 'session/setPinned':
+      return route(
+        'setSessionPinned',
+        p => [p.sessionId, p.pinned],
+        r => ({ summary: r ?? null })
+      );
+    case 'task/action':
+      return route(
+        'taskAction',
+        p => [p.sessionId, p.action],
+        r => ({ summary: r })
       );
     case 'turn/regenerate':
       return route(
@@ -348,6 +379,8 @@ export type FakeHostManagement = {
 
 export type BridgeHostOptions = {
   remote?: FakeRemoteHostOptions;
+  /** The local host's state, for a test of its daemon; connected and never changing by default. */
+  local?: HostConnectionState;
   /** The Host aliases `~/.ssh/config` lists. */
   aliases?: readonly SshAliasEntry[];
   descriptions?: Readonly<Record<string, SshAliasDescription>>;
@@ -444,8 +477,10 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
   const hostListeners = new Set<(hosts: HostEntry[]) => void>();
   const announce = () => hostListeners.forEach(listener => listener(entries()));
   const remote = options.remote ? createFakeRemote(options.remote, deliver, announce) : null;
-  const entries = (): HostEntry[] => (remote ? [LOCAL_ENTRY, remote.entry()] : [LOCAL_ENTRY]);
+  const local: HostEntry = options.local ? { ...LOCAL_ENTRY, state: options.local } : LOCAL_ENTRY;
+  const entries = (): HostEntry[] => (remote ? [local, remote.entry()] : [local]);
   const progressListeners = new Set<(event: HostInstallProgressEvent) => void>();
+  const unfinished = new Map<string, HostInstallProgressEvent>();
   const management: FakeHostManagement = {
     connects: [],
     disconnects: [],
@@ -455,7 +490,13 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     updates: [],
     installResult: { status: 'installed', version: 'test', restarted: false },
     updateResults: [{ status: 'installed', version: 'test', restarted: true }],
-    emitProgress: event => progressListeners.forEach(listener => listener(event)),
+    emitProgress: event => {
+      // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
+      if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired')
+        unfinished.delete(event.hostId);
+      else unfinished.set(event.hostId, event);
+      progressListeners.forEach(listener => listener(event));
+    },
   };
   return {
     remote: remote?.controls ?? null,
@@ -493,8 +534,9 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       const index = Math.min(management.updates.length - 1, management.updateResults.length - 1);
       return management.updateResults[index] ?? management.installResult;
     },
-    onInstallProgress(listener) {
+    onInstallProgress(listener, onSnapshot) {
       progressListeners.add(listener);
+      onSnapshot([...unfinished.values()]);
       return () => progressListeners.delete(listener);
     },
     async request(hostId, method, params): Promise<HostBridgeResponse> {

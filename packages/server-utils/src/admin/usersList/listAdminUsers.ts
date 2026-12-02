@@ -10,18 +10,17 @@ import {
   Organization,
   User,
   UserApiKey,
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
   mongoose,
   platformEndUserRepository,
   type IUserObject,
 } from '@bike4mind/database';
 import { ADMIN_USER_PROJECTION, type AdminUserListItem } from '../../app/utils/adminUserProjection';
-import type {
-  AdminUsersFilter,
-  AdminUsersListParams,
-  AdminUsersListResponse,
-  AdminUsersSummary,
+import {
+  assertCanFilterByPlan,
+  type AdminUsersFilter,
+  type AdminUsersListParams,
+  type AdminUsersListResponse,
+  type AdminUsersSummary,
 } from '../../app/utils/adminUsersFilter';
 import { withSafeOrganization } from '../../utils/toSafeOrganizationSubdocument';
 import { getDomainGroups, SIGNUP_SCAN_LIMIT } from '../../users/signupAnomaly';
@@ -30,6 +29,7 @@ import { ACQUISITION_BUDGET_MS, acquisitionCohortUserIds } from '../../analytics
 import { ACQUISITION_UNATTRIBUTED_KEY, acquisitionKeyOf } from '../../app/utils/acquisitionTouch';
 import { signupVerdictUserIds } from '../../analytics/realSignup';
 import { listAiAbuseAdvisories } from '../aiAdvisory/aiAbuseAdvisories';
+import { adminUserPlans, planUserIds } from './adminUserPlans';
 import {
   LIVE_API_KEY_STATUS,
   PROVIDER_END_USER_ID,
@@ -107,37 +107,39 @@ export async function adminUsersPipeline(
     : filter.acqSource
       ? acquisitionKeyOf({ source: filter.acqSource, medium: filter.acqMedium, campaign: filter.acqCampaign })
       : undefined;
-  const [verdictUserIds, activeIds, funnelIds, aiAbuseUserIds, acquisitionIds, platformEndUser] = await Promise.all([
-    filter.verdict
-      ? signupVerdictUserIds({ ...cohortWindow(filter, 'verdict'), verdict: filter.verdict }, cohortOptions)
-      : undefined,
-    filter.activeFrom && filter.activeTo
-      ? activeUserIds(filter.activeFrom, filter.activeTo, cohortMaxTimeMS)
-      : undefined,
-    filter.funnelStep
-      ? funnelStepUserIds({ ...cohortWindow(filter, 'funnelStep'), step: filter.funnelStep }, cohortOptions)
-      : undefined,
-    filter.aiVerdict
-      ? listAiAbuseAdvisories(now, { includeLinkedAccounts: false }).then(({ advisories }) =>
-          advisories.map(advisory => advisory.userId)
-        )
-      : undefined,
-    acquisitionCohort
-      ? acquisitionCohortUserIds(
-          cohortWindow(filter, filter.acqUnattributed ? 'acqUnattributed' : 'acqSource'),
-          {
-            touch: filter.acqTouch ?? 'first',
-            key: acquisitionCohort,
-            converted: filter.acqConverted === 'true',
-            windowDays: Number(filter.acqWindow ?? '30'),
-          },
-          { now, expiresAt: Math.min(Date.now() + ACQUISITION_BUDGET_MS, options.expiresAt ?? Infinity) }
-        )
-      : undefined,
-    filter.search && PROVIDER_END_USER_ID.test(filter.search)
-      ? platformEndUserRepository.findByProviderEndUserId(filter.search.toLowerCase())
-      : null,
-  ]);
+  const [verdictUserIds, activeIds, funnelIds, aiAbuseUserIds, acquisitionIds, platformEndUser, plans] =
+    await Promise.all([
+      filter.verdict
+        ? signupVerdictUserIds({ ...cohortWindow(filter, 'verdict'), verdict: filter.verdict }, cohortOptions)
+        : undefined,
+      filter.activeFrom && filter.activeTo
+        ? activeUserIds(filter.activeFrom, filter.activeTo, cohortMaxTimeMS)
+        : undefined,
+      filter.funnelStep
+        ? funnelStepUserIds({ ...cohortWindow(filter, 'funnelStep'), step: filter.funnelStep }, cohortOptions)
+        : undefined,
+      filter.aiVerdict
+        ? listAiAbuseAdvisories(now, { includeLinkedAccounts: false }).then(({ advisories }) =>
+            advisories.map(advisory => advisory.userId)
+          )
+        : undefined,
+      acquisitionCohort
+        ? acquisitionCohortUserIds(
+            cohortWindow(filter, filter.acqUnattributed ? 'acqUnattributed' : 'acqSource'),
+            {
+              touch: filter.acqTouch ?? 'first',
+              key: acquisitionCohort,
+              converted: filter.acqConverted === 'true',
+              windowDays: Number(filter.acqWindow ?? '30'),
+            },
+            { now, expiresAt: Math.min(Date.now() + ACQUISITION_BUDGET_MS, options.expiresAt ?? Infinity) }
+          )
+        : undefined,
+      filter.search && PROVIDER_END_USER_ID.test(filter.search)
+        ? platformEndUserRepository.findByProviderEndUserId(filter.search.toLowerCase())
+        : null,
+      filter.plan ? planUserIds(now, cohortMaxTimeMS) : undefined,
+    ]);
   const match = buildAdminUsersMatch(filter, {
     now,
     organizationIds,
@@ -149,6 +151,7 @@ export async function adminUsersPipeline(
     aiAbuseUserIds,
     acquisitionUserIds: acquisitionIds,
     platformEndUserOwnerIds: platformEndUser ? [platformEndUser.keyOwnerId] : undefined,
+    planUserIds: plans,
   });
   // adminUsersQuery builds plain objects so it stays mongoose-free and unit-testable.
   return [{ $match: match }] as unknown as mongoose.PipelineStage[];
@@ -178,25 +181,32 @@ async function spendLast30Days(userIds: string[], now: Date): Promise<Map<string
   return new Map(rows.map(row => [row._id, row.credits]));
 }
 
+/** `canReadPlans` from canReadUserPlans: without it the Plan column is null and the Plan filter answers 403. */
+export type AdminUsersViewer = { userId: string; isAdmin: boolean; canReadPlans: boolean };
+
 export async function listAdminUsers(
   params: AdminUsersListParams,
-  viewer: { userId: string; isAdmin: boolean },
+  viewer: AdminUsersViewer,
   options: { logError: (message: string, error: unknown) => void },
   now = new Date()
 ): Promise<AdminUsersListResponse> {
+  assertCanFilterByPlan(params, viewer.canReadPlans);
   const pipeline = [
     ...(await adminUsersPipeline(params, now)),
     { $sort: adminUsersSort(params.sortField, params.sortOrder) },
     // Only the provider names, for the Signed up column's method; never the provider ids.
     { $project: { ...ADMIN_USER_PROJECTION, 'authProviders.strategy': 1 } },
   ];
-  const [result] = await executeFacetCompatible(
-    User,
-    convertPipelineForDocumentDB(pipeline),
-    {
-      totalCount: [{ $count: 'count' }],
-      paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
-    },
+  const [result] = await User.aggregate(
+    [
+      ...pipeline,
+      {
+        $facet: {
+          totalCount: [{ $count: 'count' }],
+          paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
+        },
+      },
+    ],
     { maxTimeMS: LIST_MAX_TIME_MS }
   );
   const totalUsers: number = result.totalCount[0]?.count ?? 0;
@@ -204,7 +214,7 @@ export async function listAdminUsers(
   await User.populate(rows, { path: 'organizationId' });
 
   const ids = rows.map(row => String(row._id));
-  const [keyCounts, spend] = await Promise.all([
+  const [keyCounts, spend, plans] = await Promise.all([
     ids.length > 0 ? liveApiKeyCounts(ids) : new Map<string, number>(),
     // Spend is a nice-to-have figure; a ledger failure must not take the list down with it.
     ids.length > 0
@@ -213,6 +223,12 @@ export async function listAdminUsers(
           return null;
         })
       : new Map<string, number>(),
+    viewer.canReadPlans
+      ? adminUserPlans(ids, LIST_MAX_TIME_MS).catch(error => {
+          options.logError('Users list plan lookup failed', error);
+          return null;
+        })
+      : null,
   ]);
 
   return {
@@ -228,6 +244,7 @@ export async function listAdminUsers(
         signupMethod: authProviders?.[0]?.strategy ?? 'email',
         apiKeyCount: keyCounts.get(id) ?? 0,
         spend30d: spend ? (spend.get(id) ?? 0) : null,
+        plan: plans ? (plans.get(id) ?? 'free') : null,
       };
     }),
     totalUsers,
@@ -270,7 +287,12 @@ export type AdminUsersExportRow = Pick<
 };
 
 /** The CSV columns for every user the filter matches, newest first, up to USERS_EXPORT_MAX_ROWS. */
-export async function exportAdminUsers(filter: AdminUsersFilter, now = new Date()) {
+export async function exportAdminUsers(
+  filter: AdminUsersFilter,
+  viewer: Pick<AdminUsersViewer, 'canReadPlans'>,
+  now = new Date()
+) {
+  assertCanFilterByPlan(filter, viewer.canReadPlans);
   const expiresAt = Date.now() + EXPORT_BUDGET_MS;
   return withinBudget(readAdminUsersExport(filter, now, expiresAt), expiresAt, EXPORT_TIMEOUT_MESSAGE);
 }
@@ -318,7 +340,12 @@ async function readAdminUsersExport(filter: AdminUsersFilter, now: Date, expires
 }
 
 /** Email-domain groups for the filtered users, newest SIGNUP_SCAN_LIMIT accounts at most. */
-export async function adminUsersDomainGroups(filter: AdminUsersFilter, now = new Date()) {
+export async function adminUsersDomainGroups(
+  filter: AdminUsersFilter,
+  viewer: Pick<AdminUsersViewer, 'canReadPlans'>,
+  now = new Date()
+) {
+  assertCanFilterByPlan(filter, viewer.canReadPlans);
   const users = await User.aggregate([
     ...(await adminUsersPipeline(filter, now)),
     { $sort: { createdAt: -1, _id: -1 } },

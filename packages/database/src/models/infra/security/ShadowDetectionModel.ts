@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import {
@@ -568,17 +569,6 @@ class ShadowDetectionRepository {
     return { data: docs.slice(0, query.limit).map(toItem), truncated: docs.length > query.limit };
   }
 
-  /** Which of `userIds` are named by a detection an admin graded confirmed abuse. */
-  async findConfirmedAbuseUserIds(userIds: string[]): Promise<string[]> {
-    if (userIds.length === 0) return [];
-    const named: unknown[] = await ShadowDetectionModel.distinct('userIds', {
-      userIds: { $in: userIds },
-      verdict: 'confirmed_abuse',
-    });
-    const wanted = new Set(userIds);
-    return named.filter((id): id is string => typeof id === 'string' && wanted.has(id));
-  }
-
   /**
    * Detections naming any of these users, newest first, at most `limit`. The `$in` uses the userIds
    * index but the detectedAt sort is in memory. `userIds` holds only the requested members, since a
@@ -642,15 +632,18 @@ class ShadowDetectionRepository {
   }
 
   /**
-   * Ungraded detections recorded at or after `since`, newest first. `excludeDetectors` filters in
-   * the query, so excluded detectors never take a slot from the `limit`.
+   * Ungraded detections recorded at or after `since` (and before `until`, when set), newest first.
+   * `excludeDetectors` filters in the query, so excluded detectors never take a slot from the `limit`.
    */
   async listUnreviewedSince(
     since: Date,
     limit: number,
-    options: { excludeDetectors?: readonly ShadowDetector[] } = {}
+    options: { excludeDetectors?: readonly ShadowDetector[]; until?: Date } = {}
   ): Promise<ShadowDetectionItem[]> {
-    const filter: Record<string, unknown> = { verdict: null, detectedAt: { $gte: since } };
+    const filter: Record<string, unknown> = {
+      verdict: null,
+      detectedAt: options.until ? { $gte: since, $lt: options.until } : { $gte: since },
+    };
     if (options.excludeDetectors?.length) filter.detector = { $nin: [...options.excludeDetectors] };
     const docs = await ShadowDetectionModel.find(filter)
       .sort({ detectedAt: -1, _id: -1 })
