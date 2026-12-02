@@ -15,6 +15,7 @@ apps/client/app/components/admin/Users/Details/AdminGenerateApiKeyModal.test.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/Header.tsx
 apps/client/app/components/layouts/Notebook/Sidenav/SidenavNav.tsx
 apps/client/app/components/profile/UserApiKeysTab.test.tsx
+apps/client/app/components/profile/UserApiKeysTab.tsx
 packages/server-utils/src/app/constants/apiKeyScopes.test.ts
 packages/server-utils/src/app/constants/apiKeyScopes.ts
 apps/client/app/hooks/data/opti.test.ts

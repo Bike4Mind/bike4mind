@@ -1,9 +1,8 @@
 /**
  * deckChrome - shared visual language for the "command deck" surfaces
  *
- * Houses the animated ion-trap hero field, section headers, the active-brief card,
- * and card glow helpers used by SalesCommandDeck, OptiHub, and any future
- * deck-styled mission surface.
+ * Houses the animated hero field, section headers, the active-brief card,
+ * and card glow helpers shared by the deck-styled surfaces.
  *
  * The brand-agnostic primitives (palette, `inkFor`, generic animations, the stat
  * ticker) live in `surfaceChrome.tsx` and are re-exported here under their
