@@ -50,7 +50,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 vi.mock('@bike4mind/server-utils/utils/ip', () => ({ getClientIp: () => '203.0.113.7' }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ isE2EEnabled: () => false }));
 // The real passport registry lookup, backed by the set of providers each test registers.
-vi.mock('@server/auth/auth', () => ({
+vi.mock('@server/auth/passportProviders', () => ({
   default: {
     authenticate: (...a: unknown[]) => h.authenticate(...a),
     _strategy: (name: string) => (h.registered.has(name) ? { authenticate: () => undefined } : undefined),

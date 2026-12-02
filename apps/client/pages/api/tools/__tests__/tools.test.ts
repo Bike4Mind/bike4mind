@@ -50,13 +50,13 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
     apiKeyService: { ...(actual.apiKeyService as object), getOpenWeatherKey: async () => null },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 vi.mock('@bike4mind/services/llm/tools/implementation/websearch', () => ({
   performWebSearch: (...a: unknown[]) => mockSearch(...a),
   resolveWebSearchProviders: async () => [null, null],

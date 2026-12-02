@@ -58,13 +58,17 @@ vi.mock('@bike4mind/database/infra', async orig => {
 });
 
 // Only the session read is stubbed; the auth chain above it all runs for real.
+// /api/sessions reads through the sessionService subpath, /api/sessions/count through the barrel.
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
+}));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
     sessionService: {
       ...(actual.sessionService as object),
-      searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
       countOwnSessions: (...a: unknown[]) => mockCountOwnSessions(...a),
     },
   };

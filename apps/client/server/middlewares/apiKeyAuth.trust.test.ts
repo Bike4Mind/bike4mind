@@ -10,21 +10,18 @@ const { validateKey, findUser, findSubscriptions, findOrganizations, settingsMap
   settingsMap: vi.fn(),
 }));
 
-vi.mock('@bike4mind/services', async importOriginal => {
-  const services = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    ...services,
-    userApiKeyService: { ...services.userApiKeyService, validateUserApiKey: validateKey },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/userApiKeyService/validate')>()),
+  validateUserApiKey: validateKey,
+}));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: findUser },
   adminSettingsRepository: {},
   organizationRepository: { findPlanHolderOrgIds: findOrganizations },
 }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: settingsMap,
 }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({

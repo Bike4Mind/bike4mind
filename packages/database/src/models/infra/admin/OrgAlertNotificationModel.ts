@@ -7,6 +7,7 @@ import type {
 import { ORG_ALERT_KINDS, ORG_ALERT_NOTIFICATION_RETENTION_DAYS } from '@bike4mind/common';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { lockLiveOrgAlertUser } from '../../../utils/orgAlertUsers';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 
 const ModelName = 'OrgAlertNotification';
 
@@ -43,8 +44,7 @@ class OrgAlertNotificationRepository
   }
 
   async claim(input: ClaimOrgAlertInput): Promise<{ claimed: boolean; id?: string }> {
-    // Production autoIndex is enabled; await its unique-index build before serving a claim.
-    await this.notificationModel.init();
+    await assertUniqueIndexes(this.notificationModel, [{ organizationId: 1, kind: 1, scope: 1, periodKey: 1 }]);
     const { organizationId, kind, scope, periodKey } = input;
     const writeClaim = async (subjectUserId?: string) => {
       const now = new Date();

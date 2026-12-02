@@ -23,6 +23,10 @@ export default defineConfig({
     'src/llm/backend.ts',
     // Own entry so the Next server instrumentation registers the process error handlers without the utils barrel.
     'src/lambdaErrorHandler.ts',
+    // Own entries so the API middleware every route loads (baseApi and its gates) reads admin
+    // settings without the utils barrel.
+    'src/settings.ts',
+    'src/analytics.ts',
     'src/escapeRegex.ts',
     'src/escapeHtml.ts',
     'src/safeObjectKey.ts',

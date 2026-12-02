@@ -6,6 +6,12 @@ import { claimCreditGrantIdentity, CreditGrantIdentityClaim } from './CreditGran
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 const binding = { identityDigest: 'a'.repeat(64), ownerId: 'synthetic-owner', transactionId: 'synthetic-grant' };
 
+// The index check is cached per process once it passes, so a test that removes an index re-imports the module.
+const freshClaim = async () => {
+  vi.resetModules();
+  return (await import('./CreditGrantIdentityClaimModel')).claimCreditGrantIdentity;
+};
+
 beforeAll(async () => {
   server = await createMongoServer();
   await mongoose.connect(server.getUri(), { autoIndex: false });
@@ -108,7 +114,7 @@ describe('claimCreditGrantIdentity', () => {
     async field => {
       await CreditGrantIdentityClaim.collection.dropIndex(`${field}_1`);
       try {
-        await expect(claimCreditGrantIdentity(binding)).rejects.toThrow('indexes are not ready');
+        await expect((await freshClaim())(binding)).rejects.toThrow(`unique index on {"${field}":1} is not built`);
         expect(await CreditGrantIdentityClaim.countDocuments()).toBe(0);
       } finally {
         await CreditGrantIdentityClaim.createIndexes();
@@ -123,7 +129,7 @@ describe('claimCreditGrantIdentity', () => {
     await CreditGrantIdentityClaim.collection.dropIndex('ownerId_1');
     await CreditGrantIdentityClaim.collection.createIndex({ ownerId: 1 }, options);
     try {
-      await expect(claimCreditGrantIdentity(binding)).rejects.toThrow('indexes are not ready');
+      await expect((await freshClaim())(binding)).rejects.toThrow('unique index on {"ownerId":1} is not built');
       expect(await CreditGrantIdentityClaim.countDocuments()).toBe(0);
     } finally {
       await CreditGrantIdentityClaim.collection.dropIndex('ownerId_1');
@@ -135,7 +141,7 @@ describe('claimCreditGrantIdentity', () => {
     await CreditGrantIdentityClaim.collection.dropIndex('transactionId_1');
     await CreditGrantIdentityClaim.collection.createIndex({ transactionId: 1, ownerId: 1 }, { unique: true });
     try {
-      await expect(claimCreditGrantIdentity(binding)).rejects.toThrow('indexes are not ready');
+      await expect((await freshClaim())(binding)).rejects.toThrow('unique index on {"transactionId":1} is not built');
       expect(await CreditGrantIdentityClaim.countDocuments()).toBe(0);
     } finally {
       await CreditGrantIdentityClaim.collection.dropIndex('transactionId_1_ownerId_1');
@@ -146,7 +152,7 @@ describe('claimCreditGrantIdentity', () => {
   it('refuses expiring claim storage', async () => {
     await CreditGrantIdentityClaim.collection.createIndex({ createdAt: 1 }, { expireAfterSeconds: 3600 });
     try {
-      await expect(claimCreditGrantIdentity(binding)).rejects.toThrow('must not expire');
+      await expect((await freshClaim())(binding)).rejects.toThrow('must not expire');
       expect(await CreditGrantIdentityClaim.countDocuments()).toBe(0);
     } finally {
       await CreditGrantIdentityClaim.collection.dropIndex('createdAt_1');
@@ -183,7 +189,8 @@ describe('claimCreditGrantIdentity on a database without the collection', () => 
     mongoose.deleteModel('CreditGrantIdentityClaim');
     vi.resetModules();
     const fresh = await import('./CreditGrantIdentityClaimModel');
-    await expect(fresh.claimCreditGrantIdentity(binding)).rejects.toThrow('indexes are not ready');
+    const { UniqueIndexMissingError } = await import('../../utils/uniqueIndexes');
+    await expect(fresh.claimCreditGrantIdentity(binding)).rejects.toThrow(UniqueIndexMissingError);
     await fresh.CreditGrantIdentityClaim.createIndexes();
     expect(await fresh.claimCreditGrantIdentity(binding)).toBe(true);
   });

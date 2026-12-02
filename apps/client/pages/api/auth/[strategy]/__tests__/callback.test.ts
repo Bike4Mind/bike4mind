@@ -48,7 +48,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 // the mock lets each test drive the (err, user, info) triple passport would normally supply.
 const mockAuthenticate = vi.fn();
 const registeredStrategies = vi.hoisted(() => ({ names: new Set<string>() }));
-vi.mock('passport', () => ({
+vi.mock('@server/auth/passportProviders', () => ({
   default: {
     authenticate: (...args: unknown[]) => mockAuthenticate(...args),
     // passport's own registry lookup, read by isPassportStrategyRegistered.
