@@ -44,6 +44,16 @@
         "default": "./dist/ssrfProtection.cjs"
       }
     },
+    "./pinnedFetchError": {
+      "import": {
+        "types": "./dist/pinnedFetchError.d.mts",
+        "default": "./dist/pinnedFetchError.mjs"
+      },
+      "require": {
+        "types": "./dist/pinnedFetchError.d.cts",
+        "default": "./dist/pinnedFetchError.cjs"
+      }
+    },
     "./atlasSearchIndex": {
       "import": {
         "types": "./dist/dataLake/atlasSearchIndex.d.mts",
