@@ -9,8 +9,10 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import { accountOf } from '../../host/auth/hostAccount';
 import { createInProcessTransport, type HostServer, type HostServerLogger } from '../../host/server';
 import type { ShrinkImage } from '../chat/attachments';
+import { desktopScreen } from '../chat/screen/desktopScreen';
 import { appWindows } from '../windows';
 import { AttachmentUploader } from './AttachmentUploader';
+import { screenCaptureHandlers } from './screenCaptureHandlers';
 import {
   ConnectionManager,
   LOCAL_HOST_ID,
@@ -86,6 +88,8 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     log: message => logger.warn(message),
   });
   manager.onStateChanged(broadcast);
+  // Registered before any connection opens: a connection lists what is registered then.
+  manager.clientRequests.register('screenCapture', screenCaptureHandlers(desktopScreen()));
   manager.register(
     LOCAL_HOST_ID,
     options.localConnector ?? {

@@ -25,6 +25,8 @@ export const HOST_ERROR_CODES = {
   attachmentRefused: -32009,
   // Since 1.6: a client request's params or result is over CLIENT_REQUEST_MAX_PAYLOAD_BYTES.
   payloadTooLarge: -32010,
+  // Since 1.7: a client could not capture the source a host named, because it closed or cannot be captured now.
+  sourceUnavailable: -32011,
 } as const;
 
 /**

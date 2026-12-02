@@ -22,6 +22,11 @@ export const isClientCapability = (name: string): name is ClientCapability =>
 /** The lowest agreed minor at which a host sends client requests and serves `client/focus`. */
 export const CLIENT_REQUESTS_SINCE_MINOR = 6;
 
+/** The most windows and screens one `client/screen.list` answer carries; a client sends the first of any more. */
+export const MAX_SCREEN_SOURCES = 500;
+/** The longest title a listed source carries, in UTF-16 units; a client cuts a longer one. */
+export const MAX_SCREEN_SOURCE_NAME_LENGTH = 256;
+
 /** The largest params or result either side sends or accepts, measured as UTF-8 JSON, in bytes. */
 export const CLIENT_REQUEST_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
@@ -30,6 +35,22 @@ export const CLIENT_REQUEST_TIMEOUT_MS = 60_000;
 
 const sessionId = z.string().min(1).max(64);
 const captureResult = z.strictObject({ mediaType: z.string().min(1).max(128), base64: z.string() });
+
+/** Whether the client may capture other apps' windows, as the OS reports it; the wording is the host's. */
+export const screenAccessSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('granted') }),
+  z.strictObject({ state: z.literal('not-determined') }),
+  z.strictObject({ state: z.literal('denied') }),
+  z.strictObject({ state: z.literal('unsupported') }),
+]);
+export type ScreenAccessState = z.infer<typeof screenAccessSchema>;
+
+export const screenSourceSchema = z.strictObject({
+  // A capturer's own id, `window:<n>:<n>` or `screen:<n>:<n>`; client/screen.capture takes it as `display`.
+  id: z.string().min(1).max(64),
+  kind: z.enum(['window', 'screen']),
+  name: z.string().max(MAX_SCREEN_SOURCE_NAME_LENGTH),
+});
 
 /** Every method a host may send a client, with the capability the client must have listed for it. */
 export const clientRequestMethods = {
@@ -48,11 +69,23 @@ export const clientRequestMethods = {
     params: z.strictObject({ sessionId }),
     result: z.strictObject({}),
   },
-  // Without `display`, the display the client's focused window is on.
+  // `display` is a source id from client/screen.list (a window or a screen); without it, the
+  // display the client's focused window is on.
   'client/screen.capture': {
     capability: 'screenCapture',
     params: z.strictObject({ display: z.string().min(1).max(64).optional() }),
     result: captureResult,
+  },
+  // Part of `screenCapture` with client/screen.capture: a client that lists the capability serves
+  // both. The access state and, only while access is granted, the windows and screens open now. It
+  // never raises the OS permission prompt: a capture request while access is not-determined does.
+  'client/screen.list': {
+    capability: 'screenCapture',
+    params: z.strictObject({}),
+    result: z.strictObject({
+      access: screenAccessSchema,
+      sources: z.array(screenSourceSchema).max(MAX_SCREEN_SOURCES),
+    }),
   },
   // `request` is the 3D view's own capture request (camera, size), passed through unchanged.
   'client/model.capture': {
