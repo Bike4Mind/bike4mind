@@ -2192,6 +2192,15 @@ describe('PR automation defaults', () => {
     monitor.dispose();
   });
 
+  it('lets a follow-up PR replace a merged one that had defaults turned on', async () => {
+    const { store, monitor, detect } = setup(DEFAULT_PR_AUTOMATIONS);
+    await store.set(SESSION, { ...REF, source: 'shell', boundAt: '', autoFix: true, lastState: 'MERGED' });
+    detect('https://github.com/example-org/widgets/pull/700');
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({ number: 700 });
+    monitor.dispose();
+  });
+
   it('leaves a PR bound before the defaults changed as it was', async () => {
     let defaults = DEFAULT_PR_AUTOMATIONS;
     const { store, monitor, detect } = setup(() => defaults);

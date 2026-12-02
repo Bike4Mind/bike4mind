@@ -369,7 +369,10 @@ export class PrMonitor {
     if (contested && this.pinned(sessionId, current) && !this.live.get(sessionId)?.snapshot) {
       await this.read(sessionId);
     }
-    if (current && !explicit && !current.dismissed && (this.armed(current) || this.pinned(sessionId, current))) {
+    // A finished PR has nothing left to automate, so its options no longer hold the binding.
+    const holding =
+      current && (this.armed(current) ? !this.finished(sessionId, current) : this.pinned(sessionId, current));
+    if (current && !explicit && !current.dismissed && holding) {
       this.deps.logger.debug(`PR: kept #${current.number} on ${sessionId}; it has automation armed or was chosen`);
       return;
     }
