@@ -45,16 +45,24 @@ export function appUrl(appId: AppId, path = ''): string {
   return `${appOriginUrl(appId)}${path.replace(/^\/+/, '')}`;
 }
 
-/** The parts of a parsed URL that identify an app. Matches both WHATWG `URL` and Electron's URL objects. */
-export type AppUrlParts = { readonly protocol: string; readonly host: string };
+/** The parts of a parsed URL that identify an app. A WHATWG `URL` satisfies it. */
+export type AppUrlParts = {
+  readonly protocol: string;
+  readonly host: string;
+  readonly username?: string;
+  readonly password?: string;
+};
 
 /**
- * Derive the app id from a parsed URL's protocol and host. Returns null for any other scheme, a
- * host with a port, or a host that is not a valid app id. Never use `URL.origin` for this: it is
- * the string "null" for a non-special scheme.
+ * Derive the app id from a parsed URL's protocol and host. Returns null for any other scheme,
+ * userinfo, a host with a port, or a host that is not a valid app id. The host is never
+ * lowercased here: an uppercase host means the parser did not treat the scheme as standard, and
+ * is refused rather than normalized. Never use `URL.origin` for this: it is the string "null"
+ * for a non-special scheme.
  */
 export function appIdFromUrlParts(parts: AppUrlParts): AppId | null {
   if (parts.protocol !== APP_URL_PROTOCOL) return null;
+  if (parts.username || parts.password) return null;
   const parsed = AppIdSchema.safeParse(parts.host);
   return parsed.success ? parsed.data : null;
 }

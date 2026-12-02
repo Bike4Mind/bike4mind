@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { AppIdSchema } from './appId';
+import { AppGrantedCapabilitySetSchema, type AppCapabilityKind } from './capabilities';
 import { APP_BRIDGE_API_VERSION, AppBridgeApiVersionSchema } from './manifest';
-import { AppCapabilitySchema, type AppCapabilityKind } from './capabilities';
+import { ArtifactVersionSchema, ObjectIdStringSchema } from './primitives';
 
 /**
- * The page-facing bridge (`window.b4m`): request, response and event envelopes exchanged between
+ * The page-facing bridge (`window.b4m`): request, response, progress and event envelopes between
  * an app page and the host. Field names are camelCase because the page is JavaScript.
  *
  * The envelopes carry no identity the host may trust. The host derives the calling app from the
@@ -42,9 +43,10 @@ export const AppBridgeHandshakeResultSchema = z.object({
 export const AppBridgeAppInfoResultSchema = z.object({
   appId: AppIdSchema,
   name: z.string().min(1),
-  artifactId: z.string().min(1),
-  artifactVersion: z.int().positive(),
-  capabilities: z.array(AppCapabilitySchema),
+  artifactId: ObjectIdStringSchema,
+  artifactVersion: ArtifactVersionSchema,
+  /** What the user GRANTED this install, with scopes; not what the manifest requested. */
+  grantedCapabilities: AppGrantedCapabilitySetSchema,
 });
 
 export const AppBridgeRequestSchema = z.discriminatedUnion('method', [
@@ -80,6 +82,8 @@ export const APP_BRIDGE_ERROR_CODES = [
   'unknown_method',
   'unsupported_api_version',
   'capability_not_granted',
+  /** The user turned down a prompt the call raised, or cancelled it. */
+  'user_declined',
   'internal',
 ] as const;
 
@@ -103,12 +107,24 @@ export type AppBridgeErrorResponse = z.infer<typeof AppBridgeErrorResponseSchema
 export const AppBridgeResponseSchema = z.union([AppBridgeSuccessResponseSchema, AppBridgeErrorResponseSchema]);
 export type AppBridgeResponse = z.infer<typeof AppBridgeResponseSchema>;
 
+/**
+ * Reserved for methods that stream or report progress; no method uses it yet. Such a method
+ * sends zero or more progress envelopes carrying the request `id`, with `seq` counting from 0,
+ * then exactly one response. The method that introduces it defines the `data` schema.
+ */
+export const AppBridgeProgressSchema = z.object({
+  ...envelopeBase,
+  progress: z.object({ seq: z.int().nonnegative(), data: z.unknown() }),
+});
+
+export type AppBridgeProgress = z.infer<typeof AppBridgeProgressSchema>;
+
 /** Host-to-page notifications; keyed by `event` the way requests are keyed by `method`. */
 export const AppBridgeEventSchema = z.discriminatedUnion('event', [
   z.object({
     apiVersion: AppBridgeApiVersionSchema,
     event: z.literal('app.grantsChanged'),
-    data: z.object({ capabilities: z.array(AppCapabilitySchema) }),
+    data: z.object({ grantedCapabilities: AppGrantedCapabilitySetSchema }),
   }),
 ]);
 

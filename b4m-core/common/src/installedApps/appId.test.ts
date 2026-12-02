@@ -66,9 +66,27 @@ describe('app URLs', () => {
     ['the artifact scheme', 'b4m-artifact://my-app/'],
     ['a port', 'b4m-app://my-app:8080/'],
     ['an invalid id', 'b4m-app://My_App/'],
+    ['an uppercase host the parser kept as-is', 'b4m-app://MyApp/'],
+    ['userinfo', 'b4m-app://user@my-app/'],
+    ['a password', 'b4m-app://:secret@my-app/'],
     ['no host', 'b4m-app:///index.html'],
     ['not a URL', 'not a url'],
   ])('returns null for %s', (_label, url) => {
     expect(appIdFromUrl(url)).toBeNull();
+  });
+
+  it('accepts a host a standard-scheme parser already lowercased, and refuses to lowercase itself', () => {
+    expect(appIdFromUrlParts({ protocol: 'b4m-app:', host: 'myapp' })).toBe('myapp');
+    expect(appIdFromUrlParts({ protocol: 'b4m-app:', host: 'MyApp' })).toBeNull();
+  });
+});
+
+describe('AppIdSchema rejection reasons', () => {
+  const messages = (value: string) => AppIdSchema.safeParse(value).error?.issues.map(issue => issue.message) ?? [];
+
+  it('names the rule an id breaks', () => {
+    expect(messages('xn--app')).toEqual(['App id must not use a reserved IDNA prefix']);
+    expect(messages('0x1f')).toEqual(['App id must not parse as an IPv4 number']);
+    expect(messages('My-App')[0]).toMatch(/lowercase hostname label/);
   });
 });

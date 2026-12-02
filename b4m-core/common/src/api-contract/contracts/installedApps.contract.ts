@@ -35,8 +35,10 @@ export const installAppContract = defineEndpoint({
     'Installs one version of an HTML or React artifact as an app for the caller and builds its ' +
     'bundle. The install pins `artifact_version`; later versions never replace it without a new ' +
     'consent. `grants` lists the capabilities the user approved, and each must be one the ' +
-    "bundle's manifest requests. An install belongs to the caller's organization when the " +
-    'artifact does, and is personal otherwise. ' +
+    "bundle's manifest requests, and every request left out is recorded as declined. An install " +
+    "belongs to the caller's organization when the artifact does, and is personal otherwise. " +
+    'Building the bundle happens inside this call: a version that cannot be built is a `422`, and ' +
+    'a build that fails for a server-side reason is a `500`. ' +
     JWT_ONLY_NOTE,
   tags: ['Artifacts'],
   auth: 'jwtOnly',
@@ -56,7 +58,19 @@ export const installAppContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     404: { description: 'No artifact with that id and version is visible to the caller.', schema: ApiErrorSchema },
-    409: { description: 'The caller already has an active install of this artifact.', schema: ApiErrorSchema },
+    409: {
+      description:
+        'The caller already has an install of this artifact that is not revoked. A disabled ' +
+        'install counts: it comes back when its condition ends, so a second one would split the ' +
+        "app's data.",
+      schema: ApiErrorSchema,
+    },
+    422: {
+      description:
+        'The body is invalid, or the artifact version cannot be built into an app bundle (for ' +
+        'example, its code does not compile).',
+      schema: ApiErrorSchema,
+    },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },
   codeSample: { authToken: '<access_token>', streaming: false, body: INSTALL_EXAMPLE },

@@ -2,6 +2,8 @@ export * from './appId';
 export * from './capabilities';
 export * from './manifest';
 export * from './bundle';
+export * from './bundleHash';
 export * from './installRecord';
+export * from './clientRead';
 export * from './bridge';
 export * from './api';

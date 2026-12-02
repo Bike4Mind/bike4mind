@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AppManifestSchema, AppBundlePathSchema } from './manifest';
+import { AppBundlePathSchema, AppManifestSchema } from './manifest';
 import { ArtifactVersionSchema, ObjectIdStringSchema } from './primitives';
 
 /**
@@ -10,6 +10,10 @@ export const AppContentHashSchema = z
   .string()
   .regex(/^sha256:[0-9a-f]{64}$/, 'Content hash must be sha256:<64 hex chars>');
 export type AppContentHash = z.infer<typeof AppContentHashSchema>;
+
+/** Version of the bundle descriptor format, independent of the manifest and bridge versions. */
+export const APP_BUNDLE_FORMAT_VERSION = 1;
+export const APP_BUNDLE_MAX_FILES = 1000;
 
 export const AppBundleFileSchema = z.object({
   path: AppBundlePathSchema,
@@ -22,17 +26,17 @@ export type AppBundleFile = z.infer<typeof AppBundleFileSchema>;
 
 /**
  * An immutable app bundle built from one pinned artifact version. `hash` identifies the bundle
- * as a whole (manifest plus files) and is how installs reference it; each file carries its own
- * hash so a client can verify what it downloaded. How the bundle hash is derived is owned by the
- * bundle builder, which publishes it; this schema only fixes its format.
+ * by content (computeAppBundleHash over manifest and files; artifact id and version are not part
+ * of it), and is how installs and grants reference it.
  */
 export const AppBundleDescriptorSchema = z
   .object({
+    format_version: z.literal(APP_BUNDLE_FORMAT_VERSION),
     hash: AppContentHashSchema,
     artifact_id: ObjectIdStringSchema,
     artifact_version: ArtifactVersionSchema,
     manifest: AppManifestSchema,
-    files: z.array(AppBundleFileSchema).min(1),
+    files: z.array(AppBundleFileSchema).min(1).max(APP_BUNDLE_MAX_FILES),
   })
   .superRefine((bundle, ctx) => {
     const paths = new Set<string>();
