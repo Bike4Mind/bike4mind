@@ -111,6 +111,12 @@ describe('model collection and index sync on test models', () => {
       expect.objectContaining({ model: 'SyncLedger', collection: 'syncledgers', index: 'ref_1', code: 11000 }),
     ]);
     expect(logger.warn).toHaveBeenCalledTimes(3);
+    const buildFailures = logger.warn.mock.calls.filter(([message]) => message === 'Index build failed');
+    expect(buildFailures[0][1]).toEqual(
+      expect.objectContaining({ code: 86, codeName: 'IndexKeySpecsConflict', message: expect.any(String) })
+    );
+    expect(buildFailures[1][1]).toEqual(expect.objectContaining({ code: 11000, codeName: 'DuplicateKey' }));
+    expect(buildFailures[1][1]).not.toHaveProperty('message');
     expect(logger.warn).toHaveBeenLastCalledWith(
       'Model indexes synced with failures',
       expect.objectContaining({ failed: ['SyncAccount.email_1', 'SyncLedger.ref_1'] })
