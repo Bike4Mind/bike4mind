@@ -277,14 +277,16 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
 });
 
 // Hot routes beyond the floor above, each with the roots it may still load.
-const HOT_ROUTES: Array<[string, string[]]> = [
+const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/projects/index.ts', []],
-  ['apps/client/pages/api/v1/video-models.ts', []],
-  ['apps/client/pages/api/v1/music-models.ts', []],
+  // modelAvailability pulls the BFL image provider, whose service imports axios.
+  ['apps/client/pages/api/v1/video-models.ts', [], ['axios']],
+  ['apps/client/pages/api/v1/music-models.ts', [], ['axios']],
   ['apps/client/pages/api/ai/audio-providers.ts', []],
   ['apps/client/pages/api/spaces/domain-suggestions.ts', []],
   // getAvailableModels lives in the llm-adapters root next to every backend it lists.
-  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters']],
+  // usableModel reaches modelAvailability and the BFL image service, which imports axios.
+  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], ['axios']],
   ['apps/client/pages/api/settings/fetch.ts', []],
   ['apps/client/pages/api/callable-functions/status.ts', []],
   ['apps/client/pages/api/[...unmatchedApiPath].ts', []],
@@ -294,12 +296,17 @@ const HOT_ROUTES: Array<[string, string[]]> = [
   ['apps/client/server/entitlements/index.ts', []],
 ];
 
-describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed) => {
+describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = []) => {
   const closure = walk(entry);
 
   it.each(FORBIDDEN_ROOTS.filter(root => !allowed.includes(root)))('does not import the %s root barrel', root => {
     const chain = closure.packages.get(root);
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(FIRST_USE_PACKAGES.filter(pkg => !allowedFirstUse.includes(pkg)))('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 });
 
