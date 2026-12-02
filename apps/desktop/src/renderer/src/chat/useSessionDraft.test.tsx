@@ -373,4 +373,73 @@ describe('renderer-only session drafts', () => {
       warning.mockRestore();
     }
   });
+
+  describe('starting a chat on the web', () => {
+    it('asks main for a web chat on the first send of a basic chat draft', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => {
+        expect(await controller().send('Hello')).toBe(true);
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({
+        web: { model: 'default-model', prompt: 'Hello', attachments: 0 },
+      });
+    });
+
+    it('carries the chosen model, the draft placement and the attachment count', async () => {
+      await act(async () => {
+        draft.start('chat', undefined, { sectionId: 'work', placed: vi.fn(), failed: vi.fn() });
+      });
+      await act(async () => controller().setModel('chosen-model'));
+      const attachment = {
+        id: 'file-one',
+        kind: 'text' as const,
+        name: 'notes.txt',
+        mediaType: 'text/plain',
+        byteSize: 4,
+        sourceBytes: 4,
+      };
+      await act(async () => {
+        await controller().send('Read this', [attachment]);
+      });
+      expect(createSession).toHaveBeenCalledWith({
+        sectionId: 'work',
+        web: { model: 'chosen-model', prompt: 'Read this', attachments: 1 },
+      });
+    });
+
+    it('does not ask for one when the draft orchestrates', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => controller().setOrchestrate(true));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+
+    it('does not ask for one when the draft shares a folder', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => draft.share('/notes'));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+
+    it('does not ask for one on a model that runs on this computer', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => controller().setModel('local:llama'));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+  });
 });

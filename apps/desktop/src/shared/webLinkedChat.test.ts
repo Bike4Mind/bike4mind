@@ -5,9 +5,12 @@ import {
   isLinkedReplyRunning,
   isLinkedWebSend,
   isLinkedWebSession,
+  isUnsentWebChat,
   LINKED_RUNNING_LEASE_MS,
   linkedSendBlocker,
+  draftCanStartOnWeb,
   localCopyExplanation,
+  newWebChatRequestSchema,
 } from './webLinkedChat';
 
 const webChat = (overrides: Partial<ChatSession> = {}): ChatSession => ({
@@ -137,5 +140,67 @@ describe('isLinkedChatBusy', () => {
   it('never blocks a chat that is not linked', () => {
     expect(isLinkedChatBusy(webChat({ mode: 'code' }), true)).toBe(false);
     expect(isLinkedWebSession(webChat({ mode: 'code' }))).toBe(false);
+  });
+});
+
+describe('isUnsentWebChat', () => {
+  it('is a synced web chat with no message yet', () => {
+    expect(isUnsentWebChat(webChat({ messages: [] }))).toBe(true);
+  });
+
+  it('is not one once a message is stored', () => {
+    expect(isUnsentWebChat(webChat())).toBe(false);
+  });
+
+  it('is not one that is no longer synced, even when empty', () => {
+    expect(isUnsentWebChat(webChat({ messages: [], orchestrate: true }))).toBe(false);
+    expect(isUnsentWebChat(webChat({ messages: [], grantedDirectories: ['/repo'] }))).toBe(false);
+    expect(isUnsentWebChat(webChat({ messages: [], mode: 'code' }))).toBe(false);
+  });
+
+  it('is not an empty local chat', () => {
+    expect(isUnsentWebChat(webChat({ messages: [], importOrigin: undefined }))).toBe(false);
+  });
+});
+
+describe('draftCanStartOnWeb', () => {
+  const draft = (overrides: Partial<Parameters<typeof draftCanStartOnWeb>[0]> = {}) => ({
+    mode: 'chat' as const,
+    model: 'claude-sonnet',
+    ...overrides,
+  });
+
+  it('accepts a basic chat on a hosted model', () => {
+    expect(draftCanStartOnWeb(draft())).toBe(true);
+    expect(draftCanStartOnWeb(draft({ grantedDirectories: [] }))).toBe(true);
+  });
+
+  it.each([
+    ['code mode', { mode: 'code' as const }],
+    ['studio mode', { mode: 'studio' as const }],
+    ['orchestration', { orchestrate: true }],
+    ['a project', { project: { id: 'p1', contextDirectories: [] } as unknown as ChatSession['project'] }],
+    ['a granted folder', { grantedDirectories: ['/repo'] }],
+    ['a local model', { model: 'local:llama' }],
+    ['no model', { model: '' }],
+  ])('refuses %s', (_, overrides) => {
+    expect(draftCanStartOnWeb(draft(overrides))).toBe(false);
+  });
+});
+
+describe('newWebChatRequestSchema', () => {
+  it('accepts a model, a prompt (empty allowed) and an attachment count', () => {
+    expect(newWebChatRequestSchema.safeParse({ model: 'm', prompt: 'hi', attachments: 0 }).success).toBe(true);
+    expect(newWebChatRequestSchema.safeParse({ model: 'm', prompt: '', attachments: 2 }).success).toBe(true);
+  });
+
+  it.each([
+    ['an empty model', { model: '', prompt: 'hi', attachments: 0 }],
+    ['a missing prompt', { model: 'm', attachments: 0 }],
+    ['a negative count', { model: 'm', prompt: 'hi', attachments: -1 }],
+    ['a fractional count', { model: 'm', prompt: 'hi', attachments: 1.5 }],
+    ['a non-object', 'hi'],
+  ])('rejects %s', (_, value) => {
+    expect(newWebChatRequestSchema.safeParse(value).success).toBe(false);
   });
 });

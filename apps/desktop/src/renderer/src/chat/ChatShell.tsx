@@ -1,4 +1,4 @@
-import { isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
+import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -217,6 +217,7 @@ import { useOrchestratorPrefs } from './orchestrator/useOrchestrator';
 import { useFillWindow } from './orchestrator/useFillWindow';
 import { useNeedsYouAlerts } from './orchestrator/useNeedsYouAlerts';
 import { SidebarSyncHints } from './SyncHints';
+import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
@@ -498,6 +499,11 @@ export function ChatShell({
   // History stays readable offline; only sending waits for the connection (or a local copy).
   const online = useOnline();
   const linkedOffline = linkedWebChat && !online;
+  const [importState] = useClaudeImport();
+  const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
+  // Main makes the final call on the first send (skills, attachments, the server's models).
+  const blankChatSyncsWithWeb =
+    linkedWebChat || (!!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession));
   const pickerCatalog = useMemo(() => {
     const base = linkedWebChat ? webChatCatalog : catalog;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
@@ -2079,7 +2085,12 @@ export function ChatShell({
                           />
                         </Box>
                       ) : blankChatId ? (
-                        <BlankChat sessionId={blankChatId} tools={creationTools} onPick={fillComposer} />
+                        <BlankChat
+                          sessionId={blankChatId}
+                          tools={creationTools}
+                          onPick={fillComposer}
+                          syncsWithWeb={blankChatSyncsWithWeb}
+                        />
                       ) : undefined
                     }
                     // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
