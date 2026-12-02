@@ -6,13 +6,6 @@ import { wslCommand, wslCommandEnv, wslEnvNames, wslLocation } from '../../wsl/w
 import { resolveLoginShellVariables, resolveUserPath } from './userPath';
 import { sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
 
-/**
- * Flip to true to confine shell commands to the granted roots again (macOS Seatbelt, see
- * sandbox.ts). Off because a confined command cannot reach the keychain, git credentials, `gh`
- * auth or a worktree's gitdir outside the roots; the approval modes are the safety layer.
- */
-export const SANDBOX_SHELL_COMMANDS = false;
-
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
 
 /**
@@ -25,11 +18,13 @@ export async function launchCommand(
   command: string,
   roots: readonly string[],
   protectedPaths: readonly string[],
-  cwd: string
+  cwd: string,
+  options: { sandboxed?: boolean } = {}
 ): Promise<SandboxedCommand> {
-  if (SANDBOX_SHELL_COMMANDS) {
+  // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
+  if (options.sandboxed) {
     if (!sandboxAvailable()) {
-      throw new Error('Commands cannot be run on this machine: the macOS sandbox is unavailable.');
+      throw new Error('This command was approved to run in the macOS sandbox, which is unavailable on this machine.');
     }
     return sandboxCommand(command, roots, protectedPaths);
   }
@@ -111,6 +106,9 @@ export function withExplicitBareRepositories(env: NodeJS.ProcessEnv): { env: Nod
   return { env: out, names };
 }
 
+/** The ssh agent and tmux server a sandboxed command must not reach (see buildProfile in sandbox.ts). */
+const SANDBOX_DROPPED_ENV = /^(SSH_AUTH_SOCK|TMUX(_.*)?)$/i;
+
 /** `env` without the variable `name` in any letter case, which a Windows environment treats as one. */
 function withoutName(env: NodeJS.ProcessEnv, name: string): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== name));
@@ -136,8 +134,13 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
   }
   const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
   const base: NodeJS.ProcessEnv = { ...login, ...process.env, PATH: path, ...extra, ...launch.env };
-  const env = withExplicitBareRepositories(base).env;
-  if (SANDBOX_SHELL_COMMANDS) env.B4M_DESKTOP_SANDBOX = '1';
+  let env = withExplicitBareRepositories(base).env;
+  if (launch.sandboxed) {
+    // Their sockets are outside what the profile lets a command connect to; a tool that would try one is
+    // told up front that there is none, rather than failing on the connect.
+    env = Object.fromEntries(Object.entries(env).filter(([name]) => !SANDBOX_DROPPED_ENV.test(name)));
+    env.B4M_DESKTOP_SANDBOX = '1';
+  }
   if (launch.processTag) env[COMMAND_TAG_ENV] = launch.processTag;
   return env;
 }

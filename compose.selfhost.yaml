@@ -367,6 +367,7 @@ services:
       # Pinned here, not left to the env file, so an env file from before the gateway
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
+      APP_INTERNAL_URL: http://app:3000
     # Runs from apps/workers with tsconfig.selfhost.json: its @workers/* paths plus the interim
     # bridge into apps/client, and an include wide enough that the bridged client files also
     # transpile in strict mode. The sst alias hook still lives in apps/client.

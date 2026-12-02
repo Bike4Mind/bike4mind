@@ -57,6 +57,8 @@ export function adminAuditLogPath(filters: AuditLogFilters = {}, entryId?: strin
 export const ADMIN_USERS_TAB_SLUG = 'users';
 /** Admin console image moderation incident review tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
 export const ADMIN_MODERATION_INCIDENTS_TAB_SLUG = 'moderation-incidents';
+/** Admin console status page tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_STATUS_PAGE_TAB_SLUG = 'status-page';
 export const MODERATION_INCIDENT_ID_PARAM = 'incidentId';
 
 /** Deep link to the review page for one image moderation incident. */

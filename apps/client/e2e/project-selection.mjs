@@ -6,6 +6,7 @@ export const SUITES = [
   'data-lake', 'skills', 'teams', 'studio', 'credits', 'notebook-export-bytes',
   'ai-latency-short-answers', 'ai-latency-long-answers', 'ai-latency-tool-prompts',
   'ai-latency-intermediate-tools', 'ai-latency-discover', 'tutorial-basics',
+  'tutorial-deep-research',
 ];
 export const STANDALONE = [
   'selfhost-chat-stream.spec.ts', 'selfhost-pod-roll.spec.ts',
