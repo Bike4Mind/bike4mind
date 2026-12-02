@@ -104,6 +104,8 @@ export interface DataLakeResearchPanelProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Absent, the held line shows no link: the host has no Proposals tab to open. */
   onReviewProposals?: () => void;
+  /** The scheduler skips a lake that is not live, so a draft lake's schedule says when it will start. */
+  lakeIsDraft?: boolean;
 }
 
 interface ItemRuleDraft {
@@ -965,6 +967,7 @@ export function DataLakeResearchPanel({
   onStartRun,
   onDirtyChange,
   onReviewProposals,
+  lakeIsDraft = false,
 }: DataLakeResearchPanelProps) {
   // null = the form is closed; '' = creating; an id = editing that config.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1297,6 +1300,11 @@ export function DataLakeResearchPanel({
                       ? `Paused. Runs ${SCHEDULE_CADENCE_LABEL[cadence]} when resumed.`
                       : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
                   </Typography>
+                  {lakeIsDraft && !schedulePaused && (
+                    <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-draft">
+                      Scheduled runs start when the lake goes live.
+                    </Typography>
+                  )}
                   {atOrOverBacklogLimit && !schedulePaused && (
                     <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-held">
                       {`Held: ${pendingProposals} proposals are waiting. Scheduled runs resume when fewer than ${reviewBacklogLimit} are waiting.`}
