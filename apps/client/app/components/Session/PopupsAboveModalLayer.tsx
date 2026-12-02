@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { THEME_ID, type Theme } from '@mui/joy/styles';
+import { type Theme } from '@mui/joy/styles';
 import { ThemeProvider } from '@mui/system';
 
 /**
@@ -21,9 +21,8 @@ export const raisePopupsAboveModal = (theme: Theme): Theme => {
 };
 
 const PopupsAboveModalLayer = ({ children }: { children: ReactNode }) => (
-  <ThemeProvider<Theme> themeId={THEME_ID} theme={raisePopupsAboveModal}>
-    {children}
-  </ThemeProvider>
+  // No `themeId`: this app provides a plain Joy theme, not a THEME_ID-namespaced Material+Joy one.
+  <ThemeProvider<Theme> theme={raisePopupsAboveModal}>{children}</ThemeProvider>
 );
 
 export default PopupsAboveModalLayer;

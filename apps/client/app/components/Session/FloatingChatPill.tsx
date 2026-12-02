@@ -99,7 +99,7 @@ export default function FloatingChatPill({ onExpand }: { onExpand: () => void })
           position: 'fixed',
           top: 0,
           left: 0,
-          zIndex: 1300,
+          zIndex: theme.zIndex.modal,
           display: 'flex',
           alignItems: 'center',
           gap: 1,
