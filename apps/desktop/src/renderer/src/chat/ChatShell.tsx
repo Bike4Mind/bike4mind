@@ -48,7 +48,7 @@ import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
-import { alertableSessions, needsYouBadgeCount } from '@shared/needsYou';
+import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
 import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
@@ -198,6 +198,7 @@ import { archivedAgentsOf } from '@shared/spawnTree';
 import {
   readAmbientHintSeen,
   readIntroSeen,
+  readSurface,
   writeAmbientHintSeen,
   writeIntroSeen,
   writeSurface,
@@ -1269,12 +1270,26 @@ export function ChatShell({
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
-      } else {
-        setSelectedAgentId(null);
-        selectSession(sessionId);
+        return;
       }
+      setSelectedAgentId(null);
+      const rootId = rootSessionOf(sessions, sessionId);
+      // From outside its root, a descendant still opens in the scene that root was left on, as a
+      // needs-you notice does (openNotice).
+      if (
+        screen === 'conversation' &&
+        rootId !== sessionId &&
+        readSurface(rootId) === 'orchestrate' &&
+        descendantIds(sessions, rootId).has(sessionId)
+      ) {
+        selectSession(rootId);
+        setAgentFocus({ rootId, agentId: sessionId });
+        markSessionViewed(sessionId);
+        return;
+      }
+      selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession]
+    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.

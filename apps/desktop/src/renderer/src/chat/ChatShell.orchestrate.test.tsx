@@ -513,6 +513,23 @@ describe('orchestrate mode in the chat shell', () => {
     expect(query('orchestrator-stage')).toBeNull();
   });
 
+  it("reopens a descendant in its root's remembered scene when selected from another root", async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    await openParent();
+    await enterOrchestrate();
+    await clickSessionRow(PARENT_B.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT_B.title);
+    expect(query('orchestrator-stage')).toBeNull();
+
+    await clickSessionRow(CHILD.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query(`orchestrator-tavern-agent-${CHILD.id}`)).not.toBeNull();
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('tavern');
+  });
+
   it('navigates to descendants normally after Show agents is closed, and from another screen', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
