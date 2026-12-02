@@ -209,6 +209,24 @@ describe('SharePage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/' });
   });
 
+  it('keeps accept and decline for the other invites in a link that also carries your own', async () => {
+    mockId.value = 'mine,theirs,also-theirs';
+    vi.mocked(fetchInvite).mockImplementation(
+      async id => ({ name: `Plan ${id}`, type: 'Session', username: id === 'mine' ? 'me' : 'someone-else' }) as never
+    );
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('someone-else invited you');
+    expect(screen.getByTestId('share-own-skipped-note')).toBeTruthy();
+    expect(screen.queryByTestId('share-copy-link-btn')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('share-decline-btn'));
+    await vi.waitFor(() =>
+      expect(inviteMutations.respond).toHaveBeenCalledWith({ action: 'refuse', ids: ['theirs', 'also-theirs'] })
+    );
+  });
+
   it('shows the expired modal, never Accept, for a loaded invite whose expiresAt has passed', async () => {
     vi.mocked(fetchInvite).mockResolvedValue({
       ...loadedInvite,

@@ -149,7 +149,12 @@ const SharePage = () => {
     (item.invite?.type === 'Organization' || item.invite?.type === 'Space') && item.invite?.isLinkOnly === true;
   // An org or Space share link's username is its minter, who following it is usually already a member;
   // the accept route reports that, so it is not treated as "your own invite".
-  const hasOwnInvite = invites.some(item => !isOrgShareLink(item) && item.invite?.username === currentUser?.username);
+  const isOwnInvite = (item: (typeof invites)[number]) =>
+    !isOrgShareLink(item) && item.invite?.username === currentUser?.username;
+  // Only a link that is all your own gets the own-link card; mixed with someone else's invites,
+  // the others stay answerable and yours are left out of the answer.
+  const hasOwnInvite = invites.length > 0 && invites.every(isOwnInvite);
+  const skipsOwnInvites = !hasOwnInvite && invites.some(isOwnInvite);
   // An Organization or Space share link names nobody, so there is no pending entry for Refuse to clear.
   const allShareLinks = invites.every(isOrgShareLink);
 
@@ -173,9 +178,7 @@ const SharePage = () => {
   const handleBulkAction = async (action: 'accept' | 'refuse') => {
     setLoading(true);
 
-    const validInvites = invites.filter(item =>
-      action === 'accept' ? isOrgShareLink(item) || item.invite?.username !== currentUser?.username : true
-    );
+    const validInvites = invites.filter(item => !isOwnInvite(item));
 
     try {
       // A single accept's mapped failure or already-member outcome gets a screen (and no toast); anything
@@ -279,7 +282,7 @@ const SharePage = () => {
       />
     );
   }
-  const first = invites[0]?.invite;
+  const first = (invites.find(item => !isOwnInvite(item)) ?? invites[0])?.invite;
   const copy = (!isMultiple && INVITE_COPY[first?.type ?? '']) || DEFAULT_INVITE_COPY;
   const inviter = first?.username || 'Someone';
   const me = currentUser?.name || currentUser?.username;
@@ -329,7 +332,7 @@ const SharePage = () => {
             <Typography level="body-sm" sx={{ mt: '16px', fontSize: '14px', lineHeight: '20px' }}>
               {hasOwnInvite ? (
                 isMultiple ? (
-                  'Some of these invites are your own'
+                  'These are your own share links for'
                 ) : (
                   'This is your own share link for'
                 )
@@ -363,6 +366,11 @@ const SharePage = () => {
             {(hasOwnInvite || note) && (
               <Typography level="body-sm" sx={{ mt: '10px', textWrap: 'pretty', overflowWrap: 'anywhere' }}>
                 {hasOwnInvite ? 'Send it to someone else. You cannot accept an invite you created.' : note}
+              </Typography>
+            )}
+            {skipsOwnInvites && (
+              <Typography level="body-sm" data-testid="share-own-skipped-note" sx={{ mt: '10px' }}>
+                Invites you created yourself are left out.
               </Typography>
             )}
 
