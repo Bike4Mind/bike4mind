@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 
 // Contract for an entry in the migration runner's registry (core migrations in

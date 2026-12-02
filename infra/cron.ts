@@ -20,7 +20,7 @@ import {
   generationCallbackQueue,
   generationJobQueue,
   riskEvidenceQueue,
-  secopsTriageQueue,
+  contributedQueues,
 } from './queues';
 import { lambdaVpc } from './vpc';
 import { callableFunctionDataForEraser } from './callableFunctionData';
@@ -779,13 +779,16 @@ const integrationHealthCheckCron = runsScheduledJobs
     })
   : undefined;
 
+// Present only when a package contributes the pair; the worker skips the publish without it.
+const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;
+
 // Manual invokes also need this worker in stages without scheduled jobs.
 const cloudSecurityScanFunction = new sst.aws.Function('cloudSecurityScanFunction', {
   vpc: lambdaVpc,
   handler: 'apps/workers/src/security/cloudScan.handler',
   runtime: 'nodejs24.x',
   timeout: '5 minutes',
-  link: [...allSecrets, secopsTriageQueue],
+  link: [...allSecrets, ...(scanFindingsQueue ? [scanFindingsQueue] : [])],
   environment: {
     ...DEFAULT_LAMBDA_ENVIRONMENT,
   },

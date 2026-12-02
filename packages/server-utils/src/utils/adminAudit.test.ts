@@ -155,6 +155,28 @@ describe('recordAdminActionFromRequest', () => {
     }
   );
 
+  describe('when the organization audit event fails', () => {
+    const input = {
+      action: 'org.admins.updated' as const,
+      actorScope: 'organization' as const,
+      target: { kind: 'organization' as const, id: 'org', displayName: 'Team' },
+      summary: 'Updated managers',
+    };
+
+    it('swallows the failure by default', async () => {
+      h.organizationAudit.mockRejectedValueOnce(new Error('event write failed'));
+      await expect(recordAdminActionFromRequest(buildRequest(), input)).resolves.toBeDefined();
+    });
+
+    it('rethrows it with strictOrganizationEvent', async () => {
+      const failure = new Error('event write failed');
+      h.organizationAudit.mockRejectedValueOnce(failure);
+      await expect(recordAdminActionFromRequest(buildRequest(), input, { strictOrganizationEvent: true })).rejects.toBe(
+        failure
+      );
+    });
+  });
+
   it('mirrors a member role change into the team audit trail as member.role_changed', async () => {
     await recordAdminActionFromRequest(buildRequest(), {
       action: 'org.member.role_changed',

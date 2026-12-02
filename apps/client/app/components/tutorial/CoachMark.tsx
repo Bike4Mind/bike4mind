@@ -8,12 +8,14 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Button, IconButton, Sheet, Stack, Typography } from '@mui/joy';
 import { keyframes } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
-import { COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { COACH_ABOVE_SELECTOR, COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -23,8 +25,6 @@ const EDGE = 16;
 const DOCK = EDGE * 1.5;
 const GAP = 12;
 const RING_PAD = 6;
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 // How long after a step starts the card keeps re-revealing an anchor the page moves out of view (a reply
 // laid out late, a list re-measuring), and how still the layout must be before it looks again.
 const SETTLE_MS = 2000;
@@ -245,13 +245,43 @@ function useRects(selector: string | undefined) {
   return rects;
 }
 
-/** Whether an overlay marked with `coachCover` is open over the page, and the anchor is not inside it. */
-function useCovered(element: HTMLElement | null) {
+/** The child of the body that holds `node`. A Joy Modal portals its root there and hides every other one. */
+function bodyChildOf(node: HTMLElement | null): HTMLElement | null {
+  for (let current = node; current; current = current.parentElement) {
+    if (current.parentElement === document.body) return current;
+  }
+  return null;
+}
+
+// Overlays meant to cover the card. Under one the card stays home, so it is covered or hidden as before.
+const COVERS_CARD = [COACH_COVER_SELECTOR, COACH_ABOVE_SELECTOR];
+const coversCard = (root: Element) =>
+  COVERS_CARD.some(selector => root.matches(selector) || root.querySelector(selector) !== null);
+// Joy keeps a Drawer, and a Modal kept mounted, in the page while closed, and such a root can lose aria-hidden.
+const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
+
+/** The root of the topmost open modal dialog the card can move into: not closed, hidden, or covering the card. */
+function modalRootForCard(): HTMLElement | null {
+  // Must stay in sync with dialogFocus.topModalDialog's dialog query.
+  const roots = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'))
+    .filter(dialog => !dialog.closest('[aria-hidden="true"], [data-testid="tutorial-coach-card"]'))
+    .map(bodyChildOf)
+    .filter((root): root is HTMLElement => !!root && !root.matches(CLOSED_MODAL_ROOT) && !coversCard(root));
+  return roots[roots.length - 1] ?? null;
+}
+
+/**
+ * `covered`: an overlay marked with `coachCover` is open over the page, and the anchor is not inside it.
+ * `modalRoot`: see modalRootForCard.
+ */
+function useOverlays(element: HTMLElement | null) {
   const [covered, setCovered] = useState(false);
+  const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const sync = () => {
       const covers = Array.from(document.querySelectorAll(COACH_COVER_SELECTOR));
       setCovered(covers.length > 0 && !covers.some(cover => !!element && cover.contains(element)));
+      setModalRoot(modalRootForCard());
     };
     sync();
     const observer = new MutationObserver(sync);
@@ -259,11 +289,105 @@ function useCovered(element: HTMLElement | null) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: [COACH_COVER_ATTR],
+      // aria-hidden: a modal stacked over another, or one kept mounted while closed, changes which one is on top.
+      attributeFilter: [COACH_COVER_ATTR, 'aria-hidden'],
     });
     return () => observer.disconnect();
   }, [element]);
-  return covered;
+  return { covered, modalRoot };
+}
+
+// What the card keeps off in an open dialog it does not point into: first its footer of action buttons, then
+// any control the step may be asking for (a list row's checkbox, a search box). Deliberately not dialogFocus's
+// FOCUSABLE, which answers a tab-order question: a disabled Add button still takes up space the card must miss.
+const DIALOG_ACTIONS_SELECTOR = '.MuiDialogActions-root';
+const DIALOG_CONTROLS_SELECTOR =
+  'button, input:not([type="hidden"]), textarea, select, a[href], [role="checkbox"], [role="button"]';
+const NO_DIALOG: { actions: readonly Rect[]; controls: readonly Rect[] } = { actions: [], controls: [] };
+
+const intersect = (a: Rect, b: Rect): Rect => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom),
+});
+const hasArea = (rect: Rect) => rect.right > rect.left && rect.bottom > rect.top;
+
+/**
+ * The part of `element` its scrolling boxes inside `dialog` show, so a row scrolled out of a list is no obstacle.
+ * `clips` caches each ancestor's clip (null when it clips nothing) for one measure, since rows share ancestors.
+ * `outOfView` and `scrollParent` walk ancestors for related questions and take deliberately different overflow
+ * values: `outOfView` leaves out `hidden`, since a clipped anchor is still where the page put it, and
+ * `scrollParent` wants a box that actually scrolls.
+ */
+function shownRect(element: HTMLElement, dialog: HTMLElement, clips: Map<HTMLElement, Rect | null>): Rect {
+  let shown = toRect(element.getBoundingClientRect());
+  for (let box = element.parentElement; box && box !== dialog.parentElement; box = box.parentElement) {
+    let clip = clips.get(box);
+    if (clip === undefined) {
+      clip = /(auto|scroll|overlay|hidden)/.test(getComputedStyle(box).overflowY)
+        ? toRect(box.getBoundingClientRect())
+        : null;
+      clips.set(box, clip);
+    }
+    if (clip) shown = intersect(shown, clip);
+  }
+  return shown;
+}
+
+/**
+ * The action buttons and other controls of the modal dialog open over the page, kept current while it is open.
+ * A drawer is left out, as `dialogInTheWay` leaves it out.
+ */
+function useDialogObstacles(enabled: boolean) {
+  const [obstacles, setObstacles] = useState(NO_DIALOG);
+  useEffect(() => {
+    if (!enabled) {
+      setObstacles(NO_DIALOG);
+      return;
+    }
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const top = topModalDialog();
+        // A modal kept mounted while closed can lose aria-hidden; its buttons are not there to keep clear of.
+        const closed = !!bodyChildOf(top)?.matches(CLOSED_MODAL_ROOT);
+        const dialog = top && !top.classList.contains('MuiDrawer-content') && !closed ? top : null;
+        const clips = new Map<HTMLElement, Rect | null>();
+        const rectsOf = (selector: string) =>
+          dialog
+            ? Array.from(dialog.querySelectorAll<HTMLElement>(selector))
+                .map(element => shownRect(element, dialog, clips))
+                .filter(hasArea)
+            : [];
+        const actions = rectsOf(DIALOG_ACTIONS_SELECTOR);
+        const controls = rectsOf(DIALOG_CONTROLS_SELECTOR);
+        setObstacles(current =>
+          sameRects(current.actions, actions) && sameRects(current.controls, controls) ? current : { actions, controls }
+        );
+      });
+    };
+    measure();
+    const observer = new MutationObserver(measure);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [HIDDEN_ATTR, 'aria-modal', 'style', 'class'],
+    });
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    document.addEventListener('transitionend', measure, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+      document.removeEventListener('transitionend', measure, true);
+    };
+  }, [enabled]);
+  return obstacles;
 }
 
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
@@ -428,6 +552,40 @@ export function dockCard({ side, card, viewport, obstacles }: DockCardInput): nu
   return Math.min(bottom, Math.max(DOCK, viewport.height - h - EDGE));
 }
 
+export interface DockOverDialogInput {
+  /** The side to try first, then the other. */
+  side: 'left' | 'right';
+  card: { width: number; height: number };
+  viewport: { width: number; height: number };
+  /** What the card must not cover: the dialog's action buttons and what the step avoids. */
+  actions: readonly Rect[];
+  /** What it should rather not cover: the dialog's other controls, one of which the step may be asking for. */
+  controls: readonly Rect[];
+}
+
+/**
+ * Where a card with no anchor on screen docks while a dialog is open over the page: on the first side, then the
+ * other, as low as it sits clear of the dialog's actions and controls; failing that, clear of the actions and
+ * covering as little of the controls as it can.
+ */
+export function dockOverDialog({ side, card, viewport, actions, controls }: DockOverDialogInput) {
+  const sides = side === 'left' ? (['left', 'right'] as const) : (['right', 'left'] as const);
+  const options = sides.flatMap(dock =>
+    [[...actions, ...controls], actions].map(obstacles => {
+      const bottom = dockCard({ side: dock, card, viewport, obstacles });
+      const left = dock === 'left' ? DOCK : viewport.width - DOCK - card.width;
+      const top = viewport.height - bottom - card.height;
+      const docked = { left, top, right: left + card.width, bottom: top + card.height };
+      const covers = (rects: readonly Rect[]) => rects.reduce((sum, rect) => sum + overlap(docked, rect), 0);
+      return { side: dock, bottom, onActions: covers(actions), onControls: covers(controls) };
+    })
+  );
+  const best = options.reduce((a, b) =>
+    b.onActions < a.onActions || (b.onActions === a.onActions && b.onControls < a.onControls) ? b : a
+  );
+  return { side: best.side, bottom: best.bottom };
+}
+
 /** A screen edge, or `beside`: just above the target, or just below one in the screen's top half. */
 export type PhoneEdge = 'top' | 'bottom' | 'beside';
 
@@ -575,6 +733,23 @@ export function CoachMark({
   const { element, rect: anchorRect, scopeRect } = useAnchorRect(panel ? undefined : anchor, anchorScope, stepKey);
   const rect = anchorRect && onScreen(anchorRect) ? anchorRect : null;
   const avoided = useRects(avoid);
+  const { covered, modalRoot } = useOverlays(element);
+  // The card and pill render into `layer`, which sits in `home` (where the card renders) or, while a modal dialog
+  // is open, in that modal's root: a Joy Modal hides its siblings from assistive tech, so the card has to move in.
+  // Moving the node, not the portal's target, keeps the step inside the card from remounting.
+  // While moved, React also bubbles card events (clicks, keys) up through the modal's own React parents.
+  const [layer] = useState(() => {
+    const div = document.createElement('div');
+    div.style.display = 'contents';
+    return div;
+  });
+  const homeRef = useRef<HTMLDivElement>(null);
+  // Declared before useSize, so the card is attached when it is first measured.
+  useLayoutEffect(() => {
+    const into = modalRoot ?? homeRef.current;
+    if (into && layer.parentElement !== into) into.appendChild(layer);
+  }, [layer, modalRoot]);
+  useLayoutEffect(() => () => layer.remove(), [layer]);
   const card = useSize(cardRef);
   const viewport = useViewport();
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -594,7 +769,7 @@ export function CoachMark({
     setHidden(false);
   }
   // An open nav drawer over the page covers the card, unless the step points into it.
-  const veiled = useCovered(element) && !panel;
+  const veiled = covered && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
   const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
@@ -606,7 +781,8 @@ export function CoachMark({
     // A panel is modal, so focus has to enter it even when it offers no primary button. preventScroll
     // keeps a long card (a panel, or one capped at half a phone screen) opening at its top rather than at
     // a button low down in it. A hidden card cannot take focus, so it takes it when the drawer over it closes.
-    if (veiled) return;
+    // Nor does it take focus from a dialog the user is working in; Tab reaches the card from there.
+    if (veiled || topModalDialog()?.contains(document.activeElement)) return;
     const primary = cardRef.current?.querySelector<HTMLElement>('[data-tutorial-primary]');
     const target = primary ?? (panel ? cardRef.current : null);
     target?.focus({ preventScroll: true });
@@ -633,6 +809,14 @@ export function CoachMark({
     },
     []
   );
+
+  // Read from the page, not from `hidden`: the pill focuses itself on mount, before this effect could re-run.
+  useEffect(() => {
+    if (panel || veiled) return;
+    return bridgeDialogFocus(
+      () => document.querySelector<HTMLElement>('[data-testid="tutorial-coach-pill"]') ?? cardRef.current
+    );
+  }, [panel, veiled]);
 
   const onLeaveRef = useRef(onLeave);
   // eslint-disable-next-line react-hooks/refs -- the panel's key handler must call the latest onLeave
@@ -687,9 +871,25 @@ export function CoachMark({
   };
 
   const dockSide = placement === 'left' ? 'left' : 'right';
-  const bottom = rect ? 0 : dockCard({ side: dockSide, card, viewport, obstacles: avoided });
+  // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
+  // user press there, rather than in its corner over the dialog's footer.
+  const dialog = useDialogObstacles(!panel && !rect);
+  // By content, not against NO_DIALOG: a dialog that has closed leaves fresh empty arrays behind, and the card
+  // belongs back in its corner then, exactly as before one was ever open.
+  const noDialog = !dialog.actions.length && !dialog.controls.length;
+  const docked =
+    rect || noDialog
+      ? { side: dockSide, bottom: rect ? 0 : dockCard({ side: dockSide, card, viewport, obstacles: avoided }) }
+      : dockOverDialog({
+          side: dockSide,
+          card,
+          viewport,
+          actions: [...dialog.actions, ...avoided],
+          controls: dialog.controls,
+        });
+  const { bottom } = docked;
   let position: { left: number; top: number } | { left: number; bottom: number } | { right: number; bottom: number } =
-    placement === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
+    docked.side === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
   const obstacles = [...toasts, ...avoided, ...answers];
@@ -786,137 +986,143 @@ export function CoachMark({
           }}
         />
       )}
-      <Sheet
-        ref={cardRef}
-        role="dialog"
-        {...a11y({
-          ...(title ? { ariaLabelledby: titleId } : { ariaLabel: 'Tutorial' }),
-          ariaModal: panel || undefined,
-        })}
-        data-testid="tutorial-coach-card"
-        variant="outlined"
-        // The panel's keys are handled on the document (see the effect above).
-        onKeyDown={panel ? undefined : onKeyDown}
-        tabIndex={panel ? -1 : undefined}
-        data-layout={panel ? 'panel' : undefined}
-        sx={{
-          position: 'fixed',
-          ...frame,
-          // Not display:none, so the card keeps its measured size and returns where it belongs.
-          ...(hidden || veiled ? { visibility: 'hidden', pointerEvents: 'none' } : {}),
-          // Its own surface, so the card does not read as one more panel or canvas node of the app: the
-          // selected session row's tint, laid over the opaque surface since the tint itself is translucent.
-          // The tint is the host theme's own token; Joy's default theme (as in unit tests) has no such palette.
-          background: theme => {
-            const surface = theme.vars.palette.background.surface;
-            const tint: string | undefined = theme.palette.notebooklist?.focusedBackground;
-            return tint ? `linear-gradient(${tint}, ${tint}), ${surface}` : surface;
-          },
-          borderColor: 'neutral.outlinedBorder',
-          borderRadius: 'md',
-          boxShadow: 'lg',
-          zIndex: LAYER,
-        }}
-      >
-        <Stack direction="row" alignItems="flex-start" gap={1}>
-          <Stack gap={0.75} sx={{ flex: 1, minWidth: 0 }}>
-            {onShowSteps ? (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onShowSteps}
-                data-testid="tutorial-coach-steps"
-                sx={{
-                  alignSelf: 'flex-start',
-                  minHeight: 0,
-                  px: 0.5,
-                  py: 0.25,
-                  mx: -0.5,
-                  fontSize: 'xs',
-                  fontWeight: 'md',
-                }}
-              >
-                {label ?? 'Steps'}
-              </Button>
-            ) : (
-              label && (
-                <Typography level="body-xs" data-testid="tutorial-coach-progress">
-                  {label}
-                </Typography>
-              )
+      <Box ref={homeRef} data-testid="tutorial-coach-home" sx={{ display: 'contents' }} />
+      {createPortal(
+        <>
+          <Sheet
+            ref={cardRef}
+            role="dialog"
+            {...a11y({
+              ...(title ? { ariaLabelledby: titleId } : { ariaLabel: 'Tutorial' }),
+              ariaModal: panel || undefined,
+            })}
+            data-testid="tutorial-coach-card"
+            variant="outlined"
+            // The panel's keys are handled on the document (see the effect above).
+            onKeyDown={panel ? undefined : onKeyDown}
+            tabIndex={panel ? -1 : undefined}
+            data-layout={panel ? 'panel' : undefined}
+            sx={{
+              position: 'fixed',
+              ...frame,
+              // Not display:none, so the card keeps its measured size and returns where it belongs.
+              ...(hidden || veiled ? { visibility: 'hidden', pointerEvents: 'none' } : {}),
+              // Its own surface, so the card does not read as one more panel or canvas node of the app: the
+              // selected session row's tint, laid over the opaque surface since the tint itself is translucent.
+              // The tint is the host theme's own token; Joy's default theme (as in unit tests) has no such palette.
+              background: theme => {
+                const surface = theme.vars.palette.background.surface;
+                const tint: string | undefined = theme.palette.notebooklist?.focusedBackground;
+                return tint ? `linear-gradient(${tint}, ${tint}), ${surface}` : surface;
+              },
+              borderColor: 'neutral.outlinedBorder',
+              borderRadius: 'md',
+              boxShadow: 'lg',
+              zIndex: LAYER,
+            }}
+          >
+            <Stack direction="row" alignItems="flex-start" gap={1}>
+              <Stack gap={0.75} sx={{ flex: 1, minWidth: 0 }}>
+                {onShowSteps ? (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onShowSteps}
+                    data-testid="tutorial-coach-steps"
+                    sx={{
+                      alignSelf: 'flex-start',
+                      minHeight: 0,
+                      px: 0.5,
+                      py: 0.25,
+                      mx: -0.5,
+                      fontSize: 'xs',
+                      fontWeight: 'md',
+                    }}
+                  >
+                    {label ?? 'Steps'}
+                  </Button>
+                ) : (
+                  label && (
+                    <Typography level="body-xs" data-testid="tutorial-coach-progress">
+                      {label}
+                    </Typography>
+                  )
+                )}
+                {title && (
+                  <Typography
+                    id={titleId}
+                    level={panel ? 'h3' : 'title-sm'}
+                    sx={{ whiteSpace: 'pre-line', textWrap: 'balance' }}
+                  >
+                    {title}
+                  </Typography>
+                )}
+                <Typography level={panel ? 'body-md' : 'body-sm'}>{body}</Typography>
+              </Stack>
+              {panel ? (
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  {...a11y({ ariaLabel: 'Leave tutorial' })}
+                  data-testid="tutorial-coach-leave"
+                  onClick={onLeave}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              ) : (
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  {...a11y({ ariaLabel: 'Hide card' })}
+                  data-testid="tutorial-coach-hide"
+                  onClick={hide}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              )}
+            </Stack>
+            {children && <Box sx={{ mt: 1.5, '&:empty': { display: 'none' } }}>{children}</Box>}
+            {!panel && (onSkip || offerLeave) && (
+              <Stack direction="row" justifyContent="flex-end" gap={onSkip ? 1.5 : undefined} sx={{ mt: 1 }}>
+                {onSkip && (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onSkip}
+                    data-testid="tutorial-coach-skip"
+                    sx={{ minHeight: 0, px: 0.5, py: 0.25, fontSize: 'xs', fontWeight: 'md' }}
+                  >
+                    Skip step
+                  </Button>
+                )}
+                {offerLeave && (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    onClick={onLeave}
+                    data-testid="tutorial-coach-leave"
+                    sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
+                  >
+                    Leave tutorial
+                  </Button>
+                )}
+              </Stack>
             )}
-            {title && (
-              <Typography
-                id={titleId}
-                level={panel ? 'h3' : 'title-sm'}
-                sx={{ whiteSpace: 'pre-line', textWrap: 'balance' }}
-              >
-                {title}
-              </Typography>
-            )}
-            <Typography level={panel ? 'body-md' : 'body-sm'}>{body}</Typography>
-          </Stack>
-          {panel ? (
-            <IconButton
-              size="sm"
-              variant="plain"
-              {...a11y({ ariaLabel: 'Leave tutorial' })}
-              data-testid="tutorial-coach-leave"
-              onClick={onLeave}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          ) : (
-            <IconButton
-              size="sm"
-              variant="plain"
-              {...a11y({ ariaLabel: 'Hide card' })}
-              data-testid="tutorial-coach-hide"
-              onClick={hide}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
+          </Sheet>
+          {hidden && !veiled && (
+            <StepPill
+              label={label}
+              side={dockSide}
+              viewport={viewport}
+              avoided={[...pillAvoided, ...avoided, ...dialog.actions]}
+              onShow={show}
+            />
           )}
-        </Stack>
-        {children && <Box sx={{ mt: 1.5, '&:empty': { display: 'none' } }}>{children}</Box>}
-        {!panel && (onSkip || offerLeave) && (
-          <Stack direction="row" justifyContent="flex-end" gap={onSkip ? 1.5 : undefined} sx={{ mt: 1 }}>
-            {onSkip && (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onSkip}
-                data-testid="tutorial-coach-skip"
-                sx={{ minHeight: 0, px: 0.5, py: 0.25, fontSize: 'xs', fontWeight: 'md' }}
-              >
-                Skip step
-              </Button>
-            )}
-            {offerLeave && (
-              <Button
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={onLeave}
-                data-testid="tutorial-coach-leave"
-                sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
-              >
-                Leave tutorial
-              </Button>
-            )}
-          </Stack>
-        )}
-      </Sheet>
-      {hidden && !veiled && (
-        <StepPill
-          label={label}
-          side={dockSide}
-          viewport={viewport}
-          avoided={[...pillAvoided, ...avoided]}
-          onShow={show}
-        />
+        </>,
+        layer
       )}
     </>
   );

@@ -21,6 +21,7 @@ import {
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
   connectDB,
   sessionRepository,
@@ -47,6 +48,7 @@ import {
   skillRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   mcpServerRepository,
   scopedSettingsRepository,
   cacheRepository,
@@ -137,7 +139,13 @@ import {
   recordToolUsageEvent,
   type SubagentUsageMeta,
 } from '@bike4mind/services/llm';
-import { creditService, apiKeyService, estimateGeneratedMediaUsd, sessionService } from '@bike4mind/services';
+import {
+  creditService,
+  apiKeyService,
+  dataLakeService,
+  estimateGeneratedMediaUsd,
+  sessionService,
+} from '@bike4mind/services';
 import { mergeRetrievalSummary, type RetrievalSummary } from '@bike4mind/services/llm';
 import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/attachmentLakeAccess';
 // Lattice launch-gate. `resolveLatticeTools` owns the `enableLattice` flag
@@ -386,6 +394,15 @@ const CONFIDENCE_GATE_FALLBACK = OrchestrationDefaultsSchema.parse({});
 // `persistRunAsQuest` lives in `@bike4mind/server-utils/utils/persistRunAsQuest` so the
 // WebSocket `gate_response: stop` handler can share the same chat-history
 // write contract - both code paths produce identical Quest docs.
+
+/** The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is off. */
+function resolveRunFollowedLakeIds(userId: string, logger: Logger): Promise<string[] | undefined> {
+  return dataLakeService.resolveFollowedLakeIds(
+    { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+    userId,
+    logger
+  );
+}
 
 /**
  * Convert a stored unified `IAgent` to the runtime `ServerAgentDefinition`
@@ -2253,6 +2270,7 @@ async function runExecution(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(execution.userId, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -2666,20 +2684,12 @@ async function runExecution(
       sessionDeniedTools(session)
     );
 
-    // Durable opti plan ledger (#680): ONE state object, rehydrated from the persisted execution so
-    // the opti-loop guards survive a continuation Lambda -- a repeat decompose or a re-solve of a
-    // finished step cannot slip through after the boundary. Seeded only from the persisted ledger
-    // (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
+    // Durable plan ledger: ONE state object, rehydrated from the persisted execution so contributed
+    // tool-map guards keep their run state across a continuation Lambda. Seeded only from the persisted
+    // ledger (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
     const optiPlanState = rehydrateOptiPlanState(execution.optiPlanState);
-    // Three complementary opti-loop guards, all reading/writing the one ledger above:
-    // - #666 decompose-once: stops re-PLANNING (decompose at most once, now durable across a resume).
-    // - plan-completion: stops re-SOLVING (once every planned step has a result, formulate/solve
-    //   redirect to "write the final summary"); without it the agent -- which has no reliable memory
-    //   of which steps it finished -- re-does solved families until the iteration ceiling.
-    // - inject brief (outermost, #57): gives the loop the real active brief in-context so it passes
-    //   the exact problem to solve/edit instead of reconstructing it. Wraps last, so it augments real
-    //   tool observations and leaves guard redirects (non-envelope strings) untouched.
-    // Registered in agentExecutor.agentExtensions.ts in that order; a contributed guard wraps inside them.
+    // Tool-map guards come only from contributions registered in agentExecutor.agentExtensions.ts;
+    // they receive the one ledger above as runState.
     const guardedPremiumTools = executorAgentExtensions.applyToolMapGuards(premiumLlmTools, {
       executionId,
       logger,
@@ -3358,8 +3368,8 @@ async function runExecution(
       // Atomic write: persisting checkpoint + status separately could leave the
       // doc in `running` with a fresh checkpoint if Lambda is killed between
       // calls, which would fail the continuation Lambda's CAS and orphan the
-      // execution. The opti plan ledger (#680) rides the SAME write so the continuation Lambda
-      // rehydrates the latest plan state (decompose-once + solved steps), not a stale one.
+      // execution. The plan ledger rides the SAME write so the continuation Lambda
+      // rehydrates the latest plan state, not a stale one.
       await agentExecutionRepository.updateCheckpointAndStatus(
         executionId,
         checkpoint,
@@ -4984,6 +4994,7 @@ async function processSubagentDispatch(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(child.userId, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which

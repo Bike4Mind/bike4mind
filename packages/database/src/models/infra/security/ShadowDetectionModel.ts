@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import {
@@ -566,17 +567,6 @@ class ShadowDetectionRepository {
       .limit(query.limit + 1)
       .lean<LeanShadowDetection[]>();
     return { data: docs.slice(0, query.limit).map(toItem), truncated: docs.length > query.limit };
-  }
-
-  /** Which of `userIds` are named by a detection an admin graded confirmed abuse. */
-  async findConfirmedAbuseUserIds(userIds: string[]): Promise<string[]> {
-    if (userIds.length === 0) return [];
-    const named: unknown[] = await ShadowDetectionModel.distinct('userIds', {
-      userIds: { $in: userIds },
-      verdict: 'confirmed_abuse',
-    });
-    const wanted = new Set(userIds);
-    return named.filter((id): id is string => typeof id === 'string' && wanted.has(id));
   }
 
   /**

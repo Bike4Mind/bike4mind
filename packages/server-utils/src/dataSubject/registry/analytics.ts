@@ -19,6 +19,11 @@ export const analyticsHolders = {
     kind: 'noUserData',
     note: 'When attempt recording started for each feature; no user reference.',
   },
+  // Admin-recorded launch and eligibility history; `note` is the admin's free text and is not scanned.
+  FeatureRelease: {
+    kind: 'holder',
+    references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+  },
   // Per-user daily activity counters; the charges themselves are on the credit ledger.
   AnalyticsUserDay: {
     kind: 'holder',

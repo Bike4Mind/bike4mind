@@ -1,5 +1,6 @@
+import '../../registerMongoosePlugins';
 import { IVoice } from '@bike4mind/common';
-import { obfuscateApiKey } from '@bike4mind/utils';
+import { obfuscateApiKey } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';

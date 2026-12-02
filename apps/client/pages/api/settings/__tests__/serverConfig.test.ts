@@ -16,15 +16,15 @@ vi.mock('sst', () => ({
 }));
 vi.mock('@server/utils/deploymentMediaOrigins', () => ({ resolveWhatsNewUpstreamOrigin: () => '' }));
 
-vi.mock('@bike4mind/database', () => ({
-  apiKeyRepository: { name: 'apiKeys' },
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: { name: 'apiKeys' } }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { name: 'adminSettings' },
 }));
 
 const resolveToolAvailability = vi.fn().mockResolvedValue({ weather_info: true });
 const getEffectiveLLMApiKeys = vi.fn();
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a) },
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a),
 }));
 vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   resolveToolAvailability: (...a: unknown[]) => resolveToolAvailability(...a),
@@ -32,7 +32,7 @@ vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   isLocalEmbedderAvailable: vi.fn(),
 }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
 
 // The resolution rule itself is pinned in packages/server-utils/src/embeddings/effectiveEmbeddingModel.test.ts; what
 // belongs here is only how this route adapts it for the wire.
@@ -128,6 +128,24 @@ describe('computeEffectiveEmbeddingModel (wire adapter over the shared resolver)
     await computeEffectiveEmbeddingModel('user-1', null as unknown as undefined);
 
     expect(resolveEffectiveEmbeddingModel).toHaveBeenCalledWith('user-1', {});
+  });
+});
+
+describe('handler key lookup', () => {
+  it('resolves the caller key table once and hands it to both computations', async () => {
+    getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'sk-live' });
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledTimes(1);
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledWith(
+      'u',
+      expect.objectContaining({ db: { apiKeys: { name: 'apiKeys' }, adminSettings: { name: 'adminSettings' } } })
+    );
+    expect(resolveToolAvailability).toHaveBeenCalledWith('u', expect.anything(), { llmKeys: { openai: 'sk-live' } });
+    expect(resolveEffectiveEmbeddingModel).toHaveBeenCalledWith('u', { llmKeys: { openai: 'sk-live' } });
   });
 });
 

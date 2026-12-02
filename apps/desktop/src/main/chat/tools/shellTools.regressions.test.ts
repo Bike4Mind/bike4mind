@@ -2247,15 +2247,21 @@ describe('shell approval in a project with a large node_modules', () => {
   });
 
   it.concurrent.each([
-    ['git clean -fdx', ''],
-    ['git clean -fdx src', ''],
-    ['git clean -fdX -e a', 'brepo'],
     ['git rm src/a.ts', ''],
     ['git mv src/a.ts src/z.ts', ''],
     ['git mv src/b.ts .', 'srepo'],
     ['git rm src/b.ts', 'trepo'],
   ])('runs %s (in proj/%s) unasked, naming no protected path', async (command, folder) => {
     expect(await modes(command, folder)).toMatchObject({ auto: true, full: true });
+  });
+
+  // git clean deletes untracked files git cannot bring back: a hard-floor item (hardFloor.ts).
+  it.concurrent.each([
+    ['git clean -fdx', ''],
+    ['git clean -fdx src', ''],
+    ['git clean -fdX -e a', 'brepo'],
+  ])('asks for %s (in proj/%s) in every mode', async (command, folder) => {
+    expect(await modes(command, folder)).toMatchObject({ auto: false, full: false });
   });
 
   it.concurrent.each([

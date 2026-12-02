@@ -202,6 +202,31 @@ describe('researchTaskService - process', () => {
     expect(config).not.toHaveProperty('apiKeys');
   });
 
+  it('hands deep research the caller follow set when EnableLakeFollow is on, and none when it is off', async () => {
+    const task = mockResearchTask({ id: 'deep-task', type: ResearchTaskType.DEEP_RESEARCH, description: 'Research' });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValue(task);
+    mockResearchTaskRepo.findById.mockResolvedValue(task);
+    vi.mocked(performDeepResearch).mockResolvedValue({
+      success: true,
+      data: { findings: [], finalAnalysisPrompt: '', completedSteps: 1, totalSteps: 1 },
+    });
+    const listLakeIdsForUser = vi.fn().mockResolvedValue(['lake-1']);
+    mockAdminSettingsRepo.getSettingsValue = vi.fn(async (name: string) => name === 'EnableLakeFollow');
+    adapters.db.lakeFollows = { listLakeIdsForUser };
+
+    await process(mockUser, { id: task.id }, adapters);
+    expect(vi.mocked(performDeepResearch).mock.calls[0][0].followedLakeIds).toEqual(['lake-1']);
+    expect(listLakeIdsForUser).toHaveBeenCalledWith(mockUser.id);
+
+    vi.mocked(performDeepResearch).mockClear();
+    mockAdminSettingsRepo.getSettingsValue = vi.fn().mockResolvedValue(false);
+    const rerun = mockResearchTask({ id: 'deep-task', type: ResearchTaskType.DEEP_RESEARCH, description: 'Research' });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValue(rerun);
+    mockResearchTaskRepo.findById.mockResolvedValue(rerun);
+    await process(mockUser, { id: rerun.id }, adapters);
+    expect(vi.mocked(performDeepResearch).mock.calls[0][0].followedLakeIds).toBeUndefined();
+  });
+
   it('should process a scrape research task successfully', async () => {
     // Arrange
     const taskId = 'test-task-id';

@@ -6,14 +6,22 @@ import {
   type AdminAiSuggestionItem,
   type DlqTriageEvidence,
 } from '@bike4mind/common';
-import { adminAiSuggestionRepository, adminSettingsRepository, dlqFailureRepository } from '@bike4mind/database';
+import {
+  adminAiSuggestionRepository,
+  adminSettingsRepository,
+  dlqFailureRepository,
+  dlqFixLinkRepository,
+} from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { getDlqByLabel, getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { resolveConsumerLogs, settleWithinBudget } from '@bike4mind/server-utils/utils/dlqConsumerLogs';
 import { getAdminAiClassReadiness } from '../ai/readiness';
 import { recordAdminAiAttempt } from '../ai/telemetry';
 import { DLQ_TRIAGE_POLICY_VERSION, recommendDlqAction } from './triagePolicy';
 import { buildDlqTriageEvidence, sampleDlqConsumerLogs, refreshDlqExpiry } from './triageEvidence';
+import { recordedFailureSignature } from './failureSignature';
+import { verifyFixLink } from './fixVerification';
 
 export const dlqTriageEntityId = (queueLabel: string, messageId: string) => `${queueLabel}:${messageId}`;
 
@@ -25,6 +33,8 @@ function decisionHash(action: string, evidence: DlqTriageEvidence) {
         failurePresent: evidence.failureSource === 'recorded',
         failureCategory: evidence.failureCategory,
         consumerVersion: evidence.consumerVersion,
+        // A verified fix is a new decision input; an unchanged or absent one keeps prior decisions.
+        ...(evidence.fixVerification === 'unavailable' ? {} : { fixVerification: evidence.fixVerification }),
         failedAt: evidence.failedAt ?? null,
         sentTimestamp: evidence.sentTimestamp ?? null,
         retentionSeconds: evidence.retentionSeconds ?? null,
@@ -74,6 +84,26 @@ export async function visibleDlqSuggestion(
   return suggestion;
 }
 
+// The collector warms this lookup before sampling, so it resolves at once; the budget only covers a cold cache.
+// The debug lines are local-only, since minLevel never leaves 'info' on a deployed stage; the evidence
+// record's runningCommit 'unknown' is the durable signal.
+const RUNNING_COMMIT_BUDGET_MS = 500;
+
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, failedAt: Date) {
+  if (!sourceQueueUrl) return undefined;
+  const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], RUNNING_COMMIT_BUDGET_MS).catch(
+    error => {
+      Logger.debug('[DLQ Triage] Could not resolve the running consumer commit', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return [];
+    }
+  );
+  // A cached read from before the failure may predate a deploy, so it cannot say what is running now.
+  if (!logs || logs.resolvedAt < failedAt.getTime()) return undefined;
+  return logs.consumerCommit;
+}
+
 export async function triageDlqMessage(
   queueLabel: string,
   messageId: string,
@@ -85,6 +115,8 @@ export async function triageDlqMessage(
     sourceQueueUrl?: string | null;
     entityPresent?: boolean;
     logFallbackDeadline?: number;
+    /** Receives the evidence built for this message, whether or not a recommendation is visible. */
+    onEvidence?: (evidence: DlqTriageEvidence) => void;
   } = {}
 ): Promise<AdminAiSuggestionItem | null> {
   const startedAt = new Date();
@@ -128,14 +160,32 @@ export async function triageDlqMessage(
     queueLabel,
     failure,
   });
+  const fixLink = failure
+    ? await dlqFixLinkRepository.find(failure.queueLabel, recordedFailureSignature(failure)).catch(() => {
+        Logger.warn('[DLQ Triage] Could not load the attached fix');
+        return undefined;
+      })
+    : null;
+  // As with failures: a failed read cannot establish that no fix is attached.
+  if (fixLink === undefined) return null;
+  const runningCommit = failure ? await runningConsumerCommit(facts.sourceQueueUrl, failure.failedAt) : undefined;
+  // A lookup that misses cannot overturn a verified fix: skip rather than supersede the decision with 'unverified'.
+  if (fixLink?.check?.status === 'verified' && !runningCommit) return null;
+  const fixVerification = await verifyFixLink(fixLink, runningCommit);
+  // Likewise when GitHub cannot be asked: the prior decision stands until a later run can check.
+  if (fixVerification === 'error') return null;
   const evidence = buildDlqTriageEvidence({
     ...facts,
     failure,
     owner: entry.owner,
+    runningCommit,
+    fixPr: fixLink,
+    fixVerification,
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),
   });
+  facts.onEvidence?.(evidence);
   const key = {
     feature: 'dlqTriage' as const,
     entityId: dlqTriageEntityId(queueLabel, messageId),

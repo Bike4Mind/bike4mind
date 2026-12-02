@@ -20,8 +20,6 @@ import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
 import { IncidentView } from './SecurityDashboard/IncidentView';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
 import { ProwlerScanRequestProvider, useProwlerScanRequest } from './SecurityDashboard/ProwlerScanRequest';
-import { IssueFilingCard } from './SecurityDashboard/IssueFilingCard';
-import { RecentFilingRunsCard } from './SecurityDashboard/RecentFilingRunsCard';
 import { useSecurityDashboardSearch } from './SecurityDashboard/useSecurityDashboardSearch';
 import { SECURITY_VIEWS, type SecurityScan, type SecurityView } from './securityDashboardSearch';
 import {
@@ -952,9 +950,7 @@ const ScanPanel = ({ scan }: { scan: SecurityScan }) => {
 
 export const ScansView = ({ scan, onSelectScan }: { scan: SecurityScan; onSelectScan(scan: SecurityScan): void }) => (
   <Stack spacing={2.5} data-testid="security-scans-view">
-    <IssueFilingCard />
     <ScanSummaryTable activeScan={scan} onSelect={onSelectScan} />
-    <RecentFilingRunsCard />
     <SegmentedControl
       options={SCAN_TABS}
       value={scan}

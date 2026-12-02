@@ -24,8 +24,23 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const testIdsOf = (selector: string) => [...selector.matchAll(/\[data-testid="([^"]+)"\]/g)].map(match => match[1]);
 
+// The guided steps also read testids from their params: an element to wait for and an input to fill.
+const paramTestIds = (step: (typeof PROJECTS_STEPS)[number]) => {
+  const { completeWhen, fill } = (step.params ?? {}) as {
+    completeWhen?: { element?: string };
+    fill?: { testid?: string };
+  };
+  return [completeWhen?.element, fill?.testid].filter((id): id is string => Boolean(id));
+};
+
 const usedTestIds = [
-  ...new Set(PROJECTS_STEPS.flatMap(step => [...(step.anchor ? [step.anchor] : []), ...testIdsOf(step.avoid ?? '')])),
+  ...new Set(
+    PROJECTS_STEPS.flatMap(step => [
+      ...(step.anchor ? [step.anchor] : []),
+      ...testIdsOf(step.avoid ?? ''),
+      ...paramTestIds(step),
+    ])
+  ),
 ];
 
 describe('the projects tutorial selectors', () => {
@@ -44,5 +59,11 @@ describe('the projects tutorial selectors', () => {
   it('finds the side menu Projects row the open step points at', () => {
     expect(clientHas('data-testid=[{][`]sidenav-nav-[$][{]item[.]key[}][`][}]', SIDENAV_NAV)).toBe(true);
     expect(clientHas(`key: ['"]projects['"]`, SIDENAV_NAV)).toBe(true);
+  });
+
+  // The open step follows the entry to the More menu, whose rows and button the guided step looks up by testid.
+  it('finds the More menu rows and button the open step follows', () => {
+    expect(clientHas('data-testid=[{][`]sidenav-more-[$][{]item[.]key[}][`][}]', SIDENAV_NAV)).toBe(true);
+    expect(clientHas(`['"]data-testid['"]: ['"]sidenav-nav-more['"]`, SIDENAV_NAV)).toBe(true);
   });
 });

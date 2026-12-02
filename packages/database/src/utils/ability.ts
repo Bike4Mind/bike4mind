@@ -1,19 +1,17 @@
 import { ExtractSubjectType, MongoAbility } from '@casl/ability';
 import { AbilityBuilder, createMongoAbility, MongoQuery } from '@casl/ability';
-import {
-  Session,
-  User,
-  FabFile,
-  Organization,
-  AdminSettings,
-  ModalModel,
-  CounterLog,
-  FeedbackModel,
-  Invite,
-  Prompt,
-  Project,
-  UserActivityCounter,
-} from '../models';
+import { Session } from '../models/auth/SessionModel';
+import { User } from '../models/auth/UserModel';
+import { UserActivityCounter } from '../models/auth/UserActivityCounterModel';
+import { FabFile } from '../models/content/FabFileModel';
+import { Prompt } from '../models/content/PromptModel';
+import { Project } from '../models/content/ProjectModel';
+import { Organization } from '../models/infra/admin/OrganizationModel';
+import { AdminSettings } from '../models/infra/ops/AdminSettingsModel';
+import { CounterLog } from '../models/infra/ops/CounterLogModel';
+import { ModalModel } from '../models/social/ModalModel';
+import { FeedbackModel } from '../models/social/FeedbackModel';
+import { Invite } from '../models/social/InviteModel';
 import {
   InvitePermission,
   IUserDocument,

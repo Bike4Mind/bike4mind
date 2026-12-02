@@ -67,6 +67,52 @@ describe('privacy-safe triage evidence', () => {
     expect(evidence.issueDraft?.body).toContain('version: unknown');
     expect(JSON.stringify(evidence)).not.toMatch(/private|\$LATEST/);
   });
+  describe('deploy commit relation', () => {
+    const failed = 'a'.repeat(40);
+    const bug = (consumerCommit?: string) => ({
+      queueLabel: 'q',
+      messageId: 'm',
+      errorType: 'Error',
+      errorMessage: 'e',
+      category: 'bug' as const,
+      consumerVersion: '$LATEST',
+      failedAt: new Date(now),
+      consumerCommit,
+    });
+    it.each([
+      [failed, failed, 'same-commit', 'was still running the core commit that failed'],
+      [failed, 'b'.repeat(40), 'different-commit', 'a redeploy alone does not show a fix'],
+      [failed, undefined, 'unknown', 'was unknown when triaged'],
+      ['unknown', failed, 'unknown', 'was unknown when triaged'],
+      [undefined, failed, 'unknown', 'was unknown when triaged'],
+    ])('failed on %s, running %s is %s', (consumerCommit, runningCommit, relation, draft) => {
+      const evidence = buildDlqTriageEvidence({ ...base, failure: bug(consumerCommit), runningCommit });
+      expect(evidence.commitRelation).toBe(relation);
+      expect(evidence.fixVerification).toBe('unavailable');
+      expect(evidence.issueDraft?.body).toContain(draft);
+    });
+    it.each([
+      [undefined, undefined, 'unavailable', 'no fix PR is attached'],
+      [{ repository: 'o/r', pullNumber: 1 }, 'verified', 'verified', 'consumer runs a commit that contains it'],
+      [{ repository: 'o/r', pullNumber: 1 }, 'unverified', 'unverified', 'not merged into the commit'],
+      [{ repository: 'o/r', pullNumber: 1 }, undefined, 'unverified', 'not merged into the commit'],
+      [undefined, 'verified', 'unavailable', 'no fix PR is attached'],
+    ] as const)('fix PR %o reported %s is %s', (fixPr, fixVerification, expected, draft) => {
+      const evidence = buildDlqTriageEvidence({ ...base, failure: bug(failed), fixPr, fixVerification });
+      expect(evidence.fixVerification).toBe(expected);
+      expect(evidence.issueDraft?.body).toContain(draft);
+      expect(evidence.failureSignature).toMatch(/^[0-9a-f]{16}$/);
+    });
+    it('never carries an unvalidated commit string', () => {
+      const evidence = buildDlqTriageEvidence({
+        ...base,
+        failure: bug('private text'),
+        runningCommit: 'private text',
+      });
+      expect(evidence).toMatchObject({ failedCommit: 'unknown', runningCommit: 'unknown' });
+      expect(JSON.stringify(evidence)).not.toContain('private');
+    });
+  });
 });
 describe('bounded consumer log fallback', () => {
   const id = '12345678-1234-1234-1234-123456789012';

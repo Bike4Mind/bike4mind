@@ -6,6 +6,7 @@ import {
   type ModelInfo,
 } from './models';
 import { stripBedrockRegionPrefix } from './modelCatalog';
+import { offPeakMultiplierAt } from './offPeakPricing';
 
 const DEFAULT_PRICE_MARGIN = 1.2;
 const DEFAULT_USD_TO_CREDITS_RATE = 0.0006;
@@ -328,19 +329,21 @@ const settlesCacheReads = (model: ModelInfo): boolean =>
  * A text model's base-tier rates in credits per 1M tokens, priced exactly as getTextModelCost
  * and the credit settlement charge them. Null for non-text models and for a text model with no
  * usable price (missing or all-zero map), so "unpriced" never reads as "free"; a `freeToRun`
- * model is genuinely free and reports zeros.
+ * model is genuinely free and reports zeros. Given `at`, the rates in effect then (ModelInfo.offPeak
+ * applied); without it, the list rates, which for a scheduled model are its peak rates.
  */
-export function getTextModelCreditsPer1M(model: ModelInfo): TextModelCreditsPer1M | null {
+export function getTextModelCreditsPer1M(model: ModelInfo, at?: Date): TextModelCreditsPer1M | null {
   if (model.type !== 'text' || !model.pricing) return null;
   const tier = pricingTierForTokens(model, 0);
   const tierPricing = tier === null ? undefined : model.pricing[tier];
   if (!tierPricing || !Number.isFinite(tierPricing.input) || !Number.isFinite(tierPricing.output)) return null;
   if (!model.freeToRun && tierPricing.input === 0 && tierPricing.output === 0) return null;
+  const scale = at === undefined ? 1 : offPeakMultiplierAt(model.offPeak, at);
   return {
-    input: usdPerTokenToCreditsPer1M(tierPricing.input),
-    output: usdPerTokenToCreditsPer1M(tierPricing.output),
+    input: usdPerTokenToCreditsPer1M(tierPricing.input * scale),
+    output: usdPerTokenToCreditsPer1M(tierPricing.output * scale),
     cachedInput: settlesCacheReads(model)
-      ? usdPerTokenToCreditsPer1M(tierPricing.cache_read ?? tierPricing.input * CACHE_READ_MULTIPLIER)
+      ? usdPerTokenToCreditsPer1M((tierPricing.cache_read ?? tierPricing.input * CACHE_READ_MULTIPLIER) * scale)
       : null,
   };
 }

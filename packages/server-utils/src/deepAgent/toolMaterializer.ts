@@ -11,6 +11,7 @@ import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
 import {
   assertOwnerHasCredits,
   creditService,
+  dataLakeService,
   estimateGeneratedMediaUsd,
   spendFreezeService,
 } from '@bike4mind/services';
@@ -26,6 +27,7 @@ import {
   fabFileRepository,
   fallbackLakeSettingsRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   organizationRepository,
   projectRepository,
   questRepository,
@@ -232,6 +234,11 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
       getEntitlements: () => getUserEntitlements(owner),
       logger: config.logger,
       retrievalFilter: config.retrievalFilter,
+      followedLakeIds: await dataLakeService.resolveFollowedLakeIds(
+        { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+        ownerUserId,
+        config.logger
+      ),
       db: {
         apiKeys: apiKeyRepository,
         adminSettings: adminSettingsRepository,

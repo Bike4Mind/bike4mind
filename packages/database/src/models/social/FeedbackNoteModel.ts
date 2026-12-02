@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { ADMIN_NOTE_MAX_LENGTH } from '@bike4mind/common';
 import mongoose, { Schema } from 'mongoose';
 

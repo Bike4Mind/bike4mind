@@ -293,9 +293,16 @@ import {
   suggestionRequestMessages,
 } from './nextPrompt';
 import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
-import { isLinkedReplyRunning, isLinkedWebSend } from '@shared/webLinkedChat';
+import { isLinkedReplyRunning, isLinkedWebSend, isLinkedWebSession } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
-import { LinkedReplySlots, sessionTurnsEndpoint, stopSessionTurn, streamSessionTurn } from './webLinkedTurn';
+import {
+  LinkedReplySlots,
+  SessionTurnRequestError,
+  sessionTurnsEndpoint,
+  stopSessionTurn,
+  streamSessionTurn,
+} from './webLinkedTurn';
+import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
   isValidSessionId,
@@ -334,11 +341,18 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
-import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
+import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
+import type { McpToolHints } from '@bike4mind/mcp';
+import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
 import { resolveSubject } from './permissions/resolveSubject';
-import type { CompiledRule, PermissionRuleSet, PermissionSubject } from './permissions/rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  type PermissionRuleSet,
+  type PermissionSubject,
+} from './permissions/rules';
 import {
   capOutput,
   outputCapFor,
@@ -1509,6 +1523,11 @@ export class ChatService {
 
   listModels(force: boolean | 'local' = false): Promise<ChatModelCatalog> {
     return this.deps.models?.list(force) ?? Promise.resolve({ models: [] });
+  }
+
+  /** The picker's list in a chat synced with the web: what the server runs there. See ModelCatalog.listWebChat. */
+  listWebChatModels(force = false): Promise<ChatModelCatalog> {
+    return this.deps.models?.listWebChat(force) ?? Promise.resolve({ models: [] });
   }
 
   async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
@@ -3944,6 +3963,7 @@ export class ChatService {
     let replyId: string | null = null;
     let questId: string | null = null;
     let failed = false;
+    let failedCode: string | undefined;
     let settled = false;
     // Events are applied one after another: the prompt's store write must land before the reply's.
     let applying = Promise.resolve();
@@ -4016,6 +4036,7 @@ export class ChatService {
             if (event.type === 'settled' && event.quest_id === questId) {
               settled = true;
               failed = event.failed;
+              failedCode = event.error_code;
             }
           });
         },
@@ -4034,8 +4055,10 @@ export class ChatService {
       const messageId: string = replyId;
       report({ kind: 'text', text: slots.text });
       if (failed) {
-        // A refusal that settles as `done` explains itself in the reply slots.
-        const message = slots.text || 'The server could not complete this reply.';
+        // A plan or org-policy refusal of the model settles in-stream with no error_code (see
+        // sessionTurns.contract.ts, 403); any other refusal that settles explains itself in the reply slots.
+        const unoffered = failedCode ? null : await this.unofferedWebChatModel(session.model);
+        const message = unoffered ?? (slots.text || 'The server could not complete this reply.');
         await storeReply({ content: '', error: message });
         this.emit({ type: 'error', sessionId, messageId, message });
         return 'failed';
@@ -4052,18 +4075,38 @@ export class ChatService {
       return stopReason ? 'aborted' : 'completed';
     } catch (err) {
       await applying.catch(() => undefined);
-      const message = err instanceof Error ? err.message : String(err);
-      this.deps.logger.warn(`CHAT: linked web turn failed: ${message}`);
+      const reason = err instanceof Error ? err.message : String(err);
+      this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
       if (!replyId) {
-        report({ kind: 'refused', error: message });
+        const refusedModel =
+          err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
+            ? await this.unofferedWebChatModel(session.model)
+            : null;
+        report({ kind: 'refused', error: refusedModel ?? reason });
         return 'failed';
       }
       // A quest that started and never settled keeps running on the server after the stream is
       // lost, so the chat stays busy until a sync sees it settle.
-      await storeReply({ error: message }, !settled);
-      this.emit({ type: 'error', sessionId, messageId: replyId, message });
+      await storeReply({ error: reason }, !settled);
+      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
     }
+  }
+
+  /**
+   * The words for a refused synced-chat send when the server no longer offers its model, or null when
+   * it still does (the refusal was about something else) or the list cannot be read to tell. Reads
+   * the list fresh, which also drops the stale copy the picker would otherwise keep offering.
+   */
+  private async unofferedWebChatModel(model: string): Promise<string | null> {
+    if (!this.deps.models) return null;
+    const catalog = await this.deps.models.listWebChat(true).catch((err: unknown) => {
+      this.deps.logger.debug(
+        `CHAT: web chat model re-read after a refusal failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return null;
+    });
+    return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
@@ -4588,6 +4631,11 @@ export class ChatService {
     }
   }
 
+  /** True while this session has a turn of its own in hand (running, starting or compacting). */
+  isReplying(sessionId: string): boolean {
+    return this.isBusy(sessionId);
+  }
+
   private isBusy(sessionId: string, spawnSeed = false): boolean {
     return (
       this.active.has(sessionId) ||
@@ -4813,10 +4861,12 @@ export class ChatService {
     await this.deps.store.setModel(session.id, replacement);
     const name = available.find(model => model.id === replacement)?.name ?? replacement;
     this.deps.logger.warn(`CHAT: ${session.model} is not available here; using ${replacement}`);
-    return {
-      session: { ...session, model: replacement },
-      notice: `${session.model} is not available on this server. Switched this conversation to ${name}.`,
-    };
+    // A synced chat's picker offers server-only models, which a local send (an attachment, a skill,
+    // notes or an edit; see isLinkedWebSend) cannot use: say why rather than calling it unavailable.
+    const notice = isLinkedWebSession(session)
+      ? `${session.model} only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to ${name}.`
+      : `${session.model} is not available on this server. Switched this conversation to ${name}.`;
+    return { session: { ...session, model: replacement }, notice };
   }
 
   /**
@@ -6784,6 +6834,7 @@ export class ChatService {
             patterns: gated.patterns,
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
+            mcpHints: tool.mcpHints,
           });
         }
         if (gated.settled) return gated.settled;
@@ -8825,6 +8876,7 @@ export class ChatService {
       patterns: readonly string[] | undefined;
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
+      mcpHints?: McpToolHints;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -8853,6 +8905,7 @@ export class ChatService {
           : {}),
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
+        ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -8934,6 +8987,14 @@ export class ChatService {
     if (verdict.decision === 'deny') {
       return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
     }
+    // The hard floor comes next, before ask rules, allow rules, allowances and the mode: see hardFloor.ts.
+    const floor = hardFloor(gatedPrompt, shellCommandOf(call));
+    if (floor.kind === 'refuse') {
+      const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
+      return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
+    }
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
+    const floorHeld = floorStops.length > 0;
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -8969,9 +9030,9 @@ export class ChatService {
     // and a call that only observes (prompt.repeatSafe) never counts as a loop.
     const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
-    // command does. The rule set itself keeps the floors (irreversible, opaque commands,
-    // outside folders) - see PermissionRuleSet.
-    if (verdict.decision === 'allow') {
+    // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet.
+    if (verdict.decision === 'allow' && !floorHeld) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
@@ -9002,6 +9063,8 @@ export class ChatService {
           ...(standing.value === undefined ? {} : { value: standing.value }),
         };
       }
+      // A hard-floor call is covered only by an "Allow in this chat" given for this exact call.
+      if (floorHeld) return null;
       // A shell command whose every sub-command was allowed before, by prefix, runs - but not
       // past a directory outside the project that the user has not allowed too.
       const always = prompt.always;
@@ -9036,7 +9099,7 @@ export class ChatService {
 
     // A script with no reason to ask that holds for all of it is decided part by part, and asks only
     // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule);
+    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
     // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
     const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
@@ -9054,7 +9117,7 @@ export class ChatService {
     // every granted root - is still refused rather than waved through by a loose mode. A mode
     // loose enough to skip the question takes the card's primary action, which is the one the
     // user would have been shown pre-selected.
-    if (!askedByRule && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
+    if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', { kind: 'mode', mode }),
@@ -9065,6 +9128,9 @@ export class ChatService {
     }
 
     const askedAlways = asked.prompt.always;
+    // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
+    // offers no command pattern or shape it could never honour; folder grants still apply.
+    const cardAlways = askedAlways && floorHeld ? exactCallScope(askedAlways) : askedAlways;
     const outsideReason = askedAlways
       ? outsideFoldersReason(
           askedAlways,
@@ -9081,9 +9147,11 @@ export class ChatService {
     const askedReasons = askedGateReasons.map(([, reason]) => reason);
     // Full access asks only at its own stops; naming the stop keeps such a card from reading as
     // a mode that never applied. The card gains only a stop the tool's detail does not already say.
-    const codedFullAccessStops = mode === 'full' ? fullAccessStopReasons(prompt) : [];
+    // A hard-floor card names the floor in every mode instead of the mode's own stops.
+    const floorReasons = floorStops.map(([, reason]) => reason);
+    const codedFullAccessStops = mode === 'full' && !floorHeld ? fullAccessStopReasons(prompt) : [];
     const fullAccessStops = codedFullAccessStops.map(([, reason]) => reason);
-    const unshownStops = fullAccessStops.filter(reason => !asked.prompt.detail.includes(reason));
+    const unshownStops = [...floorReasons, ...fullAccessStops].filter(reason => !asked.prompt.detail.includes(reason));
     const fullAccessExplanation = fullAccessStops.join(' ');
     // A tool's reasons can include context that does not itself stop Full access. Name the
     // every-mode floor separately instead of attributing that floor to every tool check.
@@ -9091,10 +9159,11 @@ export class ChatService {
       prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
         ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
         : fullAccessExplanation;
-    const modeStop = modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
+    const modeStop = floorHeld ? null : modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
     const askedFor: ApprovalReasonCode[] = [
       ...new Set([
         ...askedGateReasons.map(([code]) => code),
+        ...floorStops.map(([code]) => code),
         ...(modeStop?.codes ?? []),
         ...(prompt.irreversible || !prompt.reasons?.length
           ? codedFullAccessStops.map(([code]) => code)
@@ -9104,6 +9173,7 @@ export class ChatService {
     const askedBecause =
       [
         ...askedReasons,
+        ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
         ...(modeStop ? [modeStop.text] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
@@ -9114,8 +9184,8 @@ export class ChatService {
     let coveredBy: ChatApprovalDecidedBy | undefined;
 
     const choice = prompt.choice ? { options: prompt.choice.options.map(toWireOption) } : undefined;
-    const alwaysScope = asked.prompt.always
-      ? describeAlways(asked.prompt.always, context.workingDirectory)
+    const alwaysScope = cardAlways
+      ? describeAlways(cardAlways, context.workingDirectory)
       : prompt.alwaysCovers
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
@@ -9125,7 +9195,7 @@ export class ChatService {
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
-    const forProject = projectRoot ? projectRules(everywhere) : [];
+    const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
     const answer = await gate.request(
       sessionId,
       allowanceKey,
@@ -9183,7 +9253,7 @@ export class ChatService {
               return { decision: 'deny' };
             }
             if (prompt.irreversible || intrinsicAllowOnce || askedByRule || decision === 'ask') return null;
-            if (freshVerdict?.decision === 'allow') {
+            if (freshVerdict?.decision === 'allow' && !floorHeld) {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
             }
@@ -9203,7 +9273,7 @@ export class ChatService {
             return null;
           }
         },
-        ...(asked.prompt.always ? { always: asked.prompt.always } : {}),
+        ...(cardAlways ? { always: cardAlways } : {}),
         ...(asked.parts ? { partial: true } : {}),
         // Only the options that RUN the call may become standing. The card offers no "always"
         // beside a redirect, and this is the second lock on that door: a redirect is an
@@ -9633,11 +9703,11 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * Two exclusions hold in every mode, 'full' included. An irreversible call is asked because
-   * there is nothing to undo it with, and an `askInFull` call is asked because its risk is
-   * someone else's - a signed-in site's. Deciding the agent may edit files and run the shell
-   * says nothing about whether the user wants a script run with their cookies on a site they
-   * happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
+   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
+   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
+   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
+   * about whether the user wants a script run with their cookies on a site they happen to have open.
    *
    * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
    * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
@@ -11065,9 +11135,6 @@ function modeAskReason(
       codes: stopping.length > 0 ? stopping : [fallback],
     };
   }
-  if (prompt.irreversible) {
-    return { text: `${AUTO_ASK_PREFIX} It cannot be undone, so it is asked every time.`, codes: ['irreversible'] };
-  }
   return toolStopped
     ? { text: `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`, codes: ['tool-asks-in-auto'] }
     : { text: `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`, codes: ['part-undecided'] };
@@ -11089,11 +11156,10 @@ function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalR
 }
 
 /**
- * Why Full access stops for a call it would otherwise run: the same two flags `autoApproves`
- * checks before any mode, with the tool's own words for them.
+ * Why Full access stops for a call that is not a hard-floor item: the same `askInFull` flag
+ * `autoApproves` checks, with the tool's own words for it.
  */
 function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
-  if (prompt.irreversible) return [['irreversible', 'It cannot be undone, so it is asked every time.']];
   if (!prompt.askInFull) return [];
   if (!prompt.reasons?.length) return [['tool-asks-in-full', 'This tool asks in every mode, Full access included.']];
   const codes = reasonCodesOf(prompt);
@@ -11105,6 +11171,20 @@ function stoppingFullCodes(prompt: ApprovalPrompt, stops: readonly CodedReason[]
   if (stops.length === 0) return [];
   const stopping = stoppingCodes(prompt, 'full');
   return stopping.length > 0 ? stopping : ['tool-asks-in-full'];
+}
+
+/** An "always" scope without its command patterns or shape: what a floor card may still remember. */
+function exactCallScope(always: ApprovalAlways): ApprovalAlways {
+  const { shape: _shape, ...rest } = always;
+  return { ...rest, commands: [] };
+}
+
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
+
+/** The command of a shell tool call, which the hard floor reads for its refusals. */
+function shellCommandOf(call: ChatToolCall): string | undefined {
+  const command = call.input.command;
+  return SHELL_TOOL_NAMES.has(call.name) && typeof command === 'string' ? command : undefined;
 }
 
 function approvalRecord(
@@ -11259,14 +11339,6 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
   };
 }
 
-/**
- * The rules "Allow in this project" saves: only when every rule is a prefix, so a one-off command with a
- * SHA or an id in it is never saved where it would never match again.
- */
-function projectRules(rules: readonly string[]): string[] {
-  return rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule)) ? [...rules] : [];
-}
-
 /** Why a question-style card was closed unanswered; a racing click or recheck counts as the close. */
 function closedBy(settledBy: ApprovalSettledBy, aborted: boolean): ChatApprovalSystemReason {
   if (settledBy === 'user' || settledBy === 'covered') return aborted ? 'stopped' : 'moved-on';
@@ -11278,6 +11350,9 @@ function deniedMessage(decidedBy: ChatApprovalDecidedBy): string {
   if (decidedBy.kind === 'rule') {
     const where = decidedBy.source ? ` in ${decidedBy.source}` : '';
     return `Refused by the user's deny rule ${decidedBy.rule}${where}. Do not try to run it again or work around it; tell the user what you wanted to do.`;
+  }
+  if (decidedBy.kind === 'floor') {
+    return `Refused: ${decidedBy.reason} It was not run. Do not try to run it again or work around it.`;
   }
   if (decidedBy.kind !== 'system') {
     return 'The user declined to run this. Do not try to run it again; ask them what to do instead.';

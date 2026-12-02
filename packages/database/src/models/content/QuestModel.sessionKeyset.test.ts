@@ -19,6 +19,35 @@ afterAll(async () => {
 
 const SESSION = new mongoose.Types.ObjectId().toString();
 
+// Mongo versions may place the cursor inside wrapper stages or at the top level.
+const findProperties = (value: unknown, name: string): unknown[] => {
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, child]) => [
+    ...(key === name ? [child] : []),
+    ...findProperties(child, name),
+  ]);
+};
+
+// Scoped to the first winning plan: index names under `rejectedPlans` must not satisfy an index check.
+const winningPlanIndexNames = (explanation: unknown): unknown[] => {
+  const winningPlans = findProperties(explanation, 'winningPlan');
+  expect(winningPlans.length).toBeGreaterThanOrEqual(1);
+  return findProperties(winningPlans[0], 'indexName');
+};
+
+describe('winningPlanIndexNames', () => {
+  it('reads the winning plan only, not index names under rejectedPlans', () => {
+    const rejectedOnly = {
+      queryPlanner: {
+        winningPlan: { stage: 'LIMIT', inputStage: { stage: 'IXSCAN', indexName: 'deletedAt_timestamp_id_desc' } },
+        rejectedPlans: [{ stage: 'LIMIT', inputStage: { stage: 'IXSCAN', indexName: 'sessionId_timestamp_id' } }],
+      },
+    };
+    expect(winningPlanIndexNames(rejectedOnly)).toEqual(['deletedAt_timestamp_id_desc']);
+    expect(findProperties(rejectedOnly, 'indexName')).toContain('sessionId_timestamp_id');
+  });
+});
+
 describe('findPageAfterBySessionId', () => {
   beforeAll(async () => {
     const base = Date.UTC(2026, 0, 1);
@@ -70,19 +99,9 @@ describe('findPageAfterBySessionId', () => {
       .limit(25)
       .explain('executionStats');
 
-    // Mongo versions may place the cursor inside wrapper stages or at the top level.
-    const findProperties = (value: unknown, name: string): unknown[] => {
-      if (value === null || typeof value !== 'object') return [];
-      return Object.entries(value).flatMap(([key, child]) => [
-        ...(key === name ? [child] : []),
-        ...findProperties(child, name),
-      ]);
-    };
-    const winningPlans = findProperties(explanation, 'winningPlan');
-    expect(winningPlans.length).toBeGreaterThanOrEqual(1);
     // A SORT-stage check would not discriminate: a backward scan of deletedAt_timestamp_id_desc
     // also yields (timestamp, _id) ascending without one.
-    expect(findProperties(winningPlans[0], 'indexName')).toContain('sessionId_timestamp_id');
+    expect(winningPlanIndexNames(explanation)).toContain('sessionId_timestamp_id');
     const [docsExamined] = findProperties(explanation, 'totalDocsExamined');
     expect(docsExamined).toBeLessThanOrEqual(30);
 
@@ -128,15 +147,8 @@ describe('findPageAfterBySessionId', () => {
       .sort({ timestamp: -1, _id: -1 })
       .limit(25)
       .explain('executionStats');
-    const findProperties = (value: unknown, name: string): unknown[] => {
-      if (value === null || typeof value !== 'object') return [];
-      return Object.entries(value).flatMap(([key, child]) => [
-        ...(key === name ? [child] : []),
-        ...findProperties(child, name),
-      ]);
-    };
     // A backward scan of the ascending index serves the descending order, so no new index is needed.
-    expect(findProperties(explanation, 'indexName')).toContain('sessionId_timestamp_id');
+    expect(winningPlanIndexNames(explanation)).toContain('sessionId_timestamp_id');
     const [docsExamined] = findProperties(explanation, 'totalDocsExamined');
     expect(docsExamined).toBeLessThanOrEqual(30);
   });

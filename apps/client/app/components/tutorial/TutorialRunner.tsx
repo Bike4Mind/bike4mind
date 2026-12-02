@@ -116,6 +116,15 @@ export interface TutorialRunnerProps {
   skippable?: boolean;
 }
 
+/** Leaving removes the prompt the tutorial pasted into the message box; text the user typed or edited stays. */
+function clearPastedPrompt(prompt: string | undefined, sessionId: string | null | undefined) {
+  if (!prompt) return;
+  const input = useChatInput.getState();
+  if (!samePrompt(input.chatInputValue, prompt)) return;
+  input.setChatInputValue('');
+  if (sessionId) input.clearDraft(sessionId);
+}
+
 /** Plays the active module's current step. Steps advance on events their renderer reports, never on timers. */
 export function TutorialRunner({
   script,
@@ -196,8 +205,12 @@ export function TutorialRunner({
       const current = store.getState().active;
       if (current?.moduleId !== script.id) return;
       if (status) report(current.stepId, status);
+      if (status === 'left')
+        clearPastedPrompt(script.steps.find(s => s.id === current.stepId)?.prompt, current.sessionId);
       store.getState().end();
-      if (notice) toast(notice);
+      // The info variant takes the app's theme colours; the default one is light on a dark page. It sits
+      // bottom-left so it stays off the composer's Send button.
+      if (notice) toast.info(notice, { position: 'bottom-left' });
     },
     [store, report, script.id]
   );
@@ -381,6 +394,7 @@ export function TutorialRunner({
         <Step
           key={step.id}
           step={step}
+          next={script.steps[script.steps.findIndex(s => s.id === step.id) + 1]}
           sessionId={active.sessionId}
           quests={quests ?? NO_QUESTS}
           complete={() => completeFrom(step.id)}

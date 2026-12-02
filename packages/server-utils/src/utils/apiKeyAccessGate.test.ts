@@ -17,12 +17,12 @@ const { getSettingsMapMock, findActiveUserSubscriptions, findActiveSubscriptions
   });
 
 const { findByClientIds } = vi.hoisted(() => ({ findByClientIds: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  oauthClientRepository: { findByClientIds },
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({ oauthClientRepository: { findByClientIds } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findPlanHolderOrgIds },
 }));
-vi.mock('@bike4mind/utils', async () => {
+vi.mock('@bike4mind/utils/settings', async () => {
   const { getSettingsValue } = await import('../../../../b4m-core/utils/src/settings');
   return { getSettingsMap: getSettingsMapMock, getSettingsValue };
 });

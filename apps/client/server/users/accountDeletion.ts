@@ -11,6 +11,7 @@ import {
 import {
   McpServer,
   User,
+  lakeFollowRepository,
   mcpConnectionRepository,
   oauthGrantRepository,
   oauthRefreshTokenRepository,
@@ -187,6 +188,7 @@ async function lockDownAccount(
       );
       await McpServer.deleteMany({ userId });
       await mcpConnectionRepository.deleteAllForUser(userId);
+      await lakeFollowRepository.deleteAllForUser(userId);
       await userApiKeyRepository.deactivateAllByUserId(userId);
       await oauthRefreshTokenRepository.revokeAllForUser(userId);
       for (const grant of await oauthGrantRepository.listActiveByUser(userId)) {

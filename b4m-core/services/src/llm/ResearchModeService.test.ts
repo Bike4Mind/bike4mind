@@ -609,7 +609,51 @@ describe('ResearchModeService edge cases', () => {
       'none'
     );
 
-    expect(results[0]).toMatchObject({ success: true, response: 'plain', completionInfo: { channel: 'text' } });
+    expect(onStream).toHaveBeenCalledWith('a', ['plain'], { channel: 'text' });
+    expect(results[0]).toMatchObject({ success: true, response: 'plain' });
+  });
+
+  it('reports only the token counts from the last stream info on success', async () => {
+    useBackend(
+      vi.fn(async (_model, _messages, _options, cb: CompletionCallback) => {
+        await cb(['done'], { inputTokens: 10, outputTokens: 4, channel: 'text' });
+      })
+    );
+    const ollamaModels = [{ id: 'model-a', name: 'A', backend: 'ollama' }] as unknown as ModelInfo[];
+    const service = new ResearchModeService({}, ollamaModels, logger);
+
+    const results = await service.processResearchMode(
+      researchMode(['a']),
+      [],
+      baseOptions,
+      onStream,
+      undefined,
+      'none'
+    );
+
+    expect(results[0].completionInfo).toEqual({ inputTokens: 10, outputTokens: 4 });
+  });
+
+  it('reports no usage when the last stream info lacks outputTokens', async () => {
+    useBackend(
+      vi.fn(async (_model, _messages, _options, cb: CompletionCallback) => {
+        await cb(['done'], { inputTokens: 10, channel: 'text' });
+      })
+    );
+    const ollamaModels = [{ id: 'model-a', name: 'A', backend: 'ollama' }] as unknown as ModelInfo[];
+    const service = new ResearchModeService({}, ollamaModels, logger);
+
+    const results = await service.processResearchMode(
+      researchMode(['a']),
+      [],
+      baseOptions,
+      onStream,
+      undefined,
+      'none'
+    );
+
+    expect(results[0].success).toBe(true);
+    expect(results[0].completionInfo).toBeUndefined();
   });
 });
 

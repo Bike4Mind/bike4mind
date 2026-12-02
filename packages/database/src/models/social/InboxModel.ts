@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IInboxDocument, InboxType, IInboxRepository, SAFE_USER_LOOKUP_PROJECT } from '@bike4mind/common';
 import mongoose, { PipelineStage } from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';

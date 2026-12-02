@@ -19,10 +19,10 @@ export type ReferenceMatch = {
 const NO_EXPORT: ExportScope = { scope: 'none' };
 
 /**
- * A `deleteDocument` or `retain` match on a scalar path marks the document as the person's own
- * record, so it is exported whole. Every other match (an `anonymize`, a `pullFromArray`, a `retain`
- * with `exportScope: 'reference'`, or any match through an array) records the person inside a
- * document that is someone else's, so only the matched paths are exported.
+ * A `deleteDocument`, `retain` or `exportScope: 'document'` match on a scalar path marks the
+ * document as the person's own record, so it is exported whole. Every other match (an `anonymize`,
+ * a `pullFromArray`, a `retain` with `exportScope: 'reference'`, or any match through an array)
+ * records the person inside a document that is someone else's, so only the matched paths are exported.
  */
 export function holderExportScope(matches: readonly ReferenceMatch[]): ExportScope {
   if (matches.length === 0) return NO_EXPORT;
@@ -48,7 +48,7 @@ export function viaParentExportScope(
 
 function isOwnRecordMatch({ reference, throughArray }: ReferenceMatch): boolean {
   if (throughArray || reference.exportScope === 'reference') return false;
-  return reference.action === 'deleteDocument' || reference.action === 'retain';
+  return reference.action === 'deleteDocument' || reference.action === 'retain' || reference.exportScope === 'document';
 }
 
 // An `anonymize` reference's `alsoRedact` fields and any reference's `identifies` fields repeat the

@@ -100,17 +100,21 @@ describe('OrgDomainClaimModel', () => {
     });
   });
 
-  it('ensures indexes are built before it marks a claim verified', async () => {
+  it('refuses to mark a claim verified while the verified-domain unique index is missing', async () => {
     const claim = await createClaim(ORG_A);
-    const init = vi.spyOn(OrgDomainClaim, 'init');
-    const update = vi.spyOn(OrgDomainClaim, 'findOneAndUpdate');
+    await OrgDomainClaim.collection.dropIndex('domain_1');
+    // As where the DatabaseMigrator builds indexes: init() builds nothing on the request path.
+    const init = vi.spyOn(OrgDomainClaim, 'init').mockResolvedValue(OrgDomainClaim);
+    // A passing index check is cached per process, so a fresh module starts without one.
+    vi.resetModules();
+    const fresh = await import('./OrgDomainClaimModel');
     try {
-      await orgDomainClaimRepository.markVerified(String(claim.id), { organizationId: ORG_A });
-      expect(init).toHaveBeenCalledTimes(1);
-      expect(init.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0]);
+      await expect(
+        fresh.orgDomainClaimRepository.markVerified(String(claim.id), { organizationId: ORG_A })
+      ).rejects.toThrow('unique index on {"domain":1} is not built');
+      expect(await OrgDomainClaim.findById(claim.id).lean()).toMatchObject({ status: 'pending' });
     } finally {
       init.mockRestore();
-      update.mockRestore();
     }
   });
 

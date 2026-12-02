@@ -734,6 +734,11 @@ export interface IDataLakeResearchConfigRepository extends IBaseRepository<IData
   deleteConfig(id: string, dataLakeId: string): Promise<boolean>;
   /** Drop a deleted lake's configs. */
   deleteForLake(dataLakeId: string): Promise<number>;
+  /**
+   * Up to `perLake` distinct trusted sites per lake across its configs, newest config first, in one
+   * query. Lakes with no config or no trusted site are absent or map to an empty list.
+   */
+  listTrustedDomainsByLakes(lakeIds: string[], perLake: number): Promise<Record<string, string[]>>;
 }
 
 export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLakeResearchRunDocument> {
