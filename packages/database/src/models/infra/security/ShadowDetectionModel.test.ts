@@ -299,6 +299,20 @@ describe('shadowDetectionRepository', () => {
     expect(filtered.map(item => item.id)).toEqual([older]);
   });
 
+  it('bounds the unreviewed window above, excluding a detection at or after until', async () => {
+    const since = new Date('2026-10-01T00:00:00Z');
+    const until = new Date('2026-10-02T00:00:00Z');
+    const inside = await shadowDetectionRepository.record(detection({ detectedAt: new Date('2026-10-01T12:00:00Z') }));
+    await shadowDetectionRepository.record(detection({ detectedAt: until }));
+    await shadowDetectionRepository.record(detection({ detectedAt: new Date('2026-10-03T00:00:00Z') }));
+
+    const bounded = await shadowDetectionRepository.listUnreviewedSince(since, 10, { until });
+    const open = await shadowDetectionRepository.listUnreviewedSince(since, 10);
+
+    expect(bounded.map(item => item.id)).toEqual([inside]);
+    expect(open).toHaveLength(3);
+  });
+
   it('finds detections naming any of the users, newest first, up to the limit', async () => {
     const older = await shadowDetectionRepository.record(
       detection({ userIds: ['u1', 'u2'], detectedAt: new Date('2026-10-01T00:00:00Z') })

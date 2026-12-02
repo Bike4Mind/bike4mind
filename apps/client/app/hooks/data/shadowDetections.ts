@@ -16,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import { adminActionCountsQueryKey } from './adminActionCounts';
 import { AI_ADVISORY_QUERY_KEY } from './aiAdvisory';
 import { verdictEvalReportSchema, type VerdictEvalWindowDays } from '@client/app/utils/verdictEval';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -94,6 +95,7 @@ export function useShadowDetectionVerdict() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AI_ADVISORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
       ]),
   });
 }
@@ -146,6 +148,7 @@ export function useShadowDetectionBulkVerdict() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AI_ADVISORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
       ]),
   });
 }

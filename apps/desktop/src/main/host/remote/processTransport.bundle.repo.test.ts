@@ -111,8 +111,9 @@ describePosix('the process transport against the built b4m-host', () => {
 
     // The child dies mid-turn, as a dropped ssh would: the transport reports the host's side ending.
     const closed = new Promise<HostCloseReason>(resolve => first.transport.onClose(resolve));
-    const pending = first.transport.request('host/info').catch((error: unknown) => error);
     process.kill(first.transport.pid ?? 0, 'SIGKILL');
+    // Sent after the kill, so the child cannot answer it; the transport sees the exit only on a later tick.
+    const pending = first.transport.request('host/info').catch((error: unknown) => error);
     expect(await closed).toMatchObject({ initiator: 'host', failure: { kind: 'lost' } });
     expect(await pending).toMatchObject({ failure: { kind: 'lost' } });
     const seen = first.events(sessionId);

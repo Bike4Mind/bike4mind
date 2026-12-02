@@ -763,7 +763,7 @@ export interface ChatServiceDeps {
   history?: LocalHistory;
   /** This computer's Ollama and the saved model servers; see modelServers/LocalModels. */
   local?: LocalChat;
-  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell only when SANDBOX_SHELL_COMMANDS is on. */
+  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell when it runs a command in the sandbox (tools/sandboxRouting.ts). */
   protectedPaths?: readonly string[];
   /** Folders within protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
@@ -814,6 +814,8 @@ export interface ChatServiceDeps {
    * judge is never called.
    */
   approvalJudge?: () => Promise<ApprovalJudgeSetting>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
+  shellSandbox?: () => Promise<boolean>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -5063,6 +5065,18 @@ export class ChatService {
     }
   }
 
+  /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
+  private async shellSandboxOn(): Promise<boolean> {
+    const read = this.deps.shellSandbox;
+    if (!read) return false;
+    try {
+      return (await read()) === true;
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
+      return false;
+    }
+  }
+
   /** Read at each budget stop, so a Settings change applies to a turn already running. */
   private async turnExtensionCap(): Promise<number> {
     const read = this.deps.turnExtensions;
@@ -6834,6 +6848,7 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
+          shellSandbox: await this.shellSandboxOn(),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -6910,6 +6925,7 @@ export class ChatService {
             reasonCodes: gated.reasonCodes,
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
+            sandboxed: gated.sandboxed,
           });
         }
         if (gated.settled) return gated.settled;
@@ -8974,6 +8990,7 @@ export class ChatService {
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
+      sandboxed?: boolean;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9006,6 +9023,7 @@ export class ChatService {
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
+        ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9124,6 +9142,7 @@ export class ChatService {
     const mode = await this.deps.store.approvalMode(sessionId);
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
+    const sandboxed = prompt.sandboxed;
     // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
     // more likely stuck than making progress, and this is the point to find out. It replaces only
     // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
@@ -9131,14 +9150,17 @@ export class ChatService {
     const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
     // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
-    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !floorHeld) {
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
+    // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
+    const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
 
@@ -9194,6 +9216,7 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
 
@@ -9209,6 +9232,7 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -9224,6 +9248,7 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
 
@@ -9485,6 +9510,7 @@ export class ChatService {
         askedFor: askedForCard,
         reasonCodes,
         judgeShadow,
+        sandboxed,
       };
     }
 
@@ -9501,6 +9527,7 @@ export class ChatService {
         askedFor: askedForCard,
         reasonCodes,
         judgeShadow,
+        sandboxed,
       };
     }
 
@@ -9512,6 +9539,7 @@ export class ChatService {
       askedFor: askedForCard,
       reasonCodes,
       judgeShadow,
+      sandboxed,
     };
   }
 
@@ -11290,6 +11318,8 @@ interface ApprovalOutcome {
   reasonCodes?: ApprovalReasonCode[];
   /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
   judgeShadow?: Promise<JudgeRecord | undefined>;
+  /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
+  sandboxed?: boolean;
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;

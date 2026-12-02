@@ -38,7 +38,7 @@
     "lint:md:fix": "markdownlint '**/*.md' '**/*.mdx' --ignore node_modules --fix",
     "lockfile:restore": "bash scripts/restore-tracked-lockfile.sh",
     "migrate": "pnpm --filter scripts migrate",
-    "pre-push": "node scripts/verify-affected.mjs --tasks typecheck --no-lint",
+    "pre-push": "node scripts/verify-affected.mjs --tasks typecheck --no-lint --skip-if-verified",
     "prepare": "husky || true",
     "sst": "sst",
     "sst:unlock:force": "bash scripts/sst-force-unlock.sh",
