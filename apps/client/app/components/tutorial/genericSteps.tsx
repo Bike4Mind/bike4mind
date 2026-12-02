@@ -262,6 +262,9 @@ export function AttachStep({ step, sessionId, complete, setAnchor, sheetFileId }
   );
 }
 
+// ms after a step mounts that a route change's heading focus still counts as part of reaching it.
+const ROUTE_FOCUS_SETTLE_MS = 1000;
+
 const NATIVE_CONTROL =
   'button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable="false"])';
 
@@ -318,6 +321,25 @@ export function PointStep({ step, next, complete }: TutorialStepProps) {
     }
     wasBlocked.current = blocked;
   }, [blocked]);
+
+  // A step reached by a route change mounts around when the notebook layout focuses the new page's heading, a frame
+  // after the path changes (layouts/Notebook/index.tsx). Next takes focus from that heading, at mount or while the
+  // page settles. The body alone is no sign of a route change, so a step mounting with nothing focused leaves it.
+  useEffect(() => {
+    const handOff = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && focusUnclaimed(nextRef.current)) {
+        nextRef.current?.focus({ preventScroll: true });
+      }
+    };
+    handOff();
+    document.addEventListener('focusin', handOff);
+    const settled = setTimeout(() => document.removeEventListener('focusin', handOff), ROUTE_FOCUS_SETTLE_MS);
+    return () => {
+      clearTimeout(settled);
+      document.removeEventListener('focusin', handOff);
+    };
+  }, []);
 
   return (
     <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={1}>

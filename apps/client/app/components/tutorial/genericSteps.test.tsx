@@ -337,3 +337,107 @@ describe('PointStep once the dialog holding Next back closes', () => {
     expect(nested).toHaveFocus();
   });
 });
+
+describe('PointStep reached by a route change', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const steps = {
+    name: { id: 'name', type: 'point', body: 'Name it.' },
+    files: { id: 'files', type: 'point', anchor: 'files-btn', body: 'Add a file.' },
+    pick: { id: 'pick', type: 'point', anchor: 'pick-btn', body: 'Pick the file.' },
+  };
+
+  const add = (html: string) => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const el = host.firstElementChild as HTMLElement;
+    document.body.appendChild(el);
+    return el;
+  };
+  const point = (step: 'name' | 'files') => (
+    <CssVarsProvider theme={appTheme}>
+      <PointStep
+        key={step}
+        {...({
+          step: steps[step],
+          next: step === 'name' ? steps.files : steps.pick,
+          sessionId: 's1',
+          quests: [],
+          complete: vi.fn(),
+          setAnchor: vi.fn(),
+        } as unknown as TutorialStepProps)}
+      />
+    </CssVarsProvider>
+  );
+  const nextBtn = () => screen.getByTestId('tutorial-step-next');
+  // As the notebook layout does after the path changes: focus left on <body> moves to the page's heading. Measured
+  // on a preview at about 27 ms after the next step mounted.
+  const layoutFocusesHeading = (heading: HTMLElement, ms = 27) =>
+    setTimeout(() => {
+      if (document.activeElement === document.body) heading.focus();
+    }, ms);
+  const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 60)));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it('takes focus from the heading the layout focuses after the next step mounts', async () => {
+    const dialog = add('<div role="dialog" aria-modal="true" data-testid="create-project-modal-dialog"></div>');
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    const { rerender } = render(point('name'));
+    expect(nextBtn()).toBeDisabled();
+    act(() => {
+      dialog.remove();
+      rerender(point('files'));
+      layoutFocusesHeading(heading);
+    });
+    expect(nextBtn()).not.toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+    await waitFor(() => expect(nextBtn()).toHaveFocus());
+  });
+
+  it('takes focus from the heading the layout focused before the next step mounted', () => {
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    act(() => heading.focus());
+    render(point('files'));
+    expect(nextBtn()).toHaveFocus();
+  });
+
+  it('leaves focus on a field the user is in when the step mounts', async () => {
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    const field = add('<input data-testid="page-name-input" />');
+    act(() => field.focus());
+    render(point('files'));
+    act(() => {
+      layoutFocusesHeading(heading);
+    });
+    await settle();
+    expect(field).toHaveFocus();
+  });
+
+  it('leaves focus on a control the user moves to while the page settles', async () => {
+    const control = add('<button type="button" data-testid="page-control-btn">Rename</button>');
+    render(point('files'));
+    act(() => control.focus());
+    await settle();
+    expect(control).toHaveFocus();
+  });
+
+  it('leaves the body alone on a step that mounts without a route change', async () => {
+    render(point('files'));
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('leaves a heading focused once the page has settled', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Projects</h1>');
+    render(point('files'));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => heading.focus());
+    expect(heading).toHaveFocus();
+  });
+});
