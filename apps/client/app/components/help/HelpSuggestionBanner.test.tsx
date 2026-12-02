@@ -98,4 +98,27 @@ describe('HelpSuggestionBanner', () => {
     expect(screen.queryByTestId('help-suggestion-banner')).not.toBeInTheDocument();
     expect(useDismissedHelpSuggestions.getState().dismissedPaths).toContain('/projects');
   });
+
+  it('stacks below the phone nav drawer and above page content', () => {
+    // Same z-index expression the Notebook layout gives the fixed nav drawer on phones.
+    const drawerZIndex = 'var(--joy-zIndex-drawer, 1200)';
+    const resolve = (value: string) => {
+      const withFallback = value.replace(/var\(--[\w-]+,\s*(\d+)\)/g, '$1');
+      const [, base, offset] = /^calc\((\d+) - (\d+)\)$/.exec(withFallback) ?? [null, withFallback, '0'];
+      return Number(base) - Number(offset);
+    };
+    render(
+      <>
+        <div data-testid="nav-drawer" style={{ position: 'fixed', zIndex: drawerZIndex }} />
+        <HelpSuggestionBanner />
+      </>,
+      { wrapper: TestWrapper }
+    );
+    const drawer = resolve(screen.getByTestId('nav-drawer').style.zIndex);
+    const banner = resolve(getComputedStyle(screen.getByTestId('help-suggestion-banner')).zIndex);
+    expect(drawer).toBe(1200);
+    expect(banner).toBeLessThan(drawer);
+    // The sidenav edge trigger sits at 500; the banner must still clear it.
+    expect(banner).toBeGreaterThan(500);
+  });
 });
