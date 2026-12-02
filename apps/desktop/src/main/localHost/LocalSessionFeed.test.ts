@@ -211,6 +211,36 @@ describe('LocalSessionFeed', () => {
     expect(host.calls('session/subscribe')).toHaveLength(1);
   });
 
+  it('lets go of a turn that settled while its subscribe was in flight', async () => {
+    const { feed, host, setConnected, settle } = setup();
+    let answerSubscribe: (value: unknown) => void = () => undefined;
+    host.handle('session/subscribe', () => new Promise(resolve => (answerSubscribe = resolve)));
+    await setConnected(true);
+    host.notify('session/statusChanged', { event: { sessionId: 'a', status: 'done' } });
+    answerSubscribe({ cursor: { epoch: EPOCH, seq: 3 } });
+    await settle();
+    expect(feed.followedSessions()).toEqual([]);
+    expect(host.calls('session/unsubscribe')).toEqual([{ sessionId: 'a' }]);
+  });
+
+  it('ignores the answer of a resync that a newer connection change replaced', async () => {
+    const { feed, host, setConnected, settle } = setup();
+    let answerStale: (value: unknown) => void = () => undefined;
+    let reads = 0;
+    host.handle('session/statuses', () => {
+      reads += 1;
+      if (reads === 1) return new Promise(resolve => (answerStale = resolve));
+      return { statuses: [{ sessionId: 'b', status: 'needs-action' }] };
+    });
+    await setConnected(true);
+    await setConnected(false);
+    await setConnected(true);
+    answerStale({ statuses: [{ sessionId: 'a', status: 'processing' }] });
+    await settle();
+    expect(feed.sessionStatuses()).toEqual([{ sessionId: 'b', status: 'needs-action' }]);
+    expect(host.calls('session/subscribe')).not.toContainEqual(expect.objectContaining({ sessionId: 'a' }));
+  });
+
   it('answers an approval through request/respond', async () => {
     const { feed, host, setConnected } = setup();
     await setConnected(true);
