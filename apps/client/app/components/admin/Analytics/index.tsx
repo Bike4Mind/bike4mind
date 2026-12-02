@@ -227,7 +227,9 @@ const AnalyticsTab = () => {
     },
     queryReady
   );
-  useScrollToHash(ANALYTICS_BY_COUNTRY_ANCHOR, !byCountryQuery.isPending);
+  const sectionsAboveSettled =
+    !isPending && !topAccounts.isPending && !funnelQuery.isPending && !acquisitionQuery.isPending;
+  useScrollToHash(ANALYTICS_BY_COUNTRY_ANCHOR, sectionsAboveSettled && !byCountryQuery.isPending);
 
   const setQuery = (patch: Partial<AnalyticsOverviewQuery>) =>
     updateUrl({
