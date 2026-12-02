@@ -82,18 +82,7 @@ vi.mock('../utils/storage/index', () => ({
   getFilesStorage: vi.fn(),
   getGeneratedImageStorage: vi.fn(),
 }));
-// No stored keys needed: a database round trip here would only slow the test down.
-vi.mock('@bike4mind/auth', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/auth')>();
-  return {
-    ...actual,
-    apiKeyService: {
-      ...actual.apiKeyService,
-      getEffectiveLLMApiKeys: vi.fn(async () => ({})),
-      getEffectiveApiKey: vi.fn(async () => 'e-key'),
-    },
-  };
-});
+// No stored keys needed for the model availability key lookups: a database round trip would only slow the test down.
 vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
   getEffectiveLLMApiKeys: vi.fn(async () => ({})),
