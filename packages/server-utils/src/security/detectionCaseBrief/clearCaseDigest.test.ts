@@ -105,7 +105,7 @@ describe('buildClearCaseDigest', () => {
       [
         '*Detections: 1 likely-abuse case to review* (last 24h)',
         `- <${APP}/admin?tab=shadow-detections&detectionDetector=accountCampaign|accountCampaign>: ` +
-          '2 accounts on one device; dotted gmail (a1***@example.test, a2***@example.test)',
+          '2 accounts on one device; dotted gmail (`a1***@example.test`, `a2***@example.test`)',
         'Other ungraded detections: 2 need review, 1 look legitimate.',
         `<${APP}/admin?tab=shadow-detections|Open Detections>`,
       ].join('\n')
@@ -116,7 +116,7 @@ describe('buildClearCaseDigest', () => {
     const text = buildClearCaseDigest(input([entry('a', abuse('2 accounts on one device'), ['u-a1'])]))!;
 
     expect(text).not.toMatch(/u-a1/);
-    expect(text).toContain('a1***@example.test');
+    expect(text).toContain('`a1***@example.test`');
   });
 
   it('shows at most three emails per case', () => {
@@ -124,7 +124,18 @@ describe('buildClearCaseDigest', () => {
 
     const text = buildClearCaseDigest(input([entry('a', abuse('5 accounts on one device'), ids)]))!;
 
-    expect(text).toContain('(01***@example.test, 02***@example.test, 03***@example.test +2)');
+    expect(text).toContain('(`01***@example.test`, `02***@example.test`, `03***@example.test` +2)');
+  });
+
+  it('code-formats a masked email and escapes Slack control characters inside it', () => {
+    const text = buildClearCaseDigest(
+      input([entry('a', abuse('linked'), ['u-a1'])], {
+        accounts: new Map([['u-a1', account('u-a1', 'a`b***@<!channel>')]]),
+      })
+    )!;
+
+    expect(text).toContain('(`ab***@&lt;!channel&gt;`)');
+    expect(text).not.toContain('<!channel>');
   });
 
   it('caps the case lines and says how many more there are', () => {

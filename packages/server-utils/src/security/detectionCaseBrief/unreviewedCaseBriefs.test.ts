@@ -96,7 +96,7 @@ describe('loadUnreviewedCaseBriefs', () => {
     ]);
     expect(result.accounts.get('u-a')?.maskedEmail).toBe('ab***@example.test');
     expect(result.truncated).toBe(false);
-    expect(d.listUnreviewedSince).toHaveBeenCalledWith(NOW, SHADOW_DETECTION_LIST_LIMIT + 1);
+    expect(d.listUnreviewedSince).toHaveBeenCalledWith(NOW, SHADOW_DETECTION_LIST_LIMIT + 1, undefined);
   });
 
   it('reads every ungraded detection when no window is given', async () => {
@@ -104,7 +104,16 @@ describe('loadUnreviewedCaseBriefs', () => {
 
     await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
 
-    expect(d.listUnreviewedSince).toHaveBeenCalledWith(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1);
+    expect(d.listUnreviewedSince).toHaveBeenCalledWith(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1, undefined);
+  });
+
+  it('forwards the upper bound of the window to the repository', async () => {
+    const d = deps([], {});
+    const until = new Date(NOW.getTime() + 60_000);
+
+    await loadUnreviewedCaseBriefs({ since: NOW, until, onDeviceSpreadError: vi.fn() }, d);
+
+    expect(d.listUnreviewedSince).toHaveBeenCalledWith(NOW, SHADOW_DETECTION_LIST_LIMIT + 1, until);
   });
 
   it('skips the context and brief reads when nothing is ungraded', async () => {

@@ -32,7 +32,7 @@ export type ClearCaseDigestResult =
 
 export type ClearCaseDigestDeps = {
   readWebhookUrl: () => Promise<string>;
-  loadBriefs: (since: Date) => Promise<UnreviewedCaseBriefs>;
+  loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -42,8 +42,9 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   const webhookUrl = (await deps.readWebhookUrl()).trim();
   if (!webhookUrl) return { status: 'disabled' };
 
-  const since = new Date(deps.now().getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated, deviceBaselineFailed } = await deps.loadBriefs(since);
+  const until = deps.now();
+  const since = new Date(until.getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
+  const { cases, accounts, truncated, deviceBaselineFailed } = await deps.loadBriefs(since, until);
   if (deviceBaselineFailed) throw new Error('Detection briefs were built without the device baseline');
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
@@ -69,7 +70,7 @@ export function scheduledTime(event: Partial<Pick<ScheduledEvent, 'time'>> | und
   return scheduled && Number.isFinite(scheduled.getTime()) ? scheduled : new Date();
 }
 
-const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
+export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
   readWebhookUrl: async () => {
     const settings = await getSettingsMap(
       { adminSettings: adminSettingsRepository },
@@ -77,9 +78,10 @@ const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     );
     return getSettingsValue('SlackSecurityAlertsWebhookUrl', settings, '');
   },
-  loadBriefs: since =>
+  loadBriefs: (since, until) =>
     loadUnreviewedCaseBriefs({
       since,
+      until,
       onDeviceSpreadError: error =>
         logger.warn('[detectionClearCaseDigest] device baseline unreadable; briefs carry no device links', {
           errorName: error instanceof Error ? error.name : typeof error,

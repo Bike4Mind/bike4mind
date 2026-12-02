@@ -29,7 +29,11 @@ const plural = (count: number, noun: string): string => `${count} ${noun}${count
 function maskedEmailsOf(entry: UnreviewedCase, accounts: ClearCaseDigestInput['accounts']): string {
   const emails = entry.item.userIds.flatMap(id => accounts.get(id)?.maskedEmail ?? []);
   if (emails.length === 0) return '';
-  const shown = emails.slice(0, MAX_EMAILS_PER_LINE).map(escapeSlack).join(', ');
+  // Code-formatted so Slack does not auto-link an attacker-chosen signup domain.
+  const shown = emails
+    .slice(0, MAX_EMAILS_PER_LINE)
+    .map(email => `\`${escapeSlack(email.replace(/`/g, ''))}\``)
+    .join(', ');
   const more = emails.length - MAX_EMAILS_PER_LINE;
   return more > 0 ? ` (${shown} +${more})` : ` (${shown})`;
 }

@@ -30,13 +30,13 @@ export type UnreviewedCaseBriefs = {
 };
 
 export type UnreviewedCaseBriefsDeps = {
-  listUnreviewedSince: (since: Date, limit: number) => Promise<ShadowDetectionItem[]>;
+  listUnreviewedSince: (since: Date, limit: number, until?: Date) => Promise<ShadowDetectionItem[]>;
   listContext: (items: ShadowDetectionItem[]) => ReturnType<typeof shadowDetectionRepository.listContext>;
   loadBriefs: (input: Parameters<typeof loadCaseBriefs>[0]) => Promise<CaseBriefs>;
 };
 
 export const liveUnreviewedCaseBriefsDeps: UnreviewedCaseBriefsDeps = {
-  listUnreviewedSince: (since, limit) => shadowDetectionRepository.listUnreviewedSince(since, limit),
+  listUnreviewedSince: (since, limit, until) => shadowDetectionRepository.listUnreviewedSince(since, limit, { until }),
   listContext: items => shadowDetectionRepository.listContext(items),
   loadBriefs: input => loadCaseBriefs(input),
 };
@@ -47,11 +47,17 @@ export async function loadUnreviewedCaseBriefs(
   input: {
     /** Only detections recorded at or after this; omit for every ungraded detection. */
     since?: Date;
+    /** Only detections recorded before this; omit for no upper bound. */
+    until?: Date;
     onDeviceSpreadError: (error: unknown) => void;
   },
   deps: UnreviewedCaseBriefsDeps = liveUnreviewedCaseBriefsDeps
 ): Promise<UnreviewedCaseBriefs> {
-  const listed = await deps.listUnreviewedSince(input.since ?? EVERY_DETECTION, SHADOW_DETECTION_LIST_LIMIT + 1);
+  const listed = await deps.listUnreviewedSince(
+    input.since ?? EVERY_DETECTION,
+    SHADOW_DETECTION_LIST_LIMIT + 1,
+    input.until
+  );
   const items = listed.slice(0, SHADOW_DETECTION_LIST_LIMIT);
   if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, deviceBaselineFailed: false };
 

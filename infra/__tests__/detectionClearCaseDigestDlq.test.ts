@@ -16,6 +16,8 @@ describe('detection clear-case digest dead letter', () => {
     expect(cron).toContain('transform: detectionClearCaseDigestDeadLetter.functionTarget,');
     expect(cron).toContain('...detectionClearCaseDigestDeadLetter.ruleTarget.target,');
     expect(cron).toContain('retries: 0,');
+    // Clearing SST's default input keeps the ScheduledEvent carrying event.time that bounds the window.
+    expect(cron).toContain('input: undefined,');
     expect(readInfra('cron.ts')).toContain(
       'detectionClearCaseDigestDeadLetter.allowRules([$util.output(detectionClearCaseDigest)]);'
     );

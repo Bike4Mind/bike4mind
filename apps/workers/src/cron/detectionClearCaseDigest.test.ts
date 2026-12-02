@@ -2,13 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DetectionCaseBrief } from '@bike4mind/common';
 import type { UnreviewedCaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 
+const m = vi.hoisted(() => ({ loadUnreviewedCaseBriefs: vi.fn() }));
+
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, connectDB: vi.fn() }));
+vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
+}));
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', () => ({ loadCaseBriefs: vi.fn() }));
+vi.mock('@bike4mind/utils', () => ({
+  getSettingsMap: vi.fn(async () => ({})),
+  getSettingsValue: vi.fn(() => 'https://hooks.slack.test/x'),
+  postMessageToSlack: vi.fn(async () => true),
+}));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%' } }));
 
 import {
   DIGEST_WINDOW_HOURS,
+  handler,
   runDetectionClearCaseDigest,
   scheduledTime,
   type ClearCaseDigestDeps,
@@ -79,7 +91,7 @@ describe('runDetectionClearCaseDigest', () => {
     const result = await runDetectionClearCaseDigest(d);
 
     expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1 });
-    expect(d.loadBriefs).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000));
+    expect(d.loadBriefs).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000), NOW);
     expect(d.postMessage).toHaveBeenCalledWith(
       'https://hooks.slack.test/x',
       expect.stringContaining('1 likely-abuse case to review')
@@ -133,5 +145,20 @@ describe('scheduledTime', () => {
     const before = Date.now();
     expect(scheduledTime(undefined).getTime()).toBeGreaterThanOrEqual(before);
     expect(scheduledTime({ time: 'not a date' }).getTime()).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('handler', () => {
+  it('bounds the window by the scheduled time, not the clock at start', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs('needs_review'));
+
+    await handler({ time: '2026-12-01T15:00:00Z' });
+
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        since: new Date('2026-11-30T15:00:00.000Z'),
+        until: new Date('2026-12-01T15:00:00.000Z'),
+      })
+    );
   });
 });

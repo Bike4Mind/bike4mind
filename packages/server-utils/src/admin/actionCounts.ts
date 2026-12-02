@@ -93,9 +93,11 @@ const LIKELY_ABUSE_BUILD_TIMEOUT_MS = 8_000;
 
 /** `total: null` caches a failed or degraded build too, so a struggling DB is retried once a minute. */
 let likelyAbuseCache: { total: number | null; expiresAt: number } | null = null;
+let likelyAbuseBuild: Promise<number | null> | null = null;
 
 export const resetLikelyAbuseCountCacheForTests = (): void => {
   likelyAbuseCache = null;
+  likelyAbuseBuild = null;
 };
 
 async function buildLikelyAbuseTotal(): Promise<number | null> {
@@ -125,14 +127,16 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext): Promise<number | null> => {
   if (!likelyAbuseCache || likelyAbuseCache.expiresAt <= now.getTime()) {
     const expiresAt = now.getTime() + LIKELY_ABUSE_CACHE_MS;
+    // Concurrent polls share one build; a timed-out build is dropped here and not restarted until expiry.
+    const build = (likelyAbuseBuild ??= withTimeout(buildLikelyAbuseTotal(), LIKELY_ABUSE_BUILD_TIMEOUT_MS));
     try {
-      likelyAbuseCache = {
-        total: await withTimeout(buildLikelyAbuseTotal(), LIKELY_ABUSE_BUILD_TIMEOUT_MS),
-        expiresAt,
-      };
+      const total = await build;
+      likelyAbuseCache = { total, expiresAt };
     } catch (error) {
       likelyAbuseCache = { total: null, expiresAt };
       throw error;
+    } finally {
+      if (likelyAbuseBuild === build) likelyAbuseBuild = null;
     }
   }
   return likelyAbuseCache.total === null ? null : Math.min(likelyAbuseCache.total, cap);

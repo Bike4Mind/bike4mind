@@ -307,6 +307,19 @@ describe('likelyAbuseDetections count', () => {
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
   });
 
+  it('shares one build between concurrent polls on a cold cache', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('likely_abuse'), brief('needs_review')]));
+
+    const [first, second] = await Promise.all([
+      computeAdminActionCounts(moderator, 'r', NOW),
+      computeAdminActionCounts(moderator, 'r', NOW),
+    ]);
+
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(1);
+    expect(first.likelyAbuseDetections).toBe(1);
+    expect(second.likelyAbuseDetections).toBe(1);
+  });
+
   it('is unknown, not zero, when the device baseline could not be read', async () => {
     m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('needs_review')], true));
 
