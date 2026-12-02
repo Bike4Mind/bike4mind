@@ -3,7 +3,13 @@ import { AppIdSchema } from './appId';
 import { AppContentHashSchema } from './bundle';
 import { AppManifestSchema } from './manifest';
 import { AppCapabilityRequestSchema, AppGrantedCapabilitySchema } from './capabilities';
-import { ArtifactVersionNumberSchema, hasUniqueKeys, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
+import {
+  ArtifactIdStringSchema,
+  ArtifactVersionNumberSchema,
+  IsoTimestampSchema,
+  ObjectIdStringSchema,
+  hasUniqueKeys,
+} from './primitives';
 
 // Strict shapes: what the server writes and validates. A client reads them through
 // readInstalledAppForClient (clientRead.ts), which tolerates values a newer server adds.
@@ -89,7 +95,7 @@ export const InstalledAppSchema = z
     app_id: AppIdSchema,
     owner_id: ObjectIdStringSchema,
     organization_id: ObjectIdStringSchema.nullable(),
-    artifact_id: ObjectIdStringSchema,
+    artifact_id: ArtifactIdStringSchema,
     artifact_version: ArtifactVersionNumberSchema,
     bundle_hash: AppContentHashSchema,
     /** The pinned manifest's name, so a list renders without fetching bundles. */
