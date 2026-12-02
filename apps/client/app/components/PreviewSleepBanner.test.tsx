@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 const { get, post, tablet } = vi.hoisted(() => {
   process.env.NEXT_PUBLIC_PREVIEW_SLEEP_ENABLED = 'true';
@@ -127,5 +128,31 @@ describe('PreviewSleepBanner', () => {
     await waitFor(() => expect(get).toHaveBeenCalled());
     await new Promise(r => setTimeout(r, 20));
     expect(screen.queryByTestId('preview-sleep-banner') !== null).toBe(renders);
+  });
+
+  it('floats below the phone nav drawer and above page content', async () => {
+    tablet.value = true;
+    get.mockResolvedValue({ data: asleep });
+    const resolve = (value: string) => {
+      const withFallback = value.replace(/var\(--[\w-]+,\s*(\d+)\)/g, '$1');
+      const [, base, offset] = /^calc\((\d+) - (\d+)\)$/.exec(withFallback) ?? [null, withFallback, '0'];
+      return Number(base) - Number(offset);
+    };
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <div data-testid="nav-drawer" style={{ position: 'fixed', zIndex: NAV_DRAWER_Z_INDEX }} />
+          <PreviewSleepBanner placement="floating" />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    const float = await screen.findByTestId('preview-sleep-banner-float');
+    const drawer = resolve(screen.getByTestId('nav-drawer').style.zIndex);
+    const banner = resolve(getComputedStyle(float).zIndex);
+    expect(drawer).toBe(1200);
+    expect(banner).toBeLessThan(drawer);
+    // The sidenav edge trigger sits at 500; the banner must still clear it.
+    expect(banner).toBeGreaterThan(500);
   });
 });
