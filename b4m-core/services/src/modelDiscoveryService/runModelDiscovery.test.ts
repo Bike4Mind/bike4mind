@@ -1198,6 +1198,24 @@ describe('runModelDiscovery', () => {
         expect(recovered).toEqual(await neverMissed([openaiSource([activeWithDate])]));
       });
 
+      it('recovers to the never-missed state when the provider claims active with a past retirement date', async () => {
+        // The picker hides a model by its deprecationDate only, so this claim leaves a never-missed model visible.
+        const pastRetirement: DiscoveredModel = {
+          ...gpt6,
+          lifecycleEvidence: 'typed',
+          patch: { ...gpt6.patch, lifecycle: { status: 'active', retirementDate: '2026-07-15' } },
+        };
+        await missFor(bench, 3);
+        bench.adapters.sources = [openaiSource([pastRetirement])];
+        bench.advance(DAY);
+        await runModelDiscovery(bench.adapters, bench.options);
+
+        expect(recoveryWritten(bench)).toBe(true);
+        const recovered = await resolvedLifecycleOf(bench, 'gpt-6');
+        expect(recovered).toEqual({ status: 'active', retirementDate: '2026-07-15' });
+        expect(recovered).toEqual(await neverMissed([openaiSource([pastRetirement])]));
+      });
+
       it('recovers to the never-missed state when one aggregator alone reports a sunset', async () => {
         const lone = aggregatorsReporting(['litellm'], 'gpt-6', {
           lifecycle: { status: 'deprecated', deprecationDate: '2026-07-01' },

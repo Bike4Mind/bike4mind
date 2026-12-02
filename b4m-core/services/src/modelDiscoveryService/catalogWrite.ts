@@ -58,11 +58,14 @@ export const DISCOVERY_CONTRIBUTOR = 'discovery';
  */
 export const ABSENCE_SOURCE = 'absence';
 
-/** A sunset status, or a date that has arrived: the read path hides the model from that day. */
+/**
+ * A sunset status, or a deprecationDate that has arrived: the picker hides the model from that day
+ * (isModelDeprecated, common/src/models.ts). A retirementDate alone hides nothing, so it does not count.
+ */
 export function reportsSunset(lifecycle: unknown, today: string): boolean {
   if (!isPlainObject(lifecycle)) return false;
   if (typeof lifecycle.status === 'string' && LIFECYCLE_SUNSET_STATUSES.has(lifecycle.status)) return true;
-  return [lifecycle.deprecationDate, lifecycle.retirementDate].some(date => typeof date === 'string' && date <= today);
+  return typeof lifecycle.deprecationDate === 'string' && lifecycle.deprecationDate <= today;
 }
 
 /**

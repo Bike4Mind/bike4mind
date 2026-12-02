@@ -65,7 +65,6 @@ export function planAbsenceRecovery(
   const at = discovery.findIndex(row => row.note?.includes(ABSENCE_NOTE_PREFIX));
   if (at < 0) return null;
   const graduation = discovery[at];
-  if (claimedLifecycle(graduation)?.status !== held.status) return null;
   if (discovery.slice(0, at).some(sourceBacked)) return null;
 
   const ceded: IModelCatalogRow = {

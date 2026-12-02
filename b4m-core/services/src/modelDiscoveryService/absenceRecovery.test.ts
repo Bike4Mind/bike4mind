@@ -339,6 +339,11 @@ describe('sunsetsReported', () => {
           { modelId: 'dated-docs', patch: { lifecycle: { status: 'deprecated', deprecationDate: '2027-02-01' } } },
           { modelId: 'lone-docs', patch: { lifecycle: { status: 'deprecated', deprecationDate: '2026-11-01' } } },
           { modelId: 'live', lifecycleEvidence: 'typed', patch: { lifecycle: { status: 'active' } } },
+          {
+            modelId: 'past-retirement',
+            lifecycleEvidence: 'typed',
+            patch: { lifecycle: { status: 'active', retirementDate: '2026-07-15' } },
+          },
         ],
       },
       {
