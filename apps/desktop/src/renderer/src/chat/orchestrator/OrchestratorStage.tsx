@@ -653,26 +653,31 @@ export function OrchestratorStage({
           )}
           <Box sx={{ flex: 1 }} />
           {composer && !filling && (
-            <IconButton
-              size="sm"
-              variant="outlined"
-              color="neutral"
-              disabled={!composer.tucked && !composer.canTuck}
+            // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
+            // title would never show the reason it is disabled.
+            <Box
+              component="span"
               title={
                 !composer.tucked && !composer.canTuck
                   ? 'The composer stays shown while it has something to show'
                   : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
               }
-              aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
-              aria-pressed={!composer.tucked}
-              aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
-              data-testid="orchestrator-composer-toggle-btn"
-              data-composer={composer.tucked ? 'hidden' : 'shown'}
-              onClick={composer.onToggleShown}
-              sx={{ flexShrink: 0 }}
+              sx={{ display: 'inline-flex', flexShrink: 0 }}
             >
-              <PanelBottomIcon shown={!composer.tucked} />
-            </IconButton>
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                disabled={!composer.tucked && !composer.canTuck}
+                aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
+                aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
+                data-testid="orchestrator-composer-toggle-btn"
+                data-composer={composer.tucked ? 'hidden' : 'shown'}
+                onClick={composer.onToggleShown}
+              >
+                <PanelBottomIcon shown={!composer.tucked} />
+              </IconButton>
+            </Box>
           )}
           {fillWindow &&
             (filling ? (

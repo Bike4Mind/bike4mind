@@ -240,7 +240,6 @@ describe('OrchestratorStage', () => {
       await renderStage(FIXTURE, { composer: shown });
       const button = el('orchestrator-composer-toggle-btn');
       expect(button.getAttribute('aria-label')).toBe('Hide composer');
-      expect(button.getAttribute('aria-pressed')).toBe('true');
       act(() => button.click());
       expect(shown.onToggleShown).toHaveBeenCalledTimes(1);
     });
@@ -249,7 +248,6 @@ describe('OrchestratorStage', () => {
       await renderStage(FIXTURE, { composer: composer() });
       const button = el('orchestrator-composer-toggle-btn');
       expect(button.getAttribute('aria-label')).toBe('Show composer');
-      expect(button.getAttribute('aria-pressed')).toBe('false');
       expect(button.dataset.composer).toBe('hidden');
     });
 
@@ -285,7 +283,9 @@ describe('OrchestratorStage', () => {
     it('disables the toggle and ignores its shortcut while the composer cannot be tucked', async () => {
       const value = composer({ tucked: false, canTuck: false });
       await renderStage(FIXTURE, { composer: value });
-      expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
+      const button = el('orchestrator-composer-toggle-btn');
+      expect(button).toHaveProperty('disabled', true);
+      expect(button.parentElement?.title).toBe('The composer stays shown while it has something to show');
       pressComposerToggle();
       expect(value.onToggleShown).not.toHaveBeenCalled();
     });
