@@ -80,6 +80,7 @@ describe('runTopicCreate', () => {
     expect(useDataLakeWizardStore.getState().topicProgress).toMatchObject({
       status: 'complete',
       lakeId: 'lake-1',
+      lakeSlug: 'ai-lab-releases',
       lakeStatus: 'active',
       configId: 'config-1',
       runStarted: true,

@@ -269,6 +269,7 @@ export function ViewSwitcher({
   ambient,
   focus,
   presenter,
+  hideComposer,
   miniWindow,
   paneSessions,
 }: {
@@ -280,6 +281,8 @@ export function ViewSwitcher({
   focus?: Toggle;
   /** Presenter mode (presenter.ts), on top of whichever view is chosen; Reset leaves it as it is. */
   presenter?: Toggle;
+  /** Agent View's composer kept out of the way until asked for (button or /); install-wide, off by default. */
+  hideComposer?: Toggle;
   /** The always-on-top Orchestrate mini window (orchestrateMini.ts); absent without the desktop bridge. */
   miniWindow?: Toggle;
   /** Lets each pane in a split be pinned to another session (panePins.ts); without it every pane follows. */
@@ -436,6 +439,25 @@ export function ViewSwitcher({
                   </Typography>
                 </Box>
                 {presenter.on && <CheckIcon />}
+              </MenuItem>
+            </>
+          )}
+          {hideComposer && (
+            <>
+              <ListDivider />
+              <MenuItem
+                role="menuitemcheckbox"
+                aria-checked={hideComposer.on}
+                onClick={() => hideComposer.onToggle(!hideComposer.on)}
+                data-testid="orchestrator-hide-composer-toggle"
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography level="body-sm">Hide composer</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    Give the stage the room; bring it back with Message or /
+                  </Typography>
+                </Box>
+                {hideComposer.on && <CheckIcon />}
               </MenuItem>
             </>
           )}

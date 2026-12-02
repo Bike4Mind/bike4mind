@@ -77,6 +77,18 @@ export function adminTextModerationReviewPath(): string {
   return `/admin?${params.toString()}`;
 }
 
+/** Admin console Detections tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_SHADOW_DETECTIONS_TAB_SLUG = 'shadow-detections';
+/** Narrows the Detections tab to one detector (apps/client/app/components/admin/shadowDetectionSearch.ts). */
+export const SHADOW_DETECTION_DETECTOR_PARAM = 'detectionDetector';
+
+/** Deep link to the Detections tab, which opens on ungraded detections, optionally narrowed to one detector. */
+export function adminShadowDetectionsPath(detector?: string): string {
+  const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_SHADOW_DETECTIONS_TAB_SLUG });
+  if (detector) params.set(SHADOW_DETECTION_DETECTOR_PARAM, detector);
+  return `/admin?${params.toString()}`;
+}
+
 /** Admin console Dead letters tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
 export const ADMIN_DLQ_REPLAY_TAB_SLUG = 'dlq-replay';
 /** Preselects one queue on the Dead letters tab, by its DLQ registry label. */

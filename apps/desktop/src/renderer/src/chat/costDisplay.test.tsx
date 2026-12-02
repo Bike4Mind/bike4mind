@@ -88,6 +88,7 @@ function CostSurfaces({ composer = false }: { composer?: boolean }) {
         pick: async () => undefined,
         remove: () => undefined,
         clear: () => undefined,
+        restore: () => undefined,
       }}
       onSend={() => undefined}
       onStop={() => undefined}

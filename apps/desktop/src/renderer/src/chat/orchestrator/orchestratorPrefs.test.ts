@@ -16,10 +16,12 @@ import {
   readIntroSeen,
   readLayout,
   readPresenter,
+  readHideComposer,
   readSurface,
   readView,
   writeAmbient,
   writePresenter,
+  writeHideComposer,
   writeAmbientHintSeen,
   writeDockOpen,
   writeFinaleSeen,
@@ -366,6 +368,16 @@ describe('orchestratorPrefs', () => {
       expect(readPresenter()).toBe(true);
       writePresenter(false);
       expect(readPresenter()).toBe(false);
+    });
+  });
+
+  describe('hide composer', () => {
+    it('is off until turned on, and remembers both ways', () => {
+      expect(readHideComposer()).toBe(false);
+      writeHideComposer(true);
+      expect(readHideComposer()).toBe(true);
+      writeHideComposer(false);
+      expect(readHideComposer()).toBe(false);
     });
   });
 });

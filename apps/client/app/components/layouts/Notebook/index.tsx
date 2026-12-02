@@ -28,6 +28,7 @@ import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.gener
 import { edgeToEdgePaths, isEdgeToEdgePath } from '@client/app/utils/premiumEdgeToEdge';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { COOKIE_BANNER_SPACE, VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 import { routeHeading } from './routeHeading';
 import { useSignupGrantHeartbeat } from '@client/app/hooks/useSignupGrantHeartbeat';
 
@@ -245,7 +246,7 @@ const SideNavWrapper: FC<{ children: ReactNode }> = ({ children }) => {
                 top: 0,
                 left: 0,
                 height: VIEWPORT_ABOVE_COOKIE_BANNER,
-                zIndex: 'var(--joy-zIndex-drawer, 1200)',
+                zIndex: NAV_DRAWER_Z_INDEX,
               }),
           })}
           xs={openSideNav ? 12 : 0}

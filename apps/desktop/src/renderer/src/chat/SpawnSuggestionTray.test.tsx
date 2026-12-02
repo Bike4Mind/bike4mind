@@ -52,6 +52,7 @@ const draft: AttachmentDraft = {
   attachFilePath: async () => {},
   remove: () => {},
   clear: () => {},
+  restore: () => {},
 };
 
 let root: Root | null = null;

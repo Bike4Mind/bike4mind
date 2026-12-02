@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -22,6 +22,7 @@ import type {
   TutorialTransport,
 } from './types';
 import { useTutorialHost } from './hostBase';
+import { promptTurnState } from './promptTurn';
 import { StepFallback } from './steps/StepFallback';
 import { useTutorialStore, useTutorialStoreApi } from './useTutorialStore';
 
@@ -135,7 +136,7 @@ export function TutorialRunner({
   script,
   steps: stepsProp,
   transport: transportProp,
-  quests,
+  quests: sessionQuests,
   onStartModule,
   onExit,
   landOn,
@@ -149,6 +150,16 @@ export function TutorialRunner({
   const transport = transportProp ?? host.transport;
   const store = useTutorialStoreApi();
   const active = useTutorialStore(state => (state.active?.moduleId === script.id ? state.active : null));
+  // A resume names the tour prompts that missed their recorded reply; they count neither as foreign nor as sent.
+  // Only while unmarked: a copy still in flight at the resume can yet land with its turn's marker.
+  const settledQuestIds = active?.settledQuestIds;
+  const quests = useMemo(
+    () =>
+      settledQuestIds?.length
+        ? sessionQuests?.filter(q => !settledQuestIds.includes(q.id) || markedTurn(q) !== undefined)
+        : sessionQuests,
+    [sessionQuests, settledQuestIds]
+  );
   const step = active ? script.steps.find(s => s.id === active.stepId) : undefined;
   const [anchorOverride, setAnchorOverride] = useState<
     ({ stepId: string; testid: string | undefined } & TutorialAnchorOptions) | null
@@ -341,12 +352,11 @@ export function TutorialRunner({
     skipping.current = true;
     try {
       const turn = step.turn;
-      const seeded = turn !== undefined && (quests ?? NO_QUESTS).some(q => markedTurn(q) === turn);
-      const sentByUser =
-        Boolean(step.prompt) && (quests ?? NO_QUESTS).some(q => q.prompt && samePrompt(q.prompt, step.prompt!));
+      // A send that failed never took the turn, so it is seeded like an unsent one; a copy in flight takes it itself.
+      const state = promptTurnState(step, quests ?? NO_QUESTS);
       // Wait out a pending jump so seeded turns land in order.
       await jumpInFlight.current;
-      if (turn !== undefined && !seeded && !sentByUser) await advance(turn);
+      if (turn !== undefined && (state === 'unsent' || state === 'failed')) await advance(turn);
       const after = store.getState().active;
       // The walk may have ended or moved on while the turn was seeded.
       if (after?.moduleId !== script.id || after.stepId !== step.id) return;

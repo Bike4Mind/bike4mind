@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-const SPREAD = '...contributedSecretEnvironment(),';
+const SPREAD = /^\.\.\.contributedSecretEnvironment\(.*\),$/;
 
 describe('contributedSecretEnvironment placement', () => {
   it.each(['agentExecutor.ts', 'chatCompletion.ts'])('%s spreads it before every other environment key', file => {
@@ -20,6 +20,6 @@ describe('contributedSecretEnvironment placement', () => {
       .split('\n')
       .map(line => line.trim())
       .find(line => line !== '' && !line.startsWith('//'));
-    expect(first).toBe(SPREAD);
+    expect(first).toMatch(SPREAD);
   });
 });

@@ -1,5 +1,15 @@
 # @bike4mind/infra
 
+## 8.0.0
+
+### Major Changes
+
+- [#9134](https://github.com/Bike4Mind/bike4mind/pull/9134) [`0665f05`](https://github.com/Bike4Mind/bike4mind/commit/0665f0542a4a90b8263b95d6caa91d03cd7a38cf) Thanks [@vinchi777](https://github.com/vinchi777)! - remove AWS DocumentDB support
+
+### Minor Changes
+
+- [#9264](https://github.com/Bike4Mind/bike4mind/pull/9264) [`0c44ba5`](https://github.com/Bike4Mind/bike4mind/commit/0c44ba55ae238fe8b4771ec00bdbd6b597b75e3c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - deliver contributed secrets to the chat service through SSM task secrets
+
 ## 7.4.0
 
 ### Minor Changes

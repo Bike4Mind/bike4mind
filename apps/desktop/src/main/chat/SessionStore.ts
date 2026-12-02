@@ -141,6 +141,8 @@ export interface CreateOptions {
   grantedDirectories?: string[];
   /** A name chosen up front, locked exactly as `rename` locks one. */
   title?: string;
+  /** A thread to start from: a local copy of a synced web chat (ChatService.continueAsLocalCopy). */
+  messages?: readonly ChatMessage[];
 }
 
 /**
@@ -747,7 +749,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(options.workerSelection ? { workerSelection: modelSelectionSchema.parse(options.workerSelection) } : {}),
       ...(options.workerTask ? { workerTask: workerTaskSchema.parse(options.workerTask) } : {}),
-      messages: [],
+      messages: options.messages ? structuredClone([...options.messages]) : [],
     };
     const family =
       origin && studioIdSchema.safeParse(origin.parentSessionId).success
