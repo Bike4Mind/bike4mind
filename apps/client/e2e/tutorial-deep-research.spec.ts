@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { settingsMap } from '@bike4mind/common';
 import { test } from './waf-test';
 import { apiGetAdminSettings, apiUpdateAdminSetting } from './helpers/api';
 import { isSharedRealEnv } from './helpers/env';
@@ -30,7 +31,9 @@ test.describe('deep research tutorial', () => {
     let allOn = true;
     flipped = true;
     for (const flag of FLAGS) {
-      prior.set(flag, settings.get(flag));
+      // An unset setting is absent from the fetch, not false, so restoring it as false would leave a
+      // flag that ships on (EnableDeepResearch) switched off here. Same idiom as free-tier-limits.spec.ts.
+      prior.set(flag, settings.has(flag) ? settings.get(flag) : settingsMap[flag].defaultValue);
       if (settings.get(flag) !== true) allOn = false;
       await apiUpdateAdminSetting(request, adminToken, flag, true);
     }
@@ -42,7 +45,7 @@ test.describe('deep research tutorial', () => {
   test.afterAll(async ({ request }) => {
     if (!flipped) return;
     const adminToken = getTestUsers().admin.accessToken;
-    for (const [flag, value] of prior) await apiUpdateAdminSetting(request, adminToken, flag, value ?? false);
+    for (const [flag, value] of prior) await apiUpdateAdminSetting(request, adminToken, flag, value);
   });
 
   const card = (page: Page) => page.getByTestId('tutorial-coach-card');

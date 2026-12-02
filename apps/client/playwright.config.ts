@@ -9,8 +9,23 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const adminAuthFile = './e2e/.auth/admin.json';
 
+/**
+ * One per-spec project. `after` names projects that must finish before this one starts, for specs that
+ * cannot share a global admin setting. Stated as a type so the accepted keys are in one place; note this
+ * file sits outside every tsconfig (apps/client excludes it, e2e/tsconfig covers only e2e/), so nothing
+ * checks it today and a mistyped key here is still silently ignored.
+ */
+type SpecProject = {
+  name: string;
+  setupMatch: RegExp;
+  testMatch: RegExp;
+  auth: string;
+  skipWarmup?: boolean;
+  after?: string[];
+};
+
 // Per-spec projects: each spec gets its own isolated setup + test user
-const specProjects = [
+const specProjects: readonly SpecProject[] = [
   // notebook first — its credits tests must run before prompts can exhaust the global timeout
   {
     name: 'notebook',
@@ -302,17 +317,15 @@ const config = defineConfig({
       ],
     },
     // Per-spec test projects (each depends on its own setup, plus any `after` projects)
-    ...specProjects.map(
-      ({ name, testMatch, auth, after }: { name: string; testMatch: RegExp; auth: string; after?: string[] }) => ({
-        name,
-        use: {
-          ...devices['Desktop Chrome'],
-          storageState: auth,
-        },
-        dependencies: [`setup-${name}`, ...(after ?? [])],
-        testMatch: [testMatch],
-      })
-    ),
+    ...specProjects.map(({ name, testMatch, auth, after }) => ({
+      name,
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: auth,
+      },
+      dependencies: [`setup-${name}`, ...(after ?? [])],
+      testMatch: [testMatch],
+    })),
     // Model discovery for the CI full-matrix job (AI_LATENCY_RUN only). Reuses the
     // short-answers test user/auth so it sees the same modal a latency spec would.
     ...(process.env.AI_LATENCY_RUN === 'true'
