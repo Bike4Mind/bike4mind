@@ -140,6 +140,8 @@ describe('composeHost with headless dependencies', () => {
       'sessionSettings',
       'turnRevision',
       'clientRequests',
+      'localUsage',
+      'turnCursor',
     ]);
     const options = lastRuntimeOptions();
     expect(options.machine).toBeUndefined();

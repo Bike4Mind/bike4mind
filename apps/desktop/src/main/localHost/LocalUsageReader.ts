@@ -2,11 +2,13 @@ import { localUsageReadFailed, type LocalUsageResult, type UsageWindowId } from 
 import type { HostClient } from '@shared/hostClient';
 
 export const LOCAL_USAGE_UNAVAILABLE = 'Local model usage is not available on this host.';
+export const LOCAL_HOST_NOT_CONNECTED = "This computer's sessions are not connected yet; try again in a moment.";
 
 export type LocalUsageReaderDeps = {
   client: Pick<HostClient, 'request'>;
   hostId: string;
-  /** Whether the host is connected and serves usage/local (capability `localUsage`). */
+  connected(): boolean;
+  /** Whether the connected host serves usage/local (capability `localUsage`). */
   serves(): boolean;
 };
 
@@ -18,6 +20,7 @@ export class LocalUsageReader {
   constructor(private readonly deps: LocalUsageReaderDeps) {}
 
   async usage(window: UsageWindowId, force: boolean): Promise<LocalUsageResult> {
+    if (!this.deps.connected()) return { ok: false, error: LOCAL_HOST_NOT_CONNECTED };
     if (!this.deps.serves()) return { ok: false, error: LOCAL_USAGE_UNAVAILABLE };
     try {
       return await this.deps.client.request(this.deps.hostId, 'usage/local', { window, ...(force ? { force } : {}) });

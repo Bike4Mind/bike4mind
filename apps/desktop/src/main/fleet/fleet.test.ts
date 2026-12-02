@@ -931,6 +931,25 @@ describe('ActivityRecorder', () => {
     ({ sessionId: SESSION, messageId: 'reply-1', ...event }) as ChatStreamEvent;
 
   describe('ActivityRecorder', () => {
+    it('records a turn followed again from its start once: same start time, each tool once', async () => {
+      const { recorder, recorded, advance } = setup();
+      const tool = ev({ type: 'tool-end', call: call({ startedAt: T0 + 1000, endedAt: T0 + 4000 }) });
+      recorder.observe(ev({ type: 'start' }));
+      recorder.observe(tool);
+      advance(10_000);
+      // The follow is lost and taken up again: the host replays the turn from its start.
+      recorder.observe(ev({ type: 'start' }));
+      recorder.observe(tool);
+      advance(20_000);
+      recorder.observe(ev({ type: 'done', content: 'ok' }));
+      await waitFor(() => expect(recorded.some(event => event.type === 'session')).toBe(true));
+      expect(recorded.filter(event => event.type === 'tool')).toHaveLength(1);
+      expect(recorded.find(event => event.type === 'session')).toMatchObject({
+        occurredAt: new Date(T0).toISOString(),
+        durationMs: 30_000,
+      });
+    });
+
     it('turns a reply into session, tool and repository events, metadata only', async () => {
       const { recorder, recorded, advance } = setup();
       recorder.observe(ev({ type: 'start' }));

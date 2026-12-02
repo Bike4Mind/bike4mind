@@ -89,8 +89,15 @@ describe("main's session consumers", () => {
     }
   );
 
-  it('catches a direct import of the chat service', () => {
-    const graph = reachable(join(MAIN, 'chat', 'index.ts'));
-    expect([...graph.keys()].some(isForbidden)).toBe(true);
+  const fixture = (name: string) => join(MAIN, 'localHost', '__fixtures__', 'importGuard', `${name}.ts`);
+  const forbiddenIn = (entry: string) =>
+    [...reachable(entry).keys()].filter(isForbidden).map(file => relative(SRC, file));
+
+  it("catches a consumer's own type import of the chat service", () => {
+    expect(forbiddenIn(fixture('typeOnly'))).toContain('main/chat/ChatService.ts');
+  });
+
+  it('catches the chat service reached through a value import of another module', () => {
+    expect(forbiddenIn(fixture('throughRelay'))).toContain('main/chat/ChatService.ts');
   });
 });

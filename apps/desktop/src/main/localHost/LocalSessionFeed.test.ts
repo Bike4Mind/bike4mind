@@ -185,6 +185,29 @@ describe('LocalSessionFeed', () => {
     expect(feed.followedSessions()).toEqual([]);
   });
 
+  it("reads the sessions again, forgetting the last account's, when the host switches account", async () => {
+    const { feed, host, setConnected, setStatuses, settle, availability } = setup();
+    await setConnected(true);
+    setStatuses([{ sessionId: 'b', status: 'needs-action' }]);
+    host.notify('host/stateChanged', { account: null });
+    await settle();
+    expect(feed.sessionStatuses()).toEqual([{ sessionId: 'b', status: 'needs-action' }]);
+    expect(host.calls('session/unsubscribe')).toEqual([{ sessionId: 'a' }]);
+    expect(availability).toEqual([true, false, true]);
+  });
+
+  it('leaves a follow in flight alone when the connection asks to resync it', async () => {
+    const { host, setConnected, settle } = setup();
+    let answerCursor: (value: unknown) => void = () => undefined;
+    host.handle('session/turnCursor', () => new Promise(resolve => (answerCursor = resolve)));
+    await setConnected(true);
+    host.notify('session/resyncRequired', { sessionId: 'a' });
+    answerCursor({ turnStart: { epoch: EPOCH, seq: 2 } });
+    await settle();
+    expect(host.calls('session/turnCursor')).toHaveLength(1);
+    expect(host.calls('session/subscribe')).toHaveLength(1);
+  });
+
   it('answers an approval through request/respond', async () => {
     const { feed, host, setConnected } = setup();
     await setConnected(true);

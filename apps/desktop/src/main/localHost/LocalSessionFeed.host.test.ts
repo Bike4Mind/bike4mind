@@ -258,6 +258,17 @@ describe('LocalSessionFeed on the host protocol', () => {
     expect(feed.followedSessions()).toEqual([]);
   });
 
+  it('keeps a status change the host sent while it was reading the sessions at connect', async () => {
+    const { feed, host, afterAnswer, count, setConnected } = setup();
+    host.startTurn('a', 'r1');
+    // The turn ends while the session list is on its way back.
+    afterAnswer.set('session/list', () => host.endTurn('a', 'r1'));
+    await setConnected(true);
+    expect(feed.sessionStatuses()).toEqual([]);
+    expect(feed.followedSessions()).toEqual([]);
+    expect(count('session/subscribe')).toBe(0);
+  });
+
   it('drops text and reasoning deltas, so main does no per-token work', async () => {
     const { host, types, setConnected, settle } = setup();
     await setConnected(true);

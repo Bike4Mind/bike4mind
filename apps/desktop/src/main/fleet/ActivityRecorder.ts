@@ -44,6 +44,11 @@ interface OpenTurn {
  */
 export class ActivityRecorder {
   private readonly turns = new Map<string, OpenTurn>();
+  /**
+   * The tool calls recorded per reply. Following a turn again after a lost resume replays it from
+   * its `start`, so an event seen twice is recorded once.
+   */
+  private readonly recordedTools = new Map<string, { seenAt: number; callIds: Set<string> }>();
 
   constructor(private readonly deps: ActivityRecorderDeps) {}
 
@@ -63,6 +68,8 @@ export class ActivityRecorder {
     if (!isActivityId(event.sessionId)) return;
 
     if (event.type === 'start') {
+      // A replayed start keeps the turn it opened, and the time it was first seen.
+      if (this.turns.has(event.messageId)) return;
       this.prune();
       this.turns.set(event.messageId, {
         sessionId: event.sessionId,
@@ -89,6 +96,7 @@ export class ActivityRecorder {
         if (turn) turn.edited = true;
       }
       if (call.startedAt === undefined || call.endedAt === undefined || call.status === 'denied') return;
+      if (!this.firstSighting(event.messageId, call.id)) return;
       this.deps.record([
         {
           eventId: this.id(),
@@ -104,6 +112,7 @@ export class ActivityRecorder {
 
     if (event.type === 'done' || event.type === 'error') {
       const turn = this.turns.get(event.messageId);
+      this.recordedTools.delete(event.messageId);
       if (!turn) return;
       this.turns.delete(event.messageId);
       const final = event.type === 'done' ? event.usage : undefined;
@@ -139,11 +148,22 @@ export class ActivityRecorder {
     if (this.deps.enabled()) this.deps.record(events);
   }
 
+  private firstSighting(messageId: string, callId: string): boolean {
+    const reply = this.recordedTools.get(messageId) ?? { seenAt: this.now(), callIds: new Set<string>() };
+    this.recordedTools.set(messageId, reply);
+    if (reply.callIds.has(callId)) return false;
+    reply.callIds.add(callId);
+    return true;
+  }
+
   /** A reply that never reported an end must not hold its entry forever. */
   private prune(): void {
     const cutoff = this.now() - MAX_DURATION_MS;
     for (const [messageId, turn] of this.turns) {
       if (turn.startedAt < cutoff) this.turns.delete(messageId);
+    }
+    for (const [messageId, reply] of this.recordedTools) {
+      if (reply.seenAt < cutoff) this.recordedTools.delete(messageId);
     }
   }
 }

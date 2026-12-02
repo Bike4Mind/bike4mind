@@ -76,6 +76,11 @@ export function registerLocalHost(manager: ConnectionManager, log: (message: str
     log,
   });
   feed.start();
-  const usage = new LocalUsageReader({ client, hostId: LOCAL_HOST_ID, serves: () => serves('usage/local') });
+  const usage = new LocalUsageReader({
+    client,
+    hostId: LOCAL_HOST_ID,
+    connected,
+    serves: () => serves('usage/local'),
+  });
   return { sessions: feed, usage };
 }

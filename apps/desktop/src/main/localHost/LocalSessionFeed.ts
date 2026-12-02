@@ -94,13 +94,18 @@ export class LocalSessionFeed implements LocalSessions {
       // The connection could not replay a followed session after a reconnect (the host restarted,
       // or the events were no longer held): follow its turn again from wherever it starts now.
       client.onNotification('session/resyncRequired', ({ sessionId }, hostId) => {
-        if (hostId !== this.deps.hostId || !this.followed.delete(sessionId)) return;
+        // While `subscribing`, the follow in flight already reads where the turn starts now.
+        if (hostId !== this.deps.hostId || this.followed.get(sessionId) !== 'subscribed') return;
+        this.followed.delete(sessionId);
         const status = this.statuses.get(sessionId);
         if (this.isAvailable && status && mayRunTurn(status)) void this.follow(sessionId, this.generation);
       }),
-      // Another account on the host is another set of sessions.
+      // Another account on the host is another set of sessions: forget this one's and read again.
       client.onNotification('host/stateChanged', (_params, hostId) => {
-        if (hostId === this.deps.hostId && this.isAvailable) void this.refreshList(this.generation);
+        if (hostId !== this.deps.hostId || !this.deps.connection.connected()) return;
+        this.summaries.clear();
+        this.connectionChanged(false);
+        this.connectionChanged(true);
       })
     );
     if (connection.connected()) this.connectionChanged(true);
@@ -196,10 +201,10 @@ export class LocalSessionFeed implements LocalSessions {
     let statuses: ChatSessionStatusEvent[];
     let sessions: ChatSessionSummary[];
     try {
-      [{ statuses }, { sessions }] = await Promise.all([
-        this.deps.client.request(this.deps.hostId, 'session/statuses'),
-        this.deps.client.request(this.deps.hostId, 'session/list'),
-      ]);
+      // Statuses last and applied in the same task as their answer: a status change the host sent
+      // before that answer is in it, and one sent after arrives once the snapshot is in place.
+      ({ sessions } = await this.deps.client.request(this.deps.hostId, 'session/list'));
+      ({ statuses } = await this.deps.client.request(this.deps.hostId, 'session/statuses'));
     } catch (error) {
       if (generation !== this.generation) return;
       this.deps.log(`LOCAL HOST: could not read sessions after connecting: ${describe(error)}`);
@@ -245,14 +250,6 @@ export class LocalSessionFeed implements LocalSessions {
       this.deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
     clearTimer(this.retryTimer);
     this.retryTimer = null;
-  }
-
-  private async refreshList(generation: number): Promise<void> {
-    try {
-      await this.listSessions();
-    } catch (error) {
-      if (generation === this.generation) this.deps.log(`LOCAL HOST: could not list sessions: ${describe(error)}`);
-    }
   }
 
   private statusChanged(event: ChatSessionStatusEvent): void {

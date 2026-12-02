@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHostClient } from './__fixtures__/fakeHostClient';
-import { LOCAL_USAGE_UNAVAILABLE, LocalUsageReader } from './LocalUsageReader';
+import { LOCAL_HOST_NOT_CONNECTED, LOCAL_USAGE_UNAVAILABLE, LocalUsageReader } from './LocalUsageReader';
 
-function setup(serves: boolean) {
+function setup(serves: boolean, connected = true) {
   const host = fakeHostClient('local');
-  const reader = new LocalUsageReader({ client: host.client, hostId: 'local', serves: () => serves });
+  const reader = new LocalUsageReader({
+    client: host.client,
+    hostId: 'local',
+    connected: () => connected,
+    serves: () => serves,
+  });
   return { host, reader };
 }
 
@@ -21,6 +26,12 @@ describe('LocalUsageReader', () => {
   it('says it is not available, and asks nothing, when the host does not serve it', async () => {
     const { host, reader } = setup(false);
     expect(await reader.usage('last-24-hours', false)).toEqual({ ok: false, error: LOCAL_USAGE_UNAVAILABLE });
+    expect(host.requests).toEqual([]);
+  });
+
+  it('says the host is not connected, rather than that it lacks the method, while it is down', async () => {
+    const { host, reader } = setup(false, false);
+    expect(await reader.usage('last-24-hours', false)).toEqual({ ok: false, error: LOCAL_HOST_NOT_CONNECTED });
     expect(host.requests).toEqual([]);
   });
 

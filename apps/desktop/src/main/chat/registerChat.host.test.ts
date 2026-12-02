@@ -103,6 +103,7 @@ describe('registerChat composes the local host', () => {
       'local',
       'mcp',
       'media',
+      'modelServerNames',
       'modelSettings',
       'models',
       'permissions',

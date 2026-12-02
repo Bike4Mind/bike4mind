@@ -197,7 +197,7 @@ describe('the menu-bar item on the local host connection', () => {
     await setConnected(false);
     expect(shown().title).toBe('');
     expect(approvals(shown())).toEqual([]);
-    expect(shown().items[0]).toEqual({ kind: 'header', label: "Connecting to this computer's sessions…" });
+    expect(shown().items[0]).toEqual({ kind: 'header', label: "Connecting to this computer's sessions\u2026" });
 
     // While away the approval was answered and the root started asking: no notification says so.
     messages.set('agent', []);
