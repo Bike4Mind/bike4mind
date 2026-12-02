@@ -40,6 +40,7 @@ import { sessionScopeForChat } from '../main/chat/sessionScope';
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
+import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -86,6 +87,9 @@ const PREFERRED_MODEL: string = ChatModels.CLAUDE_5_OPUS;
  * SessionStore - so this only reaches a conversation that has never been given one.
  */
 const REASONING_EFFORT = parseReasoningEffortSetting(process.env.B4M_DESKTOP_REASONING_EFFORT);
+
+/** A local override of the approval judge setting; see parseApprovalJudgeOverride. */
+const APPROVAL_JUDGE_OVERRIDE = parseApprovalJudgeOverride(process.env.B4M_DESKTOP_APPROVAL_JUDGE);
 
 /** Local overrides of the server's deferred tool loading setting; see parseDeferredToolsOverride. */
 const DEFERRED_TOOLS_OVERRIDE = parseDeferredToolsOverride(
@@ -199,6 +203,10 @@ export class HostRuntime {
     keepSessionWritesIn(this.store);
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
+    const approvalJudge = new ApprovalJudgePreference(
+      join(dataDirectory, 'approval-judge.json'),
+      APPROVAL_JUDGE_OVERRIDE
+    );
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is
@@ -263,6 +271,7 @@ export class HostRuntime {
       preferredModel: PREFERRED_MODEL,
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
+      approvalJudge: () => approvalJudge.read(),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
