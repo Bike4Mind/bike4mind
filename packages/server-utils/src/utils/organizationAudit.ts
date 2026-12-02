@@ -4,7 +4,7 @@ import {
   ORGANIZATION_AUDIT_ACTIONS,
   OrganizationAuditEventModel,
   type OrganizationAuditAction,
-} from '@bike4mind/database/infra';
+} from '@bike4mind/database/models/infra/admin/OrganizationAuditEventModel';
 
 // Readers match organizationId by exact string, so an ObjectId spelled in upper-case hex would file
 // the event where the org's own audit view never looks.

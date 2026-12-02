@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   claimFindByLakeId: vi.fn(),
   exchangeInstallerCode: vi.fn(),
   listInstallerVisibleRepositories: vi.fn(),
+  getTokenUser: vi.fn(async () => ({ id: 555, login: 'octo' })),
   listUserInstallations: vi.fn(),
   revokeInstallerToken: vi.fn(),
   getInstallation: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock('./lakeAppClient', async importOriginal => {
     ...actual,
     exchangeInstallerCode: h.exchangeInstallerCode,
     listInstallerVisibleRepositories: h.listInstallerVisibleRepositories,
+    getTokenUser: h.getTokenUser,
     listUserInstallations: h.listUserInstallations,
     revokeInstallerToken: h.revokeInstallerToken,
     getInstallation: h.getInstallation,
@@ -784,6 +786,7 @@ describe('completeGitHubLakeConnection', () => {
         repositoryId: REPO.id,
         repositoryFullName: REPO.fullName,
         connectedBy: USER.id,
+        connectedByGitHubId: 555,
       })
     );
     expect(result).toEqual({ id: 'conn1', repositoryId: REPO.id, repositoryFullName: REPO.fullName });

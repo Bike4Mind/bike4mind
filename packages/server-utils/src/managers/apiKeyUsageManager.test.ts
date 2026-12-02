@@ -6,7 +6,7 @@ const { createMock, beginMock, finishMock } = vi.hoisted(() => ({
   beginMock: vi.fn(),
   finishMock: vi.fn(),
 }));
-vi.mock('@bike4mind/database/auth', () => ({
+vi.mock('@bike4mind/database/models/auth/ApiKeyUsageLogModel', () => ({
   apiKeyUsageLogRepository: {
     create: createMock,
     beginCompletionObservation: beginMock,

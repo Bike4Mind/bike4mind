@@ -21,6 +21,7 @@ import {
 } from '@server/services/publish';
 // From the module, not the barrel: tests that hand-build a partial barrel mock (limits.test.ts) do not export these.
 import { planPublishVersions, versionsPushUpdate } from '@server/services/publish/planPublishVersions';
+import { mayManagePublication } from '@server/services/publish/publicationControl';
 
 /**
  * POST /api/publish/[publicId]/restore[?sha={version}] - roll a published bundle
@@ -68,8 +69,8 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).lean<RestoreArtifactLean>();
   if (!artifact) return res.status(404).json({ error: 'Not found' });
 
-  if (artifact.ownerId !== String(req.user.id) && !req.user.isAdmin) {
-    return res.status(403).json({ error: 'Only the owner may restore this artifact' });
+  if (!(await mayManagePublication(artifact, req.user))) {
+    return res.status(403).json({ error: "You don't have permission to manage this page" });
   }
   if (artifact.source.kind !== 'bundle') {
     return res.status(400).json({ error: 'Only bundle artifacts can be restored' });

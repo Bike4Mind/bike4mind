@@ -170,7 +170,10 @@ export function ModelDetailView({
           label="Rank"
           value={model.rank === null ? 'Unranked' : `${model.rank}${model.rankProvisional ? ' (provisional)' : ''}`}
         />
-        <StatTile label="Price /1M in/out" value={priceSummary(model.price, model.type)} />
+        <StatTile
+          label="Price /1M in/out"
+          value={priceSummary(model.price, model.type, model.offPeakMultiplier !== undefined)}
+        />
         <StatTile
           label="Access"
           value={summary.label}

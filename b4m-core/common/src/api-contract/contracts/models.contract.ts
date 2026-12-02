@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts
@@ -5,6 +6,18 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import { ApiErrorSchema } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import { ListModelsResponseSchema } from '../../schemas/publicModel';
+
+/** The pagination convention plus the organization a later call will bill, whose model policy filters the list. */
+const ListModelsQuerySchema = PaginationQuerySchema.extend({
+  organization_id: z
+    .string()
+    .regex(/^[0-9a-f]{24}$/, 'organization_id must be an organization id')
+    .optional()
+    .describe(
+      'List the models a call billed to this organization can use (its model policy applies). Omitted: ' +
+        'the organization a call with no `organization_id` bills. You must be a member.'
+    ),
+});
 
 /**
  * Contract for GET /api/v1/models. Not an alias of the unversioned `GET /api/models`: that
@@ -32,7 +45,7 @@ export const listModelsContract = defineEndpoint({
   tags: ['Models'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
-  queryParams: PaginationQuerySchema,
+  queryParams: ListModelsQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {
     200: {
@@ -106,6 +119,16 @@ export const listModelsContract = defineEndpoint({
         ],
         next_cursor: null,
       },
+    },
+    400: {
+      description: "The organization-billed API key's organization no longer exists, or its holder left it.",
+      schema: ApiErrorSchema,
+    },
+    403: {
+      description:
+        'The caller cannot bill the named `organization_id`, or an organization-billed API key named another ' +
+        'one (`errorCode: "billing_organization_mismatch"`).',
+      schema: ApiErrorSchema,
     },
     422: {
       description:

@@ -1,4 +1,6 @@
-import { FabFile, Quest, Session, questRepository, sessionRepository } from '@bike4mind/database';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { Quest, questRepository } from '@bike4mind/database/models/content/QuestModel';
 import { getGeneratedImageStorage } from '../utils/storage/index';
 import { enqueueGeneratedMediaPurge } from './generatedMediaPurgeQueue';
 import type { MinimalLogger } from '../services/publish/minimalLogger';

@@ -124,25 +124,18 @@ describe('alert ownership and subject erasure fences', () => {
     expect(await claim(user.toHexString())).toEqual({ claimed: false });
     expect((await User.findById(user).lean())?.__v).toBe(7);
   });
-  it('does not write claims before unique-index initialization completes or after it fails', async () => {
-    let release: () => void = () => {
-      throw new Error('Barrier uninitialized');
-    };
-    const barrier = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const initialized = vi.spyOn(OrgAlertNotificationModel, 'init').mockImplementationOnce(async () => {
-      await barrier;
-      return OrgAlertNotificationModel;
-    });
+  it('does not write claims while the unique index is missing', async () => {
+    await OrgAlertNotificationModel.collection.dropIndex('organizationId_1_kind_1_scope_1_periodKey_1');
+    // As where the DatabaseMigrator builds indexes: init() builds nothing on the request path.
+    vi.spyOn(OrgAlertNotificationModel, 'init').mockResolvedValue(OrgAlertNotificationModel);
+    // A passing index check is cached per process, so a fresh module starts without one.
+    vi.resetModules();
+    const fresh = await import('../models/infra/admin/OrgAlertNotificationModel');
     const write = vi.spyOn(OrgAlertNotificationModel, 'findOneAndUpdate');
-    const pending = claim();
-    await Promise.resolve();
+    const input = { organizationId: orgId, kind: 'member_cap' as const, scope: 'organization', periodKey: '2026-11' };
+    await expect(fresh.orgAlertNotificationRepository.claim(input)).rejects.toThrow('is not built yet');
     expect(write).not.toHaveBeenCalled();
-    release();
-    expect((await pending).claimed).toBe(true);
-    initialized.mockRejectedValueOnce(new Error('index unavailable'));
-    await expect(claim()).rejects.toThrow('index unavailable');
-    expect(write).toHaveBeenCalledTimes(1);
+    await OrgAlertNotificationModel.ensureIndexes();
+    expect((await fresh.orgAlertNotificationRepository.claim(input)).claimed).toBe(true);
   });
 });

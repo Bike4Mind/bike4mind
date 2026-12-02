@@ -3,14 +3,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 const { mockRevokeSession } = vi.hoisted(() => ({ mockRevokeSession: vi.fn() }));
 
 vi.mock('@bike4mind/database', () => ({ authSessionRepository: {}, realtimeConnectionRepository: {} }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    authSessionService: { revokeSession: (...a: unknown[]) => mockRevokeSession(...a) },
-    // The real rule, so the refusal this guard mirrors cannot drift from the account-state source.
-    userService: { accountBlockReasons: actual.userService.accountBlockReasons },
-  };
-});
+vi.mock('@bike4mind/services', () => ({
+  authSessionService: { revokeSession: (...a: unknown[]) => mockRevokeSession(...a) },
+}));
 
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { refuseBlockedRotatedSession } from './refreshAccountGate';

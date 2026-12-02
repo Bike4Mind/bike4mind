@@ -9,6 +9,7 @@ import {
 } from '../../../../packages/database/src/__test__/createMongoServer';
 import {
   AuthSessionModel,
+  LakeFollow,
   McpConnection as McpConnectionModel,
   McpServer,
   OAuthGrantModel,
@@ -127,6 +128,7 @@ async function seedAccount() {
     expiresAt: future,
   });
   await McpServer.create({ name: 'github', userId, enabled: true, env: [] });
+  await LakeFollow.create({ userId, dataLakeId: `lake-${tag}`, source: 'user' });
   await TrustedDeviceModel.create({
     userId,
     tokenHash: `td-${tag}`,
@@ -175,6 +177,7 @@ describe('requestAccountDeletion', () => {
     expect(await OAuthGrantModel.countDocuments({ userId, revokedAt: null })).toBe(0);
     expect(await OAuthRefreshTokenModel.countDocuments({ userId, revokedAt: null })).toBe(0);
     expect(await McpServer.countDocuments({ userId })).toBe(0);
+    expect(await LakeFollow.countDocuments({ userId })).toBe(0);
     expect(h.revokeGrants).toHaveBeenCalledWith(userId, expect.anything(), logger, 'deletion-pending user');
 
     expect(h.cancelSubscriptions).toHaveBeenCalledWith({ userId, reason: 'deletion_requested' }, logger);

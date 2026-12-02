@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   ISlackChannelApiPostingUpdate,
   ISlackChannelConfig,

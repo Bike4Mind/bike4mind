@@ -626,7 +626,7 @@ export function ModelListSection() {
       label: 'Price /1M in/out',
       width: '12rem',
       render: row => {
-        const price = priceSummary(row.price, row.type);
+        const price = priceSummary(row.price, row.type, row.offPeakMultiplier !== undefined);
         return price === '-' ? EMPTY_CELL : price;
       },
     },

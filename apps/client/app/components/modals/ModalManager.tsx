@@ -15,6 +15,8 @@ import { useFirstSignupSession } from '@client/app/hooks/useFirstSignupSession';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { isAnyModalDialogOpen } from '@client/app/utils/anyDialogOpen';
 import { wasGearsDiscoveryShown } from './whatsNewSession';
+import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
+import { isCoreTutorialOfferWaiting, isCoreTutorialWalkActive } from '@client/app/components/tutorial/core/walkActive';
 
 // Reducer types and function
 
@@ -139,6 +141,13 @@ const ModalManager: React.FC = () => {
   // boolean keeps re-renders minimal, and the effect re-runs (deferring the open until idle) when
   // streaming ends because `isStreaming` is in its dependency array.
   const isStreaming = useStreamingState(s => s.isAnyStreaming());
+
+  // Re-runs the effect below when the tour offer, the new-user welcome, a walk or the tutorial picker (a dialog, so the
+  // DOM check holds for it) lets go of the first screen, so a held What's New opens then. The effect reads the store
+  // itself: a claim made in this commit is newer than this value.
+  const tutorialClaim = useTutorialPicker(
+    s => s.offerWaiting || s.welcomeDeciding || s.walkOnScreen || s.launching || s.requestedTrack !== null || s.open
+  );
 
   // Telemetry refs
   const previousQueueLengthRef = useRef<number>(0);
@@ -273,6 +282,12 @@ const ModalManager: React.FC = () => {
     // actually visible. (Visibility, not DOM presence - Joy keeps closed drawers mounted.)
     const anyDialogOpen = isAnyModalDialogOpen();
 
+    // First-run surfaces own a new user's first screen: the welcome until it knows whether it shows, the tour offer
+    // until it is answered, and a walk while it runs. The walk and offer holds match the tab-return path in
+    // ModalTriggerContext.
+    const tutorialHolds =
+      isCoreTutorialWalkActive() || isCoreTutorialOfferWaiting() || useTutorialPicker.getState().welcomeDeciding;
+
     // Check if we should auto-trigger What's New slider. Defer while the user is busy: an active
     // chat stream, an open modal/dialog, or active composing - so we never interrupt them.
     const shouldAutoTrigger =
@@ -285,7 +300,8 @@ const ModalManager: React.FC = () => {
       !anyDialogOpen &&
       !isComposing &&
       !modals.slidesPending &&
-      !wasGearsDiscoveryShown();
+      !wasGearsDiscoveryShown() &&
+      !tutorialHolds;
 
     // Update banners (only if changed)
     if (banners.length !== newBanners.length || !banners.every((b, i) => b._id === newBanners[i]._id)) {
@@ -384,6 +400,7 @@ const ModalManager: React.FC = () => {
     logEvent,
     isStreaming,
     isModalOpen,
+    tutorialClaim,
   ]);
 
   useEffect(() => {
