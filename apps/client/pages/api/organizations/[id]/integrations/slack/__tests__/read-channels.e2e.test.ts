@@ -80,6 +80,7 @@ vi.mock('@bike4mind/server-utils/integrations/integrationAuditLogger', () => ({
 import '../read-channels';
 import '../index';
 import '@pages/api/slack/oauth/org-connect/callback';
+import '../channels';
 
 const organizationId = '650000000000000000000abc';
 const ownerId = '650000000000000000000111';
@@ -100,6 +101,17 @@ function request(method: 'PUT' | 'DELETE', enabled = true) {
 async function put(enabled = true) {
   const { req, res } = request('PUT', enabled);
   await groups[0].PUT!(req, res);
+  return res;
+}
+
+async function putApiPosting() {
+  const { req, res } = createMocks({ method: 'PUT' });
+  Object.assign(req, {
+    query: { id: organizationId },
+    user: { id: ownerId, isAdmin: false },
+    body: { channelId, apiPostEnabled: true },
+  });
+  await groups[3].PUT!(req, res);
   return res;
 }
 
@@ -304,6 +316,31 @@ it('rejects an enable whose Slack lookup finishes after disconnect', async () =>
   expect(await SlackChannelConfig.findOne({ channelId, appReadEnabled: true })).toBeNull();
   expect((await reconnect())._getData()).toContain('slack_connected=true');
   expect(await SlackChannelConfig.findOne({ channelId, appReadEnabled: true })).toBeNull();
+});
+
+it('rejects an API posting enable whose Slack lookup finishes after disconnect', async () => {
+  let finishLookup: (() => void) | undefined;
+  let lookupStarted: (() => void) | undefined;
+  const started = new Promise<void>(resolve => {
+    lookupStarted = resolve;
+  });
+  lookup.mockImplementationOnce(async () => {
+    lookupStarted!();
+    await new Promise<void>(resolve => {
+      finishLookup = resolve;
+    });
+    return { found: true, botIsMember: true };
+  });
+  const pending = putApiPosting().then(
+    () => ({ succeeded: true as const }),
+    (error: unknown) => ({ succeeded: false as const, error })
+  );
+  await started;
+  await disconnect();
+  finishLookup!();
+  expect((await pending).succeeded).toBe(false);
+  expect(await OrgSlackWorkspace.findOne({ organizationId })).toBeNull();
+  expect(await SlackChannelConfig.findOne({ channelId, apiPostEnabled: true })).toBeNull();
 });
 
 it('keeps committed same-org grants while advancing admission on the actual reconnect', async () => {

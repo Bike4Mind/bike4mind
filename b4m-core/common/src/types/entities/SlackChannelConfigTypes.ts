@@ -77,7 +77,6 @@ export interface ISlackChannelConfigRepository extends IBaseRepository<ISlackCha
    */
   upsertByChannelId(channelId: string, data: Partial<ISlackChannelConfig>): Promise<ISlackChannelConfigDocument | null>;
   findBySlackTeamId(slackTeamId: string): Promise<ISlackChannelConfigDocument[]>;
-  deleteByChannelId(channelId: string): Promise<boolean>;
   /**
    * Removes a channel's model and GitHub settings within one workspace. The record is deleted unless
    * it carries an API posting or app reading opt-in, which only the organization routes may change; then
@@ -114,10 +113,15 @@ export interface ISlackChannelConfigRepository extends IBaseRepository<ISlackCha
   ): Promise<ISlackChannelConfigDocument | null>;
   findAppReadEnabledBySlackTeamId(slackTeamId: string): Promise<ISlackChannelConfigDocument[]>;
   /**
-   * Turns app reading off for a channel of this workspace, never creating a record. Returns the record
-   * as it was if reading was on, otherwise null (no record, another workspace's, or already off).
+   * Turns app reading off for a channel of this workspace that this organization granted, never creating a
+   * record. Returns the record as it was if reading was on, otherwise null (no record, another workspace's
+   * or organization's, or already off).
    */
-  disableAppReadByChannelId(channelId: string, slackTeamId: string): Promise<ISlackChannelConfigDocument | null>;
+  disableAppReadByChannelId(
+    channelId: string,
+    slackTeamId: string,
+    organizationId: string
+  ): Promise<ISlackChannelConfigDocument | null>;
   /**
    * Turns app reading off for every channel of a workspace (on disconnect or a change of hands),
    * keeping any opt-in granted by `keepOrganizationId`. Returns the channel ids it turned off.

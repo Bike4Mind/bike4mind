@@ -18,6 +18,8 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { lookUpSlackChannel } from '@server/integrations/slack/lookUpSlackChannel';
+import { withTransaction } from '@bike4mind/db-core';
+import { fenceOrgSlackWorkspace } from '@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace';
 
 const MAX_ALLOWED_KEY_IDS = 50;
 
@@ -61,29 +63,36 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!workspace) throw new NotFoundError('No Slack workspace connected');
 
       const audit = (before: ApiPostingView | null) =>
-        recordAdminActionFromRequest(req, {
-          action: 'org.slack_channel_api_posting.updated',
-          actorScope: 'organization',
-          target: { kind: 'organization', id: org.id, displayName: org.name },
-          summary: `${update.apiPostEnabled ? 'enabled' : 'disabled'} Slack API posting for channel ${update.channelId}`,
-          changes: [
-            { field: 'apiPostEnabled', before: before?.apiPostEnabled === true, after: update.apiPostEnabled },
-            {
-              field: 'apiPostAllowedKeyIds',
-              before: before?.apiPostAllowedKeyIds ?? [],
-              after: update.apiPostEnabled ? (update.apiPostAllowedKeyIds ?? []) : [],
-            },
-          ],
-        });
+        recordAdminActionFromRequest(
+          req,
+          {
+            action: 'org.slack_channel_api_posting.updated',
+            actorScope: 'organization',
+            target: { kind: 'organization', id: org.id, displayName: org.name },
+            summary: `${update.apiPostEnabled ? 'enabled' : 'disabled'} Slack API posting for channel ${update.channelId}`,
+            changes: [
+              { field: 'apiPostEnabled', before: before?.apiPostEnabled === true, after: update.apiPostEnabled },
+              {
+                field: 'apiPostAllowedKeyIds',
+                before: before?.apiPostAllowedKeyIds ?? [],
+                after: update.apiPostEnabled ? (update.apiPostAllowedKeyIds ?? []) : [],
+              },
+            ],
+          },
+          { strictOrganizationEvent: true }
+        );
 
       // Turning posting off needs no Slack round trip and never creates a record. The answer is the same
       // whether the channel had posting on, had no record, or belongs to another workspace.
       if (!update.apiPostEnabled) {
-        const before = await slackChannelConfigRepository.disableApiPostingByChannelId(
-          update.channelId,
-          workspace.slackTeamId
-        );
-        if (before) await audit(before);
+        await withTransaction(async session => {
+          await fenceOrgSlackWorkspace(workspace, session);
+          const before = await slackChannelConfigRepository.disableApiPostingByChannelId(
+            update.channelId,
+            workspace.slackTeamId
+          );
+          if (before) await audit(before);
+        });
         return res.json({ channelId: update.channelId, apiPostEnabled: false, apiPostAllowedKeyIds: [] });
       }
 
@@ -97,16 +106,20 @@ const handler = baseApi({ auth: 'jwtOnly' })
         );
       }
 
-      const before = await slackChannelConfigRepository.findByChannelId(update.channelId);
-      const saved = await slackChannelConfigRepository.setApiPostingByChannelId(update.channelId, {
-        slackTeamId: workspace.slackTeamId,
-        organizationId: org.id,
-        apiPostEnabled: update.apiPostEnabled,
-        apiPostAllowedKeyIds: update.apiPostAllowedKeyIds ?? [],
-        configuredBy: req.user!.id,
+      const saved = await withTransaction(async session => {
+        await fenceOrgSlackWorkspace(workspace, session);
+        const before = await slackChannelConfigRepository.findByChannelId(update.channelId);
+        const result = await slackChannelConfigRepository.setApiPostingByChannelId(update.channelId, {
+          slackTeamId: workspace.slackTeamId,
+          organizationId: org.id,
+          apiPostEnabled: update.apiPostEnabled,
+          apiPostAllowedKeyIds: update.apiPostAllowedKeyIds ?? [],
+          configuredBy: req.user!.id,
+        });
+        if (!result) throw new ConflictError('This channel is configured under a different Slack workspace.');
+        await audit(before?.slackTeamId === workspace.slackTeamId ? before : null);
+        return result;
       });
-      if (!saved) throw new ConflictError('This channel is configured under a different Slack workspace.');
-      await audit(before?.slackTeamId === workspace.slackTeamId ? before : null);
 
       return res.json({ ...toView(saved), botIsMember: channel.botIsMember });
     })

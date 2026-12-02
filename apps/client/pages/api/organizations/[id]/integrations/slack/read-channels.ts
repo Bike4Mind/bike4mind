@@ -52,13 +52,17 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!workspace) throw new NotFoundError('No Slack workspace connected');
 
       const audit = (before: boolean) =>
-        recordAdminActionFromRequest(req, {
-          action: 'org.slack_channel_app_read.updated',
-          actorScope: 'organization',
-          target: { kind: 'organization', id: org.id, displayName: org.name },
-          summary: `${update.appReadEnabled ? 'enabled' : 'disabled'} Slack app reading for channel ${update.channelId}`,
-          changes: [{ field: 'appReadEnabled', before, after: update.appReadEnabled }],
-        });
+        recordAdminActionFromRequest(
+          req,
+          {
+            action: 'org.slack_channel_app_read.updated',
+            actorScope: 'organization',
+            target: { kind: 'organization', id: org.id, displayName: org.name },
+            summary: `${update.appReadEnabled ? 'enabled' : 'disabled'} Slack app reading for channel ${update.channelId}`,
+            changes: [{ field: 'appReadEnabled', before, after: update.appReadEnabled }],
+          },
+          { strictOrganizationEvent: true }
+        );
 
       // Same answer whether the channel had reading on, had no record, or belongs to another workspace.
       if (!update.appReadEnabled) {
@@ -66,7 +70,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
           await fenceOrgSlackWorkspace(workspace, session);
           const before = await slackChannelConfigRepository.disableAppReadByChannelId(
             update.channelId,
-            workspace.slackTeamId
+            workspace.slackTeamId,
+            org.id
           );
           if (before) await audit(true);
         });

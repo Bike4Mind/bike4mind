@@ -149,7 +149,8 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
       expect.objectContaining({
         action: 'org.slack_channel_app_read.updated',
         changes: [{ field: 'appReadEnabled', before: false, after: true }],
-      })
+      }),
+      { strictOrganizationEvent: true }
     );
   });
 
@@ -169,12 +170,13 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
     await routeHandlers.PUT(req, res);
 
     expect(mockConversationsInfo).not.toHaveBeenCalled();
-    expect(mockDisableAppRead).toHaveBeenCalledWith(CHANNEL, TEAM);
+    expect(mockDisableAppRead).toHaveBeenCalledWith(CHANNEL, TEAM, ORG);
     expect(mockSetAppRead).not.toHaveBeenCalled();
     expect(res._getJSONData()).toEqual({ channelId: CHANNEL, appReadEnabled: false });
     expect(mockRecordAdminAction).toHaveBeenCalledWith(
       req,
-      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: true, after: false }] })
+      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: true, after: false }] }),
+      { strictOrganizationEvent: true }
     );
   });
 
@@ -252,7 +254,8 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
 
     expect(mockRecordAdminAction).toHaveBeenCalledWith(
       req,
-      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: true, after: true }] })
+      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: true, after: true }] }),
+      { strictOrganizationEvent: true }
     );
   });
 
@@ -264,7 +267,8 @@ describe('PUT /api/organizations/[id]/integrations/slack/read-channels', () => {
 
     expect(mockRecordAdminAction).toHaveBeenCalledWith(
       req,
-      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: false, after: true }] })
+      expect.objectContaining({ changes: [{ field: 'appReadEnabled', before: false, after: true }] }),
+      { strictOrganizationEvent: true }
     );
   });
 

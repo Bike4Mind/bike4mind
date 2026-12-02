@@ -86,24 +86,32 @@ const handler = baseApi()
             ? await organizationRepository.findById(orgId)
             : null;
         if (clearedChannelIds.length > 0) {
-          await recordAdminActionFromRequest(req, {
-            action: 'org.slack_channel_api_posting.updated',
-            actorScope: 'organization',
-            target: { kind: 'organization', id: orgId, displayName: org?.name ?? orgId },
-            summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace disconnect`,
-            changes: [{ field: 'apiPostEnabled', before: true, after: false }],
-            details: { slackTeamId: workspace.slackTeamId, channelIds: clearedChannelIds },
-          });
+          await recordAdminActionFromRequest(
+            req,
+            {
+              action: 'org.slack_channel_api_posting.updated',
+              actorScope: 'organization',
+              target: { kind: 'organization', id: orgId, displayName: org?.name ?? orgId },
+              summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace disconnect`,
+              changes: [{ field: 'apiPostEnabled', before: true, after: false }],
+              details: { slackTeamId: workspace.slackTeamId, channelIds: clearedChannelIds },
+            },
+            { strictOrganizationEvent: true }
+          );
         }
         if (clearedReadChannelIds.length > 0) {
-          await recordAdminActionFromRequest(req, {
-            action: 'org.slack_channel_app_read.updated',
-            actorScope: 'organization',
-            target: { kind: 'organization', id: orgId, displayName: org?.name ?? orgId },
-            summary: `disabled Slack app reading for ${clearedReadChannelIds.length} channel(s) on workspace disconnect`,
-            changes: [{ field: 'appReadEnabled', before: true, after: false }],
-            details: { slackTeamId: workspace.slackTeamId, channelIds: clearedReadChannelIds },
-          });
+          await recordAdminActionFromRequest(
+            req,
+            {
+              action: 'org.slack_channel_app_read.updated',
+              actorScope: 'organization',
+              target: { kind: 'organization', id: orgId, displayName: org?.name ?? orgId },
+              summary: `disabled Slack app reading for ${clearedReadChannelIds.length} channel(s) on workspace disconnect`,
+              changes: [{ field: 'appReadEnabled', before: true, after: false }],
+              details: { slackTeamId: workspace.slackTeamId, channelIds: clearedReadChannelIds },
+            },
+            { strictOrganizationEvent: true }
+          );
         }
 
         await orgSlackWorkspaceRepository.delete(workspace.id);

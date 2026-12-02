@@ -57,8 +57,8 @@ class SlackChannelConfigRepository
   }
 
   /**
-   * The model-config write (Slack App Home). It never sets the API-posting or app-reading fields. It
-   * may move a channel to another workspace (a shared channel configured from the other side) only
+   * The model-config write (Slack App Home). It never turns either opt-in on (it only resets
+   * them when moving an un-opted channel). It may move a channel to another workspace (a shared channel configured from the other side) only
    * while both opt-ins are off: an opted-in channel stays with the granting workspace and the write
    * returns null, so one side of a shared channel can never silently end the other side's opt-in.
    */
@@ -104,11 +104,6 @@ class SlackChannelConfigRepository
 
   async findBySlackTeamId(slackTeamId: string): Promise<(ISlackChannelConfigDocument & IMongoDocument)[]> {
     return this.model.find({ slackTeamId }).sort({ updatedAt: -1 });
-  }
-
-  async deleteByChannelId(channelId: string): Promise<boolean> {
-    const result = await this.model.deleteOne({ channelId });
-    return result.deletedCount > 0;
   }
 
   async removeModelConfigByChannelId(channelId: string, slackTeamId: string): Promise<boolean> {
@@ -221,9 +216,9 @@ class SlackChannelConfigRepository
     return this.model.find({ slackTeamId, appReadEnabled: true }).sort({ updatedAt: -1 });
   }
 
-  async disableAppReadByChannelId(channelId: string, slackTeamId: string) {
+  async disableAppReadByChannelId(channelId: string, slackTeamId: string, organizationId: string) {
     return this.model.findOneAndUpdate(
-      { channelId, slackTeamId, appReadEnabled: true },
+      { channelId, slackTeamId, appReadEnabled: true, appReadOrganizationId: organizationId },
       { $set: { appReadEnabled: false }, $unset: { appReadOrganizationId: '' } },
       { new: false, runValidators: true }
     );

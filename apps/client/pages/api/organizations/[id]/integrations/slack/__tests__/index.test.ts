@@ -232,7 +232,8 @@ describe('DELETE /api/organizations/[id]/integrations/slack', () => {
       expect.objectContaining({
         action: 'org.slack_channel_api_posting.updated',
         details: { slackTeamId: 'T1', channelIds: ['C1', 'C2'] },
-      })
+      }),
+      { strictOrganizationEvent: true }
     );
     expect(mockClearApiPosting.mock.invocationCallOrder[0]).toBeLessThan(
       mockWorkspaceDelete.mock.invocationCallOrder[0]
@@ -252,7 +253,8 @@ describe('DELETE /api/organizations/[id]/integrations/slack', () => {
         action: 'org.slack_channel_app_read.updated',
         changes: [{ field: 'appReadEnabled', before: true, after: false }],
         details: { slackTeamId: 'T1', channelIds: ['C3'] },
-      })
+      }),
+      { strictOrganizationEvent: true }
     );
     expect(mockClearAppRead.mock.invocationCallOrder[0]).toBeLessThan(mockWorkspaceDelete.mock.invocationCallOrder[0]);
   });

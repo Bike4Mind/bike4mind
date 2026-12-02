@@ -234,16 +234,18 @@ describe('SlackChannelConfigModel - app read opt-in', () => {
 
   it('disables only an enabled record of the same workspace, and never creates one', async () => {
     await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
-    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-b')).toBeNull();
-    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C9', 'T-team-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-b', 'org-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C9', 'T-team-a', 'org-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-b')).toBeNull();
+    expect((await slackChannelConfigRepository.findByChannelId('C1'))?.appReadEnabled).toBe(true);
     expect(await SlackChannelConfig.countDocuments({ channelId: 'C9' })).toBe(0);
 
-    const before = await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a');
+    const before = await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-a');
     expect(before?.appReadEnabled).toBe(true);
     const after = await slackChannelConfigRepository.findByChannelId('C1');
     expect(after?.appReadEnabled).toBe(false);
     expect(after?.appReadOrganizationId).toBeUndefined();
-    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-a')).toBeNull();
   });
 
   it("clears a workspace's opt-ins on disconnect, or only other organizations' on reconnect", async () => {

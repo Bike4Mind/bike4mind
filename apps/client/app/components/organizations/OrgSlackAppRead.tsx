@@ -44,8 +44,8 @@ const OrgSlackAppRead: FC<OrgSlackAppReadProps> = ({ organizationId }) => {
     <Stack spacing={1.5} data-testid="org-slack-app-read">
       <Typography level="title-sm">In-app channel reading</Typography>
       <Typography level="body-sm" color="neutral">
-        Let members of this organization see a channel&apos;s recent messages inside the app. Every channel is off until
-        you enable it here.
+        Choose which channels the app may read for members of this organization. Every channel is off until you enable
+        it here.
       </Typography>
 
       {isLoading && <CircularProgress size="sm" />}
