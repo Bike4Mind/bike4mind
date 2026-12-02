@@ -4,7 +4,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyScope } from '@bike4mind/common';
-import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
+import type { ApiKeyScopeOption } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import type { CreateUserApiKeyResponse, RotateCallbackSigningSecretResponse } from '@client/app/hooks/data/userApiKeys';
 import UserApiKeysTab, { keyTestPath } from './UserApiKeysTab';
 
@@ -55,6 +55,7 @@ const h = vi.hoisted(() => ({
     callbackSigningSecretCreatedAt: new Date('2026-03-01'),
   } as RotateCallbackSigningSecretResponse,
   hasOptiAccess: false,
+  extraScopes: [] as ApiKeyScopeOption[],
   scopeBypass: false,
   eligibility: { canCreate: true, message: null, refusedOrgIds: [] } as {
     canCreate: boolean;
@@ -66,6 +67,12 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
+vi.mock('@client/app/hooks/useGenericApiKeyScopes', async () => {
+  const actual = await vi.importActual<typeof import('@client/app/hooks/useGenericApiKeyScopes')>(
+    '@client/app/hooks/useGenericApiKeyScopes'
+  );
+  return { ...actual, useGenericApiKeyScopes: () => [...actual.useGenericApiKeyScopes(), ...h.extraScopes] };
+});
 vi.mock('@client/app/hooks/data/callableFunctions', () => ({
   useCallableFunctionsEnabled: () => h.functionsEnabled,
 }));
@@ -486,6 +493,7 @@ describe('UserApiKeysTab - premium scopes', () => {
   beforeEach(() => {
     h.keys = [activeKey];
     h.hasOptiAccess = false;
+    h.extraScopes = [];
     h.createMutate.mockClear();
   });
 
@@ -518,18 +526,10 @@ describe('UserApiKeysTab - premium scopes', () => {
   });
 
   it('labels a contributed scope group from the scope label prefix', () => {
-    h.hasOptiAccess = true;
+    h.extraScopes = [{ value: 'zorp:read', label: 'Zorpco: Read', description: 'Read zorp data' } as ApiKeyScopeOption];
     renderTab();
     fireEvent.click(screen.getByText('Create API Key'));
-    const read = genericApiKeyScopesFor({
-      hasOptiAccess: true,
-      hasOverwatchAccess: true,
-      hearthEnabled: true,
-      bypass: true,
-      entitlements: new Set<string>(),
-    }).find(scope => scope.value === ApiKeyScope.OPTIHASHI_READ)!;
-    const expected = read.label.split(':')[0];
-    expect(screen.getByLabelText(`${expected}: Read`)).toBeInTheDocument();
+    expect(screen.getByLabelText('Zorpco: Read')).toBeInTheDocument();
   });
 
   it('re-seeds the Read-only default when Opti access resolves after mount', () => {

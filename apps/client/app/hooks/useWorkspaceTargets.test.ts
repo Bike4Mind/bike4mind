@@ -20,15 +20,12 @@ vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({
 
 import { useHideableWorkspaces, useWorkspaceTargets } from './useWorkspaceTargets';
 
-const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement ?? '';
+const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
+if (!WORKSPACE_ENTITLEMENT) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
 
 const ids = (surfaces: { id: string | null }[]) => surfaces.map(surface => surface.id);
 
 describe('useWorkspaceTargets', () => {
-  it('reads the entitlement from the real registry', () => {
-    expect(WORKSPACE_ENTITLEMENT).not.toBe('');
-  });
-
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
