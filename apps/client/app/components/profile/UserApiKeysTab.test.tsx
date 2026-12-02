@@ -4,6 +4,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyScope } from '@bike4mind/common';
+import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import type { CreateUserApiKeyResponse, RotateCallbackSigningSecretResponse } from '@client/app/hooks/data/userApiKeys';
 import UserApiKeysTab, { keyTestPath } from './UserApiKeysTab';
 
@@ -514,6 +515,21 @@ describe('UserApiKeysTab - premium scopes', () => {
     const { scopes } = h.createMutate.mock.calls[0][0] as { scopes: ApiKeyScope[] };
     expect(scopes).toContain(ApiKeyScope.AI_CHAT);
     for (const scope of PREMIUM) expect(scopes).not.toContain(scope);
+  });
+
+  it('labels a contributed scope group from the scope label prefix', () => {
+    h.hasOptiAccess = true;
+    renderTab();
+    fireEvent.click(screen.getByText('Create API Key'));
+    const read = genericApiKeyScopesFor({
+      hasOptiAccess: true,
+      hasOverwatchAccess: true,
+      hearthEnabled: true,
+      bypass: true,
+      entitlements: new Set<string>(),
+    }).find(scope => scope.value === ApiKeyScope.OPTIHASHI_READ)!;
+    const expected = read.label.split(':')[0];
+    expect(screen.getByLabelText(`${expected}: Read`)).toBeInTheDocument();
   });
 
   it('re-seeds the Read-only default when Opti access resolves after mount', () => {

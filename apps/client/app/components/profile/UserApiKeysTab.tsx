@@ -120,7 +120,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   projects: 'Projects',
   ai: 'AI',
   'marketing-reports': 'Marketing Reports',
-  optihashi: 'OptiHashi',
   me: 'Account',
   'api-keys': 'API Keys',
 };
@@ -139,6 +138,12 @@ const humanize = (s: string) =>
     .split('-')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+
+// Contributed scope labels read "<Product>: <Action>"; the prefix names the resource group.
+const labelPrefix = (label: string | undefined): string | undefined => {
+  const prefix = label?.split(':')[0]?.trim();
+  return prefix && label?.includes(':') ? prefix : undefined;
+};
 
 interface ScopeGroup {
   resource: string;
@@ -168,7 +173,7 @@ const buildScopeModel = (scopes: ApiKeyScopeOption[]): ScopeModel => {
     if (!groups.has(resource)) {
       groups.set(resource, {
         resource,
-        resourceLabel: RESOURCE_LABELS[resource] ?? humanize(resource),
+        resourceLabel: RESOURCE_LABELS[resource] ?? labelPrefix(scope.label) ?? humanize(resource),
         scopes: [],
       });
     }
