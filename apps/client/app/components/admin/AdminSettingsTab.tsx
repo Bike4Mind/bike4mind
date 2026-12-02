@@ -91,7 +91,10 @@ import SpeedIcon from '@mui/icons-material/Speed';
 
 // Minimal searchable shape - the subset of a real setting definition that search
 // inspects. Derived from the definition type so it stays in sync if those fields change.
-type SearchableSetting = Pick<SettingDefinition<string>, 'key' | 'name' | 'description' | 'isSensitive'>;
+type SearchableSetting = Pick<
+  SettingDefinition<string>,
+  'key' | 'name' | 'description' | 'isSensitive' | 'abuseControl'
+>;
 
 // Wrapper mapping a MUI icon component into the plain section-header icon that
 // IconMap exposes. Kept as a thin indirection so IconMap and its completeness
@@ -205,6 +208,7 @@ const AdminSettingsTab: React.FC = () => {
         setting.name,
         setting.description,
         setting.key,
+        setting.abuseControl ? 'abuse control' : undefined,
         // Don't match against sensitive values (API keys, secrets, webhook URLs).
         !setting.isSensitive && typeof settingValue === 'string' ? settingValue : undefined,
       ]

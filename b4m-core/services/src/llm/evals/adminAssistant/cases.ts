@@ -211,6 +211,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expect: ['\\bdomains?\\b', '\\b(?:holds?|held|suspicious|risky|paused)\\b'],
   },
   {
+    id: 'where-abuse-controls',
+    category: 'where-is',
+    question: 'Where can I see and change every abuse control, such as signup limits and spend caps, in one place?',
+    expectViewIds: ['admin.security_dashboard'],
+    expect: ['\\babuse controls?\\b'],
+  },
+  {
     id: 'what-detections',
     category: 'what-is',
     question: 'What is the Detections tab for?',
