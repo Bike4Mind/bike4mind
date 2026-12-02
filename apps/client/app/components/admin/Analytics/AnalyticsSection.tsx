@@ -6,6 +6,8 @@ type AnalyticsSectionProps = {
   title: string;
   /** One line under the title: the takeaway, with the time unit (UTC). */
   caption?: string;
+  /** Longer guidance behind the title's help control. */
+  help?: ReactNode;
   /** Controls beside "View as table" in the title bar. */
   action?: ReactNode;
   loading: boolean;
@@ -25,6 +27,7 @@ type AnalyticsSectionProps = {
 export function AnalyticsSection({
   title,
   caption,
+  help,
   action,
   loading,
   error,
@@ -66,6 +69,7 @@ export function AnalyticsSection({
   return (
     <SectionCard
       title={title}
+      help={help}
       body="custom"
       data-testid={testId}
       action={
