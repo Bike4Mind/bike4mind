@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatSession } from '@shared/chat';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
@@ -39,16 +39,16 @@ const skills = {
 
 describe('ChatService web chats', () => {
   let store: SessionStore;
-  let discardUnsentWebNotebook: ReturnType<typeof vi.fn>;
-  let logger: { debug: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> };
+  let discardUnsentWebNotebook: Mock<(notebookId: string) => Promise<void>>;
+  let logger: { debug: Mock<(message: string) => void>; warn: Mock<(message: string) => void> };
   let deps: ConstructorParameters<typeof ChatService>[0];
 
   const build = (extra: Partial<typeof deps> = {}) => new ChatService({ ...deps, ...extra });
 
   beforeEach(async () => {
     store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-webchat-')), 'test-model');
-    discardUnsentWebNotebook = vi.fn(async () => undefined);
-    logger = { debug: vi.fn(), warn: vi.fn() };
+    discardUnsentWebNotebook = vi.fn(async (_notebookId: string) => undefined);
+    logger = { debug: vi.fn((_message: string) => undefined), warn: vi.fn((_message: string) => undefined) };
     deps = {
       store,
       attachments: new AttachmentStore(await mkdtemp(join(tmpdir(), 'b4m-webchat-att-')), {

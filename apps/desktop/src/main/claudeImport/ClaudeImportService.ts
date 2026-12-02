@@ -253,12 +253,18 @@ export class ClaudeImportService {
         messages: [],
       };
       if ((await this.deps.store.putImported(session, scopeKey)) !== 'written') throw new Error('not written');
+      // The cursor the sync keeps for every notebook it mirrors: without it a local delete would be
+      // undone by the next sync, and a delete on the web would never reach this copy.
+      const scope = await this.states.scope(scopeKey);
+      scope.webNotebooks[notebookId] = { sessionId: session.id, version: '', status: 'imported' };
+      await this.states.saveScope(scopeKey);
       return summarizeSession(session);
     } catch (error) {
       if (!(error instanceof ImportScopeChangedError))
         this.deps.logger.warn(`WEB IMPORT: could not start a web chat: ${describeWebError(error)}`);
+      // The client it was created with: after an account switch, the current one is the wrong account.
       if (notebookId)
-        void this.discardUnsentWebNotebook(notebookId).catch(cause =>
+        void discardEmptyWebNotebook(api, notebookId).catch(cause =>
           this.deps.logger.warn(`WEB IMPORT: could not remove an unused web notebook: ${describeWebError(cause)}`)
         );
       return null;

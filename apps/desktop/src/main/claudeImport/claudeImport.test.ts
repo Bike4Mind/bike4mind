@@ -1877,6 +1877,28 @@ describe('web session sync', () => {
       expect(notebook.del).not.toHaveBeenCalled();
     });
 
+    it('records a sync cursor, so a local delete is not undone by the next sync', async () => {
+      const notebook = fakeNotebookApi();
+      const notebooks: Record<string, FakeNotebook> = {};
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]), ACCOUNT_A, ['gpt-5'], notebook.api);
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const summary = await service.createWebChat(request);
+      expect(summary).not.toBeNull();
+
+      // The first turn lands on the web, and the chat is deleted here before any sync has seen it.
+      notebooks.nb7 = {
+        name: 'Plan a trip',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        quests: [{ id: 'q1', prompt: 'p', reply: 'r' }],
+      };
+      await store.deleteImported(summary!.id, sessionScopeKey(ACCOUNT_A));
+      await service.syncWeb();
+
+      expect(await store.get(summary!.id)).toBeNull();
+    });
+
     it('returns null without touching the server while web sync is off', async () => {
       const notebook = fakeNotebookApi();
       const { service } = await setup(new Map(), ACCOUNT_A, ['gpt-5'], notebook.api);
@@ -3161,7 +3183,8 @@ describe('importNotebook with an empty notebook', () => {
     const { cursor, deleteImported, putImported } = await run([]);
     expect(deleteImported).not.toHaveBeenCalled();
     expect(putImported).not.toHaveBeenCalled();
-    expect(cursor).toMatchObject({ sessionId: 's1', status: 'skipped' });
+    // Counted as imported, so deleting it locally is not undone by a later sync.
+    expect(cursor).toMatchObject({ sessionId: 's1', status: 'imported', version: '' });
   });
 
   it('still deletes an existing copy that has messages', async () => {

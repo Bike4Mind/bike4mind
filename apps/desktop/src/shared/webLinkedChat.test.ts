@@ -173,6 +173,7 @@ describe('draftCanStartOnWeb', () => {
   it('accepts a basic chat on a hosted model', () => {
     expect(draftCanStartOnWeb(draft())).toBe(true);
     expect(draftCanStartOnWeb(draft({ grantedDirectories: [] }))).toBe(true);
+    expect(draftCanStartOnWeb(draft({ generation: {} }))).toBe(true);
   });
 
   it.each([
@@ -183,6 +184,7 @@ describe('draftCanStartOnWeb', () => {
     ['a granted folder', { grantedDirectories: ['/repo'] }],
     ['a local model', { model: 'local:llama' }],
     ['no model', { model: '' }],
+    ['sampling overrides', { generation: { temperature: 0.2 } }],
   ])('refuses %s', (_, overrides) => {
     expect(draftCanStartOnWeb(draft(overrides))).toBe(false);
   });

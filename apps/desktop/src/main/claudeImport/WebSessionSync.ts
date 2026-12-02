@@ -402,9 +402,11 @@ export async function importNotebook(
   const { messages, settled } = mapQuests(quests, notebook.updatedAt);
   const version = settled && !truncated ? notebook.version : '';
   if (messages.length === 0) {
-    // Emptied on the web: drop the untouched copy so it does not keep stale messages. A copy with
-    // nothing in it is a chat Desktop just started, whose first turn has not reached the notebook.
-    if (existing && existing.messages.length > 0) {
+    // A copy with nothing in it is a chat Desktop just started, whose first turn has not reached the
+    // notebook yet: keep it, still counted as imported so a local delete is not undone by a sync.
+    if (existing && existing.messages.length === 0) return { sessionId, version: '', status: 'imported' };
+    // Emptied on the web: drop the untouched copy so it does not keep stale messages.
+    if (existing) {
       const outcome = await deps.deleteImported(sessionId, deps.scopeKey);
       if (outcome === 'forked') return { sessionId, version, status: 'forked' };
     }
