@@ -75,7 +75,7 @@ type CreateFabFileByUrlAdapters = {
     // Forwarded to createFabFile's lake-tag write gate. Wire it whenever the caller stamps a lake
     // tag on behalf of a principal who may manage that lake by grant rather than by having created
     // it, or the gate silently loses the curator and transferred-owner rungs.
-    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake'>;
+    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
   };
   storage: {
     upload: CreateFabFileAdapters['storage']['upload'];

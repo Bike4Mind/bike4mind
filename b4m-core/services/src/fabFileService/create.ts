@@ -26,6 +26,7 @@ import { GENERATED_AUDIO_OFFLOAD_PREFIX, type GeneratedAssetLineageEntry } from 
 import { z } from 'zod';
 import { assertCanWriteDataLakeTags, assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
+import { gateNewFilePrefixArmJoins } from '../dataLakeService/prefixArmJoinGate';
 import { pickOwnerOrganizationId } from './resolveOwnerOrganization';
 import { signedUrlExpiresAt } from './get';
 import { storageReadOverrides, type StorageReadOverrides } from '@bike4mind/utils/contentDisposition';
@@ -92,8 +93,9 @@ export interface CreateFabFileAdapters {
     // assertCanWriteDataLakeTags degrades to the createdByUserId + org rungs only - which is
     // adequate for the upload fan-in (the actor is always the file's own owner, applying its own or
     // hardcoded tags) but NOT for the proposal-approval door, where the reviewer may be a curator or
-    // a grant-transferred owner. See proposalAdmissionDeps.ts.
-    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake'>;
+    // a grant-transferred owner. See proposalAdmissionDeps.ts. A prefix-arm join is refused outright
+    // without it (see gateNewFilePrefixArmJoins).
+    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
     // Optional: absent means the admission contract (#1680) resolves its enforcement lever from the
     // platform value only, so a caller that has no scoped store still gets the platform decision.
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
@@ -165,6 +167,11 @@ export interface CreateFabFileAdapters {
    * conversion, which writes files the user never asked for.
    */
   storageExempt?: boolean;
+  /**
+   * Drop the content tags behind a refused prefix-arm join instead of throwing, for a caller that
+   * carries tags forward rather than acting on a user's request (session summarization).
+   */
+  dropRefusedPrefixArmJoins?: boolean;
 }
 
 /**
@@ -210,6 +217,7 @@ export const prepareFabFile = async (
     pendingUploadBytes,
     serverUpload,
     storageExempt,
+    dropRefusedPrefixArmJoins,
     ownerOrganizationId: explicitOwnerOrganizationId,
   }: CreateFabFileAdapters
 ) => {
@@ -232,7 +240,23 @@ export const prepareFabFile = async (
   // A file joining a lake here must also land under that lake's content prefix, or it
   // contributes nothing to tag-counts and appears nowhere in the Explorer's tag tree (#2397).
   // No-ops (no `dataLakes` round trip) when `params.tags` carries no `datalake:*` meta-tag.
-  const tags = params.tags === undefined ? undefined : await reconcileDataLakeFallbackTags(params.tags, { db, logger });
+  let tags = params.tags === undefined ? undefined : await reconcileDataLakeFallbackTags(params.tags, { db, logger });
+
+  // A content tag under a lake's fileTagPrefix makes the new file a member with no meta-tag.
+  if (tags) {
+    const refused = await gateNewFilePrefixArmJoins(
+      actor,
+      userId,
+      tags.map(t => t.name),
+      { db, dropRefused: dropRefusedPrefixArmJoins }
+    );
+    if (refused.size > 0) {
+      logger?.warn?.(
+        `createFabFile: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refused].join(', ')}`
+      );
+      tags = tags.filter(t => !refused.has(t.name));
+    }
+  }
 
   const ext = getFileExtension(params.fileName);
   // Storable is a superset of ingestable: audio (TTS / sound effects) is kept

@@ -8,6 +8,7 @@ import {
 } from '@bike4mind/common';
 import {
   adminSettingsRepository,
+  dataLakeAccessGrantRepository,
   dataLakeRepository,
   FabFile,
   fabFileChunkRepository,
@@ -241,7 +242,9 @@ async function createSeed(req: TutorialRequest, seed: SeedFile, tag: string, id:
           users: User,
           organizations: organizationRepository,
           dataLakes: dataLakeRepository,
+          dataLakeAccessGrants: dataLakeAccessGrantRepository,
         },
+        dropRefusedPrefixArmJoins: true,
         logger: req.logger,
         storage: {
           upload: async (filepath, content, option) => {
