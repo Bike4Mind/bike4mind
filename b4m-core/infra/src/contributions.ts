@@ -318,9 +318,13 @@ export const REQUIRED_CONTRACT_LEVEL = 1;
 
 /** Throws before any resource is created when a package was written against an older contract. */
 export function assertContractLevels(
-  levels: Readonly<Record<string, number>>,
+  levels: Readonly<Record<string, number>> | undefined,
   required = REQUIRED_CONTRACT_LEVEL
 ): void {
+  // A generated file written before the levels map existed must not pass the gate by default.
+  if (levels === undefined) {
+    throw new Error('[infra] contributed contract levels missing from the generated file; re-run pnpm codegen.');
+  }
   const stale = Object.entries(levels).filter(([, level]) => level < required);
   if (stale.length === 0) return;
   throw new Error(

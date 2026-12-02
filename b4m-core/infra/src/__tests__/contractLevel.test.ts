@@ -6,6 +6,10 @@ describe('assertContractLevels', () => {
     expect(() => assertContractLevels({})).not.toThrow();
   });
 
+  it('refuses a generated file that predates the levels map', () => {
+    expect(() => assertContractLevels(undefined)).toThrow(/re-run pnpm codegen/);
+  });
+
   it('accepts levels at or above the requirement', () => {
     expect(() => assertContractLevels({ '@fixture/a': REQUIRED_CONTRACT_LEVEL, '@fixture/b': 5 })).not.toThrow();
   });
