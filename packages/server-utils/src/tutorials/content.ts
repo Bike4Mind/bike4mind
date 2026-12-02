@@ -17,6 +17,9 @@ import projectsTranscript from './modules/projects/transcript.json';
 import { importHistoryModule } from './modules/import-history/module';
 import { IMPORT_HISTORY_STEPS } from './modules/import-history/steps';
 import importHistoryTranscript from './modules/import-history/transcript.json';
+import { deepResearchModule } from './modules/deep-research/module';
+import { DEEP_RESEARCH_STEPS } from './modules/deep-research/steps';
+import deepResearchTranscript from './modules/deep-research/transcript.json';
 
 // Server-only, like the registry: the page gets a tutorial's content only from the run route, overrides applied.
 export const CORE_TUTORIAL_CONTENT: readonly RepoTutorial[] = [
@@ -43,5 +46,12 @@ export const CORE_TUTORIAL_CONTENT: readonly RepoTutorial[] = [
     enabled: true,
     steps: IMPORT_HISTORY_STEPS,
     transcript: importHistoryTranscript,
+  },
+  {
+    intro: deepResearchModule,
+    version: 1,
+    enabled: true,
+    steps: DEEP_RESEARCH_STEPS,
+    transcript: deepResearchTranscript,
   },
 ];

@@ -15,6 +15,7 @@ import type {
 } from '@shared/chat';
 import type { PendingTaskDecision, TaskDecisionAnswer } from '@shared/orchestration';
 import type { SessionSettingsPatch } from '@shared/hostProtocol';
+import type { UserTaskAction } from '@shared/orchestration';
 import type { AttachmentStore } from '../main/chat/AttachmentStore';
 import { attachFilePath } from '../main/chat/filePathLinks';
 import { attachStoredImage } from '../main/chat/imageMenuIpc';
@@ -41,6 +42,7 @@ import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -120,6 +122,7 @@ export class HostRuntime {
   readonly store: SessionStore;
   readonly access: AccessStore;
   readonly turnExtensions: TurnExtensionsPreference;
+  readonly shellSandbox: ShellSandboxPreference;
   readonly approvals: ApprovalGate;
   readonly approvalLog: ApprovalLog;
   readonly activity: SessionActivity;
@@ -207,6 +210,7 @@ export class HostRuntime {
       join(dataDirectory, 'approval-judge.json'),
       APPROVAL_JUDGE_OVERRIDE
     );
+    this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is
@@ -272,6 +276,7 @@ export class HostRuntime {
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
       approvalJudge: () => approvalJudge.read(),
+      shellSandbox: () => this.shellSandbox.read(),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
@@ -444,6 +449,26 @@ export class HostRuntime {
   /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
   regenerateReply(sessionId: string, messageId?: string) {
     return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** `/clear`: refused as a result, never thrown; see ContextBoundaryResult. */
+  clearContext(sessionId: string) {
+    return this.service.clearContext(sessionId);
+  }
+
+  /** `/compact`: all or nothing, and refused while a turn is replying. */
+  compactContext(sessionId: string, focus?: string) {
+    return this.service.compactContext(sessionId, focus);
+  }
+
+  /** Null for an unknown session. */
+  setSessionPinned(sessionId: string, pinned: boolean) {
+    return this.service.setSessionPinned(sessionId, pinned);
+  }
+
+  /** The user's decision about a worker's task (never the worker's report); throws a plain error when it cannot apply. */
+  actOnTask(sessionId: string, action: UserTaskAction) {
+    return this.service.actOnTask(null, sessionId, action);
   }
 
   /** Null for an unknown session. */

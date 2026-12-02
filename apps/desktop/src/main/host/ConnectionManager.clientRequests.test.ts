@@ -34,7 +34,11 @@ function setUp(options: { localProtocol?: HostProtocolVersion; offerNothing?: bo
   // A test-only capability: the app registers none of its own yet.
   const clientRequests = new ClientRequestHandlers();
   const capture = vi.fn(async () => PNG);
-  if (!options.offerNothing) clientRequests.register('screenCapture', { 'client/screen.capture': capture });
+  if (!options.offerNothing)
+    clientRequests.register('screenCapture', {
+      'client/screen.capture': capture,
+      'client/screen.list': async () => ({ access: { state: 'granted' as const }, sources: [] }),
+    });
   const manager = new ConnectionManager({
     client: { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' },
     account: { current: () => ACCOUNT, onChanged: () => () => undefined },

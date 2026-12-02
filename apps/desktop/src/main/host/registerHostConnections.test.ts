@@ -141,6 +141,11 @@ describe('registerHostConnections', () => {
     await expect(request(window, LOCAL_HOST_ID, 'session/list', undefined)).resolves.toMatchObject({ ok: false });
   });
 
+  it('serves screen capture to the local host only', () => {
+    const { manager } = setUp();
+    expect(manager.clientRequests.capabilitiesFor(LOCAL_HOST_ID)).toEqual(['screenCapture']);
+  });
+
   it('connects the local host through the handshake while signed out, and serves the host list', async () => {
     const { manager } = setUp();
     await vi.waitFor(() => expect(manager.list()[0]?.state.status).toBe('connected'));

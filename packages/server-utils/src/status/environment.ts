@@ -1,0 +1,203 @@
+import { Resource } from 'sst';
+import { buildLinkHosts } from '@bike4mind/common/status';
+import { isUnconfiguredSecret } from '@bike4mind/common';
+import {
+  adminSettingsRepository,
+  IntegrationHealthCheck,
+  INTEGRATION_HEALTH_INTEGRATIONS,
+  modelCatalogRepository,
+} from '@bike4mind/database';
+import { Logger } from '@bike4mind/observability';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
+import { Config } from '../utils/config';
+import { getMailConfigStatus } from '../utils/mailer/configStatus';
+import { statusSiteOrigin } from './config';
+import { configuredSignInStrategies } from './derive';
+import { createMongoPublisher } from './publish/mongoPublisher';
+import type { StatusPublisher } from './publish/types';
+import {
+  collectStatusDefinitions,
+  type DeriveContext,
+  type ExternalCheckFile,
+  type IntegrationHealthRow,
+  type ServerStatusValue,
+} from './registry';
+import type { PublishRuntime, StatusPageConfig } from './snapshot';
+import { VENDOR_CATALOG } from './vendorCatalog';
+
+export interface StatusRunSettings {
+  enabled: boolean;
+  vendorFeedsEnabled: boolean;
+  serverStatus: ServerStatusValue | null;
+}
+
+/** What the probes read from outside the process; the tick adds its own clock, signal and sleep. */
+export interface ProbeEnvironment {
+  fetch: typeof fetch;
+  vendorFetch: typeof fetch;
+  appHealthUrl: string | null;
+  chatCompletionBaseUrl: string | null;
+  wsGatewayHealthUrl: string | null;
+  external: ExternalCheckFile | null;
+  latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
+}
+
+export interface StatusEnvironment {
+  settings(): Promise<StatusRunSettings>;
+  deriveContext(): Promise<DeriveContext>;
+  probes(): ProbeEnvironment;
+  page(): StatusPageConfig;
+  publishers(): StatusPublisher[];
+  publishRuntime(): Promise<PublishRuntime>;
+}
+
+const SETTING_NAMES = ['statusPageEnabled', 'statusPageVendorFeedsEnabled', 'serverStatus'] as const;
+
+export function buildPageConfig(
+  env: NodeJS.ProcessEnv,
+  options: { appUrl?: string; supportEmail?: string | null } = {}
+): StatusPageConfig {
+  const appUrl = (options.appUrl ?? env.APP_URL ?? '').trim().replace(/\/+$/, '');
+  const siteOrigin = statusSiteOrigin(env, appUrl);
+  const brand = env.APP_NAME?.trim();
+  return {
+    title: brand ? `${brand} Status` : 'Status',
+    appUrl,
+    statusPageUrl: siteOrigin ?? `${appUrl}/status`,
+    linkHosts: buildLinkHosts([
+      appUrl,
+      siteOrigin,
+      ...VENDOR_CATALOG.filter(entry => entry.publicNaming).map(entry => entry.statusPageUrl),
+    ]),
+    supportEmail: options.supportEmail ?? null,
+  };
+}
+
+function joinUrl(base: string | undefined, path: string): string | null {
+  const trimmed = base?.trim().replace(/\/+$/, '');
+  return trimmed ? `${trimmed}${path}` : null;
+}
+
+function chatCompletionBase(selfHost: boolean): string | null {
+  if (selfHost) return process.env.CHAT_COMPLETION?.trim().replace(/\/+$/, '') || null;
+  try {
+    const linked = (Resource as unknown as { ChatCompletion?: { url?: string } }).ChatCompletion?.url;
+    return (process.env.CHAT_COMPLETION_ORIGIN_URL || linked || '').replace(/\/+$/, '') || null;
+  } catch {
+    return null;
+  }
+}
+
+async function modelBackends(): Promise<string[]> {
+  try {
+    const backends = new Set<string>();
+    for (const row of await modelCatalogRepository.rowsInForce()) {
+      const patch = row.patch as { backend?: unknown; private?: unknown; lifecycle?: { status?: unknown } };
+      const status = patch.lifecycle?.status;
+      if (typeof patch.backend !== 'string' || patch.private === true) continue;
+      if (status === 'unlisted' || status === 'retired') continue;
+      backends.add(patch.backend);
+    }
+    return [...backends].sort();
+  } catch (error) {
+    Logger.warn('[status] could not read the model catalog', {
+      errorClass: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return [];
+  }
+}
+
+const vendorFetch: typeof fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  await assertUrlAllowed(url);
+  return fetchPinned(url, { ...init, redirect: 'manual' });
+};
+
+/** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
+export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
+  const selfHost = process.env.B4M_SELF_HOST === 'true';
+  const page = () =>
+    buildPageConfig(process.env, {
+      appUrl: options.appUrl,
+      supportEmail: isUnconfiguredSecret(Config.SUPPORT_EMAIL) ? null : Config.SUPPORT_EMAIL.trim().toLowerCase(),
+    });
+
+  const environment: StatusEnvironment = {
+    async settings() {
+      const settings = await getSettingsMap(
+        { adminSettings: adminSettingsRepository },
+        { names: [...SETTING_NAMES], skipCache: true }
+      );
+      const serverStatus = getSettingsValue('serverStatus', settings);
+      return {
+        enabled: getSettingsValue('statusPageEnabled', settings, false),
+        vendorFeedsEnabled: getSettingsValue('statusPageVendorFeedsEnabled', settings, true),
+        serverStatus:
+          serverStatus === 'live' || serverStatus === 'maintenance' || serverStatus === 'offline' ? serverStatus : null,
+      };
+    },
+
+    async deriveContext() {
+      const backends = await modelBackends();
+      const mail = getMailConfigStatus();
+      return {
+        selfHost,
+        signInStrategies: configuredSignInStrategies({
+          GOOGLE_CLIENT_ID: Config.GOOGLE_CLIENT_ID,
+          GOOGLE_CLIENT_SECRET: Config.GOOGLE_CLIENT_SECRET,
+          GITHUB_CLIENT_ID: Config.GITHUB_CLIENT_ID,
+          GITHUB_CLIENT_SECRET: Config.GITHUB_CLIENT_SECRET,
+          APPLE_CLIENT_ID: Config.APPLE_CLIENT_ID,
+          APPLE_TEAM_ID: Config.APPLE_TEAM_ID,
+          APPLE_KEY_ID: Config.APPLE_KEY_ID,
+          APPLE_PRIVATE_KEY: Config.APPLE_PRIVATE_KEY,
+        }),
+        integrations: INTEGRATION_HEALTH_INTEGRATIONS,
+        modelBackends: backends,
+        billingConfigured: !isUnconfiguredSecret(Config.STRIPE_SECRET_KEY),
+        mediaConfigured: backends.includes('bfl'),
+        notificationsConfigured: mail.configured,
+      };
+    },
+
+    probes() {
+      const appBase = selfHost ? process.env.APP_INTERNAL_URL : (options.appUrl ?? process.env.APP_URL);
+      return {
+        fetch,
+        vendorFetch,
+        appHealthUrl: joinUrl(appBase, '/api/health'),
+        chatCompletionBaseUrl: chatCompletionBase(selfHost),
+        wsGatewayHealthUrl: selfHost ? joinUrl(process.env.WEBSOCKET_MANAGEMENT_ENDPOINT, '/health') : null,
+        external: null,
+        async latestIntegrationHealth(name) {
+          const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
+          return row
+            ? {
+                id: String(row._id),
+                status: row.status,
+                configMissing: row.configMissing === true,
+                latencyMs: row.latencyMs,
+                statusCode: row.statusCode ?? null,
+                error: row.error ?? null,
+                checkedAt: row.checkedAt,
+              }
+            : null;
+        },
+      };
+    },
+
+    page,
+    publishers: () => [createMongoPublisher()],
+
+    async publishRuntime() {
+      return {
+        clock: () => new Date(),
+        publishers: environment.publishers(),
+        page: page(),
+        probes: collectStatusDefinitions(await environment.deriveContext()).probes,
+      };
+    },
+  };
+  return environment;
+}

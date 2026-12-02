@@ -105,6 +105,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/dataLakeResearchSchedule.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `dataLakeResearchQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/dataLakeVectorIndexKeepWarm.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/deepAgentWake.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `deepAgentWakeQueue` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/detectionClearCaseDigest.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/disposableDomainRefresh.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/driveLakeResyncPoll.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `driveLakeIngestQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/emailCampaignScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `emailJobQueue` | Yes | Connects to MongoDB. |
