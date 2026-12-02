@@ -14,6 +14,7 @@ import {
   defaultApprovalJudge,
   judgeAllows,
   judgeRequestMessages,
+  onlyTheAppMayAnswer,
   parseApprovalJudgeOverride,
   parseJudgeVerdict,
   pickJudgeModel,
@@ -349,5 +350,37 @@ describe('ApprovalJudgePreference', () => {
     [undefined, undefined],
   ])('reads the override %o as %o', (raw, expected) => {
     expect(parseApprovalJudgeOverride(raw)).toBe(expected);
+  });
+});
+
+describe('onlyTheAppMayAnswer', () => {
+  it('leaves a call that does not ask in Full access to the judge', () => {
+    expect(onlyTheAppMayAnswer({})).toBe(false);
+  });
+
+  it('leaves an unchecked command whose only Full-access stops are that it could not be followed to the judge', () => {
+    expect(onlyTheAppMayAnswer({ askInFull: true, unchecked: true, reasonCodes: ['unreadable'] })).toBe(false);
+    expect(
+      onlyTheAppMayAnswer({
+        askInFull: true,
+        unchecked: true,
+        stopCodes: { auto: ['git-unlisted'], full: ['git-unlisted', 'unfollowable'] },
+      })
+    ).toBe(false);
+  });
+
+  it('keeps an unchecked command that also stops Full access for another reason from the judge', () => {
+    expect(
+      onlyTheAppMayAnswer({
+        askInFull: true,
+        unchecked: true,
+        stopCodes: { auto: ['git-unlisted'], full: ['git-unlisted', 'protected-location'] },
+      })
+    ).toBe(true);
+  });
+
+  it('keeps a call that asks in Full access for a reason of its own, such as a signed-in site, from the judge', () => {
+    expect(onlyTheAppMayAnswer({ askInFull: true })).toBe(true);
+    expect(onlyTheAppMayAnswer({ askInFull: true, stopCodes: { auto: [], full: ['unreadable'] } })).toBe(true);
   });
 });

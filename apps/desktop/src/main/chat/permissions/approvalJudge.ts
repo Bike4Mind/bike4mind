@@ -6,6 +6,7 @@ import type { ChatJudgeAuthorization, ChatJudgeRisk, ChatModelOption } from '@sh
 import { isTypedPrompt } from '@shared/threadRewind';
 import type { BuildChannel } from '../../buildChannel';
 import type { CompletionMessage } from '../completions';
+import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
@@ -187,6 +188,30 @@ export function parseJudgeVerdict(reply: string): JudgeVerdict | null {
  * The policy, applied in code rather than trusted from the model: an allow needs the model's own
  * `allow` AND an authorization that matches the risk.
  */
+/**
+ * Full-access stops that mean only "Desktop could not follow this command" (shellTools.ts): the
+ * middle band the judge exists for. Must stay in sync with the reason codes there.
+ */
+const JUDGED_FULL_STOPS: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>([
+  'unreadable',
+  'unfollowable',
+  'git-unlisted',
+]);
+
+/**
+ * Whether a call asks in every mode for a reason no verdict may settle (a signed-in site, a secret
+ * read, a protected write): autoApproves refuses these in Full access, so the judge must too. An
+ * unchecked command whose only Full-access stops are that it could not be followed stays the judge's.
+ */
+export function onlyTheAppMayAnswer(
+  prompt: Pick<ApprovalPrompt, 'askInFull' | 'unchecked' | 'stopCodes' | 'reasonCodes'>
+): boolean {
+  if (prompt.askInFull !== true) return false;
+  const fullStops = prompt.stopCodes?.full ?? prompt.reasonCodes ?? [];
+  const onlyUnfollowed = fullStops.length > 0 && fullStops.every(code => JUDGED_FULL_STOPS.has(code));
+  return !(prompt.unchecked === true && onlyUnfollowed);
+}
+
 export function judgeAllows(verdict: JudgeVerdict): boolean {
   if (verdict.verdict !== 'allow') return false;
   if (verdict.risk === 'low') return true;
