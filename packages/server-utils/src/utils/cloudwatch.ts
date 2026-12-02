@@ -252,7 +252,7 @@ export async function recordWebhookDeliveryFailure(
             name: WebhookMetrics.HTTP_RESPONSE_CODE,
             value: 1,
             dimensions: { statusCode: String(httpStatusCode) },
-            unit: 'Count',
+            unit: 'Count' as const,
           },
         ]
       : []),
