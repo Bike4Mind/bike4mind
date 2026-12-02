@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({ cachedIds: new Map<string, string>() }));
 vi.mock('@client/app/components/Session/artifacts/ArtifactIdResolver', () => ({
   getCachedArtifactId: (type: string, identifier: string, sessionId?: string) =>
     h.cachedIds.get(`${sessionId}|${type}|${identifier}`) ?? null,
+  findArtifactIdForIdentifier: async (type: string, identifier: string, sessionId?: string) =>
+    h.cachedIds.get(`${sessionId}|${type}|${identifier}`) ?? null,
 }));
 
 type Callback = (message: IMessageDataToClient) => Promise<void>;

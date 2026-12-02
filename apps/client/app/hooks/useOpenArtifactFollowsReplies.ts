@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { z } from 'zod';
 import type { IMessageDataToClient, StreamedChatCompletionAction } from '@bike4mind/common';
-import { parseArtifactsWithFallback } from '@bike4mind/server-utils/app/utils/artifactParser';
-import { getCachedArtifactId } from '@client/app/components/Session/artifacts/ArtifactIdResolver';
+import { parseArtifactsWithFallback, type ParsedArtifact } from '@bike4mind/server-utils/app/utils/artifactParser';
+import {
+  findArtifactIdForIdentifier,
+  getCachedArtifactId,
+} from '@client/app/components/Session/artifacts/ArtifactIdResolver';
 import type { WebsocketContextValue } from '@client/app/contexts/WebsocketContext';
 import useSessionLayout, { setSessionLayout, type ArtifactData } from '@client/app/hooks/useSessionLayout';
 
@@ -12,6 +15,21 @@ import useSessionLayout, { setSessionLayout, type ArtifactData } from '@client/a
  * useRefreshArtifactOnNewVersion); types whose card reshapes the source (code, charts) are left out.
  */
 const FOLLOWED_TYPES: ReadonlySet<string> = new Set(['html', 'svg', 'mermaid']);
+
+/**
+ * The identifier in an id minted by generateCompleteArtifactId
+ * (`artifact_{type}_{identifier}_{timestamp}_{index}`), or null for any other id. Parsed the same
+ * way as findArtifactIdByIdSegment in artifactPersistence.
+ */
+function identifierInMintedId(type: string, id: string): string | null {
+  const prefix = `artifact_${type}_`;
+  if (!id.startsWith(prefix)) return null;
+  return /^(.+)_\d+_\d+$/.exec(id.slice(prefix.length))?.[1] ?? null;
+}
+
+/** A reply can repeat an identifier; its last block is the newest version. */
+const newestOf = (blocks: ParsedArtifact[]): ParsedArtifact | undefined =>
+  [...blocks].sort((a, b) => b.startIndex - a.startIndex)[0];
 
 /**
  * Moves the open viewer to the newest version of the artifact it shows when a reply in this
@@ -45,29 +63,66 @@ export function useOpenArtifactFollowsReplies({
       if (msg.action !== 'streamed_chat_completion') return;
       const { quest } = msg as z.infer<typeof StreamedChatCompletionAction>;
       if (!quest?.id || quest.sessionId !== sessionId || quest.status !== 'done') return;
-      if (handledQuestIdsRef.current.has(quest.id) || !quest.replies?.length) return;
+      const questId = quest.id;
+      if (handledQuestIdsRef.current.has(questId) || !quest.replies?.length) return;
 
       const { artifacts } = parseArtifactsWithFallback(quest.replies.join('\n'));
       if (artifacts.length === 0) return;
-      handledQuestIdsRef.current.add(quest.id);
+      // Claimed before the lookup below so a repeated frame does not race it; given back only when
+      // no id could be resolved, so a later frame for this reply can decide.
+      handledQuestIdsRef.current.add(questId);
 
-      const { layout, recentArtifacts } = useSessionLayout.getState();
+      const before = useSessionLayout.getState();
       const shownId = shownItemIdRef.current;
-      if (layout === 'hide' || !shownId) return;
-      const tab = recentArtifacts.find(a => a.id === shownId);
-      if (!tab || !FOLLOWED_TYPES.has(tab.type) || typeof tab.content !== 'object') return;
+      const tab = shownId ? before.recentArtifacts.find(a => a.id === shownId) : undefined;
+      if (
+        before.layout === 'hide' ||
+        !shownId ||
+        !tab ||
+        !FOLLOWED_TYPES.has(tab.type) ||
+        typeof tab.content !== 'object'
+      ) {
+        return;
+      }
 
-      // A reply can repeat an identifier; its last block is the newest version.
-      const newest = artifacts
-        .filter(a => a.type === tab.type && getCachedArtifactId(a.type, a.identifier ?? '', sessionId) === shownId)
-        .sort((a, b) => b.startIndex - a.startIndex)[0];
+      const blocks = artifacts.filter(a => a.type === tab.type && a.identifier);
+      // A recorded reply lands whole, before any card has looked its identifier up, so the cache
+      // can be empty here; a tab opened from a chat card carries the identifier in its id.
+      const shownIdentifier = identifierInMintedId(tab.type, shownId);
+      let newest = newestOf(
+        blocks.filter(
+          a =>
+            a.identifier === shownIdentifier || getCachedArtifactId(a.type, a.identifier ?? '', sessionId) === shownId
+        )
+      );
+
+      if (!newest && shownIdentifier === null) {
+        const unresolved = blocks.filter(a => !getCachedArtifactId(a.type, a.identifier ?? '', sessionId));
+        if (unresolved.length === 0) return;
+        const ids = await Promise.all(
+          unresolved.map(a => findArtifactIdForIdentifier(a.type, a.identifier ?? '', sessionId))
+        );
+        if (ids.every(id => id === null)) {
+          handledQuestIdsRef.current.delete(questId);
+          return;
+        }
+        newest = newestOf(unresolved.filter((_, i) => ids[i] === shownId));
+        // A viewer closed, switched or opened by hand during the lookup keeps what the user chose.
+        const now = useSessionLayout.getState();
+        if (now.layout === 'hide' || shownItemIdRef.current !== shownId || now.artifactData !== before.artifactData) {
+          return;
+        }
+      }
       if (!newest) return;
 
+      const { layout, recentArtifacts } = useSessionLayout.getState();
+      const shownTab = recentArtifacts.find(a => a.id === shownId);
+      if (!shownTab || typeof shownTab.content !== 'object') return;
       setSessionLayout({
         layout,
         artifactData: {
-          ...tab,
-          content: { ...tab.content, title: newest.title, content: newest.content } as ArtifactData['content'],
+          ...shownTab,
+          content: { ...shownTab.content, title: newest.title, content: newest.content } as ArtifactData['content'],
         },
       });
     });

@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { HtmlArtifact, IMessageDataToClient } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { parseArtifactsWithFallback } from '@bike4mind/server-utils/app/utils/artifactParser';
+import transcript from '../../../../../packages/server-utils/src/tutorials/modules/artifacts/transcript.json';
 
 const SESSION_ID = 'session-A';
 const FLYER_ID = 'artifact_html_plant-swap-flyer_1700000000000_0';
@@ -281,5 +283,116 @@ describe('KnowledgeViewer following a new version of the open artifact', () => {
     sendMessage();
     await deliverReply('quest-3', flyerBlock(V3));
     expect(shownHtml()?.content).toBe(V3);
+  });
+});
+
+/** The flyer block a recorded tutorial reply carries. */
+const recordedFlyer = (turn: number) => {
+  const [flyer] = parseArtifactsWithFallback(transcript[turn].reply).artifacts;
+  return { title: flyer.title, content: flyer.content };
+};
+
+/** A row id that does not carry its identifier, as a row saved outside the chat card has. */
+const ROW_ID = 'flyer-row-1';
+
+describe('KnowledgeViewer following a reply before any card has resolved its identifier', () => {
+  beforeEach(() => {
+    h.cachedIds.clear();
+    h.api.get.mockReset();
+    h.api.get.mockResolvedValue({ data: {} });
+    const win = window as Window & { __artifactIdCache?: unknown; __artifactIdLookups?: unknown };
+    delete win.__artifactIdCache;
+    delete win.__artifactIdLookups;
+  });
+
+  afterEach(() => cleanup());
+
+  /** Answers the by-identifier lookup with `id`, or with no row. */
+  const rowLookup = (id: string | null) =>
+    h.api.get.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/api/artifacts/by-identifier' ? { artifact: id ? { id } : null } : {} })
+    );
+
+  it('follows the recorded tutorial reply for step 3 into the open viewer', async () => {
+    const first = recordedFlyer(0);
+    const updated = recordedFlyer(1);
+    render(viewerTree());
+    // Step 2: the first card resolved before its row was saved, so the tab carries the minted id
+    // and nothing is cached for the identifier.
+    openInViewer(htmlArtifact(FLYER_ID, first.title, first.content));
+    sendMessage();
+
+    // Step 3: the recorded reply lands whole, running then done, before its card looks anything up.
+    await deliverReply('quest-3', transcript[1].reply, { status: 'running' });
+    await deliverReply('quest-3', transcript[1].reply);
+    h.cachedIds.set(`${SESSION_ID}|html|plant-swap-flyer`, FLYER_ID);
+
+    expect(shownHtml()).toMatchObject({ id: FLYER_ID, title: updated.title, content: updated.content });
+    expect(updated.content).not.toBe(first.content);
+  });
+
+  it('looks the identifier up when the tab id does not carry it, and follows the row it names', async () => {
+    rowLookup(ROW_ID);
+    render(viewerTree());
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2));
+
+    expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V2 });
+  });
+
+  it('stays put when the lookup names another row', async () => {
+    rowLookup('another-row');
+    render(viewerTree());
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2));
+
+    expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V1 });
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('keeps a version opened by hand while the lookup was in flight', async () => {
+    let answer: (value: { data: { artifact: { id: string } } }) => void = () => undefined;
+    h.api.get.mockImplementation((url: string) =>
+      url === '/api/artifacts/by-identifier'
+        ? new Promise(resolve => {
+            answer = resolve;
+          })
+        : Promise.resolve({ data: {} })
+    );
+    render(viewerTree());
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    const message = {
+      action: 'streamed_chat_completion',
+      quest: { id: 'quest-2', sessionId: SESSION_ID, status: 'done', replies: [flyerBlock(V2)] },
+    } as unknown as IMessageDataToClient;
+    const handled = Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+    await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledWith('/api/artifacts/by-identifier', expect.anything()));
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    await act(async () => {
+      answer({ data: { artifact: { id: ROW_ID } } });
+      await handled;
+    });
+
+    expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V1 });
+  });
+
+  it('leaves the reply unhandled while no row exists, so a later frame for it can still move the viewer', async () => {
+    rowLookup(null);
+    render(viewerTree());
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    sendMessage();
+
+    await deliverReply('quest-2', flyerBlock(V2));
+    expect(shownHtml()?.content).toBe(V1);
+
+    h.cachedIds.set(`${SESSION_ID}|html|plant-swap-flyer`, ROW_ID);
+    await deliverReply('quest-2', flyerBlock(V2));
+    expect(shownHtml()?.content).toBe(V2);
   });
 });
