@@ -184,6 +184,14 @@ describe('shellFloorReasons', () => {
     expect(push('git push -f origin refs/heads/x', ['refs/tags/x'])).toEqual(['force-push']);
     expect(push('git push --force origin feat/x', ['feat/x'])).toEqual([]);
     expect(push('git push origin main', ['main'], false)).toEqual([]);
+    // A destination the shell fills at run time may be any branch.
+    expect(push('git push --force origin "$B"', ['$B'])).toEqual(['force-push']);
+    expect(push('git push -f origin "HEAD:$B"', ['$B'])).toEqual(['force-push']);
+    expect(push('git push -f origin "$(git branch --show-current)"', ['$(git branch --show-current)'])).toEqual([
+      'force-push',
+    ]);
+    expect(codes(facts({ words: ['git push origin +${B}'] }))).toEqual(['force-push']);
+    expect(push('git push origin "$B"', ['$B'], false)).toEqual([]);
     // A `+` refspec forces without an option; with no target the scan read, git picks the branch.
     expect(codes(facts({ words: ['git push origin +main'] }))).toEqual(['force-push']);
     expect(codes(facts({ words: ['git push -uf'] }))).toEqual(['force-push']);

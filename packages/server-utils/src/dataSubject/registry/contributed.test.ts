@@ -12,6 +12,7 @@ vi.mock('../../premium-generated/premiumDataSubjectRegistry.generated', () => ({
   get premiumDeclaredModelNames() {
     return h.declaredModelNames;
   },
+  premiumDataSubjectStoragePrefixes: [],
 }));
 
 const fixture: ContributedDataHolderRegistry = {

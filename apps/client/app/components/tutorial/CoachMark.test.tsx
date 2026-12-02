@@ -228,6 +228,29 @@ describe('dockPhoneCard', () => {
       expect(dockPhoneCard(grown)).toBe('top');
     });
   });
+
+  describe('when an open nav drawer brings its account button up under the card', () => {
+    // A 390x844 phone with the drawer open: the ringed notebook row, and the account button at the drawer's foot.
+    const notebook = rect(10, 324, 335, 376);
+    const account = rect(16, 772, 329, 828);
+    const input = { target: notebook, card: tall, viewport: phone, current: 'bottom' as const, topInset: 56 };
+
+    it('leaves the bottom for the top when the top is clear of the target and every obstacle', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account] })).toBe('top');
+    });
+
+    it('docks beside the target when only that spot is clear of both', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account, rect(16, 60, 374, 300)] })).toBe('beside');
+    });
+
+    it('stays at the bottom when no other spot is clear of the obstacles either', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account, rect(16, 60, 374, 640)] })).toBe('bottom');
+    });
+
+    it('holds a top it already sits on once the drawer closes over a page whose answer it covers', () => {
+      expect(dockPhoneCard({ ...input, current: 'top', obstacles: [rect(16, -900, 374, 690)] })).toBe('top');
+    });
+  });
 });
 
 describe('CoachMark', () => {
@@ -313,6 +336,77 @@ describe('CoachMark', () => {
       </>
     );
     await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: `${615 - 12 - 150}px` }));
+  });
+
+  describe('over a note stacked above the composer', () => {
+    // A 1200 x 800 desktop with the side menu open: the composer spans x 300-1180 with Send in its bottom row,
+    // the 32px status line sits over it, and the low-balance offer (title, three lines of copy, its button row and
+    // 8px padding: about 142px tall) sits 8px above that line.
+    const composer = rect(300, 680, 1180, 792);
+    const note = rect(300, 490, 1180, 632);
+    const coachCard = { width: 340, height: 190 };
+
+    const renderStepOne = (withNote = true) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+      boxes.set('session-bottom-container', composer);
+      boxes.set('send-message-btn', rect(1140, 744, 1172, 776));
+      if (withNote) boxes.set('session-composer-notes', note);
+      boxes.set('tutorial-coach-card', rect(0, 0, coachCard.width, coachCard.height));
+      stubRects();
+      const tree = (showNote: boolean) => (
+        <>
+          <div data-testid="session-composer-notes">
+            {showNote && (
+              <div data-testid="affordable-model-offer">
+                <button>Get Pro</button>
+                <button>Top up</button>
+              </div>
+            )}
+          </div>
+          <div data-testid="session-bottom-container">
+            <button data-testid="send-message-btn">Send</button>
+          </div>
+          <CoachMark
+            stepKey="first-steps-send"
+            body="Press Send."
+            anchor="send-message-btn"
+            anchorScope='[data-testid="session-bottom-container"]'
+            placement="above"
+            onLeave={() => undefined}
+          />
+        </>
+      );
+      const view = render(tree(withNote));
+      return { cardEl: screen.getByTestId('tutorial-coach-card'), view, tree };
+    };
+    const placed = (el: HTMLElement) => {
+      const left = parseFloat(el.style.left);
+      const top = parseFloat(el.style.top);
+      return rect(left, top, left + coachCard.width, top + coachCard.height);
+    };
+
+    it('rises above the notes rather than covering their buttons', async () => {
+      const { cardEl } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '300px', top: `${note.top - 12 - coachCard.height}px` }));
+      expect(overlaps(placed(cardEl), note)).toBe(false);
+      expect(overlaps(placed(cardEl), composer)).toBe(false);
+    });
+
+    it('sits just above the composer when no note is showing', async () => {
+      const { cardEl } = renderStepOne(false);
+      await waitFor(() =>
+        expect(cardEl).toHaveStyle({ left: '300px', top: `${composer.top - 12 - coachCard.height}px` })
+      );
+    });
+
+    it('drops back above the composer once the note is dismissed', async () => {
+      const { cardEl, view, tree } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${note.top - 12 - coachCard.height}px` }));
+      boxes.delete('session-composer-notes');
+      view.rerender(tree(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${composer.top - 12 - coachCard.height}px` }));
+    });
   });
 
   it("docks the step pill clear of the composer's voice button, which no step has to name", async () => {
@@ -782,6 +876,113 @@ describe('CoachMark', () => {
 
     rerender(<Page open={false} anchor="verb" />);
     await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toBeVisible());
+  });
+
+  describe('on a phone with the nav drawer open over a long answer', () => {
+    // Measured as First steps' last step lays out at 390x844: the step-4 answer runs from far above the screen to
+    // just over the composer, the drawer's notebook row is ringed, and the account button sits at its foot.
+    const AVOID_ANSWER = '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response"]';
+    const scrollBy = vi.fn();
+    const scroller = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 3000 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 700 });
+      el.scrollBy = scrollBy;
+    };
+    const Page = ({ open, anchor = 'sidenav-item-session-btn' }: { open: boolean; anchor?: string }) => (
+      <>
+        <header data-testid="bar" {...coachTopBar} />
+        <div ref={scroller} style={{ overflowY: 'auto' }}>
+          <div data-testid="virtuoso-item-list">
+            <div>
+              <div data-testid="ai-response-root-container">
+                <div data-testid="ai-response">Your three biggest costs after rent</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button data-testid="send">Send</button>
+        <nav data-testid="sidenav-container" {...coachCover(open)}>
+          <button data-testid="sidenav-item-session-btn">Tutorial: First steps</button>
+          <div data-testid="profile-menu-card" role="button" tabIndex={0}>
+            Account menu
+          </div>
+        </nav>
+        <CoachMark
+          stepKey="first-steps-notebooks"
+          body="This conversation is saved as a notebook in the side menu."
+          anchor={anchor}
+          avoid={AVOID_ANSWER}
+          onLeave={() => undefined}
+        />
+      </>
+    );
+    const layOut = () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      boxes.set('bar', rect(0, 0, 390, 56));
+      boxes.set('ai-response-root-container', rect(16, -900, 374, 690));
+      boxes.set('ai-response', rect(16, -900, 374, 690));
+      boxes.set('sidenav-item-session-btn', rect(16, 330, 329, 370));
+      boxes.set('profile-menu-card', rect(16, 772, 329, 828));
+      boxes.set('tutorial-coach-card', rect(16, 72, 374, 292));
+      stubRects();
+      scrollBy.mockClear();
+    };
+    const BOTTOM = { left: '16px', bottom: '16px' };
+    const TOP = { left: '16px', top: '72px' };
+    const quiet = () => act(() => new Promise(resolve => setTimeout(resolve, 300)));
+
+    it('docks to the top, clear of the account button, as the hidden answer stops counting', async () => {
+      layOut();
+      render(<Page open />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(TOP));
+      await quiet();
+      expect(cardEl).toHaveStyle(TOP);
+      // The answer sits under the drawer, so a card docked over it does not scroll it.
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+
+    it('keeps to the bottom with the drawer closed, as before', async () => {
+      layOut();
+      render(<Page open={false} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      expect(cardEl).toHaveStyle(BOTTOM);
+    });
+
+    it('moves off the account button once the drawer opens, though only its cover attribute changes', async () => {
+      layOut();
+      render(<Page open={false} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      act(() => screen.getByTestId('sidenav-container').setAttribute('data-coach-cover', 'true'));
+      await waitFor(() => expect(cardEl).toHaveStyle(TOP));
+    });
+
+    it('still keeps off the answer on a step whose anchor is outside the drawer', async () => {
+      layOut();
+      boxes.set('send', rect(330, 400, 374, 440));
+      boxes.set('ai-response-root-container', rect(16, 500, 374, 700));
+      boxes.set('ai-response', rect(16, 500, 374, 700));
+      render(<Page open={false} anchor="send" />);
+      await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle(TOP));
+    });
+
+    it('leaves the account button of a closed drawer out of its way', async () => {
+      layOut();
+      boxes.set('send', rect(330, 400, 374, 440));
+      boxes.delete('ai-response-root-container');
+      boxes.delete('ai-response');
+      render(<Page open={false} anchor="send" />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      expect(cardEl).toHaveStyle(BOTTOM);
+    });
   });
 
   it('takes focus to its primary button once a drawer that hid it closes', async () => {

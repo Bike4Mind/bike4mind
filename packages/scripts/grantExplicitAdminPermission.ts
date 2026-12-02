@@ -1,22 +1,22 @@
 #!/usr/bin/env tsx
 
 /**
- * Grants an explicit-only admin permission (EXPLICIT_ONLY_ADMIN_PERMISSIONS, b4m-core/common adminPermissions.ts)
- * straight in the database. Only a holder can grant one in the admin console, so this is how a deployment gets its
- * first holders. It writes no admin audit entry: run it only to bootstrap, then grant from the console.
+ * Grants a holder-granted admin permission (HOLDER_GRANTED_ADMIN_PERMISSIONS, b4m-core/common adminPermissions.ts)
+ * straight in the database. Super Admins already hold these, so it is only needed for a delegated (non-Super-Admin)
+ * admin, and only a holder can grant one in the admin console. It writes no admin audit entry: prefer the console.
  *
  *   pnpm db:grant-explicit-admin-permission <email> <permission>
  */
 
-import { EXPLICIT_ONLY_ADMIN_PERMISSIONS, isExplicitOnlyAdminPermission } from '@bike4mind/common';
+import { HOLDER_GRANTED_ADMIN_PERMISSIONS, isHolderGrantedAdminPermission } from '@bike4mind/common';
 import { User, connectDB } from '@bike4mind/database';
 import { Resource } from 'sst';
 
 async function main(): Promise<number> {
   const [email, permission] = process.argv.slice(2);
-  if (!email || !permission || !isExplicitOnlyAdminPermission(permission)) {
+  if (!email || !permission || !isHolderGrantedAdminPermission(permission)) {
     console.error(
-      `Usage: pnpm db:grant-explicit-admin-permission <email> <${EXPLICIT_ONLY_ADMIN_PERMISSIONS.join(' | ')}>`
+      `Usage: pnpm db:grant-explicit-admin-permission <email> <${HOLDER_GRANTED_ADMIN_PERMISSIONS.join(' | ')}>`
     );
     return 1;
   }

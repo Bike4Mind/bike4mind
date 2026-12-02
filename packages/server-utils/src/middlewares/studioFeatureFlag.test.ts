@@ -114,14 +114,14 @@ describe('isStudioFeatureEnabled', () => {
   it('opens for an admin with the flag on, reading that feature setting', async () => {
     getSettingByNameMock.mockResolvedValue(true);
     await expect(isStudioFeatureEnabled('productions', reqFor({ isAdmin: true }))).resolves.toBe(true);
-    expect(getSettingByNameMock).toHaveBeenCalledWith('EnableStudioProductions', expect.anything());
+    expect(getSettingByNameMock).toHaveBeenCalledWith('EnableStudioProductions', expect.anything(), undefined);
   });
 
   it('stays closed to an admin with the feature flag on while Create v2 is off', async () => {
     getSettingByNameMock.mockImplementation(async (key: string) => key !== 'EnableStudioCreateV2');
     await expect(isStudioFeatureEnabled('productions', reqFor({ isAdmin: true }))).resolves.toBe(false);
     await expect(isStudioFeatureEnabled('image', reqFor({ isAdmin: true }))).resolves.toBe(false);
-    expect(getSettingByNameMock).toHaveBeenCalledWith('EnableStudioCreateV2', expect.anything());
+    expect(getSettingByNameMock).toHaveBeenCalledWith('EnableStudioCreateV2', expect.anything(), undefined);
   });
 });
 

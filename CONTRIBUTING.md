@@ -282,7 +282,7 @@ All of these are required and blocking:
 | **Lockfile Integrity** | No integrity-less tarballs, and no [overlay paths](#premium-overlays-and-the-tracked-lockfile), in `pnpm-lock.yaml` | `bash scripts/check-no-overlay-lockfile.sh` |
 | **CLA** | You've signed the CLA | one-time, via bot |
 
-Run typecheck, lint, and tests locally before pushing - it's dramatically faster than round-tripping through CI. `pnpm verify` does all three for just what your branch changed, and also runs CI's repo guards except actionlint (`bash scripts/repo-guards.sh`) and the whole-repo `test:repo` lane. The pre-push hook runs the guards and the affected typecheck.
+Run typecheck, lint, and tests locally before pushing - it's dramatically faster than round-tripping through CI. `pnpm verify` does all three for just what your branch changed, and also runs CI's repo guards except actionlint (`bash scripts/repo-guards.sh`) and the whole-repo `test:repo` lane. The pre-push hook runs the guards and the affected typecheck, and skips both when a passing `pnpm verify` already checked the same files.
 
 Two notes specific to fork PRs:
 
