@@ -246,7 +246,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/security-dashboard/incident-signals.ts',
       'GET admin/security-dashboard/incident-state.ts',
       'GET admin/security-dashboard/attack-simulation.ts',
-      'GET admin/secops-triage/status.ts',
       'GET admin/security-scan-schedule/[scanType].ts',
       'GET admin/security-scan-schedules/index.ts',
       'GET admin/signup-anomaly.ts',
