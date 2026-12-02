@@ -8079,7 +8079,8 @@ export async function scanShell(
 
     /**
      * Whether a git report (`readOnlyGit`) only reads the folder it runs in: its repository's own config files (config
-     * and config.worktree, includes not followed, so an include itself counts) set nothing that has git run a program.
+     * and config.worktree, includes not followed, so an include itself counts) set nothing that has git run a program,
+     * and its hooks folder holds only `.sample` files (`git status` runs `post-index-change` with no config line).
      * False when the scan cannot tell, or finds no repository there (a folder it may not have placed as git will).
      */
     const gitReportOnlyReads = async (tokens: readonly string[]): Promise<boolean> => {
@@ -8098,6 +8099,10 @@ export async function scanShell(
             return false;
           }
         }
+        const hooks = await readdir(join(dir, 'hooks')).catch((error: NodeJS.ErrnoException) =>
+          error.code === 'ENOENT' ? [] : null
+        );
+        if (hooks === null || hooks.some(name => !name.endsWith('.sample'))) return false;
       }
       return true;
     };

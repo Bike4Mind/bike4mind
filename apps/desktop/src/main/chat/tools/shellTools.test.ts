@@ -1190,6 +1190,12 @@ describe('shellApproval for folders a command only reads', () => {
     expect((await approval(`git -C ${outside} diff`)).always?.writtenDirectories).toEqual([outside]);
   });
 
+  it('counts a repository whose hooks folder holds a hook git may run', async () => {
+    gitIn(outside, 'init', '-q');
+    await writeFile(join(outside, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\n', 'utf8');
+    expect((await approval(`git -C ${outside} status`)).always?.writtenDirectories).toEqual([outside]);
+  });
+
   it('counts a folder in no repository that git -C reaches', async () => {
     expect((await approval(`git -C ${outside} status`)).always?.writtenDirectories).toEqual([outside]);
   });
