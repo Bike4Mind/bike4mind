@@ -267,6 +267,19 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 });
 
+// baseApi's own middlewares use these only on some requests, so they load at first use: the CloudWatch SDK
+// inside the metric emitters, undici behind the pinned fetch, axios with the code that sends requests.
+const FIRST_USE_PACKAGES = ['@aws-sdk/client-cloudwatch', 'undici', 'axios'];
+
+describe('baseApi.ts module-scope packages', () => {
+  const closure = walk('apps/client/server/middlewares/baseApi.ts');
+
+  it.each(FIRST_USE_PACKAGES)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+});
+
 describe('cold-start import graph walker', () => {
   it('reaches baseApi and the session search from /api/sessions', () => {
     const sessions = walk('apps/client/pages/api/sessions/index.ts');
