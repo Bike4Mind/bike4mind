@@ -923,11 +923,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   broker(
     'queue:infra/detectionClearCaseDigestDeadLetter.ts:detectionClearCaseDigestDlq',
-    '3a756ce3b8b87bdfd603dd6a8bc3adee3014b79e655ce44623c80a5963963511'
+    'f83eb16c37a141c25e17c768a939e744fff90efce6d44f32f282a307f20af173'
   ),
   gap(
     'schedule:infra/cron.ts:detectionClearCaseDigest',
-    '62d6dd7ff479d3dc2d15ebddd813dee009a6744bcfe7aedbe7272301dec8f369'
+    '466df47522de50957182508c7778e482dcaba74ce6cd2da8b5fc2956599d9965'
   ),
   gap(
     'schedule:infra/cron.ts:accountCampaignSweep',

@@ -64,6 +64,13 @@ export const LATEST_ANSWER_SELECTOR =
 /** The account-menu button at the foot of the nav drawer, matched only while the drawer is open over the page. */
 export const DRAWER_ACCOUNT_SELECTOR = `${COACH_COVER_SELECTOR} [data-testid="profile-menu-card"]`;
 
+/**
+ * The stack of account notes over the composer (SessionBottom), such as the low-balance offer with its Get Pro,
+ * Top up and Switch buttons. A card pointing at Send would sit on them, so an anchored card keeps clear of it on
+ * every step. The stack is empty, and so measures nothing, while no note shows.
+ */
+export const COMPOSER_NOTE_SELECTOR = '[data-testid="session-composer-notes"]';
+
 export interface Rect {
   left: number;
   top: number;
@@ -796,6 +803,7 @@ export function CoachMark({
   const veiled = covered && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
   const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined, holder);
+  const notes = useRects(rect ? COMPOSER_NOTE_SELECTOR : undefined, holder);
   const drawerAccount = useRects(rect ? DRAWER_ACCOUNT_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
   const pillAvoided = useRects(panel ? undefined : PILL_AVOID_SELECTOR);
@@ -917,7 +925,7 @@ export function CoachMark({
     docked.side === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
-  const obstacles = [...toasts, ...avoided, ...answers, ...drawerAccount];
+  const obstacles = [...toasts, ...avoided, ...answers, ...notes, ...drawerAccount];
   // Kept per step and anchor, so dockPhoneCard can hold the card on its edge while the user scrolls.
   const [phoneDock, setPhoneDock] = useState<{ key: string; edge: PhoneEdge } | null>(null);
   const currentEdge = phoneDock?.key === pulseKey ? phoneDock.edge : undefined;
