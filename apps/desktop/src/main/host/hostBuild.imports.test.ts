@@ -3,6 +3,8 @@ import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SOURCE = join(__dirname, '..', '..');
+// Its own examples below would match.
+const THIS_FILE = 'main/host/hostBuild.imports.test.ts';
 
 /** Host code: main's host connections and installs, the host program itself, and the renderer's host UI. */
 const HOST_DIRECTORIES = ['main/host', 'host', 'renderer/src/host'];
@@ -35,7 +37,9 @@ describe('host code relates builds through relateHostBuild only', () => {
   });
 
   it("never imports the app updater's version ordering", () => {
-    const offenders = hostFiles().filter(file => UPDATER_IMPORT.test(readFileSync(join(SOURCE, file), 'utf8')));
+    const offenders = hostFiles()
+      .filter(file => file !== THIS_FILE)
+      .filter(file => UPDATER_IMPORT.test(readFileSync(join(SOURCE, file), 'utf8')));
     expect(offenders).toEqual([]);
   });
 
