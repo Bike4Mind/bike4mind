@@ -81,6 +81,13 @@
     <string name="approval_failed_server">Bike4Mind had a problem. Try again in a moment.</string>
     <string name="approval_failed_signed_out">Your session ended. Sign in to Bike4Mind and try again.</string>
     <string name="approval_failed_upgrade">Update Bike4Mind to answer approvals.</string>
+    <string name="notification_approve_failed">Couldn\'t approve</string>
+    <string name="notification_deny_failed">Couldn\'t deny</string>
+    <string name="notification_approved_body">The agent is continuing.</string>
+    <string name="notification_approved_tool_failed_body">The tool reported a problem.</string>
+    <string name="notification_denied_body">The agent will not run that action.</string>
+    <string name="notification_open_brief_title">Open the brief to answer</string>
+    <string name="notification_open_brief_body">This brief changed since the notification was sent.</string>
 
     <!-- Brief -->
     <!-- Studio gallery (apps/ios Features/Media) -->

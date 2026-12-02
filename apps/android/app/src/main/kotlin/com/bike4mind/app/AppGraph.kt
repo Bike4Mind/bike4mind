@@ -74,6 +74,7 @@ import com.bike4mind.kit.networking.UpgradeRequiredException
 import com.bike4mind.kit.networking.requireBody
 import com.bike4mind.kit.obligations.ObligationHandoffController
 import com.bike4mind.kit.obligations.ObligationsWire
+import com.bike4mind.kit.push.NotificationAnswerer
 import com.bike4mind.kit.push.PushRegistrationCoordinator
 import com.bike4mind.kit.push.PushTokenWire
 import com.bike4mind.kit.realtime.RealtimeConnection
@@ -138,12 +139,16 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     private val account = AccountWire(environment, http) { session.accessToken()?.let(AccountProfile::userId) }
     private val stepUp = StepUpWire(environment, http)
     private val chatSend = ChatSendWire(environment, http)
+    private val pendingActions = PendingActionWire(environment, http)
     private val chatBackend = LiveChatBackend(
         sessions,
         chatSend,
         RealtimeConnection(environment, http),
-        PendingActionWire(environment, http),
+        pendingActions,
     )
+
+    /** Answers a notification's Approve or Deny (push/NotificationActionReceiver). */
+    val notificationAnswers = NotificationAnswerer(pendingActions, briefs)
 
     // Agent runs outlive the chat that started them, so they are followed from this scope, not a screen's.
     private val agentRunScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

@@ -240,7 +240,7 @@ export async function deliverPush(
   }
   if (androidTokens.length > 0) {
     if (deps.fcm) {
-      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId);
+      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId, nowMs);
       outcomes.push(await sendToFcmTokens(androidTokens, message, { ...deps, fcm: deps.fcm }, logger, event.category));
     } else {
       logger.warn('[Push] FCM is not configured; skipping Android device tokens', { skipped: androidTokens.length });
@@ -655,34 +655,72 @@ function buildPayload(event: PushNotificationEvent, redact: boolean, appUrl: str
   };
 }
 
-/** The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`. */
+/**
+ * The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`.
+ *
+ * A push the Android app answers from its buttons goes data-only: a notification message reaches a backgrounded
+ * app's tray without passing through the app, so it could carry no buttons. The app draws it from `title`, `body`
+ * and `tag`, with the buttons `actions` names. Must stay in sync with apps/android kit push/PushActions.kt.
+ */
 function buildFcmMessage(
   event: PushNotificationEvent,
   redact: boolean,
   appUrl: string | undefined,
-  collapseId: string
+  collapseId: string,
+  nowMs: number
 ): FcmMessage {
   const copy = copyFor(event, redact);
+  const title = truncateForPush(copy.title, MAX_TITLE_LENGTH);
+  const body = truncateForPush(copy.body, MAX_BODY_LENGTH);
+  const data = {
+    category: event.category,
+    deepLink: resolveDeepLink(event.deepLink, appUrl),
+    ...(event.questId && { questId: event.questId }),
+    ...(event.sessionId && { sessionId: event.sessionId }),
+    ...(event.briefId && { briefId: event.briefId }),
+    ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
+  };
+  const approval = approvalActionsFor(event);
+  const actions = approval ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
+  if (!actions) {
+    return {
+      notification: { title, body },
+      data,
+      android: {
+        priority: 'HIGH',
+        collapse_key: collapseId,
+        // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
+        notification: { tag: collapseId },
+      },
+    };
+  }
   return {
-    notification: {
-      title: truncateForPush(copy.title, MAX_TITLE_LENGTH),
-      body: truncateForPush(copy.body, MAX_BODY_LENGTH),
-    },
     data: {
-      category: event.category,
-      deepLink: resolveDeepLink(event.deepLink, appUrl),
-      ...(event.questId && { questId: event.questId }),
-      ...(event.sessionId && { sessionId: event.sessionId }),
-      ...(event.briefId && { briefId: event.briefId }),
-      ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
+      ...data,
+      title,
+      body,
+      tag: collapseId,
+      actions,
+      ...(approval && { pendingActionTs: String(approval.pendingActionTs) }),
     },
     android: {
       priority: 'HIGH',
       collapse_key: collapseId,
-      // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
-      notification: { tag: collapseId },
+      // Like apns-expiration: an approval delivered after its deadline would offer buttons that can only fail.
+      ...(approval && {
+        ttl: `${Math.max(0, Math.floor((approval.pendingActionTs + TOKEN_EXPIRATION_MS - nowMs) / 1000))}s`,
+      }),
     },
   };
+}
+
+const FCM_APPROVAL_ACTIONS = 'approval';
+const FCM_BRIEF_APPROVAL_ACTIONS = 'brief_approval';
+
+// Android answers a brief's single approval from the notification; reply and listen open the app instead.
+function fcmBriefActionsFor(event: PushNotificationEvent): string | undefined {
+  if (event.category !== 'brief_ready' || !event.briefId || event.briefAction !== 'approval') return undefined;
+  return FCM_BRIEF_APPROVAL_ACTIONS;
 }
 
 function approvalActionsFor(event: PushNotificationEvent) {
