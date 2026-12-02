@@ -182,13 +182,6 @@ export const secrets = {
   // End-to-end token refresh requires OAuth callback routes in #8079.
   LINKEDIN_CLIENT_ID: new sst.Secret('LINKEDIN_CLIENT_ID', 'not-configured'),
   LINKEDIN_CLIENT_SECRET: new sst.Secret('LINKEDIN_CLIENT_SECRET', 'not-configured'),
-  // Bearer token for an internal service, plus the previous one for zero-downtime rotation.
-  // 'not-configured' disables consumption.
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_TOKEN', 'not-configured'),
-  OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS: new sst.Secret(
-    'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
-    'not-configured'
-  ),
   // Overwatch HTTP ingest kill switch. Default 'true' (enabled).
   // Set to 'false' to disable the POST /api/overwatch/v1/events endpoint.
   // Per-stage. Flipping takes effect on next Lambda cold-start (~10-30min under traffic).

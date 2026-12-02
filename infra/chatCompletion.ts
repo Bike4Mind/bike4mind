@@ -139,7 +139,6 @@ const ecsSecretNames = [
   'GA_SERVICE_ACCOUNT_KEY',
   'YOUTUBE_API_KEY',
   'LINKEDIN_CLIENT_SECRET',
-  'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
   'OVERWATCH_INGEST_KEY',
   'SLACK_WEBHOOK_URL',
   'SLACK_ERROR_REPORTING_WEBHOOK_URL',
@@ -149,11 +148,7 @@ const ecsSecretNames = [
   'OVERWATCH_PSEUDONYM_SALT',
   'QA_ALARM_SLACK_WEBHOOKS',
 ] as const;
-const ecsSecretResources: sst.Secret[] = [
-  ...ecsSecretNames.map(n => secrets[n]),
-  secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN,
-  ...Object.values(contributedSecrets),
-];
+const ecsSecretResources: sst.Secret[] = [...ecsSecretNames.map(n => secrets[n]), ...Object.values(contributedSecrets)];
 const linkedSecrets = $dev ? allSecrets : allSecrets.filter(s => !ecsSecretResources.includes(s));
 // PEM and service-account JSON sizes are operator-chosen and may exceed the 4 KB Standard tier limit.
 const ecsAdvancedSecretNames = [
@@ -182,11 +177,6 @@ const ecsSecretGroups = $dev
           n,
           contributedSecrets[n].value.apply(v => v || 'not-configured')
         )
-      ),
-      ecsEnvSecret(
-        'ChatCompletion',
-        'OPTIHASHI_INSTANCE_SERVICE_TOKEN',
-        secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value
       ),
       ...(originVerifyEnabled
         ? [ecsEnvSecret('ChatCompletion', 'ORIGIN_VERIFY_SECRET', originVerifySecret.result)]
@@ -457,8 +447,6 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
     NEXT_PUBLIC_CDN_URL: cdnUrlForLambdaEnv(),
-    // Read as plain env by a premium tool, which linking alone does not provide; deployed stages get it as an ECS task secret.
-    ...($dev ? { OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value } : {}),
     ...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),
     // Internal SearXNG (infra/searxng.ts), only where it is deployed. Set only on the VPC Lambdas
     // that run web search (also infra/agentExecutor.ts, infra/queues.ts); the URL resolves only
