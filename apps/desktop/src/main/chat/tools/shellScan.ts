@@ -1015,6 +1015,8 @@ export interface VariableSet {
   appends?: boolean;
   /** The start of the one command a prefix assignment (`NAME=x cmd`, `env NAME=x cmd`) applies to. */
   prefixOf?: number;
+  /** A plain assignment's value as written, before its quotes were removed. */
+  raw?: string;
 }
 
 /**
@@ -1063,6 +1065,7 @@ export function scriptVariables(root: Node): ScriptVariables {
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
+  let raw: string | undefined;
   const add = (name: string, value: string | null | undefined, nameref = false, appends = false): void => {
     set.push({
       name: name.trim(),
@@ -1072,6 +1075,7 @@ export function scriptVariables(root: Node): ScriptVariables {
       uncertainOrder,
       ...(appends ? { appends } : {}),
       ...(prefixOf !== undefined ? { prefixOf } : {}),
+      ...(raw !== undefined ? { raw } : {}),
     });
   };
   const named = (word: string, value: null | undefined, nameref = false): void => {
@@ -1085,12 +1089,14 @@ export function scriptVariables(root: Node): ScriptVariables {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
     prefixOf = undefined;
+    raw = undefined;
     if (node.type === 'variable_assignment') {
       if (node.parent?.type === 'command') prefixOf = node.parent.startIndex;
       const name = node.childForFieldName('name');
       const base = name?.type === 'subscript' ? name.childForFieldName('name') : name;
       const appends = node.children.some(child => child?.type === '+=');
-      add(base?.text ?? '', wordValue(node.childForFieldName('value')?.text ?? ''), false, appends);
+      raw = node.childForFieldName('value')?.text ?? '';
+      add(base?.text ?? '', wordValue(raw), false, appends);
       continue;
     }
     if (node.type === 'expansion') {
@@ -1454,8 +1460,9 @@ const INERT_GIT_PRINT =
  */
 function printsRefName(set: VariableSet): boolean {
   if (typeof set.value !== 'string' || set.prefixOf !== undefined) return false;
-  const value = /^"(.*)"$/s.exec(set.value)?.[1] ?? set.value;
-  return INERT_GIT_PRINT.test(value);
+  // Quotes and escapes are already gone from `value`, so a single-quoted or escaped `$(` would match as a query.
+  const value = /^"(.*)"$/s.exec(set.raw ?? '')?.[1] ?? set.raw ?? '';
+  return !/['\\]/.test(value) && INERT_GIT_PRINT.test(value);
 }
 
 /** Names bash or one of its builtins sets on its own (`$_` is the last word of the previous command). */
