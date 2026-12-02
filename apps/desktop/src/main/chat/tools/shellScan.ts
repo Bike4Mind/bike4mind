@@ -2099,6 +2099,9 @@ function treeOperands(
 const SETTINGS_NAMES = ['.claude', 'settings.json', 'settings.local.json'];
 
 /** Whether a `find -name` pattern may match a settings name; one with an escape is not read. */
+/** find tests taking one value that a `-not`/`!` may negate without widening a `-name` narrowing. */
+const FIND_NEGATED_TESTS: ReadonlySet<string> = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type']);
+
 const mayNameSettings = (pattern: string): boolean =>
   pattern.includes('\\') ||
   SETTINGS_NAMES.some(name =>
@@ -2111,7 +2114,8 @@ const mayNameSettings = (pattern: string): boolean =>
 
 /**
  * What a find expression does to the tree it walks: `write` for `-delete`, `rm {}` or an `-fprint` file, unless
- * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name. A program it runs
+ * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name, and negated
+ * name, path or type tests, which only drop entries. A program it runs
  * (`-exec`, `-ok`, and the `dir` forms) is `untrackable` unless its other operands are static, which are returned
  * in `reads`, and it only reads or is an `-exec`; none is a shell, even behind a wrapper. Such a `writer` writes
  * what find prints. `runs` holds each program's words, which are judged as a command of their own would be.
@@ -2179,8 +2183,14 @@ export function findActions(args: readonly string[]): {
       at++;
     } else if (/^-i?name$/.test(word)) {
       const pattern = words[++at];
-      if (pattern === undefined || mayNameSettings(pattern)) narrowed = false;
+      // `-iname` matches in any case, so its pattern is weighed in any case too.
+      const weighed = word === '-iname' ? pattern?.toLowerCase() : pattern;
+      if (weighed === undefined || mayNameSettings(weighed)) narrowed = false;
       named = true;
+    } else if ((word === '-not' || word === '!') && FIND_NEGATED_TESTS.has(words[at + 1] ?? '')) {
+      // A negated test only drops entries from what an ANDed `-name` already narrowed; it names none itself.
+      if (words[at + 2] === undefined) narrowed = false;
+      at += 2;
     } else if (/^-(type|maxdepth|mindepth)$/.test(word)) {
       at++;
     } else if (/^-(depth|xdev|mount|prune|print0?)$/.test(word)) {
@@ -8067,6 +8077,31 @@ export async function scanShell(
       return dirs;
     };
 
+    /**
+     * Whether a git report (`readOnlyGit`) only reads the folder it runs in: its repository's own config files (config
+     * and config.worktree, includes not followed, so an include itself counts) set nothing that has git run a program.
+     * False when the scan cannot tell, or finds no repository there (a folder it may not have placed as git will).
+     */
+    const gitReportOnlyReads = async (tokens: readonly string[]): Promise<boolean> => {
+      const words = state.lost || !readOnlyGit(tokens) ? null : bashOptions(tokens);
+      if (words === null) return false;
+      let folder = state.cwd;
+      for (let at = 1; at < words.length && words[at].startsWith('-'); at++) {
+        if (words[at] === '-C') folder = resolveOperand(folder, words[++at] ?? '');
+      }
+      const dirs = await gitDirsOf(folder);
+      if (dirs === null || dirs.length === 0) return false;
+      for (const dir of dirs) {
+        for (const file of ['config', 'config.worktree']) {
+          const entries = await gitConfigFile(join(dir, file));
+          if (entries === null || entries.some(({ key, value }) => configRunsProgram(key, value ?? undefined))) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
     const physicalForms = new Map<string, Promise<string | null>>();
 
     /** Whether `write` may change that config, by the path it names or the one its links lead to. */
@@ -9231,7 +9266,7 @@ export async function scanShell(
         !onlyReads(tokens)
       ) {
         readOnly = false;
-      } else if (part && onlyReads(tokens, false)) {
+      } else if (part && (onlyReads(tokens, false) || (await gitReportOnlyReads(tokens)))) {
         part.reads = true;
       }
       // Only a file the call reads counts: not the file a copy writes, and in inline code only a string naming one,

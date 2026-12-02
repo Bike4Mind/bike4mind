@@ -6778,7 +6778,9 @@ export class ChatService {
         };
         // A question changes nothing, so asking it again is not a risky repeat.
         const interactive = findTool(request.name)?.interactive === true;
-        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, call.input);
+        // Kept as recorded: the approval may change `call.input` before the call runs.
+        const recordedInput = call.input;
+        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
@@ -7009,6 +7011,9 @@ export class ChatService {
           this.deps.logger.debug(`CHAT: stopped waiting on ${request.name}; anything it returns now is dropped`);
           settled = decorate({ ...call, status: 'error', error: INTERRUPTED_MESSAGE });
         } else if (outcome.kind === 'returned') {
+          if (!interactive && ranCleanly(request.name, outcome.value)) {
+            this.doomLoop.settle(sessionId, call.name, recordedInput, true);
+          }
           settled = decorate({
             ...call,
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
@@ -11375,6 +11380,21 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+}
+
+/** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
+const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
+
+/**
+ * Whether a call that returned did what it was asked, for the loop guard: a shell command whose
+ * last status line is `[exit 0]`, and any other tool that did not throw. A background start
+ * reports no result yet, so it never counts.
+ */
+function ranCleanly(tool: string, value: unknown): boolean {
+  if (tool === 'bash_background') return false;
+  if (tool !== 'bash_execute') return true;
+  if (typeof value !== 'string') return false;
+  return [...value.matchAll(SHELL_STATUS_LINE)].at(-1)?.[0] === '[exit 0]';
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;

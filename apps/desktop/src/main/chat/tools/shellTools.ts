@@ -12,6 +12,7 @@ import {
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
+  type ShellCommand,
   type ShellScan,
 } from './shellScan';
 import {
@@ -35,6 +36,7 @@ import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissi
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
+import { impliedPushBranch } from './ownRepository';
 import {
   gitUnread,
   networkReason,
@@ -469,6 +471,27 @@ function partAsk(entry: ShellScan['commands'][number]): ApprovalPart['ask'] {
  * cover, and so one reading of the command serves both. A `cwd` outside every granted root is asked
  * about even where commands otherwise run unasked; a script that does not parse is decided by `unreadApproval`.
  */
+// Programs that may follow a push without changing which branch it sends: they only filter or print its output.
+const OUTPUT_FILTERS = new Set(['tail', 'head', 'cat', 'grep', 'wc', 'echo', 'printf', 'true']);
+
+/**
+ * The branch a forced push that names none sends (`git push --force-with-lease`), read from the
+ * repository so the floor can judge it like a named one. Only for a push that runs first, in a
+ * script whose other parts only filter or print, so nothing can switch branches or change git's
+ * push config before it runs; anything else keeps the destination unknown and the floor holds it.
+ */
+async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCommand; branch: string } | null> {
+  const [entry, ...rest] = scan.commands;
+  const target = entry?.outbound?.target;
+  if (target?.kind !== 'push' || !target.force || target.destinations.length > 0) return null;
+  if (scan.setsEnvironment || scan.unreadScript) return null;
+  if (!rest.every(other => !other.unread && !other.opaque && OUTPUT_FILTERS.has(other.text.split(' ')[0] ?? ''))) {
+    return null;
+  }
+  const branch = await impliedPushBranch(target);
+  return branch ? { entry, branch } : null;
+}
+
 export async function shellApproval(
   tool: 'bash_execute' | 'bash_background',
   input: Record<string, unknown>,
@@ -758,6 +781,7 @@ export async function shellApproval(
   const writtenOutside = outside.filter(directory =>
     written.some(place => isWithin(directory, place) || isWithin(place, directory))
   );
+  const impliedPush = await impliedPushDestination(scan);
   for (const [code, sentence] of shellFloorReasons({
     commands: scan.commands.map(entry => ({
       words: entry.words,
@@ -766,7 +790,12 @@ export async function shellApproval(
         ? { deletesOutside: true as const }
         : {}),
       ...(entry.outbound?.target?.kind === 'push'
-        ? { push: { destinations: entry.outbound.target.destinations, force: entry.outbound.target.force } }
+        ? {
+            push: {
+              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
+              force: entry.outbound.target.force,
+            },
+          }
         : {}),
     })),
     envFiles: scan.envFiles,
