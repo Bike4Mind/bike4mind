@@ -1426,6 +1426,11 @@ export function ChatShell({
       },
       tucked: composerTucked,
       onReveal: revealComposer,
+      onToggleShown: () => {
+        if (composerTucked) return revealComposer();
+        if (!orchestratorPrefs.hideComposer) setHideComposer(true);
+        tuckComposer();
+      },
     }),
     [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer]
   );
