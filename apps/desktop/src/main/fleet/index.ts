@@ -98,6 +98,7 @@ export function registerFleet(sessions: FleetSessions): RegisteredFleet {
       return directory ? repositoryAt(directory) : null;
     },
     modelFor: sessionId => modelOf(sessionId),
+    recordingSince: Date.now(),
   });
 
   ipcMain.handle(IPC_CHANNELS.fleetGetState, () => service.getState());

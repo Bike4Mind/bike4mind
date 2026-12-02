@@ -638,8 +638,8 @@ describe('HostServer', () => {
 });
 
 describe('HostServer session/turnCursor', () => {
-  it("answers where the session's open reply starts, and null once it ended", async () => {
-    const eventLog = new SessionEventLog({ epoch: 'epoch-1' });
+  it("answers where the session's open reply starts and when it opened, and null once it ended", async () => {
+    const eventLog = new SessionEventLog({ epoch: 'epoch-1', now: () => 1_760_000_000_000 });
     const { client } = serve(fakeRuntime(eventLog));
     const { call } = client();
     eventLog.append({
@@ -651,10 +651,10 @@ describe('HostServer session/turnCursor', () => {
     } as ChatStreamEvent);
     eventLog.append({ type: 'start', sessionId: 's1', messageId: 'm1' });
     expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({
-      turnStart: { epoch: 'epoch-1', seq: 1 },
+      turn: { phase: 'replying', turnStart: { epoch: 'epoch-1', seq: 1 }, startedAt: 1_760_000_000_000 },
     });
     eventLog.append({ type: 'done', sessionId: 's1', messageId: 'm1', content: 'ok' } as ChatStreamEvent);
-    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({ turnStart: null });
+    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({ turn: null });
   });
 });
 

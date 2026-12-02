@@ -9,6 +9,8 @@ import type { HostClient } from '@shared/hostClient';
 import { HOST_ERROR_CODES, HostRequestError, type EventCursor } from '@shared/hostProtocol';
 import { MAIN_STREAM_EVENT_TYPES, type LocalSessions, type MainStreamEvent } from './localSessions';
 
+type MainEvent = Extract<ChatStreamEvent, { type: (typeof MAIN_STREAM_EVENT_TYPES)[number] }>;
+
 /** Whether the local host's connection is up; in Desktop, its ConnectionManager entry. */
 export type LocalHostConnection = {
   connected(): boolean;
@@ -23,6 +25,7 @@ export type LocalSessionFeedDeps = {
   hostId: string;
   connection: LocalHostConnection;
   log(message: string): void;
+  now?(): number;
   setTimer?(callback: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
 };
@@ -34,7 +37,7 @@ const RESYNC_RETRY_MS = [1_000, 5_000, 30_000] as const;
 const FOLLOW_ATTEMPTS = 2;
 
 const MAIN_EVENTS: ReadonlySet<string> = new Set(MAIN_STREAM_EVENT_TYPES);
-const isMainEvent = (event: ChatStreamEvent): event is MainStreamEvent => MAIN_EVENTS.has(event.type);
+const isMainEvent = (event: ChatStreamEvent): event is MainEvent => MAIN_EVENTS.has(event.type);
 
 /** A status that may have a turn running: anything but settled, and not an ended reply left unread. */
 const mayRunTurn = (event: ChatSessionStatusEvent): boolean => event.status !== 'done' && event.unreadReply !== true;
@@ -63,6 +66,11 @@ export class LocalSessionFeed implements LocalSessions {
    * so an unsubscribe never overtakes the subscribe it would undo.
    */
   private readonly followed = new Map<string, 'subscribing' | 'subscribed'>();
+  /**
+   * When the host opened the reply a follow is replaying, from session/turnCursor, until that
+   * reply's `start` arrives and takes it; see MainStreamEvent.
+   */
+  private readonly replayedStarts = new Map<string, number>();
   private readonly statusListeners = new Set<(event: ChatSessionStatusEvent) => void>();
   private readonly streamListeners = new Set<(event: MainStreamEvent) => void>();
   private readonly lateListeners = new Set<(sessionId: string) => void>();
@@ -89,7 +97,7 @@ export class LocalSessionFeed implements LocalSessions {
       }),
       client.onNotification('session/event', ({ sessionId, event }, hostId) => {
         if (hostId !== this.deps.hostId || !this.followed.has(sessionId) || !isMainEvent(event)) return;
-        for (const listener of this.streamListeners) listener(event);
+        this.forward(sessionId, event);
       }),
       // The connection could not replay a followed session after a reconnect (the host restarted,
       // or the events were no longer held): follow its turn again from wherever it starts now.
@@ -97,6 +105,7 @@ export class LocalSessionFeed implements LocalSessions {
         // While `subscribing`, the follow in flight already reads where the turn starts now.
         if (hostId !== this.deps.hostId || this.followed.get(sessionId) !== 'subscribed') return;
         this.followed.delete(sessionId);
+        this.replayedStarts.delete(sessionId);
         const status = this.statuses.get(sessionId);
         if (this.isAvailable && status && mayRunTurn(status)) void this.follow(sessionId, this.generation);
       }),
@@ -252,6 +261,21 @@ export class LocalSessionFeed implements LocalSessions {
     this.retryTimer = null;
   }
 
+  private forward(sessionId: string, event: MainEvent): void {
+    let forwarded: MainStreamEvent;
+    if (event.type === 'start') {
+      forwarded = { ...event, startedAt: this.replayedStarts.get(sessionId) ?? this.now() };
+      this.replayedStarts.delete(sessionId);
+    } else {
+      forwarded = event;
+    }
+    for (const listener of this.streamListeners) listener(forwarded);
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
   private statusChanged(event: ChatSessionStatusEvent): void {
     // Before a resync has read the statuses, the snapshot it reads supersedes this one.
     if (!this.isAvailable) return;
@@ -283,6 +307,7 @@ export class LocalSessionFeed implements LocalSessions {
       if (!status || !mayRunTurn(status)) await this.unfollow(sessionId);
     } catch (error) {
       this.followed.delete(sessionId);
+      this.replayedStarts.delete(sessionId);
       // A lost connection follows again on the next resync; anything else is worth a line.
       if (generation === this.generation && this.isAvailable) {
         this.deps.log(`LOCAL HOST: could not follow session ${sessionId}: ${describe(error)}`);
@@ -295,16 +320,19 @@ export class LocalSessionFeed implements LocalSessions {
     const { client, hostId, connection } = this.deps;
     if (connection.servesTurnCursor()) {
       for (let attempt = 0; attempt < FOLLOW_ATTEMPTS; attempt += 1) {
-        const { turnStart } = await client.request(hostId, 'session/turnCursor', { sessionId });
-        if (!turnStart) return 'none';
+        const { turn } = await client.request(hostId, 'session/turnCursor', { sessionId });
+        if (!turn) return 'none';
+        if (turn.phase === 'replying') this.replayedStarts.set(sessionId, turn.startedAt);
+        else this.replayedStarts.delete(sessionId);
         try {
-          await this.subscribe(sessionId, turnStart);
+          await this.subscribe(sessionId, turn.turnStart);
           return 'start';
         } catch (error) {
           if (!isSnapshotRequired(error)) throw error;
         }
       }
     }
+    this.replayedStarts.delete(sessionId);
     await this.subscribe(sessionId, undefined);
     return 'now';
   }
@@ -320,6 +348,7 @@ export class LocalSessionFeed implements LocalSessions {
   private async unfollow(sessionId: string): Promise<void> {
     if (this.followed.get(sessionId) !== 'subscribed') return;
     this.followed.delete(sessionId);
+    this.replayedStarts.delete(sessionId);
     try {
       await this.deps.client.request(this.deps.hostId, 'session/unsubscribe', { sessionId });
     } catch (error) {

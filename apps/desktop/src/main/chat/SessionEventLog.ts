@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatStreamEvent, EventCursor } from '@shared/chat';
+import type { OpenTurn } from '@shared/hostProtocol';
 
 export type SequencedEvent = ChatStreamEvent & { seq: number };
 
@@ -10,6 +11,8 @@ export type SessionEventLogOptions = {
   epoch?: string;
   maxEvents?: number;
   maxBytes?: number;
+  /** When a reply opens, in ms since the epoch; see turnCursor. */
+  now?: () => number;
 };
 
 type SessionLog = {
@@ -18,8 +21,8 @@ type SessionLog = {
   lastSeq: number;
   events: Array<{ event: SequencedEvent; bytes: number }>;
   bytes: number;
-  /** The latest reply's `start` while it has not ended; see turnStart. */
-  open: { seq: number; messageId: string } | null;
+  /** The latest reply's `start`, and when it arrived, while the reply has not ended; see turnCursor. */
+  open: { seq: number; messageId: string; startedAt: number } | null;
 };
 
 const DEFAULT_MAX_EVENTS = 2000;
@@ -35,12 +38,14 @@ export class SessionEventLog {
   readonly epoch: string;
   private readonly maxEvents: number;
   private readonly maxBytes: number;
+  private readonly now: () => number;
   private readonly sessions = new Map<string, SessionLog>();
 
   constructor(options: SessionEventLogOptions = {}) {
     this.epoch = options.epoch ?? randomUUID();
     this.maxEvents = options.maxEvents ?? DEFAULT_MAX_EVENTS;
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    this.now = options.now ?? Date.now;
   }
 
   append<E extends ChatStreamEvent>(event: E): E & { seq: number } {
@@ -53,7 +58,7 @@ export class SessionEventLog {
     if (event.type === 'start') {
       log.events = [];
       log.bytes = 0;
-      log.open = { seq: stamped.seq, messageId: event.messageId };
+      log.open = { seq: stamped.seq, messageId: event.messageId, startedAt: this.now() };
     } else if ((event.type === 'done' || event.type === 'error') && log.open?.messageId === event.messageId) {
       log.open = null;
     }
@@ -73,15 +78,24 @@ export class SessionEventLog {
 
   /**
    * Where a subscriber joining mid-turn replays from to see the turn from its beginning: just
-   * before the open reply's `start`, or, for a turn still being set up (`inProgress` with no
-   * reply open yet), the current cursor, since its `start` is still to come. Null when no turn is
-   * running. Its events may since have been trimmed (see evict); replaying then answers
-   * snapshot-required. See session/turnCursor.
+   * before the open reply's `start`, with when that reply opened, or, for a turn still being set
+   * up (`inProgress` with no reply open yet), the current cursor, since its `start` is still to
+   * come. Null when no turn is running. Its events may since have been trimmed (see evict);
+   * replaying then answers snapshot-required. See session/turnCursor.
+   *
+   * In memory only, like the rest of the log: a reply never outlives this process, and an
+   * interrupted one resumes as a new run with its own `start`.
    */
-  turnCursor(sessionId: string, inProgress: boolean): EventCursor | null {
+  turnCursor(sessionId: string, inProgress: boolean): OpenTurn | null {
     const log = this.sessions.get(sessionId);
-    if (log?.open) return { epoch: log.epoch, seq: log.open.seq - 1 };
-    return inProgress ? this.cursor(sessionId) : null;
+    if (log?.open) {
+      return {
+        phase: 'replying',
+        turnStart: { epoch: log.epoch, seq: log.open.seq - 1 },
+        startedAt: log.open.startedAt,
+      };
+    }
+    return inProgress ? { phase: 'preparing', turnStart: this.cursor(sessionId) } : null;
   }
 
   /**

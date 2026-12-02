@@ -140,7 +140,7 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
   'session/turnCursor': {
     params: { sessionId: 's1' },
     badParams: { sessionId: 's1', extra: 1 },
-    result: { turnStart: { epoch: 'e1', seq: 4 } },
+    result: { turn: { phase: 'replying', turnStart: { epoch: 'e1', seq: 4 }, startedAt: 1_760_000_000_000 } },
   },
   'usage/local': {
     params: { window: 'last-30-days', force: true },

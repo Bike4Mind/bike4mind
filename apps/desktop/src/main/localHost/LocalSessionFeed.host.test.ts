@@ -25,7 +25,9 @@ const summary = (id: string): ChatSessionSummary =>
  * it holds a subscription for, is decided by the host's own code rather than a script of it.
  */
 function setup(options: { sessions?: string[]; servesTurnCursor?: boolean } = {}) {
-  const eventLog = new SessionEventLog({ epoch: 'epoch-1' });
+  // The host's clock and main's, moved apart so a test can tell which one stamped a `start`.
+  const clocks = { host: 1_000, main: 500_000 };
+  const eventLog = new SessionEventLog({ epoch: 'epoch-1', now: () => clocks.host });
   const statuses = new Map<string, ChatSessionStatusEvent>();
   const inProgress = new Set<string>();
   const sessions = (options.sessions ?? ['a', 'b']).map(summary);
@@ -89,6 +91,7 @@ function setup(options: { sessions?: string[]; servesTurnCursor?: boolean } = {}
       },
     },
     log: vi.fn(),
+    now: () => clocks.main,
   });
   const received: MainStreamEvent[] = [];
   const late: string[] = [];
@@ -108,6 +111,11 @@ function setup(options: { sessions?: string[]; servesTurnCursor?: boolean } = {}
   const host = {
     emit,
     status,
+    /** A turn being set up: busy, with no reply opened yet. */
+    prepareTurn(sessionId: string) {
+      inProgress.add(sessionId);
+      status({ sessionId, status: 'processing' });
+    },
     /** As ChatService runs one: the session goes busy, then the reply's `start` is appended. */
     startTurn(sessionId: string, messageId: string) {
       inProgress.add(sessionId);
@@ -125,6 +133,7 @@ function setup(options: { sessions?: string[]; servesTurnCursor?: boolean } = {}
   return {
     feed,
     host,
+    clocks,
     calls,
     received,
     late,
@@ -198,6 +207,38 @@ describe('LocalSessionFeed on the host protocol', () => {
     } as ChatStreamEvent);
     await setConnected(true);
     expect(types('a')).toEqual(['start', 'usage']);
+  });
+
+  it('stamps a replayed start with when the host opened the reply, and a live one with when it arrived', async () => {
+    const { host, clocks, received, setConnected, settle } = setup();
+    clocks.host = 10_000;
+    host.startTurn('a', 'r1');
+    clocks.main = 90_000;
+    await setConnected(true);
+    expect(received.find(event => event.type === 'start')).toMatchObject({ messageId: 'r1', startedAt: 10_000 });
+
+    host.endTurn('a', 'r1');
+    await settle();
+    clocks.host = 95_000;
+    clocks.main = 95_004;
+    host.startTurn('a', 'r2');
+    await settle();
+    expect(received.filter(event => event.type === 'start').at(-1)).toMatchObject({
+      messageId: 'r2',
+      startedAt: 95_004,
+    });
+  });
+
+  it('stamps the start of a turn that was still being set up at connect when it arrives', async () => {
+    const { host, clocks, received, setConnected, settle } = setup();
+    // Busy, but no reply opened yet: the cursor read answers `preparing`, with no start time.
+    host.prepareTurn('a');
+    await setConnected(true);
+    clocks.host = 120_000;
+    clocks.main = 120_003;
+    host.emit({ type: 'start', sessionId: 'a', messageId: 'r1' });
+    await settle();
+    expect(received.find(event => event.type === 'start')).toMatchObject({ messageId: 'r1', startedAt: 120_003 });
   });
 
   it("still gets the next turn's start when the session's seq moved while it was not followed", async () => {

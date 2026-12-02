@@ -6,6 +6,7 @@ import { LocalSessionFeed } from './LocalSessionFeed';
 
 const HOST = 'local';
 const EPOCH = 'epoch-1';
+const REPLY_STARTED_AT = Date.parse('2026-10-16T11:59:00.000Z');
 
 function summary(id: string, extra: Partial<ChatSessionSummary> = {}): ChatSessionSummary {
   return {
@@ -25,7 +26,9 @@ function setup(options: { sessions?: ChatSessionSummary[]; statuses?: ChatSessio
   let statuses = options.statuses ?? [{ sessionId: 'a', status: 'processing' }];
   host.handle('session/list', () => ({ sessions }));
   host.handle('session/statuses', () => ({ statuses }));
-  host.handle('session/turnCursor', () => ({ turnStart: { epoch: EPOCH, seq: 2 } }));
+  host.handle('session/turnCursor', () => ({
+    turn: { phase: 'replying', turnStart: { epoch: EPOCH, seq: 2 }, startedAt: REPLY_STARTED_AT },
+  }));
   host.handle('session/subscribe', () => ({ cursor: { epoch: EPOCH, seq: 3 } }));
   host.handle('session/unsubscribe', () => ({}));
   host.handle('request/respond', () => ({}));
@@ -202,7 +205,7 @@ describe('LocalSessionFeed', () => {
     host.handle('session/turnCursor', () => new Promise(resolve => (answerCursor = resolve)));
     await setConnected(true);
     host.notify('session/resyncRequired', { sessionId: 'a' });
-    answerCursor({ turnStart: { epoch: EPOCH, seq: 2 } });
+    answerCursor({ turn: { phase: 'replying', turnStart: { epoch: EPOCH, seq: 2 }, startedAt: REPLY_STARTED_AT } });
     await settle();
     expect(host.calls('session/turnCursor')).toHaveLength(1);
     expect(host.calls('session/subscribe')).toHaveLength(1);

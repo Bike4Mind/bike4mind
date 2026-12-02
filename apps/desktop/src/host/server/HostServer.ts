@@ -239,7 +239,7 @@ export class HostServer {
         connection.peer.focus();
         return {};
       },
-      'session/turnCursor': ({ sessionId }) => ({ turnStart: runtime.turnCursor(sessionId) }),
+      'session/turnCursor': ({ sessionId }) => ({ turn: runtime.turnCursor(sessionId) }),
       'usage/local': ({ window, force }) => runtime.localUsage.usage(window, force === true),
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),

@@ -14,7 +14,7 @@ import type {
   SendMessageRequest,
 } from '@shared/chat';
 import type { PendingTaskDecision, TaskDecisionAnswer } from '@shared/orchestration';
-import type { SessionSettingsPatch } from '@shared/hostProtocol';
+import type { OpenTurn, SessionSettingsPatch } from '@shared/hostProtocol';
 import type { AttachmentStore } from '../main/chat/AttachmentStore';
 import { attachFilePath } from '../main/chat/filePathLinks';
 import { attachStoredImage } from '../main/chat/imageMenuIpc';
@@ -555,7 +555,7 @@ export class HostRuntime {
   }
 
   /** Where the session's running turn starts in its event log; see session/turnCursor. */
-  turnCursor(sessionId: string): EventCursor | null {
+  turnCursor(sessionId: string): OpenTurn | null {
     return this.eventLog.turnCursor(sessionId, this.activity.turnInProgress(sessionId));
   }
 

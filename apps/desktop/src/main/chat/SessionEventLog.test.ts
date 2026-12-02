@@ -90,8 +90,9 @@ describe('SessionEventLog', () => {
   );
 
   describe('turnCursor', () => {
-    it("points just before the open reply's start, however far the seq moved before it", () => {
-      const log = new SessionEventLog({ epoch: 'e' });
+    it("points just before the open reply's start, however far the seq moved before it, with when it opened", () => {
+      let now = 1_000;
+      const log = new SessionEventLog({ epoch: 'e', now: () => now });
       log.append({
         type: 'background-output',
         sessionId: session,
@@ -99,9 +100,15 @@ describe('SessionEventLog', () => {
         stream: 'stdout',
         text: 'x',
       } as ChatStreamEvent);
+      now = 5_000;
       log.append({ type: 'start', sessionId: session, messageId });
+      now = 9_000;
       log.append({ type: 'delta', sessionId: session, messageId, text: 'hi' });
-      expect(log.turnCursor(session, true)).toEqual({ epoch: 'e', seq: 1 });
+      expect(log.turnCursor(session, true)).toEqual({
+        phase: 'replying',
+        turnStart: { epoch: 'e', seq: 1 },
+        startedAt: 5_000,
+      });
       const replay = log.since(session, { epoch: 'e', seq: 1 });
       expect(replay.ok && replay.events[0]?.type).toBe('start');
     });
@@ -115,23 +122,27 @@ describe('SessionEventLog', () => {
         stream: 'stdout',
         text: 'x',
       } as ChatStreamEvent);
-      expect(log.turnCursor(session, true)).toEqual({ epoch: 'e', seq: 1 });
+      expect(log.turnCursor(session, true)).toEqual({ phase: 'preparing', turnStart: { epoch: 'e', seq: 1 } });
       expect(log.turnCursor(session, false)).toBeNull();
       expect(log.turnCursor('never-seen', false)).toBeNull();
     });
 
     it('closes with its own reply only, and a rotation forgets the replaced reply', () => {
-      const log = new SessionEventLog({ epoch: 'e' });
+      const log = new SessionEventLog({ epoch: 'e', now: () => 7 });
       log.append({ type: 'start', sessionId: session, messageId });
       log.append({ type: 'done', sessionId: session, messageId: 'another-reply', content: '' } as ChatStreamEvent);
-      expect(log.turnCursor(session, false)).toEqual({ epoch: 'e', seq: 0 });
+      expect(log.turnCursor(session, false)).toEqual({
+        phase: 'replying',
+        turnStart: { epoch: 'e', seq: 0 },
+        startedAt: 7,
+      });
       log.append({ type: 'error', sessionId: session, messageId, message: 'boom' });
       expect(log.turnCursor(session, false)).toBeNull();
 
       log.append({ type: 'start', sessionId: session, messageId: 'reply-2' });
       log.rotate(session);
       expect(log.turnCursor(session, false)).toBeNull();
-      expect(log.turnCursor(session, true)).toEqual(log.cursor(session));
+      expect(log.turnCursor(session, true)).toEqual({ phase: 'preparing', turnStart: log.cursor(session) });
     });
   });
 

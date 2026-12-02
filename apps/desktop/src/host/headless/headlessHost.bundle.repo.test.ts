@@ -337,7 +337,7 @@ describePosix('the built b4m-host program', () => {
     const connection = connect();
     await initialize(connection);
     const sessionId = await newSession(connection);
-    expect(await result(connection.request('session/turnCursor', { sessionId }))).toEqual({ turnStart: null });
+    expect(await result(connection.request('session/turnCursor', { sessionId }))).toEqual({ turn: null });
     const refused = await connection.request('session/turnCursor', { sessionId, extra: true });
     expect('error' in refused).toBe(true);
     connection.child.kill('SIGKILL');

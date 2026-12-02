@@ -12,7 +12,14 @@ import type {
  * arrive, so main does no per-token work.
  */
 export const MAIN_STREAM_EVENT_TYPES = ['start', 'usage', 'tool-start', 'tool-end', 'phase', 'done', 'error'] as const;
-export type MainStreamEvent = Extract<ChatStreamEvent, { type: (typeof MAIN_STREAM_EVENT_TYPES)[number] }>;
+type MainEvent = Extract<ChatStreamEvent, { type: (typeof MAIN_STREAM_EVENT_TYPES)[number] }>;
+/**
+ * A `start` carries when its reply opened (ms since the epoch): the host's own stamp for a reply
+ * the feed joined late and replayed, the moment it arrived for one seen live. A consumer times the
+ * reply from it rather than from when it happened to see the event.
+ */
+export type MainStreamEvent =
+  Exclude<MainEvent, { type: 'start' }> | (Extract<MainEvent, { type: 'start' }> & { startedAt: number });
 
 /**
  * This computer's sessions as main's own consumers (the menu-bar watch, the needs-you monitor,

@@ -10,11 +10,28 @@ const cursorSchema = z.strictObject({
   seq: z.number().int().nonnegative(),
 });
 
+/**
+ * `turnStart` is the cursor just before the open turn's `start`: session/subscribe with it as
+ * `after` replays the turn so far.
+ * - `preparing`: the turn is being set up and no reply has started; its `start` is still to come.
+ * - `replying`: a reply is running; `startedAt` is when the host opened it (ms since the epoch, the
+ *   host's clock), so a client that joins late can still time the reply from its real start.
+ */
+const openTurnSchema = z.discriminatedUnion('phase', [
+  z.strictObject({ phase: z.literal('preparing'), turnStart: cursorSchema }),
+  z.strictObject({
+    phase: z.literal('replying'),
+    turnStart: cursorSchema,
+    startedAt: z.number().int().nonnegative(),
+  }),
+]);
+
+export type OpenTurn = z.infer<typeof openTurnSchema>;
+
 export const turnCursorMethods = {
-  // `turnStart` is the cursor just before the open turn's `start`: session/subscribe with it as
-  // `after` replays the turn so far. Null when no turn is open, so there is nothing to follow.
+  // `turn` is null when no turn is open, so there is nothing to follow.
   'session/turnCursor': {
     params: z.strictObject({ sessionId: z.string().min(1).max(64) }),
-    result: z.strictObject({ turnStart: cursorSchema.nullable() }),
+    result: z.strictObject({ turn: openTurnSchema.nullable() }),
   },
 } as const;

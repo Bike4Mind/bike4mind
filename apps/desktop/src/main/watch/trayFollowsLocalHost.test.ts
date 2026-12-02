@@ -73,7 +73,7 @@ function setup() {
   const messages = new Map<string, ChatMessage[]>();
   host.handle('session/list', () => ({ sessions: [session('root', null), session('agent', 'root')] }));
   host.handle('session/statuses', () => ({ statuses }));
-  host.handle('session/turnCursor', () => ({ turnStart: { epoch: 'epoch-1', seq: 0 } }));
+  host.handle('session/turnCursor', () => ({ turn: { phase: 'preparing', turnStart: { epoch: 'epoch-1', seq: 0 } } }));
   host.handle('session/subscribe', () => ({ cursor: { epoch: 'epoch-1', seq: 0 } }));
   host.handle('session/unsubscribe', () => ({}));
   host.handle('session/get', params => {
