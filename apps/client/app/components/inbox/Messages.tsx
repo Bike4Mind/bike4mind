@@ -221,8 +221,9 @@ const Messages: React.FC = () => {
       {/* Header */}
       <Box sx={{ px: 1, pt: 1.5, pb: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
         <Box>
-          <Typography sx={{ fontSize: '13px', color: 'text.primary50', mt: 0.5 }}>
-            {peopleCount} person · {inbox?.length || 0} messages
+          <Typography sx={{ fontSize: '13px', color: 'text.primary50', mt: 0.5 }} data-testid="inbox-messages-summary">
+            {peopleCount} {peopleCount === 1 ? 'person' : 'people'} {'\u00b7'} {inbox?.length || 0}{' '}
+            {inbox?.length === 1 ? 'message' : 'messages'}
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

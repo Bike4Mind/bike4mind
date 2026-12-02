@@ -4,10 +4,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const h = vi.hoisted(() => ({ create: vi.fn(), revoke: vi.fn() }));
+const h = vi.hoisted(() => ({ create: vi.fn(), revoke: vi.fn(), links: [] as unknown[] }));
 
 vi.mock('@client/app/hooks/data/spaces', () => ({
-  useSpaceInviteLinks: () => ({ data: [], isError: false, hasNextPage: false }),
+  useSpaceInviteLinks: () => ({ data: h.links, isError: false, hasNextPage: false }),
   useCreateSpaceInviteLink: () => ({ mutate: h.create, isPending: false }),
   useRevokeSpaceInviteLink: () => ({ mutateAsync: h.revoke }),
 }));
@@ -18,7 +18,10 @@ import SpaceLinksTab, { linkExpiry, MAX_SPACE_LINK_DAYS, SPACE_LINK_EXPIRY_DAYS 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.links = [];
+});
 
 describe('Space link form expiry', () => {
   it('never offers more than 90 days', () => {
@@ -61,5 +64,41 @@ describe('Space link form expiry', () => {
     fireEvent.change(screen.getByTestId('space-link-domains-input'), { target: { value: '@Example.com, b.org' } });
     fireEvent.click(screen.getByTestId('space-link-create-btn'));
     expect(h.create.mock.calls[0][0]).toMatchObject({ available: 5, allowedDomains: ['example.com', 'b.org'] });
+  });
+});
+
+describe('Space link rows', () => {
+  const linkRow = (overrides: Record<string, unknown>) => ({
+    id: 'l1',
+    link: 'https://app.test/share/t',
+    createdAt: '2026-03-01T12:00:00.000Z',
+    expiresAt: new Date(Date.now() + 7 * DAY_MS).toISOString(),
+    remaining: 4,
+    accepted: 1,
+    allowedDomains: [],
+    revokedAt: null,
+    ...overrides,
+  });
+  const renderLinks = () =>
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <SpaceLinksTab spaceId="s1" />
+      </CssVarsProvider>
+    );
+
+  it('shows the created date, expiry and joins left', () => {
+    h.links = [linkRow({})];
+    renderLinks();
+    const text = screen.getByTestId('space-link-row-l1').textContent ?? '';
+    expect(text).toContain(`Created ${new Date('2026-03-01T12:00:00.000Z').toLocaleDateString()}`);
+    expect(text).toContain('1 joined, 4 left');
+    expect(text).toContain('expires');
+  });
+
+  it('reads an uncapped link as no limit instead of the stored maximum', () => {
+    h.links = [linkRow({ remaining: 999, accepted: 1 })];
+    renderLinks();
+    expect(screen.getByTestId('space-link-row-l1')).toHaveTextContent('1 joined, no limit');
+    expect(screen.getByTestId('space-link-row-l1')).not.toHaveTextContent('999 left');
   });
 });

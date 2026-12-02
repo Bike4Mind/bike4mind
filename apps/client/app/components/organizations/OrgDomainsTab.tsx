@@ -55,11 +55,11 @@ interface DomainCalls {
 interface OwnerConfig {
   calls: DomainCalls;
   policies: readonly OrgDomainJoinPolicy[];
-  noun: string;
   /** Test id prefix and query key root; the organization's are the original ones. */
   prefix: string;
   queryRoot: string;
   intro: string;
+  removeNote: string;
 }
 
 const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
@@ -72,9 +72,10 @@ const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
       remove: (id, claimId) => deleteOrgDomainClaim(id, claimId),
     },
     policies: ['off', 'suggest', 'auto-join'],
-    noun: 'organization',
     prefix: 'org',
     queryRoot: 'orgDomainClaims',
+    removeNote:
+      'People with this email domain will no longer be offered or added to this organization. Existing members stay.',
     intro:
       'Verify a domain your organization owns so people with an email address on it can find and join this organization.',
   },
@@ -90,9 +91,9 @@ const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
       remove: (id, claimId) => deleteSpaceDomainClaim(id, claimId),
     },
     policies: SPACE_DOMAIN_JOIN_POLICIES,
-    noun: 'space',
     prefix: 'space',
     queryRoot: 'spaceDomainClaims',
+    removeNote: 'People with this email domain will no longer be offered this space to join. Existing members stay.',
     intro:
       'Verify a domain you control so people with an email address on it can find and join this space. They always join as members and are never added automatically.',
   },
@@ -326,8 +327,7 @@ const OrgDomainsTab: React.FC<OrgDomainsTabProps> = ({ organizationId, owner }) 
         <ModalDialog role="alertdialog" data-testid={`${config.prefix}-domains-delete-modal`}>
           <DialogTitle>Remove {pendingDelete?.domain}?</DialogTitle>
           <DialogContent>
-            People with this email domain will no longer be offered or added to this {config.noun}. Existing members
-            stay.
+            {config.removeNote}
             {remove.isError && (
               <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
                 {getErrorMessage(remove.error)}
