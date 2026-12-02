@@ -23,6 +23,38 @@ describe('stripToText', () => {
   it('returns empty for empty input', () => {
     expect(stripToText('', 500)).toBe('');
   });
+
+  it('leaves no space before punctuation that follows inline formatting', () => {
+    expect(stripToText('<p>Introducing <strong>Sunbeam</strong>, a feature.</p>', 500)).toBe(
+      'Introducing Sunbeam, a feature.'
+    );
+    expect(stripToText('<p><b>word</b>, <em>this</em>; <a href="/x">link</a>! <code>x</code>?</p>', 500)).toBe(
+      'word, this; link! x?'
+    );
+  });
+
+  it('keeps spacing between inline elements and around words that already had it', () => {
+    expect(stripToText('<p>a <b>bold</b> and <i>italic</i> <span>text</span></p>', 500)).toBe(
+      'a bold and italic text'
+    );
+  });
+
+  it('joins text split by inline tags inside a word, as a browser renders it', () => {
+    expect(stripToText('<p>H<sub>2</sub>O and E=mc<sup>2</sup></p>', 500)).toBe('H2O and E=mc2');
+  });
+
+  it('still separates block elements and line breaks', () => {
+    expect(stripToText('<h1>Title</h1><p>One</p><p>Two<br>Three</p><ul><li>A</li><li>B</li></ul>', 500)).toBe(
+      'Title One Two Three A B'
+    );
+  });
+
+  it('does not mistake block tags sharing an inline prefix for inline tags', () => {
+    expect(stripToText('<p>One</p><pre>two</pre><section>three</section><blockquote>four</blockquote>', 500)).toBe(
+      'One two three four'
+    );
+    expect(stripToText('<b-card>One</b-card><data-grid>Two</data-grid>', 500)).toBe('One Two');
+  });
 });
 
 describe('prepareShareMeta', () => {
