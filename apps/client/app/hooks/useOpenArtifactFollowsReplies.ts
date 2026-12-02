@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { z } from 'zod';
 import type { IMessageDataToClient, StreamedChatCompletionAction } from '@bike4mind/common';
 import { parseArtifactsWithFallback, type ParsedArtifact } from '@bike4mind/server-utils/app/utils/artifactParser';
@@ -50,17 +50,36 @@ export function useOpenArtifactFollowsReplies({
   shownItemId: string | undefined;
   subscribeToAction: WebsocketContextValue['subscribeToAction'];
 }): void {
-  const shownItemIdRef = useRef(shownItemId);
-  useEffect(() => {
-    shownItemIdRef.current = shownItemId;
-  }, [shownItemId]);
+  const shownRef = useRef({ sessionId, shownItemId });
+  useLayoutEffect(() => {
+    shownRef.current = { sessionId, shownItemId };
+    return () => {
+      shownRef.current = { sessionId: undefined, shownItemId: undefined };
+    };
+  }, [sessionId, shownItemId]);
   const handledQuestIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (!sessionId) return;
 
-    return subscribeToAction('streamed_chat_completion', async (msg: IMessageDataToClient) => {
-      if (msg.action !== 'streamed_chat_completion') return;
+    let active = true;
+    let selectionRevision = 0;
+    // Selection can return to the same value after a manual choice and another send. Observe
+    // each store transition, including batched ones, rather than comparing only the final pointer.
+    const unsubscribeLayout = useSessionLayout.subscribe((next, previous) => {
+      if (
+        next.artifactData !== previous.artifactData ||
+        next.selectedArtifactId !== previous.selectedArtifactId ||
+        next.layout === 'hide' ||
+        next.layout === 'dockRight' ||
+        next.layout === 'dockBottom'
+      ) {
+        selectionRevision += 1;
+      }
+    });
+    const unsubscribeAction = subscribeToAction('streamed_chat_completion', async (msg: IMessageDataToClient) => {
+      const shown = shownRef.current;
+      if (!active || shown.sessionId !== sessionId || msg.action !== 'streamed_chat_completion') return;
       const { quest } = msg as z.infer<typeof StreamedChatCompletionAction>;
       if (!quest?.id || quest.sessionId !== sessionId || quest.status !== 'done') return;
       const questId = quest.id;
@@ -73,7 +92,7 @@ export function useOpenArtifactFollowsReplies({
       handledQuestIdsRef.current.add(questId);
 
       const before = useSessionLayout.getState();
-      const shownId = shownItemIdRef.current;
+      const shownId = shown.shownItemId;
       const tab = shownId ? before.recentArtifacts.find(a => a.id === shownId) : undefined;
       if (
         before.layout === 'hide' ||
@@ -97,11 +116,13 @@ export function useOpenArtifactFollowsReplies({
       );
 
       if (!newest && shownIdentifier === null) {
+        const lookupRevision = selectionRevision;
         const unresolved = blocks.filter(a => !getCachedArtifactId(a.type, a.identifier ?? '', sessionId));
         if (unresolved.length === 0) return;
         const ids = await Promise.all(
           unresolved.map(a => findArtifactIdForIdentifier(a.type, a.identifier ?? '', sessionId))
         );
+        if (!active || shownRef.current !== shown || selectionRevision !== lookupRevision) return;
         if (ids.every(id => id === null)) {
           handledQuestIdsRef.current.delete(questId);
           return;
@@ -109,7 +130,11 @@ export function useOpenArtifactFollowsReplies({
         newest = newestOf(unresolved.filter((_, i) => ids[i] === shownId));
         // A viewer closed, switched or opened by hand during the lookup keeps what the user chose.
         const now = useSessionLayout.getState();
-        if (now.layout === 'hide' || shownItemIdRef.current !== shownId || now.artifactData !== before.artifactData) {
+        if (
+          now.layout === 'hide' ||
+          shownRef.current.shownItemId !== shownId ||
+          now.artifactData !== before.artifactData
+        ) {
           return;
         }
       }
@@ -126,5 +151,10 @@ export function useOpenArtifactFollowsReplies({
         },
       });
     });
+    return () => {
+      active = false;
+      unsubscribeLayout();
+      unsubscribeAction();
+    };
   }, [sessionId, subscribeToAction]);
 }

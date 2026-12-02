@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, act, cleanup, screen, within } from '@testing-library/react';
+import { render, renderHook, act, cleanup, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { HtmlArtifact, IMessageDataToClient } from '@bike4mind/common';
@@ -22,6 +22,7 @@ const h = vi.hoisted(() => {
     api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
     // What ArtifactIdResolver has resolved, keyed `${sessionId}|${type}|${identifier}`.
     cachedIds: new Map<string, string>(),
+    useRealResolverCache: false,
     handlers,
     subscribeToAction: (action: string, callback: (message: unknown) => Promise<void>) => {
       if (action !== 'streamed_chat_completion') return () => undefined;
@@ -45,11 +46,16 @@ vi.mock('@client/app/hooks/useMessageFiles', () => ({ useMessageFiles: () => [] 
 vi.mock('@client/app/contexts/WebsocketContext', () => ({
   useWebsocket: () => ({ subscribeToAction: h.subscribeToAction }),
 }));
-vi.mock('@client/app/components/Session/artifacts/ArtifactIdResolver', async importOriginal => ({
-  ...(await importOriginal<typeof import('@client/app/components/Session/artifacts/ArtifactIdResolver')>()),
-  getCachedArtifactId: (type: string, identifier: string, sessionId?: string) =>
-    h.cachedIds.get(`${sessionId}|${type}|${identifier}`) ?? null,
-}));
+vi.mock('@client/app/components/Session/artifacts/ArtifactIdResolver', async importOriginal => {
+  const original = await importOriginal<typeof import('@client/app/components/Session/artifacts/ArtifactIdResolver')>();
+  return {
+    ...original,
+    getCachedArtifactId: (type: string, identifier: string, sessionId?: string) =>
+      h.useRealResolverCache
+        ? original.getCachedArtifactId(type, identifier, sessionId)
+        : (h.cachedIds.get(`${sessionId}|${type}|${identifier}`) ?? null),
+  };
+});
 vi.mock('@client/app/contexts/LLMContext', () => ({
   useLLM: (selector: (s: { model: string }) => unknown) => selector({ model: 'test-model' }),
 }));
@@ -94,6 +100,11 @@ vi.mock('../Chess/ChessBoard', () => ({ default: () => null }));
 vi.mock('../Chess/InteractiveChessBoard', () => ({ default: () => null }));
 vi.mock('../common/DownloadMenu', () => ({ default: () => null, downloadFile: vi.fn(), copyToClipboard: vi.fn() }));
 import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
+import {
+  findArtifactIdForIdentifier,
+  getCachedArtifactId,
+  useArtifactIdResolver,
+} from '@client/app/components/Session/artifacts/ArtifactIdResolver';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 
 const page = (heading: string) => `<!DOCTYPE html><html><body><h1>${heading}</h1></body></html>`;
@@ -162,6 +173,7 @@ describe('KnowledgeViewer following a new version of the open artifact', () => {
   beforeEach(() => {
     h.handlers.clear();
     h.cachedIds.clear();
+    h.useRealResolverCache = false;
     h.cachedIds.set(`${SESSION_ID}|html|plant-swap-flyer`, FLYER_ID);
     h.cachedIds.set(`${SESSION_ID}|html|potluck-flyer`, OTHER_ID);
     setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
@@ -298,6 +310,7 @@ const ROW_ID = 'flyer-row-1';
 describe('KnowledgeViewer following a reply before any card has resolved its identifier', () => {
   beforeEach(() => {
     h.cachedIds.clear();
+    h.useRealResolverCache = false;
     h.api.get.mockReset();
     h.api.get.mockResolvedValue({ data: {} });
     const win = window as Window & { __artifactIdCache?: unknown; __artifactIdLookups?: unknown };
@@ -395,4 +408,84 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
     await deliverReply('quest-2', flyerBlock(V2));
     expect(shownHtml()?.content).toBe(V2);
   });
+
+  it.each(['reopened viewer', 'same viewer'] as const)(
+    'ignores an old lookup after a manual choice and another send in the %s',
+    async viewerLifetime => {
+      h.useRealResolverCache = true;
+      const identifier = 'retained-saved-row';
+      const rowId = 'saved-row-for-lifetime-regression';
+      h.api.get.mockImplementation((url: string, options?: { params?: { identifier?: string } }) =>
+        Promise.resolve({
+          data:
+            url === '/api/artifacts/by-identifier'
+              ? {
+                  artifact: {
+                    id: options?.params?.identifier === identifier ? rowId : `saved-${options?.params?.identifier}`,
+                  },
+                }
+              : {},
+        })
+      );
+      const resolver = renderHook(() => useArtifactIdResolver());
+      const resolvedId = await resolver.result.current.resolveArtifactId(
+        'html',
+        identifier,
+        V1,
+        'message-1',
+        0,
+        SESSION_ID
+      );
+      expect(resolvedId).toBe(rowId);
+      resolver.unmount();
+
+      const originalViewer = render(viewerTree());
+      openInViewer(htmlArtifact(resolvedId, 'Saved flyer', V1));
+      // The resolver cache can evict an entry independently of the viewer's retained tabs.
+      await Promise.all(
+        Array.from({ length: 501 }, (_, index) =>
+          findArtifactIdForIdentifier('html', `other-saved-row-${index}`, SESSION_ID)
+        )
+      );
+      expect(getCachedArtifactId('html', identifier, SESSION_ID)).toBeNull();
+      expect(shownHtml()).toMatchObject({ id: rowId, content: V1 });
+
+      const pendingLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+      h.api.get.mockClear();
+      h.api.get.mockImplementation((url: string) =>
+        url === '/api/artifacts/by-identifier' ? pendingLookup.promise : Promise.resolve({ data: {} })
+      );
+      sendMessage();
+      const message = {
+        action: 'streamed_chat_completion',
+        quest: { id: 'old-viewer-reply', sessionId: SESSION_ID, status: 'done', replies: [flyerBlock(V2, identifier)] },
+      } as unknown as IMessageDataToClient;
+      const obsoleteCompletion = Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+      await vi.waitFor(() =>
+        expect(h.api.get).toHaveBeenCalledWith('/api/artifacts/by-identifier', {
+          params: { sessionId: SESSION_ID, type: 'html', identifier },
+        })
+      );
+
+      if (viewerLifetime === 'reopened viewer') {
+        // SessionContainer removes KnowledgeViewer on hide; recent tabs survive that close.
+        act(() => setSessionLayout({ layout: 'hide' }));
+        originalViewer.unmount();
+        expect(h.handlers.size).toBe(0);
+      }
+      openInViewer(htmlArtifact(rowId, 'Manually chosen version', V1));
+      if (viewerLifetime === 'reopened viewer') render(viewerTree());
+      sendMessage();
+      await deliverReply('new-viewer-reply', flyerBlock(V3, identifier), { status: 'running' });
+      await act(async () => {
+        pendingLookup.resolve({ data: { artifact: { id: rowId } } });
+        await obsoleteCompletion;
+      });
+
+      expect(shownHtml()).toMatchObject({ id: rowId, content: V1, title: 'Manually chosen version' });
+      expect(useSessionLayout.getState().artifactData).toBeUndefined();
+      await deliverReply('new-viewer-reply', flyerBlock(V3, identifier));
+      expect(shownHtml()).toMatchObject({ id: rowId, content: V3 });
+    }
+  );
 });
