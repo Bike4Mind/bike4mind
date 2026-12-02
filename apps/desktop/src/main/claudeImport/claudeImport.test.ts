@@ -279,15 +279,20 @@ describe('ClaudeImportService', () => {
     await store.putImported(copy('cca-agent', worktree, { parentSourceId: 'cc-in' }));
 
     service.onScopeChanged();
-    await vi.waitUntil(async () => (await store.get('cc-out')) === null, { timeout: 3000 });
-    expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
-    expect((await store.get('cc-in'))!.project).toMatchObject({
-      directory: repository,
-      name: 'repo',
-      workspace: true,
-      workspaceBranch: 'b',
-      workingDirectory: worktree,
-    });
+    // The tidy deletes and re-files one copy at a time, so wait for its whole outcome, not its first step.
+    await waitFor(
+      async () => {
+        expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
+        expect((await store.get('cc-in'))!.project).toMatchObject({
+          directory: repository,
+          name: 'repo',
+          workspace: true,
+          workspaceBranch: 'b',
+          workingDirectory: worktree,
+        });
+      },
+      { timeout: 3000 }
+    );
     expect((await service.state()).code.settings.enabled).toBe(false);
   });
 
@@ -389,7 +394,13 @@ describe('ClaudeImportService', () => {
     const write = vi.spyOn(store, 'putImported').mockRejectedValueOnce(new Error('EIO'));
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
-    await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.failed).toBe(1));
+    // The summary lands before the pass ends; a poll that fires while it still runs is skipped, and
+    // the next one is a minute away, so wait until the first pass is over before moving the clock.
+    await waitFor(async () => {
+      const { chat } = await service.state();
+      expect(chat.lastImport?.counts.failed).toBe(1);
+      expect(chat.running).toBe(false);
+    });
     const original = await stat(path);
     await vi.advanceTimersByTimeAsync(60_000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.imported).toBe(1));
