@@ -1,5 +1,5 @@
 /**
- * deckChrome - shared visual language for the OptiHashi "command deck" surfaces
+ * deckChrome - shared visual language for the "command deck" surfaces
  *
  * Houses the animated ion-trap hero field, section headers, the active-brief card,
  * and card glow helpers used by SalesCommandDeck, OptiHub, and any future
