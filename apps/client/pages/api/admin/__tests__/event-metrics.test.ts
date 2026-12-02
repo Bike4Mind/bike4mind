@@ -18,12 +18,12 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
+const h = vi.hoisted(() => ({ getCachedData: vi.fn(), find: vi.fn() }));
+
 vi.mock('@bike4mind/database', () => ({
-  CounterLog: {},
+  CounterLog: { find: h.find },
   cacheRepository: {},
 }));
-
-const h = vi.hoisted(() => ({ getCachedData: vi.fn() }));
 
 vi.mock('@bike4mind/services', () => ({
   cacheService: { getCachedData: h.getCachedData },
@@ -49,5 +49,38 @@ describe('GET /api/admin/event-metrics', () => {
     );
 
     expect(res.json).toHaveBeenCalledWith([{ id: '1', eventName: 'Prompt Heard', metadata: { sessionId: 's1' } }]);
+  });
+
+  it('returns the same row shape for a fresh read and a cached read when metadata is absent', async () => {
+    const lean = vi.fn().mockResolvedValue([
+      {
+        _id: 'a1',
+        datetime: new Date('2026-01-01T00:00:00Z'),
+        counterName: 'Some Event',
+        userId: 'u1',
+        userName: 'User',
+        userLevel: 'free',
+        counterValue: 1,
+      },
+    ]);
+    h.find.mockReturnValue({ sort: () => ({ limit: () => ({ lean }) }) });
+    const run = async () => {
+      const res = { json: vi.fn(), status: vi.fn() };
+      await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(
+        { method: 'GET', query: {}, logger: { error: vi.fn() } },
+        res
+      );
+      return res.json.mock.calls[0][0][0];
+    };
+
+    h.getCachedData.mockImplementationOnce(async (_key: string, fetcher: () => Promise<unknown>) => fetcher());
+    const fresh = await run();
+
+    // The cache round-trip turns an undefined metadata into null.
+    h.getCachedData.mockResolvedValueOnce([{ ...fresh, metadata: null }]);
+    const cached = await run();
+
+    expect('metadata' in fresh).toBe(false);
+    expect(cached).toEqual(fresh);
   });
 });
