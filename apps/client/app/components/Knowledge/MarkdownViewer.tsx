@@ -10,6 +10,7 @@ import Check from '@mui/icons-material/Check';
 import MermaidChart from '../Charts/MermaidChart';
 import { locateCitedPassage, blockIntersectsPassage, type PassageRange } from './citedPassage';
 import { extractMermaidFence } from '@client/app/utils/mermaidFence';
+import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { stripFrontmatter } from '@bike4mind/scripts/help/utils';
 
 interface Props {
@@ -49,17 +50,7 @@ function citedBlockProps(node: MarkdownNode | undefined, range: PassageRange | n
 }
 
 const CopyButton = ({ text }: { text: string }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy text: ', err);
-    }
-  };
+  const { copied, handleCopyToClipboard } = useCopyToClipboard();
 
   return (
     <Tooltip title={copied ? 'Copied!' : 'Copy code'} variant="solid" size="sm">
@@ -68,7 +59,7 @@ const CopyButton = ({ text }: { text: string }) => {
         size="sm"
         variant="plain"
         color="neutral"
-        onClick={handleCopy}
+        onClick={() => handleCopyToClipboard(text)}
         sx={{
           position: 'absolute',
           top: '8px',
