@@ -1368,8 +1368,8 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     ]
   ),
   gap(
-    'snsSubscription:infra/dlqAlarms.ts:OobAlarmTopicEmailSub',
-    '74a62b4123aa86855c94deee69bae3c79722c4f170f78ff0b06e2a45c43d6644'
+    'snsSubscription:infra/dlqAlarms.ts:OobAlarmTopicEmailSubscription',
+    '1acaca42bf00dd95fb6f71e1640ca6a077019a5c1c0fcc145c19fa30a8152e8f'
   ),
   gap(
     'snsSubscription:infra/serviceHealthAlarms.ts:ServiceHealthAlarmTopic',

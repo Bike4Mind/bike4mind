@@ -132,23 +132,40 @@ if (isMonitoredStage) {
 
   // --- Signal 1: a task ECS could not start, with the reason ---
 
-  // EventBridge publishes directly to SNS, so the topic must accept it. Scoped to
-  // this topic so the grant cannot be reused by another rule in the account.
+  // A TopicPolicy replaces the topic's default policy, which is what normally lets
+  // same-account CloudWatch alarms publish. So both publishers are granted here:
+  // EventBridge (signal 1) and CloudWatch alarms (signal 2, plus the alarm-relay DLQ
+  // alarms in infra/dlqAlarms.ts). Without the cloudwatch statement an alarm's action
+  // fails silently, visible only in its history.
   new aws.sns.TopicPolicy('ServiceHealthAlarmTopicPolicy', {
     arn: serviceHealthAlarmTopic!.arn,
-    policy: serviceHealthAlarmTopic!.arn.apply(topicArn =>
-      JSON.stringify({
-        Version: '2012-10-17',
-        Statement: [
-          {
-            Effect: 'Allow',
-            Principal: { Service: 'events.amazonaws.com' },
-            Action: 'sns:Publish',
-            Resource: topicArn,
-          },
-        ],
-      })
-    ),
+    policy: $util
+      .all([
+        serviceHealthAlarmTopic!.arn,
+        aws.getPartitionOutput().partition,
+        aws.getRegionOutput().name,
+        aws.getCallerIdentityOutput().accountId,
+      ])
+      .apply(([topicArn, partition, region, accountId]) =>
+        JSON.stringify({
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { Service: 'events.amazonaws.com' },
+              Action: 'sns:Publish',
+              Resource: topicArn,
+            },
+            {
+              Effect: 'Allow',
+              Principal: { Service: 'cloudwatch.amazonaws.com' },
+              Action: 'sns:Publish',
+              Resource: topicArn,
+              Condition: { ArnLike: { 'aws:SourceArn': `arn:${partition}:cloudwatch:${region}:${accountId}:alarm:*` } },
+            },
+          ],
+        })
+      ),
   });
 
   // Scoped to this stage's cluster ARN. Preview stages share an account, so an
