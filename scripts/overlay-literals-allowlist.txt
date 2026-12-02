@@ -130,7 +130,6 @@ packages/cli/src/mcp/b4mApiClient.test.ts
 packages/cli/src/mcp/b4mApiClient.ts
 packages/cli/src/mcp/solverTools.test.ts
 packages/cli/src/mcp/solverTools.ts
-packages/database/src/models/billing/AgentExecutionModel.ts
 packages/database/src/models/infra/integrations/__tests__/IntegrationAuditLogModel.test.ts
 packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
 packages/scripts/help/__tests__/ingestHelpDatalake.test.ts
