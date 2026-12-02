@@ -165,6 +165,18 @@ async function writeWatchedExport(path: string, data: string | Buffer): Promise<
   await utimes(path, arrived, arrived);
 }
 
+/**
+ * Tracks the service's watched-folder passes. A poll that fires while one still runs is skipped and
+ * the next is a minute away, so a test settles the passes before it moves the clock to retry.
+ */
+function watchedFolderPasses(service: ClaudeImportService) {
+  const pass = vi.spyOn(service as unknown as { checkWatchedFolder(): Promise<void> }, 'checkWatchedFolder');
+  return {
+    started: () => waitFor(() => expect(pass).toHaveBeenCalled()),
+    settled: () => Promise.all(pass.mock.results.map(result => result.value)),
+  };
+}
+
 describe('ClaudeImportService', () => {
   it('syncs the default folder, counts what it found, and tells the sidebar once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -392,15 +404,11 @@ describe('ClaudeImportService', () => {
       ])
     );
     const write = vi.spyOn(store, 'putImported').mockRejectedValueOnce(new Error('EIO'));
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
-    // The summary lands before the pass ends; a poll that fires while it still runs is skipped, and
-    // the next one is a minute away, so wait until the first pass is over before moving the clock.
-    await waitFor(async () => {
-      const { chat } = await service.state();
-      expect(chat.lastImport?.counts.failed).toBe(1);
-      expect(chat.running).toBe(false);
-    });
+    await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.failed).toBe(1));
+    await passes.settled();
     const original = await stat(path);
     await vi.advanceTimersByTimeAsync(60_000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.imported).toBe(1));
@@ -443,8 +451,11 @@ describe('ClaudeImportService', () => {
     const path = join(folder, 'export.zip');
     await writeWatchedExport(path, 'not a complete zip archive yet');
     const original = await stat(path);
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
+    await passes.started();
+    await passes.settled();
     expect((await service.state()).chat.lastImport).toBeNull();
     const fixture = JSON.parse(await readFile(join(FIXTURES, 'conversations.json'), 'utf8')) as unknown[];
     await writeFile(
