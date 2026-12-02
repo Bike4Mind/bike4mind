@@ -5,9 +5,9 @@ import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import { toast } from 'sonner';
 import {
   useAttackSimulationData,
+  useIssueFilingStatus,
   useRunAttackSimulation,
   useRunWebSecurityScan,
-  useSecopsTriageStatus,
   useSecurityDashboardOverview,
   useSecurityDashboardProwler,
   useSecurityScanSchedules,
@@ -19,7 +19,15 @@ import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import { AdminPermissionAction, DataTable, formatUtc, RelativeTime, StatusChip, UpdatingBar } from '../shared';
 import type { SecurityScan } from '../securityDashboardSearch';
 import { ACTIVE_DEFENSE_COOLDOWN_MS } from './ActiveDefenseTab';
-import { describeIssueOutcome, latestFilingRun } from './issueFiling';
+import {
+  ACTIVE_DEFENSE_SEVERITY,
+  countAtOrAbove,
+  describeIssueOutcome,
+  latestFilingRun,
+  type SeverityCounts,
+} from './issueFiling';
+import { hasIssueFilingPage } from './issueFilingPresence';
+import { IssueFilingStatusLine } from './IssueFilingStatusLine';
 import { useProwlerScanRequest } from './ProwlerScanRequest';
 
 const DASH = '\u2014';
@@ -36,6 +44,8 @@ type ScanSummaryRow = {
   status: ScanStatus;
   lastRunAt: string | null;
   findings: string | null;
+  /** Findings by published severity; null until the scan has a result. */
+  severityCounts: SeverityCounts | null;
   /** null: no schedule, so the scan only runs when started by hand. */
   nextRunAt: string | null;
   /** The schedules failed to load, so a missing next run does not mean manual. */
@@ -169,17 +179,33 @@ function RunScanButton({ scan, runner }: { scan: SecurityScan; runner: ScanRunne
   );
 }
 
-function IssuesCell({ scan, status }: { scan: SecurityScan; status: ReturnType<typeof useSecopsTriageStatus> }) {
+function IssuesCell({
+  scan,
+  filing,
+  unfiled,
+}: {
+  scan: SecurityScan;
+  filing: ReturnType<typeof useIssueFilingStatus>;
+  /** The scan's findings at or above the filing threshold; null when unknown. */
+  unfiled: number | null;
+}) {
   const testId = `security-scans-summary-${scan}-issues`;
-  if (!status.data) {
-    if (!status.isError) return <Skeleton variant="text" level="body-sm" width="10ch" />;
+  if (!filing.data) {
+    if (filing.data === undefined && !filing.isError) return <Skeleton variant="text" level="body-sm" width="10ch" />;
     return (
       <Box component="span" sx={{ color: 'admin.inkMuted' }} data-testid={testId}>
         Unavailable
       </Box>
     );
   }
-  const run = latestFilingRun(status.data.latestRunPerSource ?? [], scan);
+  if (!filing.data.enabled && unfiled) {
+    return (
+      <Box component="span" data-testid={testId}>
+        {unfiled} not filed, filing is off
+      </Box>
+    );
+  }
+  const run = latestFilingRun(filing.data.latestRunPerSource ?? [], scan);
   if (!run) {
     return (
       <Box component="span" sx={{ color: 'admin.inkMuted' }} data-testid={testId}>
@@ -215,6 +241,7 @@ function checkRow(
     status: overview.failed ? UNAVAILABLE : !check?.lastCheckedAt ? NOT_RUN : CHECK_STATUS[check.status],
     lastRunAt: check?.lastCheckedAt ?? null,
     findings: check?.lastCheckedAt ? compactSeverityCounts(check.severityCounts, SEVERITIES) : null,
+    severityCounts: check?.lastCheckedAt ? check.severityCounts : null,
     nextRunAt,
     nextRunUnavailable,
     nextRunLoading,
@@ -222,9 +249,10 @@ function checkRow(
 }
 
 /**
- * One row per scan type with its latest result and the outcome of its latest issue filing run.
- * Selecting a row opens that scan's panel below; the row's Run action starts the scan with the same
- * request and cooldown as the panel's own button. The weekly schedules stay in the panels.
+ * One row per scan type with its latest result and, when the Issue filing page is installed, the
+ * outcome of its latest filing run under a filing status line. Selecting a row opens that scan's
+ * panel below; the row's Run action starts the scan with the same request and cooldown as the
+ * panel's own button. The weekly schedules stay in the panels.
  */
 export function ScanSummaryTable({
   activeScan,
@@ -237,7 +265,8 @@ export function ScanSummaryTable({
   const schedules = useSecurityScanSchedules();
   const prowler = useSecurityDashboardProwler();
   const attack = useAttackSimulationData();
-  const filing = useSecopsTriageStatus();
+  const filingInstalled = hasIssueFilingPage();
+  const filing = useIssueFilingStatus(filingInstalled);
   const runWeb = useRunWebSecurityScan();
   const runCloud = useCloudScanRequest();
   const runProwler = useProwlerScanRequest();
@@ -337,6 +366,7 @@ export function ScanSummaryTable({
       findings: prowlerSnapshot
         ? compactSeverityCounts(countSeverities(prowlerSnapshot.findings ?? []), SEVERITIES)
         : null,
+      severityCounts: prowlerSnapshot ? countSeverities(prowlerSnapshot.findings ?? []) : null,
       nextRunAt: null,
     },
     {
@@ -346,17 +376,28 @@ export function ScanSummaryTable({
       status: activeDefenseStatus(),
       lastRunAt: latestRun ? String(latestRun.startedAt) : null,
       findings: latestRun ? compactSeverityCounts(countSeverities(openFindings), ['P0', 'P1', 'P2', 'P3']) : null,
+      severityCounts: latestRun
+        ? countSeverities(openFindings.map(finding => ({ severity: ACTIVE_DEFENSE_SEVERITY[finding.severity] })))
+        : null,
       nextRunAt: null,
     },
   ];
 
+  const threshold = filing.data?.severityThreshold;
+  const unfiledFor = (row: ScanSummaryRow) =>
+    threshold && row.severityCounts ? countAtOrAbove(row.severityCounts, threshold) : null;
+  const known = rows.map(unfiledFor).filter((count): count is number => count !== null);
+  const unfiledTotal = known.length > 0 ? known.reduce((sum, count) => sum + count, 0) : null;
+
   const allLoaded = !schedulesLoading && rows.every(row => !row.loading);
-  const refreshing = [overview, schedules, prowler, attack, filing].some(
-    query => query.isFetching && Boolean(query.data)
-  );
+  const queries = filingInstalled
+    ? [overview, schedules, prowler, attack, filing]
+    : [overview, schedules, prowler, attack];
+  const refreshing = queries.some(query => query.isFetching && Boolean(query.data));
 
   return (
     <Stack gap={1}>
+      {filingInstalled && <IssueFilingStatusLine status={filing.data} unfiledCount={unfiledTotal} />}
       <UpdatingBar active={allLoaded && refreshing} testId="security-scans-summary-updating" />
       <DataTable
         label="Scans"
@@ -367,11 +408,7 @@ export function ScanSummaryTable({
         activeRowId={activeScan}
         onRowActivate={row => onSelect(row.id)}
         onRetry={() => {
-          void overview.refetch();
-          void schedules.refetch();
-          void prowler.refetch();
-          void attack.refetch();
-          void filing.refetch();
+          for (const query of queries) void query.refetch();
         }}
         pagination={false}
         minWidth="52rem"
@@ -423,12 +460,18 @@ export function ScanSummaryTable({
                 </Box>
               ),
           },
-          {
-            id: 'issues',
-            label: 'Issues',
-            width: '14rem',
-            render: row => <IssuesCell scan={row.id} status={filing} />,
-          },
+          ...(filingInstalled
+            ? [
+                {
+                  id: 'issues',
+                  label: 'Issues',
+                  width: '14rem',
+                  render: (row: ScanSummaryRow) => (
+                    <IssuesCell scan={row.id} filing={filing} unfiled={unfiledFor(row)} />
+                  ),
+                },
+              ]
+            : []),
           {
             id: 'next-run',
             label: 'Next run',

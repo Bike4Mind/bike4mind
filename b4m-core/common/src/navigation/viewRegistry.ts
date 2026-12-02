@@ -877,17 +877,6 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
-    id: 'admin.secops_triage',
-    section: 'admin',
-    label: 'Security scan issue filing',
-    description:
-      'Security page, Scans view: GitHub issue filing status, recent filing runs and its settings (dry run, repository, Slack)',
-    navigationType: 'tab',
-    target: '51', // AdminTab.SecOpsTriage, retired: opens the Security page's Scans view
-    keywords: ['secops', 'security triage', 'security alerts', 'vulnerabilities', 'security issues'],
-    requiresAdmin: true,
-  },
-  {
     id: 'admin.audit_log',
     section: 'admin',
     label: 'Audit log',

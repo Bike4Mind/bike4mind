@@ -23,6 +23,7 @@ import {
   TabPanel,
   Tabs,
   Textarea,
+  Typography,
 } from '@mui/joy';
 import { toast } from 'sonner';
 import {
@@ -60,7 +61,7 @@ import {
   MIN_PASSAGE_TOKEN_TARGET,
   OVERSIZED_PASSAGE_TOKEN_THRESHOLD,
 } from '@bike4mind/common';
-import type { DataLakeGroundingMode, DataLakeOrigin } from '@bike4mind/common';
+import type { DataLakeGroundingMode, DataLakeOrigin, DataLakeStatus } from '@bike4mind/common';
 import { useStartChatWithLakes } from '@client/app/hooks/useStartChatWithLake';
 import { gateWriteWidensReadership } from '@bike4mind/services/lakeGateWideningRule';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
@@ -157,6 +158,8 @@ export interface EditableLake {
   canManage: boolean;
   /** Owner per isEffectiveOwner, server-computed (see ManageableDataLakeConfig.isOwn). Gates who may widen sharing. */
   isOwn: boolean;
+  /** Lifecycle status; absent reads as live. */
+  status?: DataLakeStatus;
   /**
    * Lifetime embedding-spend meter, ALWAYS present (defaulted to 0) when canManage - its
    * presence, not its value, is the signal that gates the Spend tab (see
@@ -372,7 +375,10 @@ export function DataLakeSettingsModal({
   const boundPromptListed = activatable.some(prompt => prompt.promptId === preferredSystemPromptId);
   // Platform kill-switch: read only to explain a disabled toggle, never to hide it -
   // an owner who already opted in should still see and be able to see their own choice.
-  const { EnableLakeMemory: lakeMemoryPlatformEnabled } = useFeatureFlags(['EnableLakeMemory']);
+  const { EnableLakeMemory: lakeMemoryPlatformEnabled, EnableLakeFollow: lakeFollowEnabled } = useFeatureFlags([
+    'EnableLakeMemory',
+    'EnableLakeFollow',
+  ]);
 
   // Seed the form once per opened lake, keyed on id (NOT the object): `lake` is now derived
   // from the live list, so it changes identity on every refetch - keying on id keeps a
@@ -1039,6 +1045,7 @@ export function DataLakeSettingsModal({
                       onStartRun={configId => startResearchRun.mutate(configId)}
                       onDirtyChange={setResearchDirty}
                       onReviewProposals={showProposalsTab ? () => setTab('proposals') : undefined}
+                      lakeIsDraft={lake?.status === 'draft'}
                     />
                   </TabPanel>
                 )}
@@ -1120,6 +1127,12 @@ export function DataLakeSettingsModal({
           <DialogContent>
             Every file in <b>{lake?.name}</b> becomes readable by all users across the app, in every organization. You
             stay the only person who can manage or add files, and you can switch it back to private at any time.
+            {lakeFollowEnabled && (
+              <Typography level="body-sm" sx={{ mt: 1 }} data-testid="datalake-publish-confirm-discover-note">
+                People can find it in Discover and follow it. Its Discover card also shows up to three of its trusted
+                research sites.
+              </Typography>
+            )}
           </DialogContent>
           <DialogActions>
             <Button

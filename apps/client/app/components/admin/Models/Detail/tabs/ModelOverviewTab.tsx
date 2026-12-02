@@ -46,7 +46,9 @@ export function ModelOverviewTab({ model }: { model: AdminModelRow }) {
         <Fact label="Context window">
           {model.contextWindow ? `${model.contextWindow.toLocaleString()} tokens` : undefined}
         </Fact>
-        <Fact label="Provider cost">{priceSummary(model.price, model.type)}</Fact>
+        <Fact label="Provider cost">
+          {priceSummary(model.price, model.type, model.offPeakMultiplier !== undefined)}
+        </Fact>
         <Fact label="Price source">
           {model.price ? (model.price.source === 'build' ? 'Build table' : 'Price row') : 'None'}
         </Fact>

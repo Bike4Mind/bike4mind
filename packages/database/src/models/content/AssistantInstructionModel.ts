@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import { ASSISTANT_INSTRUCTION_LIMITS, BadRequestError } from '@bike4mind/common';
 import { withTransaction } from '@bike4mind/db-core';

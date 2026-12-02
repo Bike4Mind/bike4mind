@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, Schema, model } from 'mongoose';
 import { randomBytes } from 'crypto';
 import { claudeSkillNameFor, type ISkillListing } from '@bike4mind/common';

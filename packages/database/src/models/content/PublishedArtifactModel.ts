@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
 import type { PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

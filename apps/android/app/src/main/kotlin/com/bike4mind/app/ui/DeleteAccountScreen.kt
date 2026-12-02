@@ -82,7 +82,7 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.delete_title)) },
-                navigationIcon = { TextButton(onClick = onBack, enabled = !deleting) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, enabled = !deleting, modifier = Modifier.testTag("delete-account-back-btn")) },
             )
         },
     ) { padding ->

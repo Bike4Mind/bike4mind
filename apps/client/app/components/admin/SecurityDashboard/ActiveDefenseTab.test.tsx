@@ -13,6 +13,7 @@ vi.mock('@client/app/hooks/useSecurityScanCooldown', () => ({
 }));
 
 import ActiveDefenseTab from './ActiveDefenseTab';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const theme = extendTheme({ ...getThemeConfig() });
 const renderTab = () =>
@@ -26,8 +27,13 @@ const loaded = {
   runs: [{ runId: 'run-1', status: 'completed', trigger: 'manual', startedAt: '2026-11-02T09:00:00Z' }],
 };
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
+
 describe('ActiveDefenseTab loading', () => {
   beforeEach(() => {
+    signIn({ isAdmin: true });
     mocks.data.mockReset();
   });
 
@@ -49,5 +55,29 @@ describe('ActiveDefenseTab loading', () => {
     expect(screen.getByTestId('active-defense-updating')).toHaveTextContent('Updating');
     expect(screen.getByRole('table', { name: 'Probe run history' })).not.toHaveAttribute('aria-busy');
     expect(screen.getByText(/Last run:/)).toBeInTheDocument();
+  });
+});
+
+describe('ActiveDefenseTab run control for a delegate', () => {
+  beforeEach(() => {
+    mocks.data
+      .mockReset()
+      .mockReturnValue({ data: undefined, isLoading: true, isFetching: true, error: null, refetch: vi.fn() });
+  });
+
+  it('disables Run now for a support reader and names settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    renderTab();
+    expect(screen.getByTestId('active-defense-run-now-btn')).toBeDisabled();
+    expect(screen.getByTestId('admin-missing-permission-action')).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('settings:manage')
+    );
+  });
+
+  it('enables Run now for a delegate holding settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    renderTab();
+    expect(screen.getByTestId('active-defense-run-now-btn')).not.toBeDisabled();
   });
 });

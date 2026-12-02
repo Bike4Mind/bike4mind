@@ -467,18 +467,6 @@ const DLQ_REGISTRY = [
     describe: entityAt('Agent', 'agentId'),
   },
   {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    description: 'Triages recent security alerts into issue tracker tickets.',
-    replay: 'unsafe',
-    replayNote:
-      'Matching open issues are updated rather than duplicated, but a replay runs a fresh triage and can post the Slack summary again.',
-    owner: 'Security ops',
-    describe: entityAt('Scan snapshot', 'snapshotId'),
-  },
-  {
     label: 'overwatch-analytics',
     displayName: 'Overwatch Analytics',
     application: 'OverwatchAnalytics',
@@ -682,6 +670,18 @@ const DLQ_REGISTRY = [
     replay: 'unsafe',
     description: 'Retains failed API probe detector invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
+    owner: 'Security ops',
+    describe: noEntity,
+  },
+  {
+    label: 'detection-clear-case-digest',
+    displayName: 'Detection Clear-Case Digest',
+    application: 'Security',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed daily detection clear-case digest invocations for inspection.',
+    replayNote:
+      "No SQS replay destination. Each run covers the 24h before its scheduled time, so a failed day's cases are not in the next digest: review them on the Detections page.",
     owner: 'Security ops',
     describe: noEntity,
   },

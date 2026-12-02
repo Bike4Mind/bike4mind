@@ -11,12 +11,12 @@ import {
   resetApiKeyRateLimit,
   resolveCounterLimit,
 } from './apiKeyRateLimitCheck';
-import { cacheRepository } from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { logEvent } from './analyticsLog';
 
 // Mock dependencies
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: vi.fn(),
     decrementCounter: vi.fn(),
@@ -30,7 +30,7 @@ vi.mock('./analyticsLog', () => ({
   logEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@bike4mind/database/auth', () => ({
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
   userApiKeyRepository: { findById: vi.fn().mockResolvedValue(null) },
 }));
 

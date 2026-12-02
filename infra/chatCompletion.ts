@@ -30,7 +30,13 @@ import {
   routePrefix,
 } from './router';
 import { searxngUrl } from './searxng';
-import { allSecrets, contributedSecretEnvironment, secrets } from './secrets';
+import {
+  allSecrets,
+  contributedSecretEnvironment,
+  contributedSecretRouting,
+  contributedSecrets,
+  secrets,
+} from './secrets';
 import { secretsAtRestDecryptPermission, secretsAtRestKey } from './secretsAtRestKey';
 import { cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
@@ -151,6 +157,7 @@ const ecsSecretNames = [
 const ecsSecretResources: sst.Secret[] = [
   ...ecsSecretNames.map(n => secrets[n]),
   secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN,
+  ...Object.values(contributedSecrets),
 ];
 const linkedSecrets = $dev ? allSecrets : allSecrets.filter(s => !ecsSecretResources.includes(s));
 // PEM and service-account JSON sizes are operator-chosen and may exceed the 4 KB Standard tier limit.
@@ -165,9 +172,22 @@ const originVerifyEnabled = !$dev && process.env.DISABLE_ORIGIN_VERIFY !== 'true
 const ecsSecretGroups = $dev
   ? undefined
   : [
-      ecsResourceSecrets('ChatCompletion', Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])), {
-        advanced: ecsAdvancedSecretNames,
-      }),
+      ecsResourceSecrets(
+        'ChatCompletion',
+        {
+          ...Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])),
+          ...Object.fromEntries(contributedSecretRouting.plain.map(n => [n, contributedSecrets[n]])),
+        },
+        { advanced: ecsAdvancedSecretNames }
+      ),
+      // SSM rejects an empty value, so a blank placeholder falls back to a non-empty one.
+      ...contributedSecretRouting.env.map(n =>
+        ecsEnvSecret(
+          'ChatCompletion',
+          n,
+          contributedSecrets[n].value.apply(v => v || 'not-configured')
+        )
+      ),
       ecsEnvSecret(
         'ChatCompletion',
         'OPTIHASHI_INSTANCE_SERVICE_TOKEN',
@@ -438,7 +458,7 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
   ],
   environment: {
     // First, so a core variable of the same name always wins.
-    ...contributedSecretEnvironment(),
+    ...contributedSecretEnvironment({ except: $dev ? [] : contributedSecretRouting.env }),
     ...DEFAULT_LAMBDA_ENVIRONMENT,
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,

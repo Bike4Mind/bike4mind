@@ -15,8 +15,7 @@ vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () =>
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('./IncidentView', () => ({ IncidentView: () => <div data-testid="incident-view-stub" /> }));
 vi.mock('./WafTrafficOverview', () => ({ WafTrafficOverview: () => <div /> }));
-vi.mock('./IssueFilingCard', () => ({ IssueFilingCard: () => <div /> }));
-vi.mock('./RecentFilingRunsCard', () => ({ RecentFilingRunsCard: () => <div /> }));
+vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [] }));
 vi.mock('./ActiveDefenseTab', () => ({ default: () => <div />, ACTIVE_DEFENSE_COOLDOWN_MS: 30 * 60 * 1000 }));
 vi.mock('@client/app/hooks/data/admin', async importOriginal => {
   const actual = await importOriginal<typeof import('@client/app/hooks/data/admin')>();
@@ -28,7 +27,7 @@ vi.mock('@client/app/hooks/data/admin', async importOriginal => {
     useSecurityDashboardOverview: () => query,
     useSecurityScanSchedules: () => query,
     useAttackSimulationData: () => query,
-    useSecopsTriageStatus: () => query,
+    useIssueFilingStatus: () => query,
     useSecurityDashboardWeb: () => query,
     useSecurityDashboardCloud: () => query,
     useRunWebSecurityScan: () => mutation,

@@ -2,9 +2,11 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
 import type { TutorialStepProps } from '../types';
-import { GuidedPointStep } from './GuidedPointStep';
+import { GuidedPointStep, SIDE_MENU_BUTTON_ANCHOR } from './GuidedPointStep';
 
 let pathname = '/projects';
+let phone = false;
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => phone }));
 vi.mock('@tanstack/react-router', () => ({
   useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) => select({ pathname }),
 }));
@@ -32,6 +34,7 @@ const addElement = (tag: string, testid: string) => {
 describe('GuidedPointStep', () => {
   beforeEach(() => {
     pathname = '/projects';
+    phone = false;
   });
   afterEach(() => {
     document.body.innerHTML = '';
@@ -169,6 +172,51 @@ describe('GuidedPointStep', () => {
       render(<GuidedPointStep {...p} />);
       await act(async () => undefined);
       expect(vi.mocked(p.setAnchor).mock.calls.at(-1)?.[0]).toBe('file-browser-list-item');
+    });
+  });
+
+  describe('inSideMenu', () => {
+    const menuButton = (expanded: boolean) => {
+      const button = addElement('button', SIDE_MENU_BUTTON_ANCHOR);
+      button.setAttribute('aria-expanded', String(expanded));
+      return button;
+    };
+
+    it('rings the menu button on a phone while the side menu is closed', () => {
+      phone = true;
+      menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).toHaveBeenLastCalledWith(SIDE_MENU_BUTTON_ANCHOR, { scope: undefined });
+      // The runner reads `'scope' in options`, so the key has to be present, not merely undefined.
+      expect(vi.mocked(p.setAnchor).mock.calls.at(-1)?.[1]).toHaveProperty('scope');
+    });
+
+    it('hands back to the step anchor once the user opens the side menu', async () => {
+      phone = true;
+      const button = menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      await act(async () => {
+        button.setAttribute('aria-expanded', 'true');
+      });
+      expect(p.setAnchor).toHaveBeenLastCalledWith(undefined, undefined);
+    });
+
+    it('leaves the step anchor alone on a phone with the side menu already open', () => {
+      phone = true;
+      menuButton(true);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).not.toHaveBeenCalledWith(SIDE_MENU_BUTTON_ANCHOR, expect.anything());
+    });
+
+    it('leaves the step anchor alone on desktop, where the side menu shows', () => {
+      // The phone header stays in the page on desktop, hidden by CSS, with the side menu marked closed.
+      menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).not.toHaveBeenCalled();
     });
   });
 });

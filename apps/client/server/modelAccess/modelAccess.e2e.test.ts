@@ -13,9 +13,16 @@ import {
   settleAutoIndexBuilds,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../packages/database/src/__test__/createMongoServer';
-import { AdminAuditLogModel, AdminSettings, Cache, User, cacheRepository } from '@bike4mind/database';
+import {
+  AdminAuditLogModel,
+  AdminSettings,
+  Cache,
+  UniqueIndexMissingError,
+  User,
+  cacheRepository,
+} from '@bike4mind/database';
 import { resolveAdminModelFilterIds } from '@server/admin/models/adminModelFilter';
-import { commitAccessEntry } from './modelAccessStore';
+import { claimDryRun, commitAccessEntries, commitAccessEntry } from './modelAccessStore';
 import { ACCESS_TOKEN_TTL_MS } from './modelAccessTokens';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -138,6 +145,44 @@ beforeEach(async () => {
   for (const model of [AdminSettings, AdminAuditLogModel, User, Cache]) await model.collection.deleteMany({});
 });
 
+// Drops the collection's indexes and resets the model's init() promise, so the unique-index guard looks again.
+async function dropIndexesOf(model: typeof Cache | typeof AdminSettings) {
+  await model.collection.dropIndexes().catch((error: { code?: number }) => {
+    if (error.code !== 26) throw error;
+  });
+  (model as unknown as { $init?: Promise<unknown> }).$init = undefined;
+}
+
+describe('claim paths before their unique index exists', () => {
+  it('claimDryRun refuses and writes nothing', async () => {
+    await dropIndexesOf(Cache);
+    try {
+      await expect(claimDryRun('guard-jti', ADMIN.id, ACCESS_TOKEN_TTL_MS)).rejects.toThrow(UniqueIndexMissingError);
+      expect(await Cache.collection.countDocuments()).toBe(0);
+    } finally {
+      await Cache.createIndexes();
+    }
+  });
+
+  it('commitAccessEntries refuses a first create and writes nothing', async () => {
+    await dropIndexesOf(AdminSettings);
+    const req = { user: ADMIN, headers: {}, url: '/api/admin/models/access' } as never;
+    await expect(
+      commitAccessEntries(req, [
+        {
+          id: 'model-a',
+          expected: null,
+          before: null,
+          next: { ...entry('model-a'), updatedAt: new Date() },
+          reason: REASON,
+        },
+      ])
+    ).rejects.toThrow(UniqueIndexMissingError);
+    expect(await AdminSettings.collection.countDocuments()).toBe(0);
+    expect(await AdminAuditLogModel.collection.countDocuments()).toBe(0);
+  });
+});
+
 describe('PATCH /api/admin/models/access', () => {
   it('changes exactly one entry, audits only that model and bumps only the access revision', async () => {
     await seed([entry('model-a'), entry('model-b'), entry('model-c', { allowedUserTags: ['beta'], rank: 3 })]);
@@ -201,7 +246,8 @@ describe('PATCH /api/admin/models/access', () => {
   });
 
   it('creates the document on the first write, and tagging a model with no entry writes enabled: true', async () => {
-    await AdminSettings.init();
+    // A first create refuses to run without the unique settingName index every deployment has.
+    await AdminSettings.createIndexes();
 
     const result = await patch('local-image/anime/foo v2.safetensors', {
       change: { allowedUserTags: ['beta'] },

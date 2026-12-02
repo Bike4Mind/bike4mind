@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentModeCue } from './agentMode';
@@ -112,6 +112,45 @@ describe('PromptStep once its turn is sent', () => {
     const { unmount } = renderSent();
     unmount();
     expect(composer.listeners.size).toBe(0);
+  });
+});
+
+describe('PromptStep when its send failed', () => {
+  const PROMPT = 'Send this';
+  const renderFailed = () =>
+    render(
+      <PromptStep
+        {...({
+          step: { id: 'send', type: 'prompt', turn: 0, prompt: PROMPT },
+          sessionId: 's1',
+          // How the client settles a refused send: an error bubble with no recorded reply.
+          quests: [{ id: 'optimistic-quest-s1', prompt: PROMPT, status: 'done', _optimistic: true }],
+          complete: vi.fn(),
+          setAnchor: vi.fn(),
+        } as unknown as TutorialStepProps)}
+      />
+    );
+
+  beforeEach(() => {
+    cueState.cue = null;
+    composer.listeners.clear();
+    composer.state.chatInputValue = '';
+    composer.state.clearDraft = vi.fn();
+  });
+
+  it('says so and offers the prompt again instead of waiting for an answer', () => {
+    renderFailed();
+    expect(screen.queryByTestId('tutorial-step-waiting')).toBeNull();
+    expect(screen.getByTestId('tutorial-step-failed')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('tutorial-step-paste'));
+    expect(composer.state.chatInputValue).toBe(PROMPT);
+  });
+
+  it('leaves the pasted prompt in the composer', () => {
+    renderFailed();
+    act(() => composer.state.setChatInputValue(PROMPT));
+    expect(composer.state.chatInputValue).toBe(PROMPT);
+    expect(composer.state.clearDraft).not.toHaveBeenCalled();
   });
 });
 

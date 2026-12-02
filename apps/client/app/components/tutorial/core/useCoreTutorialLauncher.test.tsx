@@ -24,6 +24,7 @@ vi.mock('@client/app/hooks/useChatInput', () => ({
 }));
 
 import { CORE_TUTORIALS_API_BASE } from '../hostBase';
+import { tutorialProgressKey } from '../tutorialKeys';
 import { resetTutorialStores, tutorialStoreFor } from '../useTutorialStore';
 import { useTutorialPicker } from './tutorialPickerStore';
 import {
@@ -147,6 +148,16 @@ describe('useCoreTutorialLauncher', () => {
 
   it('keeps the saved walk when the resume fails for another reason', async () => {
     transport.resume.mockRejectedValue(new Error('Network Error'));
+    const launcher = renderLauncher();
+    await act(() => launcher.current.resume('first-steps'));
+    expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+    expect(transport.start).not.toHaveBeenCalled();
+  });
+
+  // A turn the server could not seed answers 503 SEED_FAILED, which must not read as a refusal:
+  // starting over would delete the notebook the walk is in.
+  it('keeps the saved walk when a turn could not be seeded (503)', async () => {
+    transport.resume.mockRejectedValue(httpError(503));
     const launcher = renderLauncher();
     await act(() => launcher.current.resume('first-steps'));
     expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
@@ -310,6 +321,62 @@ describe('useCoreTutorialLauncher', () => {
       });
       expect(transport.resume).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('the progress prefetch when the picker opens', () => {
+  const openPicker = () => act(async () => useTutorialPicker.getState().setOpen(true));
+
+  it('fetches progress as the picker opens, and Resume then reuses it', async () => {
+    transport.resume.mockResolvedValue({ sessionId: 'old', version: 1, revision: 0 });
+    const launcher = renderLauncher();
+    expect(transport.progress).not.toHaveBeenCalled();
+    await openPicker();
+    await vi.waitFor(() => expect(transport.progress).toHaveBeenCalledTimes(1));
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    await act(() => launcher.current.resume('first-steps'));
+    expect(transport.progress).toHaveBeenCalledTimes(1);
+    expect(transport.resume).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'old' } });
+  });
+
+  it('reuses a prefetch that is still in flight when Resume is pressed', async () => {
+    let release!: (value: Record<string, TutorialProgressEntry>) => void;
+    transport.progress.mockReturnValue(new Promise(resolve => (release = resolve)));
+    transport.resume.mockResolvedValue({ sessionId: 'old', version: 1, revision: 0 });
+    const launcher = renderLauncher();
+    await openPicker();
+    let done!: Promise<void>;
+    await act(async () => {
+      done = launcher.current.resume('first-steps');
+    });
+    expect(transport.progress).toHaveBeenCalledTimes(1);
+    expect(transport.resume).not.toHaveBeenCalled();
+    await act(async () => {
+      release({ 'first-steps': savedWalk });
+      await done;
+    });
+    expect(transport.progress).toHaveBeenCalledTimes(1);
+    expect(transport.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reads fresh progress on a resume with the picker closed, even with progress cached', async () => {
+    transport.resume.mockResolvedValue({ sessionId: 'old', version: 1, revision: 0 });
+    const { client, launcher } = renderLauncherWithClient();
+    client.setQueryData(tutorialProgressKey('/api/tutorials'), { 'first-steps': savedWalk });
+    await act(() => launcher.current.resume('first-steps'));
+    expect(transport.progress).toHaveBeenCalledTimes(1);
+    expect(transport.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads progress again for a Resume after the picker was closed and reopened', async () => {
+    transport.resume.mockResolvedValue({ sessionId: 'old', version: 1, revision: 0 });
+    const launcher = renderLauncher();
+    await openPicker();
+    await vi.waitFor(() => expect(transport.progress).toHaveBeenCalledTimes(1));
+    await act(async () => useTutorialPicker.getState().setOpen(false));
+    await act(() => launcher.current.resume('first-steps'));
+    expect(transport.progress).toHaveBeenCalledTimes(2);
   });
 });
 

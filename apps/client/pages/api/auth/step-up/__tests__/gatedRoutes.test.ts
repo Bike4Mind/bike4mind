@@ -96,6 +96,18 @@ vi.mock('@bike4mind/database', () => ({
   trustedDeviceRepository: { revokeAllForUser: async () => 0 },
   withTransaction: (fn: () => unknown) => fn(),
 }));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: { findBySid: h.findBySid },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findById: async () => h.user,
+    findByIdWithMfaSecrets: async () => h.user,
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { findBySettingName: async () => null, findBySettingNames: async () => [] },
+}));
 // parseAdminActionReason and isSameUserId stay real; the audit writes need a database, so they are stubbed.
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   const { ForbiddenError } = await import('@bike4mind/common');

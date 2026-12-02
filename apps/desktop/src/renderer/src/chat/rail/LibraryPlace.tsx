@@ -16,6 +16,7 @@ import { NavItem } from '../SessionList';
 import type { LibraryFilter } from '../library/libraryFeed';
 import { useLibraryFeed } from '../library/useLibraryFeed';
 import { useLibraryMedia } from '../library/useLibraryMedia';
+import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
 
 const FILTERS: readonly { filter: LibraryFilter; label: string; icon: ReactNode }[] = [
   { filter: 'all', label: 'All', icon: <GridIcon /> },
@@ -312,9 +313,9 @@ function LibraryViewer({
         <ModalClose data-testid="library-viewer-close-btn" />
         <Box sx={{ pt: 3 }}>{body}</Box>
         <Stack spacing={0.5} sx={{ pt: 1 }}>
-          <Typography level="body-sm" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-            {item.prompt}
-          </Typography>
+          <Box sx={{ fontSize: 'sm', wordBreak: 'break-word' }} data-testid="library-viewer-prompt">
+            <ReplyMarkdown text={item.prompt} />
+          </Box>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography level="body-xs" textColor="text.tertiary" sx={{ flex: 1, minWidth: 0 }}>
               {[item.model, formatDate(item.createdAt)].filter(Boolean).join(' · ')}

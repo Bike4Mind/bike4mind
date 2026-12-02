@@ -14,10 +14,14 @@
 // server-utils tests read apps/client/pages, and so on. Neither --affected nor a [ref] filter
 // follows those edges, so a client-only change would skip workers. Unknown arguments go to turbo
 // (e.g. --concurrency=4).
+//
+// A passing run records what it checked in a per-worktree stamp (see STAMP_FILE). The pre-push hook
+// passes --skip-if-verified, which skips the whole run when the stamp already covers the working
+// tree being pushed, so a branch verified before `git commit && git push` is not checked twice.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -134,7 +138,7 @@ export function planRepoChecks({ tasks, guards }, mergeBase, concurrency = []) {
 }
 
 export function parseArgs(argv) {
-  const options = { tasks: DEFAULT_TASKS, lint: true, guards: true, dry: false, turboArgs: [] };
+  const options = { tasks: DEFAULT_TASKS, lint: true, guards: true, dry: false, skipIfVerified: false, turboArgs: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--tasks') {
@@ -144,6 +148,7 @@ export function parseArgs(argv) {
     else if (arg === '--no-lint') options.lint = false;
     else if (arg === '--no-guards') options.guards = false;
     else if (arg === '--dry') options.dry = true;
+    else if (arg === '--skip-if-verified') options.skipIfVerified = true;
     else options.turboArgs.push(arg);
   }
   return options;
@@ -151,6 +156,73 @@ export function parseArgs(argv) {
 
 function git(args) {
   return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean);
+}
+
+// Lives in the worktree's own git dir, so worktrees never share one and it is never committed.
+const STAMP_FILE = 'b4m-verify-stamp.json';
+
+// Turbo args that do not narrow what a run checks; a run with any other turbo arg (a --filter, say)
+// checked less than its tasks imply, so it leaves no stamp.
+export function keepsFullCoverage(turboArgs) {
+  for (let i = 0; i < turboArgs.length; i++) {
+    const arg = turboArgs[i];
+    if (arg === '--concurrency') i++;
+    else if (!(arg.startsWith('--concurrency=') || arg === '--continue' || arg === '--force')) return false;
+  }
+  return true;
+}
+
+// What a run checks: the content of the working tree (tracked and untracked files, not ignored ones),
+// the merge-base that picked the affected packages, and which checks ran.
+export function stampFor(options, tree, mergeBase) {
+  return { tree, mergeBase: mergeBase ?? null, tasks: options.tasks, guards: options.guards, lint: options.lint };
+}
+
+export function stampCovers(stamp, wanted) {
+  if (!stamp || stamp.tree !== wanted.tree || stamp.mergeBase !== wanted.mergeBase) return false;
+  if ((wanted.guards && !stamp.guards) || (wanted.lint && !stamp.lint)) return false;
+  return Array.isArray(stamp.tasks) && wanted.tasks.every(task => stamp.tasks.includes(task));
+}
+
+function stampPath() {
+  return resolve(repoRoot, git(['rev-parse', '--git-path', STAMP_FILE])[0]);
+}
+
+function readStamp() {
+  try {
+    return JSON.parse(readFileSync(stampPath(), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn(`verify: ignoring an unreadable stamp (${error.message}).`);
+    return null;
+  }
+}
+
+function removeStamp() {
+  try {
+    unlinkSync(stampPath());
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+// The tree object the working tree would commit as: `git add --all` into a throwaway copy of the
+// index, so the real index and staging are untouched. After `git commit`, it equals HEAD^{tree}.
+// Null when it cannot be computed, which means no stamp is written or trusted.
+function workingTreeHash() {
+  const dir = mkdtempSync(join(tmpdir(), 'b4m-verify-'));
+  try {
+    const index = join(dir, 'index');
+    const realIndex = resolve(repoRoot, git(['rev-parse', '--git-path', 'index'])[0]);
+    if (existsSync(realIndex)) copyFileSync(realIndex, index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    execFileSync('git', ['add', '--all'], { cwd: repoRoot, env, stdio: 'ignore' });
+    return execFileSync('git', ['write-tree'], { cwd: repoRoot, env, encoding: 'utf8' }).trim();
+  } catch (error) {
+    console.warn(`verify: cannot hash the working tree, so no verify stamp is used (${error.message}).`);
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function changedFilesSince(mergeBase) {
@@ -218,6 +290,17 @@ function main() {
     console.warn(`verify: no merge-base with ${base}; running the full graph and full lint.`);
   }
 
+  const tree = options.dry ? null : workingTreeHash();
+  if (options.skipIfVerified && tree && stampCovers(readStamp(), stampFor(options, tree, mergeBase))) {
+    console.log(
+      `verify: \`pnpm verify\` already passed on this exact tree; skipping. Delete ${stampPath()} to force a rerun.`
+    );
+    return;
+  }
+  // A run that would stamp clears the old stamp first, so a failing run never leaves one behind.
+  const stamps = tree !== null && keepsFullCoverage(options.turboArgs);
+  if (stamps) removeStamp();
+
   const changedFiles = mergeBase ? changedFilesSince(mergeBase) : [];
   const turbo = readTurboJson();
   const fullRun = !mergeBase || needsFullRun(changedFiles, turbo);
@@ -253,11 +336,20 @@ function main() {
 
   for (const command of repoChecks.repoScan) run(...command, options.dry);
 
-  if (!options.lint) return;
-  const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };
-  if (lint.mode === 'skip') console.log('\nverify: no lintable files changed; skipping lint.');
-  else if (lint.mode === 'full') run('pnpm', ['run', 'lint:check'], options.dry);
-  else run('pnpm', ['run', 'lint:check:files', '--no-warn-ignored', ...lint.files], options.dry);
+  if (options.lint) {
+    const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };
+    if (lint.mode === 'skip') console.log('\nverify: no lintable files changed; skipping lint.');
+    else if (lint.mode === 'full') run('pnpm', ['run', 'lint:check'], options.dry);
+    else run('pnpm', ['run', 'lint:check:files', '--no-warn-ignored', ...lint.files], options.dry);
+  }
+
+  if (!stamps) return;
+  // A file edited while the checks ran means they may have checked neither version.
+  if (workingTreeHash() !== tree) {
+    console.warn('verify: the working tree changed during the run, so it is not stamped as verified.');
+    return;
+  }
+  writeFileSync(stampPath(), `${JSON.stringify(stampFor(options, tree, mergeBase))}\n`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

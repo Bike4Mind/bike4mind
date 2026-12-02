@@ -44,7 +44,7 @@ describe('where a command is launched', () => {
   it('hands bash_execute the folder it runs in, which decides whether it runs in a distro', async () => {
     await expect(bashExecute.run({ command: 'ls' }, context)).rejects.toThrow('stopped before spawning');
 
-    expect(launchCommand).toHaveBeenCalledWith('ls', [OTHER_ROOT, ROOT], [], FOLDER);
+    expect(launchCommand).toHaveBeenCalledWith('ls', [OTHER_ROOT, ROOT], [], FOLDER, { sandboxed: false });
   });
 
   it('hands a background command the folder it runs in', async () => {
@@ -60,7 +60,7 @@ describe('where a command is launched', () => {
       })
     ).rejects.toThrow('stopped before spawning');
 
-    expect(vi.mocked(launchCommand).mock.calls[0]?.slice(1)).toEqual([[OTHER_ROOT, ROOT], [], FOLDER]);
+    expect(vi.mocked(launchCommand).mock.calls[0]?.slice(1, 4)).toEqual([[OTHER_ROOT, ROOT], [], FOLDER]);
   });
 });
 

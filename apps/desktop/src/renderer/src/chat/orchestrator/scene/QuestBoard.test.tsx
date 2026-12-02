@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assignPersonas } from '@shared/agentPersona';
 import type { AgentView } from '../roster';
 import { agentFixture, createThemedMount, el, query } from '../testUtils';
+import { redactForPresenter } from '../presenter';
 import { QUEST_DONE_LINGER_MS } from './quests';
 import type { ComponentProps } from 'react';
 import { SceneStage } from './SceneStage';
@@ -181,6 +182,23 @@ describe('QuestBoard', () => {
       stubBoardHeight(16);
       await renderTavern(threeAgents());
       expect(getComputedStyle(el('orchestrator-tavern-quest-board')).visibility).toBe('hidden');
+    });
+  });
+
+  describe('branch line', () => {
+    const branched = () => agentFixture('a', 'working', { branch: 'agent/fix-login' });
+
+    it('shows the agent branch in the stage tooltip and the quest note title', async () => {
+      await renderTavern([branched()]);
+      expect(el('orchestrator-tavern-agent-a').title).toContain('\nBranch: agent/fix-login');
+      expect(el('orchestrator-tavern-quest-a').title).toContain('\nBranch: agent/fix-login');
+    });
+
+    it('leaves the branch out for a Presenter mode agent', async () => {
+      const [redacted] = redactForPresenter({ agents: [branched()], parent: {}, approvals: [] }, new Map()).agents;
+      await renderTavern([redacted!]);
+      expect(el('orchestrator-tavern-agent-a').title).not.toContain('Branch:');
+      expect(el('orchestrator-tavern-quest-a').title).not.toContain('Branch:');
     });
   });
 });

@@ -148,6 +148,18 @@ export default $config({
       lookup: name => aws.ssm.getParameter({ name }).then(result => result.value),
     });
 
+    // Where the deploy runs the DatabaseMigrator, it builds every collection and index, so connectDB
+    // (b4m-core/db-core mongo.ts) skips mongoose's on-connect builds. Must register before ./infra loads.
+    const { migratorRunsOnDeploy } = await import('./infra/constants');
+    if (migratorRunsOnDeploy) {
+      $transform(sst.aws.Function, args => {
+        args.environment = $output(args.environment).apply(environment => ({
+          ...environment,
+          MONGODB_MIGRATOR_BUILDS_INDEXES: 'true',
+        }));
+      });
+    }
+
     const {
       fabFileBucket,
       generatedImagesBucket,
@@ -173,6 +185,7 @@ export default $config({
       subscriberFanout,
       scheduleTaskCron,
       allSecrets,
+      contributedSecrets,
       lambdaVpc,
       DEFAULT_LAMBDA_ENVIRONMENT,
       tavernHeartbeatQueue,
@@ -205,6 +218,7 @@ export default $config({
     contributeInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       slackErrorWebhookUrl: secrets.SLACK_ERROR_REPORTING_WEBHOOK_URL,
       // The same WAF log read grant the web function gets, and the web ACL link (undefined on a
@@ -219,6 +233,7 @@ export default $config({
     contributeBobInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       cluster,
       runWorker: bobRunQueueSubscription,
@@ -228,6 +243,7 @@ export default $config({
     contributePiInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       websocketApi,
@@ -253,6 +269,7 @@ export default $config({
     const tavernInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       fabFileBucket,
@@ -277,9 +294,10 @@ export default $config({
     // valid on every stage. Activation is pure config (set the image var + token secrets) —
     // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
     const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
-    contributeOptiInfra({
+    const optiInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       ...(instanceServiceWired
@@ -293,7 +311,8 @@ export default $config({
             },
           }
         : {}),
-    });
+    };
+    contributeOptiInfra(optiInfraContext);
 
     // Same generated-glue pattern as the overlays above: a no-op when the overlay is absent.
     // Also handed the shared resources and core wiring a package's own functions need: the bus, the
@@ -305,6 +324,7 @@ export default $config({
     const infrastructureContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       contributedQueues,

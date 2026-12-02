@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { OVERWATCH_LANE_VALUES, type OverwatchLane, type OverwatchUserType } from '@bike4mind/common';
 

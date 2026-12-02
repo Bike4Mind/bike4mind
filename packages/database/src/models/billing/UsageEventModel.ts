@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {
@@ -175,6 +176,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           cacheRead: { type: Number, required: false },
           cacheWrite: { type: Number, required: false },
           cacheWrite1h: { type: Number, required: false },
+          offPeakMultiplier: { type: Number, required: false },
         },
         { _id: false }
       ),
@@ -190,6 +192,8 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
             cacheWriteTokens: { type: Number, required: false },
             cacheWrite1hTokens: { type: Number, required: false },
             tierKey: { type: Number, required: true },
+            startedAt: { type: Number, required: false },
+            finishedAt: { type: Number, required: false },
           },
           { _id: false }
         ),

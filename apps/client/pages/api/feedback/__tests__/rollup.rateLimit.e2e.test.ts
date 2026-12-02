@@ -53,10 +53,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 // the whole point of the file. The rollup aggregate itself is stubbed: filling a window means
 // running the allowed request count for real, and rollup.ownership.e2e.test.ts already
 // owns what the pipeline returns.
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 import { Cache, FeedbackModel } from '@bike4mind/database';
 import handler, { FEEDBACK_ROLLUP_RATE_LIMIT as ROUTE_LIMIT } from '@pages/api/feedback/rollup';

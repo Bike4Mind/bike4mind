@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { attachmentMethods } from './attachments';
 import { clientFocusMethods } from './clientRequests';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
+import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { KNOWN_HOST_CAPABILITIES } from './version';
 
 describe('hostMethodRequirements', () => {
@@ -13,6 +16,9 @@ describe('hostMethodRequirements', () => {
         ...sessionSettingsMethods,
         ...turnRevisionMethods,
         ...clientFocusMethods,
+        ...turnCursorMethods,
+        ...usageMethods,
+        ...sessionActionsMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {

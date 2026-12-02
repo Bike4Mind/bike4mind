@@ -5,12 +5,14 @@ import {
   analyticsDailyRepository,
   analyticsUserDayRepository,
   UsageEvent,
+  type IAnalyticsDailyByCountry,
   type IAnalyticsDailyInternal,
   type IAnalyticsDailySignups,
   type IAnalyticsUserDay,
 } from '@bike4mind/database';
 import { ACTIVE_SOURCES, UNCLASSIFIED_SOURCE } from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
+import { countByCountry, resolveUserCountries, signupsByCountry } from './countryRollup';
 import { classifyRealSignups } from './realSignup';
 import { classifySignupWindow, isCountedUser, loadCountingContext, loadUserFlags } from './signupCohort';
 
@@ -77,12 +79,18 @@ export async function classifyCohort(
 }
 
 /**
- * Classifies the accounts created on `day` and writes the result back: the `suspected` flag on
- * that cohort's user-day rows and the signup counts on the day's analytics_daily row.
+ * Classifies the accounts created on `day` and writes the `suspected` flag back on that cohort's
+ * user-day rows. Returns the signup counts, overall and by country, for the day's analytics_daily row.
  */
-export async function evaluateSignupDay(day: string, options: RollupOptions = {}) {
+export async function evaluateSignupDay(
+  day: string,
+  options: RollupOptions = {}
+): Promise<{ signups: IAnalyticsDailySignups; signupsByCountry: IAnalyticsDailyByCountry['signups'] }> {
   const { signups, classifiedIds, suspectedIds } = await classifyCohort(day, options);
   const suspected = new Set(suspectedIds);
+  const countries = await resolveUserCountries(classifiedIds, dayBounds(day).end, {
+    deadlineMs: options.maxTimeMS ?? QUERY_DEADLINE_MS,
+  });
   // Write final verdicts directly; a partial run must not clear suspected users or unscanned accounts.
   for (const verdict of [false, true]) {
     const ids = classifiedIds.filter(id => suspected.has(id) === verdict);
@@ -93,7 +101,8 @@ export async function evaluateSignupDay(day: string, options: RollupOptions = {}
       ).maxTimeMS(QUERY_DEADLINE_MS);
     }
   }
-  return signups;
+  const legitIds = classifiedIds.filter(id => !suspected.has(id));
+  return { signups, signupsByCountry: signupsByCountry(legitIds, suspectedIds, countries) };
 }
 
 /**
@@ -176,6 +185,7 @@ async function windowCounts(day: string, current: InternalDayIds) {
     internalWindowIds(day, current),
   ]);
   return {
+    monthIds,
     wau: weekIds.length,
     mau: monthIds.length,
     api: { wau: apiWau.length, mau: apiMau.length },
@@ -189,6 +199,12 @@ async function windowCounts(day: string, current: InternalDayIds) {
   };
 }
 
+/** MAU ending on `day` by country, each user placed by where they were as of the end of that day. */
+async function mauByCountry(day: string, monthIds: readonly string[]) {
+  const countries = await resolveUserCountries(monthIds, dayBounds(day).end, { deadlineMs: QUERY_DEADLINE_MS });
+  return countByCountry(monthIds, countries);
+}
+
 /** Recomputes WAU/MAU for rolled-up days after `day`, whose windows include it. */
 async function refreshLaterWindows(day: string, current: InternalDayIds) {
   const later = await AnalyticsDaily.find(
@@ -198,8 +214,15 @@ async function refreshLaterWindows(day: string, current: InternalDayIds) {
     .maxTimeMS(QUERY_DEADLINE_MS)
     .lean<{ day: string; internal?: Pick<IAnalyticsDailyInternal, 'dau'> }[]>();
   for (const { day: laterDay, internal: laterInternal } of later) {
-    const { wau, mau, api, internal } = await windowCounts(laterDay, current);
-    const update: Record<string, number | boolean> = { wau, mau, 'api.wau': api.wau, 'api.mau': api.mau };
+    const { monthIds, wau, mau, api, internal } = await windowCounts(laterDay, current);
+    const update: Record<string, number | boolean | Record<string, number>> = {
+      wau,
+      mau,
+      'api.wau': api.wau,
+      'api.mau': api.mau,
+      // Derived from user-day rows alone, so unlike `internal` it is exact even on rows that predate it.
+      'byCountry.mau': await mauByCountry(laterDay, monthIds),
+    };
     // Rows from before internal counts were recorded stay without them until they are rolled up again.
     if (laterInternal) {
       for (const [key, value] of Object.entries(internal)) update[`internal.${key}`] = value;
@@ -390,9 +413,10 @@ export async function rollupDay(day: string, options: RollupOptions = {}) {
     );
   }
 
-  const signups = await evaluateSignupDay(day, options);
+  const { signups, signupsByCountry: signupCountries } = await evaluateSignupDay(day, options);
   const internalIds = { day, userIds: internal.userIds };
-  const { wau, mau, api, internal: internalWindows } = await windowCounts(day, internalIds);
+  const { monthIds, wau, mau, api, internal: internalWindows } = await windowCounts(day, internalIds);
+  const mauCountries = await mauByCountry(day, monthIds);
   // The daily row is the backfill completion marker; leave it absent until all dependent windows refresh.
   await refreshLaterWindows(day, internalIds);
   await analyticsDailyRepository.upsertDay(day, {
@@ -411,6 +435,7 @@ export async function rollupDay(day: string, options: RollupOptions = {}) {
       userIds: internal.userIds,
       requestsBySource: toRecord(internal.bySource),
     },
+    byCountry: { mau: mauCountries, signups: signupCountries },
     computedAt,
   });
   return { day, dau: activeCount, wau, mau, api: { dau: apiCount, ...api } };
@@ -420,8 +445,11 @@ export async function rollupDay(day: string, options: RollupOptions = {}) {
 export async function reevaluateRecentSignups(yesterday: string, options: RollupOptions = {}) {
   for (let back = 1; back <= SIGNUP_REEVALUATION_DAYS - 1; back++) {
     const day = shiftDay(yesterday, -back);
-    const signups = await evaluateSignupDay(day, options);
-    await AnalyticsDaily.updateOne({ day }, { $set: { signups } }).maxTimeMS(QUERY_DEADLINE_MS);
+    const { signups, signupsByCountry: signupCountries } = await evaluateSignupDay(day, options);
+    // A row that predates country counts gets only the signup split; its MAU split waits for a re-roll.
+    await AnalyticsDaily.updateOne({ day }, { $set: { signups, 'byCountry.signups': signupCountries } }).maxTimeMS(
+      QUERY_DEADLINE_MS
+    );
   }
 }
 

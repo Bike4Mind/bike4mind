@@ -150,18 +150,82 @@ const TOOL_SIDE_EFFECTS: Readonly<Record<string, ToolSideEffects>> = {
   ...EXTERNAL_REGISTRY_SIDE_EFFECTS,
 };
 
+const SIDE_EFFECT_CLASSES: readonly ToolSideEffects[] = ['none', 'local', 'external'];
+
+const UNSAFE_TOOL_NAMES: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+
+let contributedSideEffects: Readonly<Record<string, ToolSideEffects>> | null = null;
+
+/** Why a contributed entry cannot be registered, or `null` when it can. Never throws. */
+export function describeInvalidContributedToolSideEffect(name: string, value: unknown): string | null {
+  if (name.length === 0) return 'empty tool name';
+  if (UNSAFE_TOOL_NAMES.includes(name)) return `unsafe tool name "${name}"`;
+  if (!SIDE_EFFECT_CLASSES.includes(value as ToolSideEffects)) return `invalid value for "${name}"`;
+  if (Object.hasOwn(TOOL_SIDE_EFFECTS, name) && TOOL_SIDE_EFFECTS[name] !== value) {
+    return `"${name}" conflicts with an existing classification`;
+  }
+  return null;
+}
+
+/**
+ * Registers classifications for tools whose names live outside this package (the generated
+ * glue passes the merged map from every contributing package). One-shot per process and frozen
+ * afterwards: the permission gate must see the same table for the life of a run.
+ *
+ * - A value outside `none | local | external`, an empty or prototype-polluting key
+ *   (`__proto__`, `constructor`, `prototype`), throws.
+ * - A key core already classifies with a DIFFERENT value throws; the same value is skipped, so a
+ *   contribution can mirror a core entry while the two are migrated.
+ * - A name nobody classifies stays `undefined` from `getToolSideEffects` (fails closed).
+ */
+export function registerContributedToolSideEffects(map: Readonly<Record<string, ToolSideEffects>>): {
+  registered: string[];
+  skippedDuplicates: string[];
+  table: Readonly<Record<string, ToolSideEffects>>;
+} {
+  if (contributedSideEffects !== null) {
+    throw new Error('Contributed tool side effects are already registered');
+  }
+
+  const accepted: Record<string, ToolSideEffects> = {};
+  const registered: string[] = [];
+  const skippedDuplicates: string[] = [];
+
+  for (const [name, value] of Object.entries(map)) {
+    const problem = describeInvalidContributedToolSideEffect(name, value);
+    if (problem !== null) {
+      throw new Error(`Contributed tool side effects: ${problem}`);
+    }
+    if (Object.hasOwn(TOOL_SIDE_EFFECTS, name)) {
+      skippedDuplicates.push(name);
+      continue;
+    }
+    accepted[name] = value;
+    registered.push(name);
+  }
+
+  contributedSideEffects = Object.freeze(accepted);
+  return { registered, skippedDuplicates, table: contributedSideEffects };
+}
+
 /**
  * The declared blast radius of `toolName`, or `undefined` when nothing declares one -
  * an MCP tool, a premium-overlay tool nobody classified, a name from a registry this
  * module has never heard of. Callers treat `undefined` as "assume the worst".
  */
 export function getToolSideEffects(toolName: string): ToolSideEffects | undefined {
-  return TOOL_SIDE_EFFECTS[toolName];
+  if (Object.hasOwn(TOOL_SIDE_EFFECTS, toolName)) {
+    return TOOL_SIDE_EFFECTS[toolName];
+  }
+  if (contributedSideEffects !== null && Object.hasOwn(contributedSideEffects, toolName)) {
+    return contributedSideEffects[toolName];
+  }
+  return undefined;
 }
 
 /** Test/introspection accessor. Prefer `getToolSideEffects` for lookups. */
 export function listDeclaredToolSideEffects(): Readonly<Record<string, ToolSideEffects>> {
-  return TOOL_SIDE_EFFECTS;
+  return { ...(contributedSideEffects ?? {}), ...TOOL_SIDE_EFFECTS };
 }
 
 export type ToolPermissionResult = 'allowed' | 'denied' | 'needs_approval';

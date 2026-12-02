@@ -9,23 +9,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * rejected query never reaches the service, and an accepted one arrives coerced.
  */
 
-const { mockBrowse, LAKES_REPO, USERS_REPO, GRANTS_REPO, SETTINGS_REPO, mockToAccessContext, mockRecord } = vi.hoisted(
-  () => ({
-    mockBrowse: vi.fn(),
-    // Distinguishable sentinels so the adapter case can assert identity pass-through.
-    LAKES_REPO: { __tag: 'dataLakeRepository' },
-    USERS_REPO: { __tag: 'userRepository' },
-    GRANTS_REPO: { __tag: 'dataLakeAccessGrantRepository' },
-    SETTINGS_REPO: {
-      __tag: 'adminSettingsRepository',
-      findBySettingNames: vi.fn().mockResolvedValue([]),
-      findAll: vi.fn().mockResolvedValue([]),
-      getSettingsValue: vi.fn().mockResolvedValue(undefined),
-    },
-    mockToAccessContext: vi.fn(),
-    mockRecord: vi.fn().mockResolvedValue(undefined),
-  })
-);
+const {
+  mockBrowse,
+  LAKES_REPO,
+  USERS_REPO,
+  GRANTS_REPO,
+  SETTINGS_REPO,
+  FOLLOWS_REPO,
+  RESEARCH_CONFIGS_REPO,
+  mockToAccessContext,
+  mockRecord,
+} = vi.hoisted(() => ({
+  FOLLOWS_REPO: { __tag: 'lakeFollowRepository' },
+  RESEARCH_CONFIGS_REPO: { __tag: 'dataLakeResearchConfigRepository' },
+  mockBrowse: vi.fn(),
+  // Distinguishable sentinels so the adapter case can assert identity pass-through.
+  LAKES_REPO: { __tag: 'dataLakeRepository' },
+  USERS_REPO: { __tag: 'userRepository' },
+  GRANTS_REPO: { __tag: 'dataLakeAccessGrantRepository' },
+  SETTINGS_REPO: {
+    __tag: 'adminSettingsRepository',
+    findBySettingNames: vi.fn().mockResolvedValue([]),
+    findAll: vi.fn().mockResolvedValue([]),
+    getSettingsValue: vi.fn().mockResolvedValue(undefined),
+  },
+  mockToAccessContext: vi.fn(),
+  mockRecord: vi.fn().mockResolvedValue(undefined),
+}));
 
 // The route is baseApi().use(...).get(fn), so `use` must return the chain and `get` returns the
 // raw handler - which makes the module's default export the handler itself.
@@ -52,6 +62,8 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: LAKES_REPO,
   userRepository: USERS_REPO,
   dataLakeAccessGrantRepository: GRANTS_REPO,
+  lakeFollowRepository: FOLLOWS_REPO,
+  dataLakeResearchConfigRepository: RESEARCH_CONFIGS_REPO,
   lakeAccessEventRepository: { record: mockRecord },
   adminSettingsRepository: SETTINGS_REPO,
 }));
@@ -185,6 +197,8 @@ describe('GET /api/data-lakes/public - search and pass-through', () => {
     // The grant repo alone is not enough: grant-reachable discovery also reads the read-grant
     // cutover flag, so the settings repo has to arrive with it.
     expect(browseArgs()[2].db.settings).toBe(SETTINGS_REPO);
+    expect(browseArgs()[2].db.lakeFollows).toBe(FOLLOWS_REPO);
+    expect(browseArgs()[2].db.researchConfigs).toBe(RESEARCH_CONFIGS_REPO);
   });
 
   it('returns the service result as JSON', async () => {

@@ -101,6 +101,7 @@ import JSONViewer from './JSONViewer';
 import { api } from '@client/app/contexts/ApiContext';
 import { findArtifactSaveTarget } from '@client/app/utils/artifactPersistence';
 import { useRefreshArtifactOnNewVersion } from '@client/app/hooks/useRefreshArtifactOnNewVersion';
+import { useOpenArtifactFollowsReplies } from '@client/app/hooks/useOpenArtifactFollowsReplies';
 import { useQueryClient } from '@tanstack/react-query';
 import { useArtifact } from '@client/app/hooks/data/artifacts';
 import { useArtifactPersistence } from '@client/app/hooks/useArtifactPersistence';
@@ -1021,6 +1022,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     [currentItem]
   );
   useRefreshArtifactOnNewVersion(restoreOpenArtifact);
+  useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
   // Keyed on primitive item props so it does not depend on the whole array.
   useEffect(() => {

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { SystemSecretCategory, SystemSecretSource, ISystemSecret } from '@bike4mind/common';

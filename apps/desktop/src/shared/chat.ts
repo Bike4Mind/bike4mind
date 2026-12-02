@@ -11,13 +11,20 @@ import type { RootPolicy, ModelSelection, WorkerTask } from './orchestration';
  */
 
 import type { GithubRef } from './githubRefs';
-import type { GenerationJobState, PlanProgress, PromptCacheTtl, ValidationViolation } from '@bike4mind/common';
+import type {
+  GenerationJobState,
+  OffPeakPricing,
+  PlanProgress,
+  PromptCacheTtl,
+  ValidationViolation,
+} from '@bike4mind/common';
 import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-settings';
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
+import type { LocalCopyReason } from './webLinkedChat';
 
 export {
   localModelId,
@@ -1279,6 +1286,8 @@ export interface ChatModelOption {
   disabled?: boolean;
   /** USD per token by context tier, as the server's catalog publishes it. Absent when unpriced. */
   pricing?: Record<number, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+  /** The server's time-of-day discount on `pricing` (ModelInfo.offPeak), which then holds the peak rates. */
+  offPeak?: OffPeakPricing;
   /** The generation settings this model takes, built in main; see shared/generation.ts. */
   controls?: ModelControls;
   /** An Ollama model's weights blob sha256, from /api/show; ties a copy under another name to its curated build. */
@@ -1469,6 +1478,12 @@ export type ChatSessionMode = 'chat' | 'code' | 'studio';
  * output can raise it; see ChatService.setApprovalMode and HostContext.
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
+
+/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+export interface ShellSandboxSetting {
+  enabled: boolean;
+  available: boolean;
+}
 
 /**
  * What a Code session is grounded in, once the user has chosen it.
@@ -2082,7 +2097,15 @@ export type SendMessageResult =
        * started by the same click on another surface; a card can drop itself rather than alarm.
        */
       busy?: true;
+      /**
+       * A synced web chat cannot take this turn on the server (see linkedSendBlocker). Nothing
+       * was stored; the renderer offers to continue in a local copy instead.
+       */
+      localCopy?: LocalCopyReason;
     };
+
+/** A synced web chat copied into a new local conversation; the synced one is left as it was. */
+export type ContinueAsLocalCopyResult = { ok: true; session: ChatSessionSummary } | { ok: false; error: string };
 
 /**
  * The answer to `/clear` and `/compact`.
@@ -2094,7 +2117,10 @@ export type SendMessageResult =
  * `ok: true` carries the session as it now stands, so the window that asked draws the boundary
  * without a second read.
  */
-export type ContextBoundaryResult = { ok: true; session: ChatSession } | { ok: false; error: string };
+export type ContextBoundaryResult =
+  | { ok: true; session: ChatSession }
+  /** `localCopy`: refused because the session is a synced web chat; see SendMessageResult. */
+  | { ok: false; error: string; localCopy?: LocalCopyReason };
 
 /**
  * Folders the tools are allowed to touch.

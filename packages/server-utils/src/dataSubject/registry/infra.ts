@@ -331,6 +331,10 @@ export const infraHolders = {
     kind: 'noUserData',
     note: 'Queue failure metadata keyed by SQS message ID, not a user reference. Thrown error text may contain incidental identifiers and expires after 15 days.',
   },
+  DlqFixLink: {
+    kind: 'holder',
+    references: [{ path: 'attachedBy', matchBy: 'userId', action: 'anonymize' }],
+  },
   // `messageBody` is the replayed queue message and may carry user content; it is not scanned.
   DlqReplayLog: {
     kind: 'holder',
@@ -569,7 +573,6 @@ export const infraHolders = {
       },
     ],
   },
-  SecopsTriageRun: { kind: 'noUserData', note: 'Platform security triage run summary.' },
   SecretRotation: {
     kind: 'holder',
     references: [

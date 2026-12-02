@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -9,8 +9,18 @@ import DataLakeDiscoverPanel from './DataLakeDiscoverPanel';
 
 // The browse hook is the unit under test's only data dependency - drive it directly.
 const useBrowsePublicDataLakes = vi.fn();
+const followMutate = vi.fn();
+const unfollowMutate = vi.fn();
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useBrowsePublicDataLakes: (...args: unknown[]) => useBrowsePublicDataLakes(...args),
+  useFollowDataLake: () => ({ mutate: followMutate, isPending: false }),
+  useUnfollowDataLake: () => ({ mutate: unfollowMutate, isPending: false }),
+}));
+
+const followEnabled = vi.fn(() => false);
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) =>
+    Object.fromEntries(features.map(f => [f, f === 'EnableLakeFollow' ? followEnabled() : false])),
 }));
 
 // Collapse the debounce so a keystroke reaches the hook synchronously (no fake timers).
@@ -49,6 +59,8 @@ const page = (overrides: Partial<BrowsePublicDataLakesResult> = {}): BrowsePubli
       totalSizeBytes: 1024,
       isOwn: false,
       canManage: false,
+      lastUpdatedAt: '2026-03-04T12:00:00.000Z',
+      trustedSites: ['example.org', 'docs.example.com'],
     },
   ],
   total: 1,
@@ -84,6 +96,9 @@ describe('DataLakeDiscoverPanel', () => {
   beforeEach(() => {
     useBrowsePublicDataLakes.mockReset();
     fetchNextPage.mockReset();
+    followMutate.mockReset();
+    unfollowMutate.mockReset();
+    followEnabled.mockReturnValue(false);
   });
 
   it('explains what a public lake is, without subscribe or sidebar copy', () => {
@@ -96,27 +111,41 @@ describe('DataLakeDiscoverPanel', () => {
     expect(panel).not.toHaveTextContent('sidebar');
   });
 
-  it('renders a public-lake card with owner, file count, and size', () => {
+  it('renders a card with name, description, owner, updated date, trusted sites and file count', () => {
     mockHook();
     render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
 
-    expect(screen.getByTestId('datalake-discover-card-lk1')).toBeInTheDocument();
-    expect(screen.getByText('Sales Intelligence')).toBeInTheDocument();
-    expect(screen.getByText('Quarterly decks and notes')).toBeInTheDocument();
-    expect(screen.getByText('Ada Owner')).toBeInTheDocument();
-    expect(screen.getByText(/12 files/)).toBeInTheDocument();
-    expect(screen.getByText(/1.0 KB/)).toBeInTheDocument();
+    const card = screen.getByTestId('datalake-discover-card-lk1');
+    expect(within(card).getByTestId('datalake-discover-name-lk1')).toHaveTextContent('Sales Intelligence');
+    expect(within(card).getByTestId('datalake-discover-description-lk1')).toHaveTextContent(
+      'Quarterly decks and notes'
+    );
+    expect(within(card).getByTestId('datalake-discover-owner-lk1')).toHaveTextContent('Ada Owner');
+    expect(within(card).getByTestId('datalake-discover-updated-lk1')).toHaveTextContent(/^Updated .*2026/);
+    expect(within(card).getByTestId('datalake-discover-trusted-lk1')).toHaveTextContent(
+      'Trusted sites: example.org, docs.example.com'
+    );
+    expect(within(card).getByTestId('datalake-discover-files-lk1')).toHaveTextContent('12 files');
     expect(screen.getByTestId('datalake-discover-count')).toHaveTextContent('Showing 1 of 1');
   });
 
-  it('hides the generated prefix chip of a GitHub connector lake, keeping a typed one', () => {
-    const [typed] = page().data;
-    const github = { ...typed, id: 'lk2', origin: 'connector-fed' as const, fileTagPrefix: 'gh-1a2b3c4d:' };
-    mockHook({ pages: [page({ data: [typed, github], total: 2 })] });
+  it('drops the tag-prefix chip and the byte count', () => {
+    mockHook();
     render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
 
-    expect(screen.getByTestId('datalake-discover-prefix-lk1')).toHaveTextContent('sales:');
-    expect(screen.queryByTestId('datalake-discover-prefix-lk2')).not.toBeInTheDocument();
+    const card = screen.getByTestId('datalake-discover-card-lk1');
+    expect(screen.queryByTestId('datalake-discover-prefix-lk1')).not.toBeInTheDocument();
+    expect(card).not.toHaveTextContent('sales:');
+    expect(card).not.toHaveTextContent(/KB|bytes/);
+  });
+
+  it('shows a fallback line for a lake without a description, and no trusted-sites line without sites', () => {
+    const [base] = page().data;
+    mockHook({ pages: [page({ data: [{ ...base, description: undefined, trustedSites: [] }] })] });
+    render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+    expect(screen.getByTestId('datalake-discover-description-lk1')).toHaveTextContent('No description yet.');
+    expect(screen.queryByTestId('datalake-discover-trusted-lk1')).not.toBeInTheDocument();
   });
 
   it('accumulates lakes across pages and reads total from the first page', () => {
@@ -174,6 +203,101 @@ describe('DataLakeDiscoverPanel', () => {
     render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
 
     expect(screen.queryByTestId('datalake-discover-load-more')).not.toBeInTheDocument();
+  });
+
+  describe('with EnableLakeFollow on', () => {
+    beforeEach(() => followEnabled.mockReturnValue(true));
+
+    const withFollow = (overrides: Partial<BrowsePublicDataLakesResult['data'][number]>) => {
+      const [base] = page().data;
+      return page({ data: [{ ...base, isFollowed: false, followerCount: 0, ...overrides }] });
+    };
+
+    it('says what following does', () => {
+      mockHook({ pages: [withFollow({})] });
+      render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+      expect(screen.getByTestId('datalake-discover-subtitle')).toHaveTextContent(
+        'Find public lakes to follow. Following adds a lake to your list and lets the assistant use it.'
+      );
+    });
+
+    it('shows the follower count only at 3 or more', () => {
+      mockHook({ pages: [withFollow({ followerCount: 2 })] });
+      const { unmount } = render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+      expect(screen.queryByTestId('datalake-discover-followers-lk1')).not.toBeInTheDocument();
+      unmount();
+
+      mockHook({ pages: [withFollow({ followerCount: 3 })] });
+      render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+      expect(screen.getByTestId('datalake-discover-followers-lk1')).toHaveTextContent('3 followers');
+    });
+
+    it("offers no Follow button on the caller's own lake", () => {
+      mockHook({ pages: [withFollow({ isOwn: true })] });
+      render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+      expect(screen.queryByTestId('lake-follow-btn-lk1')).not.toBeInTheDocument();
+    });
+
+    it('Follow, then Following, then Unfollow calls the mutations without opening the preview', async () => {
+      const user = userEvent.setup();
+      mockHook({ pages: [withFollow({ isFollowed: false })] });
+      const { rerender } = render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+      await user.click(screen.getByTestId('lake-follow-btn-lk1'));
+      expect(followMutate).toHaveBeenCalledWith({ id: 'lk1', name: 'Sales Intelligence' });
+      expect(screen.queryByTestId('mock-viewer')).not.toBeInTheDocument();
+
+      // The mutation's invalidation refetches the page with isFollowed set.
+      mockHook({ pages: [withFollow({ isFollowed: true })] });
+      rerender(<DataLakeDiscoverPanel />);
+      const following = screen.getByTestId('lake-following-btn-lk1');
+      expect(following).toHaveTextContent('Following');
+
+      // Move the pointer off first: it last sat on the Follow button this rerender removed.
+      await user.hover(screen.getByTestId('datalake-discover-subtitle'));
+      await user.hover(following);
+      expect(following).toHaveTextContent('Unfollow');
+      await user.click(following);
+      expect(unfollowMutate).toHaveBeenCalledWith({ id: 'lk1', name: 'Sales Intelligence' });
+      expect(screen.queryByTestId('mock-viewer')).not.toBeInTheDocument();
+    });
+
+    it('reveals Unfollow on a first tap where there is no hover', async () => {
+      const user = userEvent.setup();
+      mockHook({ pages: [withFollow({ isFollowed: true })] });
+      render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+      const following = screen.getByTestId('lake-following-btn-lk1');
+      // Keyboard activation stands in for a touch tap: neither fires mouseenter.
+      following.focus();
+      await user.keyboard('{Enter}');
+      expect(following).toHaveTextContent('Unfollow');
+      expect(unfollowMutate).not.toHaveBeenCalled();
+      await user.keyboard('{Enter}');
+      expect(unfollowMutate).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers Unfollow in the menu too', async () => {
+      const user = userEvent.setup();
+      mockHook({ pages: [withFollow({ isFollowed: true })] });
+      render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+      await user.click(screen.getByTestId('lake-follow-menu-lk1'));
+      await user.click(await screen.findByTestId('lake-unfollow-menuitem-lk1'));
+      expect(unfollowMutate).toHaveBeenCalledWith({ id: 'lk1', name: 'Sales Intelligence' });
+      expect(screen.queryByTestId('mock-viewer')).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows no Follow button or follower count while EnableLakeFollow is off', () => {
+    const [base] = page().data;
+    mockHook({ pages: [page({ data: [{ ...base, isFollowed: false, followerCount: 9 }] })] });
+    render(<DataLakeDiscoverPanel />, { wrapper: TestWrapper });
+
+    expect(screen.queryByTestId('lake-follow-btn-lk1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-discover-followers-lk1')).not.toBeInTheDocument();
   });
 
   it('surfaces an error state', () => {

@@ -380,12 +380,12 @@ describe('AdminSettingsTab settings that stay off the list', () => {
   afterEach(() => resetContributedSettings());
 
   it('lists no editor for a core setting flagged hideFromSettingsList', () => {
-    renderSecurityTab();
+    renderTab(findTab(settingsMap.sreAgentConfig.category));
 
-    expect(settingsMap.secopsTriageConfig.hideFromSettingsList).toBe(true);
-    expect(settingsMap.secopsTriageConfig.category).toBe(settingsMap.abuseAssessmentEnabled.category);
-    expect(screen.queryByTestId('generic-setting-secopsTriageConfig')).toBeNull();
-    expect(screen.getByTestId('generic-setting-abuseAssessmentEnabled')).toBeTruthy();
+    expect(settingsMap.sreAgentConfig.hideFromSettingsList).toBe(true);
+    expect(settingsMap.sreAgentConfig.category).toBe(settingsMap.statusPageEnabled.category);
+    expect(screen.queryByTestId('generic-setting-sreAgentConfig')).toBeNull();
+    expect(screen.getByTestId('generic-setting-statusPageEnabled')).toBeTruthy();
   });
 
   it('applies the flag to a contributed setting too', () => {

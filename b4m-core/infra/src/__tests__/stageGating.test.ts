@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { isMonitoredStage } from '../stageGating.js';
+import {
+  isMonitoredStage,
+  PREVIEW_INVENTORY_STAGES,
+  PRODUCTION_STAGES,
+  SCHEDULED_JOB_STAGES,
+  STATUS_SITE_STAGES,
+} from '../stageGating.js';
 
 const MONITORED = ['dev', 'production'] as const;
 
@@ -29,5 +35,20 @@ describe('isMonitoredStage', () => {
 
   it('returns false when monitoredStages is undefined and no override', () => {
     expect(isMonitoredStage('dev', undefined)).toBe(false);
+  });
+});
+
+describe('stage rosters', () => {
+  it('runs scheduled jobs on the production stages only', () => {
+    expect([...SCHEDULED_JOB_STAGES]).toEqual(['production', 'dev']);
+    expect(SCHEDULED_JOB_STAGES.every(stage => PRODUCTION_STAGES.includes(stage))).toBe(true);
+  });
+
+  it('allows a status site on production only', () => {
+    expect([...STATUS_SITE_STAGES]).toEqual(['production']);
+  });
+
+  it('keeps the preview inventory on dev only', () => {
+    expect([...PREVIEW_INVENTORY_STAGES]).toEqual(['dev']);
   });
 });
