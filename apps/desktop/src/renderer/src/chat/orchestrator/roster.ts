@@ -75,6 +75,11 @@ export interface ParentView {
   activity?: AgentActivity;
 }
 
+/** Hover text with the agent's branch on its own line, as the old running-agent chips showed it. */
+export function withBranchLine(text: string, agent: Pick<AgentView, 'branch'>): string {
+  return agent.branch ? `${text}\nBranch: ${agent.branch}` : text;
+}
+
 export const isParentBusy = (parent: ParentView) => parent.status === 'processing' || parent.status === 'needs-action';
 
 /** The ids buildRoster would list for `rootId`; cheap enough to compute on every render. */

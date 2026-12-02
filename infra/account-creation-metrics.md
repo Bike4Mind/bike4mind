@@ -11,7 +11,11 @@ hour using the scheduled event time, not invocation time. `SuccessfulSignups` co
 persisted non-system, non-synthetic accounts, including admin-created accounts.
 It does not count login attempts, retries, or email verification as new accounts.
 `NewAccountApiKeys` counts persisted keys created at an account age in `[0, 24 hours)`.
-It includes all mint channels and excludes rotations that update an existing key.
+It includes every mint channel except the federated-app AI-token exchange
+(`metadata.createdFrom: 'oauth-exchange'`), whose short-lived keys are re-minted
+several times an hour per session, and excludes rotations that update an existing key.
+`NewAccountApiKeyOwners` counts the distinct owners behind `NewAccountApiKeys`, with
+the same window and filters. It has no alarm.
 `NegativeBalances` is a point-in-time snapshot, not a window count: the number of
 non-system, non-synthetic, non-deleted accounts whose `currentCredits` is below zero
 when the census runs. Banned and suspended accounts are included. It is a count only,

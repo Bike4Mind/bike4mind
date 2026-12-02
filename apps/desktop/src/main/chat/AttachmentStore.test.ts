@@ -62,6 +62,16 @@ describe('AttachmentStore.add', () => {
     expect((await store.read(SESSION, attachment.id))?.toString()).toBe('draft notes');
   });
 
+  it("copies a conversation's files into another, skipping any already gone", async () => {
+    const [attachment] = (
+      await store.add(SESSION, [{ source: 'bytes', name: 'notes.txt', data: new TextEncoder().encode('kept') }])
+    ).attachments;
+    await store.copyToSession(SESSION, 'copy-session', [attachment.id, 'gone']);
+    expect((await store.read('copy-session', attachment.id))?.toString()).toBe('kept');
+    expect((await store.read(SESSION, attachment.id))?.toString()).toBe('kept');
+    await expect(store.copyToSession(SESSION, 'copy-session', ['../escape'])).rejects.toThrow('invalid attachment id');
+  });
+
   it('refuses transfers from persisted sessions or invalid attachment ids', async () => {
     await expect(store.copyDraft('persisted', SESSION, [])).rejects.toThrow('Invalid draft');
     await expect(store.copyDraft('draft-one', SESSION, ['../escape'])).rejects.toThrow('invalid attachment id');

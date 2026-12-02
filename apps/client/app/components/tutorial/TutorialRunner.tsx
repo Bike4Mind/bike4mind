@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -22,6 +22,7 @@ import type {
   TutorialTransport,
 } from './types';
 import { useTutorialHost } from './hostBase';
+import { promptTurnState } from './promptTurn';
 import { StepFallback } from './steps/StepFallback';
 import { useTutorialStore, useTutorialStoreApi } from './useTutorialStore';
 
@@ -34,6 +35,11 @@ export const PAUSED_NOTICE = 'Tutorial paused. Pick it up from the Tutorials pan
 export const JUMP_FAILED_NOTICE = "Couldn't move to that step - please try again.";
 export const SKIP_FAILED_NOTICE = "Couldn't skip that step - please try again.";
 export const OFF_NOTICE = 'This tutorial was switched off for now. Your conversation carries on.';
+
+// Bottom-left keeps a notice off the composer's Send button. The info variant renders with a fixed light palette
+// in both modes because the app's Toaster has no theme prop.
+const notify = (notice: string, opts?: { testId?: string; action?: { label: ReactNode; onClick: () => void } }) =>
+  toast.info(notice, { position: 'bottom-left', ...opts });
 
 /** How the server said the module moved under a running walk: changed, or switched off. Undefined for anything else. */
 export function moduleChangeOf(error: unknown): 'changed' | 'off' | undefined {
@@ -84,11 +90,16 @@ export function cardSide(
   return moved ? undefined : step.placement;
 }
 
-/** Heads the bridge card, which closes the module, where a step shows its count. */
-export const bridgeHeading = (script: TutorialScript) => {
-  const count = script.steps.filter(s => s.type !== 'bridge').length;
-  if (count === 0) return 'All done';
-  return `All done: ${count} ${count === 1 ? 'step' : 'steps'} complete`;
+const NONE_SKIPPED: ReadonlySet<string> = new Set();
+const stepCount = (n: number) => `${n} ${n === 1 ? 'step' : 'steps'}`;
+
+/** Heads the bridge card, which closes the module, where a step shows its count. Skipped steps are not complete. */
+export const bridgeHeading = (script: TutorialScript, skipped: ReadonlySet<string> = NONE_SKIPPED) => {
+  const counted = script.steps.filter(s => s.type !== 'bridge');
+  if (counted.length === 0) return 'All done';
+  const skips = counted.filter(s => skipped.has(s.id)).length;
+  const done = `All done: ${stepCount(counted.length - skips)} complete`;
+  return skips ? `${done}, ${skips} skipped` : done;
 };
 
 export interface TutorialRunnerProps {
@@ -130,7 +141,7 @@ export function TutorialRunner({
   script,
   steps: stepsProp,
   transport: transportProp,
-  quests,
+  quests: sessionQuests,
   onStartModule,
   onExit,
   landOn,
@@ -144,6 +155,16 @@ export function TutorialRunner({
   const transport = transportProp ?? host.transport;
   const store = useTutorialStoreApi();
   const active = useTutorialStore(state => (state.active?.moduleId === script.id ? state.active : null));
+  // A resume names the tour prompts that missed their recorded reply; they count neither as foreign nor as sent.
+  // Only while unmarked: a copy still in flight at the resume can yet land with its turn's marker.
+  const settledQuestIds = active?.settledQuestIds;
+  const quests = useMemo(
+    () =>
+      settledQuestIds?.length
+        ? sessionQuests?.filter(q => !settledQuestIds.includes(q.id) || markedTurn(q) !== undefined)
+        : sessionQuests,
+    [sessionQuests, settledQuestIds]
+  );
   const step = active ? script.steps.find(s => s.id === active.stepId) : undefined;
   const [anchorOverride, setAnchorOverride] = useState<
     ({ stepId: string; testid: string | undefined } & TutorialAnchorOptions) | null
@@ -160,7 +181,7 @@ export function TutorialRunner({
       store.getState().end();
       onChanged?.();
       const moduleId = script.id;
-      toast(change === 'off' ? OFF_NOTICE : CHANGED_NOTICE, {
+      notify(change === 'off' ? OFF_NOTICE : CHANGED_NOTICE, {
         testId: 'tutorial-updated-notice',
         ...(change === 'changed' &&
           onStartModule && {
@@ -208,9 +229,7 @@ export function TutorialRunner({
       if (status === 'left')
         clearPastedPrompt(script.steps.find(s => s.id === current.stepId)?.prompt, current.sessionId);
       store.getState().end();
-      // The info variant takes the app's theme colours; the default one is light on a dark page. It sits
-      // bottom-left so it stays off the composer's Send button.
-      if (notice) toast.info(notice, { position: 'bottom-left' });
+      if (notice) notify(notice);
     },
     [store, report, script.id]
   );
@@ -226,10 +245,11 @@ export function TutorialRunner({
   }, [missing, stop]);
 
   // Bound to the step it was handed to, so a late or repeated event cannot skip the step after it.
+  // Returns whether it moved the walk on.
   const completeFrom = useCallback(
     (fromId: string) => {
       const current = store.getState().active;
-      if (current?.moduleId !== script.id || current.stepId !== fromId) return;
+      if (current?.moduleId !== script.id || current.stepId !== fromId) return false;
       const next = script.steps[script.steps.findIndex(s => s.id === fromId) + 1];
       if (next) {
         store.getState().goTo(next.id);
@@ -238,6 +258,7 @@ export function TutorialRunner({
         report(fromId, 'finished');
         store.getState().end();
       }
+      return true;
     },
     [store, report, script]
   );
@@ -295,12 +316,12 @@ export function TutorialRunner({
         if (landing !== current.stepId) clearStalePrompt(script, sessionId);
         store.getState().goTo(landing);
         report(landing, 'in_progress');
-        if (landing !== jump.stepId) toast(LANDED_EARLIER_NOTICE);
+        if (landing !== jump.stepId) notify(LANDED_EARLIER_NOTICE);
       } catch (error) {
         if (!isCurrent()) return;
         const change = moduleChangeOf(error);
         if (change) endChanged(change);
-        else toast(JUMP_FAILED_NOTICE);
+        else notify(JUMP_FAILED_NOTICE);
       }
     })().catch(error => console.warn('Tutorial jump callback failed', error));
     jumpInFlight.current = pending;
@@ -331,6 +352,21 @@ export function TutorialRunner({
     [stepId]
   );
 
+  // This walk's skipped steps, for the bridge heading. They last only as long as the runner is mounted, so a reload,
+  // a pause, or leaving the notebook all clear them and a walk picked up again remembers none.
+  const walk = active?.sessionId ?? null;
+  const [skipped, setSkipped] = useState({ walk, ids: NONE_SKIPPED });
+  if (skipped.walk !== walk) setSkipped({ walk, ids: NONE_SKIPPED });
+  const markSkipped = useCallback((id: string, isSkipped: boolean) => {
+    setSkipped(prev => {
+      if (prev.ids.has(id) === isSkipped) return prev;
+      const ids = new Set(prev.ids);
+      if (isSkipped) ids.add(id);
+      else ids.delete(id);
+      return { ...prev, ids };
+    });
+  }, []);
+
   const skipping = useRef(false);
   const skip = useCallback(async () => {
     const current = store.getState().active;
@@ -338,25 +374,25 @@ export function TutorialRunner({
     skipping.current = true;
     try {
       const turn = step.turn;
-      const seeded = turn !== undefined && (quests ?? NO_QUESTS).some(q => markedTurn(q) === turn);
-      const sentByUser =
-        Boolean(step.prompt) && (quests ?? NO_QUESTS).some(q => q.prompt && samePrompt(q.prompt, step.prompt!));
+      // A send that failed never took the turn, so it is seeded like an unsent one; a copy in flight takes it itself.
+      const state = promptTurnState(step, quests ?? NO_QUESTS);
       // Wait out a pending jump so seeded turns land in order.
       await jumpInFlight.current;
-      if (turn !== undefined && !seeded && !sentByUser) await advance(turn);
+      if (turn !== undefined && (state === 'unsent' || state === 'failed')) await advance(turn);
       const after = store.getState().active;
       // The walk may have ended or moved on while the turn was seeded.
       if (after?.moduleId !== script.id || after.stepId !== step.id) return;
       clearStalePrompt(script, current.sessionId);
+      markSkipped(step.id, true);
       completeFrom(step.id);
     } catch (error) {
       const change = moduleChangeOf(error);
       if (change) endChanged(change);
-      else toast(SKIP_FAILED_NOTICE);
+      else notify(SKIP_FAILED_NOTICE);
     } finally {
       skipping.current = false;
     }
-  }, [store, step, script, quests, advance, completeFrom, endChanged]);
+  }, [store, step, script, quests, advance, completeFrom, markSkipped, endChanged]);
   const sheetFileId = useCallback(async () => {
     const { fileId } = await transport.sheet({ moduleId: script.id });
     // The server issues a fresh copy when the user deleted theirs or the CSV changed; the File Browser would miss it.
@@ -389,7 +425,7 @@ export function TutorialRunner({
         onShowSteps={onShowSteps}
         onSkip={skippable && step.type !== 'bridge' ? () => void skip() : undefined}
         progress={progress}
-        heading={progress ? undefined : bridgeHeading(script)}
+        heading={progress ? undefined : bridgeHeading(script, skipped.ids)}
       >
         <Step
           key={step.id}
@@ -397,7 +433,10 @@ export function TutorialRunner({
           next={script.steps[script.steps.findIndex(s => s.id === step.id) + 1]}
           sessionId={active.sessionId}
           quests={quests ?? NO_QUESTS}
-          complete={() => completeFrom(step.id)}
+          complete={() => {
+            // A skipped step jumped back to and then done counts as complete after all.
+            if (completeFrom(step.id)) markSkipped(step.id, false);
+          }}
           advance={advance}
           startModule={onStartModule}
           exit={onExit}

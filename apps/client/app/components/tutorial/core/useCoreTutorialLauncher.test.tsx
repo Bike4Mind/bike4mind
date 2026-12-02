@@ -154,6 +154,16 @@ describe('useCoreTutorialLauncher', () => {
     expect(transport.start).not.toHaveBeenCalled();
   });
 
+  // A turn the server could not seed answers 503 SEED_FAILED, which must not read as a refusal:
+  // starting over would delete the notebook the walk is in.
+  it('keeps the saved walk when a turn could not be seeded (503)', async () => {
+    transport.resume.mockRejectedValue(httpError(503));
+    const launcher = renderLauncher();
+    await act(() => launcher.current.resume('first-steps'));
+    expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+    expect(transport.start).not.toHaveBeenCalled();
+  });
+
   it('keeps the saved walk when progress cannot be read', async () => {
     transport.progress.mockRejectedValue(new Error('Network Error'));
     const launcher = renderLauncher();

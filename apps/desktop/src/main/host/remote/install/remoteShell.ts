@@ -8,6 +8,8 @@ export type RemoteScriptOptions = {
   onSent?(sentBytes: number, totalBytes: number): void;
   /** Kills the run after this long, in ms. */
   timeoutMs: number;
+  /** Kills the run when aborted; the result then reads as the kill's exit, and the caller checks the signal. */
+  signal?: AbortSignal;
 };
 
 export type RemoteScriptResult = {
@@ -51,12 +53,19 @@ export function runRemoteScript(
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const timeout = setTimeout(() => {
-      timedOut = true;
+    const stop = () => {
+      if (exited || killTimer) return;
       child.kill('SIGTERM');
       killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
       killTimer.unref();
+    };
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      stop();
     }, options.timeoutMs);
+    // A signal aborted before the spawn fires no event, so it is checked here too.
+    if (options.signal?.aborted) stop();
+    else options.signal?.addEventListener('abort', stop, { once: true });
 
     const takeLine = (line: string) => {
       lines.push(line);
@@ -66,6 +75,7 @@ export function runRemoteScript(
     const settle = () => {
       if (settled || !exited) return;
       settled = true;
+      options.signal?.removeEventListener('abort', stop);
       clearTimeout(timeout);
       clearTimeout(drainTimer);
       clearTimeout(killTimer);
@@ -89,6 +99,7 @@ export function runRemoteScript(
     child.once('error', error => {
       if (exited || settled) return;
       settled = true;
+      options.signal?.removeEventListener('abort', stop);
       clearTimeout(timeout);
       reject(error);
     });

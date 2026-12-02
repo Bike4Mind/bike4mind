@@ -1,6 +1,15 @@
 export type { DlqDescriptor, InspectableDlqDescriptor, DlqResolvers, CreateDlqRegistryOptions } from './types.js';
 export { createDlqRegistry, createInspectableDlqRegistry } from './dlqRegistry.js';
-export { isMonitoredStage, PRODUCTION_STAGES } from './stageGating.js';
+export {
+  isMonitoredStage,
+  isPreviewStageName,
+  PREVIEW_STAGE_PATTERN,
+  STRICT_PREVIEW_STAGE_PATTERN,
+  PRODUCTION_STAGES,
+  SCHEDULED_JOB_STAGES,
+  STATUS_SITE_STAGES,
+  PREVIEW_INVENTORY_STAGES,
+} from './stageGating.js';
 export type {
   QueueEncryption,
   QueueTransformArgs,
@@ -86,6 +95,8 @@ export {
 } from './tier1Secrets.js';
 export type { QuestMetricName } from './questMetricSpecs.js';
 export { QUESTS_NAMESPACE, QUEST_METRICS } from './questMetricSpecs.js';
+export type { StatusPageMetricName } from './statusPageMetricSpecs.js';
+export { STATUS_PAGE_NAMESPACE, STATUS_PAGE_METRICS } from './statusPageMetricSpecs.js';
 export type { VoiceMetricName } from './voiceMetricSpecs.js';
 export { VOICE_NAMESPACE, VOICE_METRICS } from './voiceMetricSpecs.js';
 export type { ImageModerationReviewMetricName } from './imageModerationReviewSpecs.js';
@@ -108,6 +119,8 @@ export type {
   PartitionedContributions,
 } from './contributions.js';
 export {
+  assertContractLevels,
+  REQUIRED_CONTRACT_LEVEL,
   EMPTY_INFRA_RESOURCE_CONTRIBUTIONS,
   isValidContributedResourceName,
   partitionContributed,

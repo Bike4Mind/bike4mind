@@ -41,6 +41,12 @@ export const stripWww = (hostname: string): string => {
 };
 
 /**
+ * Dot-separated LDH labels; an IDN has already been punycoded to `xn--` by the URL parser. An inner
+ * underscore is allowed because real source hosts use it and the URL parser accepts it.
+ */
+const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$/;
+
+/**
  * Reduce one free-text list entry to the hostname the source filter compares against, or '' when it
  * cannot be one. The field arrives as a mix of `example.net`, `*.example.net`, `https://example.net/blog`
  * and pasted URLs with a port or trailing dot. One `new URL` drops scheme, credentials, port, path and
@@ -54,7 +60,10 @@ export const normalizeDomainEntry = (value: string): string => {
     .replace(/^[*.]+/, '');
   if (!bare) return '';
   try {
-    return stripWww(new URL(`https://${bare}`).hostname.replace(/\.$/, ''));
+    const hostname = new URL(`https://${bare}`).hostname.replace(/\.$/, '');
+    // WHATWG URL percent-encodes a space (and some other characters) in the host instead of throwing,
+    // so validity has to be checked on the parsed hostname.
+    return HOSTNAME_PATTERN.test(hostname) ? stripWww(hostname) : '';
   } catch {
     return '';
   }

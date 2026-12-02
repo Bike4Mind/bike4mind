@@ -11,7 +11,7 @@ The Security Dashboard is the first place to look when something seems wrong wit
 
 You open it from **Security** in the admin sidebar. A help button in the page header opens this article.
 
-A delegated admin with `support:read` can open the page and read every view. Running a scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. See [Delegated admin permissions](./delegated-permissions.md).
+A delegated admin with `support:read` can open the page and read every view. Running a scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. See [Delegated admin permissions](./delegated-permissions.md).
 
 ## Views
 

@@ -1,5 +1,23 @@
 # @bike4mind/sdk
 
+## 6.5.0
+
+### Minor Changes
+
+- [#8986](https://github.com/Bike4Mind/bike4mind/pull/8986) [`d7b7ec8`](https://github.com/Bike4Mind/bike4mind/commit/d7b7ec811c2defd95ed4c138a23a74bb71897d72) Thanks [@onoya](https://github.com/onoya)! - expose publish state and published URL on the artifact resource
+
+- [#9007](https://github.com/Bike4Mind/bike4mind/pull/9007) [`65625ea`](https://github.com/Bike4Mind/bike4mind/commit/65625ea8e673024a09afeffc9a9e6e9a720afb51) Thanks [@maconard](https://github.com/maconard)! - bill DeepSeek at its off-peak rates outside peak hours
+
+- [#9048](https://github.com/Bike4Mind/bike4mind/pull/9048) [`c29c68f`](https://github.com/Bike4Mind/bike4mind/commit/c29c68f6b838cc67b4e453c1c0e9551bd704a7ee) Thanks [@onoya](https://github.com/onoya)! - server model list in synced web chats
+
+- [#9096](https://github.com/Bike4Mind/bike4mind/pull/9096) [`b8d7602`](https://github.com/Bike4Mind/bike4mind/commit/b8d76025d00b80321bd20c620e6e7ae3605006c4) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - add order=desc to the session quests listing
+
+- [#9198](https://github.com/Bike4Mind/bike4mind/pull/9198) [`1c484ef`](https://github.com/Bike4Mind/bike4mind/commit/1c484ef3277297456117eb95fe8779423bc10974) Thanks [@onoya](https://github.com/onoya)! - run an approval judge in shadow mode
+
+### Patch Changes
+
+- [#9031](https://github.com/Bike4Mind/bike4mind/pull/9031) [`3d1cc42`](https://github.com/Bike4Mind/bike4mind/commit/3d1cc424dec94dafb680abd578914bdf7ca29013) Thanks [@onoya](https://github.com/onoya)! - answer an unreachable scraping provider with a 502 logged at warn
+
 ## 6.4.0
 
 ### Minor Changes

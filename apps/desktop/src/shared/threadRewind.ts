@@ -38,7 +38,9 @@ export function turnsChangedThings(messages: readonly ChatMessage[]): boolean {
  * another session, an automatic turn, a spawn's seed, a side chat's opening excerpt, or a
  * /clear or /compact marker. Only these can be edited or recalled.
  */
-export function isTypedPrompt(message: ChatMessage): boolean {
+export function isTypedPrompt(
+  message: { role: string } & Pick<ChatMessage, 'system' | 'relay' | 'automatic' | 'seed' | 'sideChatOf' | 'boundary'>
+): boolean {
   return (
     message.role === 'user' &&
     !message.system &&

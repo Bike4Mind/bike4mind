@@ -1,4 +1,4 @@
-import { isLinkedChatBusy, isLinkedWebSession } from '@shared/webLinkedChat';
+import { isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -34,10 +34,13 @@ import {
 } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { hostChat } from '../host/hostChat';
+import { offeredCommandNames } from './commands';
 import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sessionCapabilities';
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
+import { LocalCopyDialog } from './LocalCopyDialog';
+import { useOnline } from './useOnline';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { useHostEntries } from '../host/hostRegistry';
@@ -46,7 +49,7 @@ import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
-import { alertableSessions, needsYouBadgeCount } from '@shared/needsYou';
+import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
 import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
@@ -63,7 +66,13 @@ import { ModelPane, type PartEditTurn } from './ModelPane';
 import { useModelBackgroundBuilds } from './model3d/useModelBackgroundBuilds';
 import { useModelEngine } from './model3d/useModelEngine';
 import { useSimulatorView } from './useSimulatorView';
-import { readBrowserPaneOpen, writeBrowserPaneOpen } from './agentBrowser';
+import {
+  BROWSER_PANE_SESSIONS_KEY,
+  MODEL_PANE_SESSIONS_KEY,
+  readPaneSessions,
+  withPaneOpen,
+  writePaneSessions,
+} from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { useLoop } from './LoopBar';
@@ -190,6 +199,7 @@ import { archivedAgentsOf } from '@shared/spawnTree';
 import {
   readAmbientHintSeen,
   readIntroSeen,
+  readSurface,
   writeAmbientHintSeen,
   writeIntroSeen,
   writeSurface,
@@ -428,6 +438,7 @@ export function ChatShell({
   const sessionDraft = useSessionDraft(setActiveId, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
   const capabilities = useSessionCapabilities(activeId);
+  const offeredCommands = useMemo(() => offeredCommandNames(capabilities), [capabilities]);
   // A remote session's grounding is changed over IPC today, so only its draft can edit it.
   const groundingLocked = !capabilities.desktopChat && !isSessionDraft(activeId);
   // The id the IPC-backed hooks act on: none for a session on another host, which Desktop's main
@@ -480,6 +491,9 @@ export function ChatShell({
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
   const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  // History stays readable offline; only sending waits for the connection (or a local copy).
+  const online = useOnline();
+  const linkedOffline = linkedWebChat && !online;
   const pickerCatalog = useMemo(() => {
     const base = linkedWebChat ? webChatCatalog : catalog;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
@@ -510,16 +524,18 @@ export function ChatShell({
   // persistence - see backgroundTasks.ts for the keys and the blocked-storage fallback.
   const [tasksOpen, setTasksOpen] = useState(() => readPanelFlag('open'));
   const [tasksWide, setTasksWide] = useState(() => readPanelFlag('wide'));
-  const [browserOpen, setBrowserOpen] = useState(() => readBrowserPaneOpen());
+  // Per conversation, like the terminal: see paneSessions.ts.
+  const [browserSessions, setBrowserSessions] = useState(() => readPaneSessions(BROWSER_PANE_SESSIONS_KEY));
   const simulatorView = useSimulatorView();
-  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  // The one conversation the simulator pane is open in: main streams a single device for the app.
+  const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
   const darkMode = useTheme().palette.mode === 'dark';
   // Mounted here rather than in the pane so builds, GLB writes and screenshots keep working while it
   // is closed. Each conversation has its own model: the pane follows this one, and the background
   // builds keep every other conversation's model tools working.
   const modelEngine = useModelEngine(darkMode, ipcSessionId);
   useModelBackgroundBuilds(ipcSessionId, darkMode);
-  const [modelOpen, setModelOpen] = useState(false);
+  const [modelSessions, setModelSessions] = useState(() => readPaneSessions(MODEL_PANE_SESSIONS_KEY));
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioArea, setStudioArea] = useState<StudioArea>(placeMemory?.studio ?? 'create');
   const [studioKind, setStudioKind] = useState<StudioMediaKind | null>(null);
@@ -625,27 +641,41 @@ export function ChatShell({
   }, []);
   // The agent attaching a device (simulator_view) is the user asking to watch, so it opens the pane.
   const simulatorAttached = simulatorView.status !== 'idle';
+  // Read through a ref so a session switch alone never moves the pane; only a new attach does.
+  const simulatorAttachSession = useRef(activeId);
+  simulatorAttachSession.current = activeId;
   useEffect(() => {
-    if (simulatorAttached) setSimulatorOpen(true);
+    if (simulatorAttached) setSimulatorFor(simulatorAttachSession.current);
   }, [simulatorAttached]);
+  const simulatorOpen = !!activeId && simulatorFor === activeId;
   // Closing stops the stream: nothing should keep capturing a screen nobody is looking at.
   const toggleSimulator = useCallback(() => {
-    setSimulatorOpen(current => {
-      if (current) void window.b4m.simulator.detach();
-      return !current;
+    if (simulatorOpen) {
+      void window.b4m.simulator.detach();
+      setSimulatorFor(null);
+    } else if (activeId) setSimulatorFor(activeId);
+  }, [activeId, simulatorOpen]);
+  const modelOpen = !!activeId && modelSessions.includes(activeId);
+  const setModelPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setModelSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(MODEL_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
-  // The agent opening a model (model_view) is the user asking to see it, so a new path opens the pane;
-  // a conversation opens with its pane showing its own model, or closed when it has none.
+  // The agent opening a model (model_view) is the user asking to see it, so a path the conversation
+  // has not shown yet opens its pane. Remembering the path keeps a pane the user closed closed when
+  // they come back to the conversation.
   const modelPath = modelEngine.state.path;
-  const modelPaneFor = useRef(activeId);
+  const modelPathsShown = useRef(new Map<string, string>());
   useEffect(() => {
-    if (modelPaneFor.current !== activeId) {
-      modelPaneFor.current = activeId;
-      setModelOpen(modelPath !== null);
-    } else if (modelPath) setModelOpen(true);
-  }, [activeId, modelPath]);
-  const toggleModel = useCallback(() => setModelOpen(current => !current), []);
+    if (!activeId || !modelPath || modelPathsShown.current.get(activeId) === modelPath) return;
+    modelPathsShown.current.set(activeId, modelPath);
+    setModelPaneOpen(activeId, true);
+  }, [activeId, modelPath, setModelPaneOpen]);
+  const toggleModel = useCallback(() => {
+    if (activeId) setModelPaneOpen(activeId, !modelOpen);
+  }, [activeId, modelOpen, setModelPaneOpen]);
   // The file a link opened, held for the conversation it was opened in so it never follows the
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
@@ -667,12 +697,17 @@ export function ChatShell({
         : Promise.resolve({ ok: false as const, error: 'No conversation is open.' }),
     [activeId]
   );
-  const toggleBrowser = useCallback(() => {
-    setBrowserOpen(current => {
-      writeBrowserPaneOpen(!current);
-      return !current;
+  const browserOpen = !!activeId && browserSessions.includes(activeId);
+  const setBrowserPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setBrowserSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(BROWSER_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
+  const toggleBrowser = useCallback(() => {
+    if (activeId) setBrowserPaneOpen(activeId, !browserOpen);
+  }, [activeId, browserOpen, setBrowserPaneOpen]);
 
   const selectSession = useCallback(
     (sessionId: string) => {
@@ -729,9 +764,8 @@ export function ChatShell({
   }, []);
 
   const showBrowserPane = useCallback(() => {
-    setBrowserOpen(true);
-    writeBrowserPaneOpen(true);
-  }, []);
+    if (activeId) setBrowserPaneOpen(activeId, true);
+  }, [activeId, setBrowserPaneOpen]);
   const setHistory = conversation.setHistory;
   const onHistory = useCallback((enabled: boolean) => void setHistory(enabled), [setHistory]);
   const openInBrowserPane = useCallback(
@@ -865,13 +899,17 @@ export function ChatShell({
       : null
   );
   const hostBlock = useHostSendBlock(activeHost);
-  const blockedReason = block.reason ?? hostBlock.reason;
+  const blockedReason = block.reason ?? hostBlock.reason ?? (linkedOffline ? LINKED_OFFLINE_REASON : null);
+  const offerLocalCopy = conversation.offerLocalCopy;
   const blockedAction =
     block.action === 'open-models'
       ? { label: 'Open Models', onClick: () => setScreen('models') }
       : block.reason
         ? null
-        : hostBlock.action;
+        : (hostBlock.action ??
+          (linkedOffline && !hostBlock.reason
+            ? { label: 'Continue as local copy', onClick: () => offerLocalCopy('offline') }
+            : null));
   const reloadCatalog = catalog.reload;
   const blockedNotice =
     noLocal?.fix === 'start-ollama' ? (
@@ -1234,12 +1272,26 @@ export function ChatShell({
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
-      } else {
-        setSelectedAgentId(null);
-        selectSession(sessionId);
+        return;
       }
+      setSelectedAgentId(null);
+      const rootId = rootSessionOf(sessions, sessionId);
+      // From outside its root, a descendant still opens in the scene that root was left on, as a
+      // needs-you notice does (openNotice).
+      if (
+        screen === 'conversation' &&
+        rootId !== sessionId &&
+        readSurface(rootId) === 'orchestrate' &&
+        descendantIds(sessions, rootId).has(sessionId)
+      ) {
+        selectSession(rootId);
+        setAgentFocus({ rootId, agentId: sessionId });
+        markSessionViewed(sessionId);
+        return;
+      }
+      selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession]
+    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
@@ -1330,6 +1382,73 @@ export function ChatShell({
   const statsRailOn = useReplyStatsPrefs().rail;
   const bindingErrorHidden =
     !!panelProject && !!conversation.project.error && (!panelShown || panelPrefs.collapsed.has('environment'));
+  const showSessionChips =
+    conversation.session?.mode === 'code' && !initialCodeSetup && (!conversation.session.project || bindingErrorHidden);
+
+  // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
+  // back; Esc in an empty composer or a session switch tucks it again at the current request count.
+  // Anything in the composer region that waits on the user keeps it shown, since nothing on the stage signals
+  // it: a held relay, a decision, a pending spawn suggestion, an error or notice. Must match what the region renders.
+  const composerRegionDecisions = agentDecisionsInScene
+    ? taskDecisions.filter(entry => entry.sessionId === persistedId)
+    : taskDecisions;
+  const composerRegionAsks =
+    heldRelays.held.length > 0 ||
+    decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
+    (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
+    !!conversation.sendError ||
+    !!conversation.notice ||
+    !!conversation.commandProgress ||
+    showSessionChips ||
+    !!addFolderAlerts[activeId ?? NO_CHAT] ||
+    !!(defaultsReadError && defaultsSessionId) ||
+    !!codeError ||
+    sideChatError?.sessionId === activeId;
+  const [composerTuck, setComposerTuck] = useState({ sessionId: activeId, at: composerFocus });
+  if (composerTuck.sessionId !== activeId) setComposerTuck({ sessionId: activeId, at: composerFocus });
+  const composerTucked =
+    orchestrating &&
+    orchestratorPrefs.hideComposer &&
+    !composerRegionAsks &&
+    (composerTuck.sessionId !== activeId || composerFocus === composerTuck.at);
+  const tuckComposer = useCallback(
+    () => setComposerTuck({ sessionId: activeId, at: composerFocus }),
+    [activeId, composerFocus]
+  );
+  const revealComposer = useCallback(() => setComposerFocus(request => request + 1), []);
+  const setHideComposer = orchestratorPrefs.setHideComposer;
+  const stageComposer = useMemo(
+    () => ({
+      hide: orchestratorPrefs.hideComposer,
+      onToggleHide: (on: boolean) => {
+        setHideComposer(on);
+        tuckComposer();
+      },
+      tucked: composerTucked,
+      onReveal: revealComposer,
+      canTuck: !composerRegionAsks,
+      onToggleShown: () => {
+        if (composerTucked) return revealComposer();
+        if (!orchestratorPrefs.hideComposer) setHideComposer(true);
+        tuckComposer();
+      },
+    }),
+    [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer, composerRegionAsks]
+  );
+  useEffect(() => {
+    if (!composerTucked) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented || !isPrintableKey(event)) return;
+      if (isEditable(event.target) || inSceneDialogue(event.target)) return;
+      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="dialog"]'))
+        return;
+      event.preventDefault();
+      revealComposer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerTucked, revealComposer]);
+
   const { toggleOpen: togglePanelOpen } = panelPrefs;
   const togglePanel = useCallback(() => {
     if (panelDocked) togglePanelOpen();
@@ -1418,6 +1537,27 @@ export function ChatShell({
     },
     [activeId, setQuote]
   );
+
+  const continueAsLocalCopy = conversation.continueAsLocalCopy;
+  const keepConversationSynced = conversation.keepSynced;
+  const restoreAttachments = draft.restore;
+  const keepSynced = useCallback(
+    () => restoreAttachments(keepConversationSynced()),
+    [keepConversationSynced, restoreAttachments]
+  );
+  // Resolves to why the copy could not be made, which the dialog shows; null once it is open.
+  const openLocalCopy = useCallback(async (): Promise<string | null> => {
+    const origin = activeId;
+    const copy = await continueAsLocalCopy();
+    if (!copy.ok) return copy.error;
+    // Reread before opening it: the shell reselects away from an open session the list lacks.
+    await reload();
+    if (activeIdRef.current !== origin) return null;
+    setScreen('conversation');
+    setActiveId(copy.session.id);
+    setComposerFocus(request => request + 1);
+    return null;
+  }, [activeId, continueAsLocalCopy, reload]);
 
   const onSideChatFromSelection = useCallback(
     async (text: string) => {
@@ -2011,6 +2151,14 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
+        <LocalCopyDialog
+          key={conversation.localCopy.sessionId}
+          reason={conversation.localCopy.reason}
+          onCancel={keepSynced}
+          onContinue={openLocalCopy}
+        />
+      )}
       {deleteSessionId && (
         <DeleteSessionDialog
           key={deleteSessionId}
@@ -2426,6 +2574,7 @@ export function ChatShell({
                     desk={innkeeperDesk}
                     ambient={stageAmbient}
                     focus={stageFocus}
+                    composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
                     paneSessions={paneSessions}
@@ -2559,7 +2708,14 @@ export function ChatShell({
             {/* Hidden, never unmounted, while the Tavern is quiet or fills the window: the composer keeps its draft. */}
             <Box
               data-testid="chat-composer-region"
-              sx={{ display: ambient.settled || fillWindow.on ? 'none' : 'contents' }}
+              sx={{ display: ambient.settled || fillWindow.on || composerTucked ? 'none' : 'contents' }}
+              onKeyDown={event => {
+                if (!orchestrating || !orchestratorPrefs.hideComposer) return;
+                if (event.key !== 'Escape' || event.defaultPrevented) return;
+                if (!(event.target instanceof HTMLTextAreaElement) || event.target.value !== '') return;
+                if (draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) return;
+                tuckComposer();
+              }}
             >
               {!panelShown && <TodoPanel todos={plan} turnOpen={turnOpen} />}
 
@@ -2669,11 +2825,7 @@ export function ChatShell({
 
                   <TaskDecisionCards
                     sessionId={persistedId}
-                    decisions={
-                      agentDecisionsInScene
-                        ? taskDecisions.filter(entry => entry.sessionId === persistedId)
-                        : taskDecisions
-                    }
+                    decisions={composerRegionDecisions}
                     onOpenSession={selectSession}
                   />
 
@@ -2685,32 +2837,33 @@ export function ChatShell({
                     location={spawnLocation}
                   />
 
-                  <ChildrenStrip
-                    sessions={sessions}
-                    statuses={statuses}
-                    parentId={persistedId}
-                    reportedIds={reportedChildIds}
-                    onOpenSession={selectSession}
-                  />
+                  {/* Agent View's stage already shows every agent, its state and branch (on hover). */}
+                  {!orchestrating && (
+                    <ChildrenStrip
+                      sessions={sessions}
+                      statuses={statuses}
+                      parentId={persistedId}
+                      reportedIds={reportedChildIds}
+                      onOpenSession={selectSession}
+                    />
+                  )}
                 </>
               )}
 
               {/* After first use, an unbound session or a hidden panel error still needs these controls
             above the composer. Empty Code sessions render them in the transcript instead. */}
-              {conversation.session?.mode === 'code' &&
-                !initialCodeSetup &&
-                (!conversation.session.project || bindingErrorHidden) && (
-                  <SessionChips
-                    project={conversation.session.project ?? null}
-                    {...(conversation.session.grantedDirectories
-                      ? { grantedDirectories: conversation.session.grantedDirectories }
-                      : {})}
-                    binding={conversation.project}
-                    settledTurns={conversation.settledTurns}
-                    inUse={conversation.messages.length > 0 || groundingLocked}
-                    preparing={conversation.preparing !== null}
-                  />
-                )}
+              {showSessionChips && conversation.session && (
+                <SessionChips
+                  project={conversation.session.project ?? null}
+                  {...(conversation.session.grantedDirectories
+                    ? { grantedDirectories: conversation.session.grantedDirectories }
+                    : {})}
+                  binding={conversation.project}
+                  settledTurns={conversation.settledTurns}
+                  inUse={conversation.messages.length > 0 || groundingLocked}
+                  preparing={conversation.preparing !== null}
+                />
+              )}
               {conversation.session && conversation.session.mode !== 'code' && (
                 <GrantedFolderChips
                   directories={conversation.session.grantedDirectories ?? []}
@@ -2750,9 +2903,11 @@ export function ChatShell({
                     ? 'Sign in'
                     : unbound
                       ? 'No folder'
-                      : conversation.session && isLinkedChatBusy(conversation.session, turnOpen)
-                        ? 'Replying'
-                        : null
+                      : linkedOffline
+                        ? 'Offline'
+                        : conversation.session && isLinkedChatBusy(conversation.session, turnOpen)
+                          ? 'Replying'
+                          : null
                 }
                 usage={composerUsage}
                 contextStatus={
@@ -2771,10 +2926,11 @@ export function ChatShell({
                 }
                 onSend={text => void onSend(text)}
                 onStop={conversation.stop}
-                {...(capabilities.desktopChat && {
+                {...(offeredCommands.size > 0 && {
                   onRunCommand: (name: string, args: string) => void conversation.runCommand(name, args),
-                  onBrowseSkillMarket: () => openSkillMarket(),
+                  offeredCommands,
                 })}
+                {...(capabilities.desktopChat && { onBrowseSkillMarket: () => openSkillMarket() })}
                 // A Code session shares folders from its workspace controls instead. Both must say
                 // Chat: for a frame after a mode switch, the open session is still the old mode's.
                 addFolder={

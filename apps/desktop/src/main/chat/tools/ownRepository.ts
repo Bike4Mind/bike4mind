@@ -7,7 +7,8 @@ import { parseRemoteLocation, type RemoteLocation, type RepositoryName } from '.
  * `writesOwnRepository` then asks git whether that target is the folder's own `origin`.
  */
 export type RepositoryWrite =
-  | { kind: 'push'; cwd: string; remote?: string; destinations: string[]; force: boolean }
+  /** `tags` is set when the push also sends tags (`--tags`, `--follow-tags`). */
+  | { kind: 'push'; cwd: string; remote?: string; destinations: string[]; force: boolean; tags?: true }
   /** `repository` is unset when gh picks the repository from the folder's remotes. */
   | { kind: 'github'; cwd: string; repository?: RepositoryName };
 
@@ -84,11 +85,13 @@ function sameRepository(a: RepositoryName, b: RepositoryName): boolean {
 
 function pushWrite(args: readonly string[], cwd: string): RepositoryWrite | null {
   let force = false;
+  let tags = false;
   const positionals: string[] = [];
   let optionsEnded = false;
   for (const arg of args) {
     if (optionsEnded || !arg.startsWith('-')) positionals.push(arg);
     else if (arg === '--') optionsEnded = true;
+    else if (arg === '--tags' || arg === '--follow-tags') tags = true;
     else if (FORCE_OPTION.test(arg)) force = true;
     else if (SHORT_PUSH_CLUSTER.test(arg)) force ||= arg.includes('f');
     else if (!PUSH_OPTIONS.has(arg)) return null;
@@ -106,7 +109,14 @@ function pushWrite(args: readonly string[], cwd: string): RepositoryWrite | null
     const destination = colon > 0 ? spec.slice(colon + 1) : spec;
     destinations.push(destination === 'HEAD' ? '' : destination.replace(/^refs\/heads\//, ''));
   }
-  return { kind: 'push', cwd, ...(remote ? { remote } : {}), destinations, force };
+  return {
+    kind: 'push',
+    cwd,
+    ...(remote ? { remote } : {}),
+    destinations,
+    force,
+    ...(tags ? { tags: true as const } : {}),
+  };
 }
 
 function githubWrite(args: readonly string[], cwd: string): RepositoryWrite | null {
@@ -288,6 +298,38 @@ async function githubTargetsOrigin(
   }
   const remotes = (await git(write.cwd, ['remote']))?.split('\n').map(line => line.trim()) ?? [];
   return remotes.length === 1 && remotes[0] === 'origin';
+}
+
+// push.default values under which a push with no refspec sends the current branch alone, to `@{push}`.
+const SINGLE_BRANCH_PUSH_DEFAULTS = new Set(['simple', 'current', 'upstream', 'tracking']);
+
+/**
+ * The branch a push that names no refspec sends, read from the repository as it is now: the
+ * current branch's `@{push}`. Null whenever git could send anything else or more: a push.default
+ * such as `matching`, push refspecs or mirroring set on the remote, tags, another remote than
+ * `@{push}`'s, or a branch that is the remote's default. The caller rules out earlier parts of the
+ * script that could switch branches or change this config before the push runs.
+ */
+export async function impliedPushBranch(
+  write: Extract<RepositoryWrite, { kind: 'push' }>,
+  git: GitReader = runGit
+): Promise<string | null> {
+  if (write.destinations.length > 0 || write.tags) return null;
+  const { cwd } = write;
+  const pushDefault = await git(cwd, ['config', '--get', 'push.default']);
+  if (pushDefault !== null && !SINGLE_BRANCH_PUSH_DEFAULTS.has(pushDefault)) return null;
+  // `origin/feat/x`; git fails when the branch has no single push destination.
+  const target = await git(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']);
+  const slash = target?.indexOf('/') ?? -1;
+  if (!target || slash <= 0) return null;
+  const remote = target.slice(0, slash);
+  const branch = target.slice(slash + 1);
+  if (!branch || (write.remote !== undefined && write.remote !== remote)) return null;
+  if ((await git(cwd, ['config', '--get-all', `remote.${remote}.push`])) !== null) return null;
+  if ((await git(cwd, ['config', '--get', `remote.${remote}.mirror`])) !== null) return null;
+  const remoteHead = await git(cwd, ['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]);
+  if (remoteHead === `${remote}/${branch}`) return null;
+  return branch;
 }
 
 /**
