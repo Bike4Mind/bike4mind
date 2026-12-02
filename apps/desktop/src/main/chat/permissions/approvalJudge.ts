@@ -189,10 +189,6 @@ export function parseJudgeVerdict(reply: string): JudgeVerdict | null {
 }
 
 /**
- * The policy, applied in code rather than trusted from the model: an allow needs the model's own
- * `allow` AND an authorization that matches the risk.
- */
-/**
  * Full-access stops that mean only "Desktop could not follow this command" (shellTools.ts): the
  * middle band the judge exists for. Must stay in sync with the reason codes there.
  */
@@ -216,6 +212,10 @@ export function onlyTheAppMayAnswer(
   return !(prompt.unchecked === true && onlyUnfollowed);
 }
 
+/**
+ * The policy, applied in code rather than trusted from the model: an allow needs the model's own
+ * `allow` AND an authorization that matches the risk.
+ */
 export function judgeAllows(verdict: JudgeVerdict): boolean {
   if (verdict.verdict !== 'allow') return false;
   if (verdict.risk === 'low') return true;
