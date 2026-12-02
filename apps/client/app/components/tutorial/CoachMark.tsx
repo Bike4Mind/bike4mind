@@ -62,18 +62,11 @@ export const LATEST_ANSWER_SELECTOR =
   '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response-root-container"]';
 
 /**
- * The account notes stacked over the composer (SessionBottom), such as the low-balance offer with its Get Pro,
- * Top up and Switch buttons. A card pointing at Send would sit on them, so an anchored card keeps clear of them
- * on every step. Must stay in sync with the notes in that stack.
+ * The stack of account notes over the composer (SessionBottom), such as the low-balance offer with its Get Pro,
+ * Top up and Switch buttons. A card pointing at Send would sit on them, so an anchored card keeps clear of it on
+ * every step. The stack is empty, and so measures nothing, while no note shows.
  */
-export const COMPOSER_NOTE_SELECTOR = [
-  'affordable-model-offer',
-  'session-low-credits-warning',
-  'session-member-credit-budget-note',
-  'chat-model-switch-cost-notice',
-]
-  .map(id => `[data-testid="${id}"]`)
-  .join(', ');
+export const COMPOSER_NOTE_SELECTOR = '[data-testid="session-composer-notes"]';
 
 export interface Rect {
   left: number;

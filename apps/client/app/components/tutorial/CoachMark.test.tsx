@@ -323,22 +323,24 @@ describe('CoachMark', () => {
     const note = rect(300, 490, 1180, 632);
     const coachCard = { width: 340, height: 190 };
 
-    const renderStepOne = (noteId?: string) => {
+    const renderStepOne = (withNote = true) => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
       boxes.set('session-bottom-container', composer);
       boxes.set('send-message-btn', rect(1140, 744, 1172, 776));
-      if (noteId) boxes.set(noteId, note);
+      if (withNote) boxes.set('session-composer-notes', note);
       boxes.set('tutorial-coach-card', rect(0, 0, coachCard.width, coachCard.height));
       stubRects();
-      render(
+      const tree = (showNote: boolean) => (
         <>
-          {noteId && (
-            <div data-testid={noteId}>
-              <button>Get Pro</button>
-              <button>Top up</button>
-            </div>
-          )}
+          <div data-testid="session-composer-notes">
+            {showNote && (
+              <div data-testid="affordable-model-offer">
+                <button>Get Pro</button>
+                <button>Top up</button>
+              </div>
+            )}
+          </div>
           <div data-testid="session-bottom-container">
             <button data-testid="send-message-btn">Send</button>
           </div>
@@ -352,7 +354,8 @@ describe('CoachMark', () => {
           />
         </>
       );
-      return screen.getByTestId('tutorial-coach-card');
+      const view = render(tree(withNote));
+      return { cardEl: screen.getByTestId('tutorial-coach-card'), view, tree };
     };
     const placed = (el: HTMLElement) => {
       const left = parseFloat(el.style.left);
@@ -360,23 +363,26 @@ describe('CoachMark', () => {
       return rect(left, top, left + coachCard.width, top + coachCard.height);
     };
 
-    it.each([
-      'affordable-model-offer',
-      'session-low-credits-warning',
-      'session-member-credit-budget-note',
-      'chat-model-switch-cost-notice',
-    ])('rises above the %s note rather than covering its buttons', async noteId => {
-      const cardEl = renderStepOne(noteId);
+    it('rises above the notes rather than covering their buttons', async () => {
+      const { cardEl } = renderStepOne();
       await waitFor(() => expect(cardEl).toHaveStyle({ left: '300px', top: `${note.top - 12 - coachCard.height}px` }));
       expect(overlaps(placed(cardEl), note)).toBe(false);
       expect(overlaps(placed(cardEl), composer)).toBe(false);
     });
 
     it('sits just above the composer when no note is showing', async () => {
-      const cardEl = renderStepOne();
+      const { cardEl } = renderStepOne(false);
       await waitFor(() =>
         expect(cardEl).toHaveStyle({ left: '300px', top: `${composer.top - 12 - coachCard.height}px` })
       );
+    });
+
+    it('drops back above the composer once the note is dismissed', async () => {
+      const { cardEl, view, tree } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${note.top - 12 - coachCard.height}px` }));
+      boxes.delete('session-composer-notes');
+      view.rerender(tree(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${composer.top - 12 - coachCard.height}px` }));
     });
   });
 
