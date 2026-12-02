@@ -28,11 +28,10 @@ import { useRequiredSettingsDraft } from './SettingsDraftProvider';
 interface SubSetting {
   setting: (typeof settingsMap)[keyof typeof settingsMap];
   defaultValue: string | number | boolean | object | undefined;
-  hideAbuseBadge?: boolean;
 }
 
 /** Inline toggle row rendered inside a parent card - no card wrapper. */
-const SubSettingToggle = ({ setting, defaultValue, hideAbuseBadge }: SubSetting) => {
+const SubSettingToggle = ({ setting, defaultValue, hideAbuseBadge }: SubSetting & { hideAbuseBadge?: boolean }) => {
   const initialValue = (() => {
     if (typeof defaultValue === 'boolean') return defaultValue;
     if (typeof defaultValue === 'number') return defaultValue === 1;
