@@ -27,22 +27,29 @@ vi.mock('@bike4mind/llm-adapters', async orig => ({
   },
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
     connectDB: vi.fn().mockResolvedValue(undefined),
+    adminSettingsRepository: {
+      ...(actual.adminSettingsRepository as object),
+      findBySettingNames: (...a: unknown[]) => mockFindSettings(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     adminSettingsRepository: {
       ...(actual.adminSettingsRepository as object),
       findBySettingNames: (...a: unknown[]) => mockFindSettings(...a),

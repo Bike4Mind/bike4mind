@@ -7,8 +7,10 @@ const mocks = vi.hoisted(() => ({
   postMessageToSlack: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/billing/PaymentRiskActionModel', () => ({
   paymentRiskActionRepository: { claimStep: mocks.claimStep },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findById: mocks.findById },
 }));
 vi.mock('../integrations/slack/slack', () => ({ postMessageToSlack: mocks.postMessageToSlack }));

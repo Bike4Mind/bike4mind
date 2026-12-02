@@ -16,12 +16,10 @@ vi.mock('../entitlements/activeSubscriptions', () => ({
   getActiveSubscriptionsForUser,
   getRequestActiveSubscriptions,
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  oauthClientRepository: { findByClientId },
-}));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({ oauthClientRepository: { findByClientId } }));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: settingsMap,
 }));
 

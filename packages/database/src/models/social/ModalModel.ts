@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { IModalDocument } from '@bike4mind/common';
 import { IndividualCounterSchema } from '../infra/ops/CounterModel';

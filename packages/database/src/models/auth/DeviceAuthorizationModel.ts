@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IMongoDocument, IBaseRepository, OAUTH_DEVICE_CLIENT_IDS, OAuthDeviceClientId } from '@bike4mind/common';
 import mongoose, { Schema, model, Model } from 'mongoose';
 import crypto from 'crypto';

@@ -37,6 +37,9 @@ vi.mock('@bike4mind/database', () => ({
   authSessionRepository: { findBySid: (sid: unknown) => mockFindBySid(sid) },
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({
   assertAccountStateUsable: (...args: unknown[]) => mockAssertAccountStateUsable(...args),
 }));

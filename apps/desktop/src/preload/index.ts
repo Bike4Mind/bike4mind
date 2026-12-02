@@ -7,6 +7,7 @@ import type { AccountSelection } from '@shared/account';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type {
   ChatArtifactPublishProgress,
+  ChatArtifactListQuery,
   ChatArtifactPublishRequest,
   ChatAttachmentInput,
   ChatFilePathAction,
@@ -374,8 +375,12 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatReadFilePath, sessionId, path),
     filePathAction: (sessionId: string, path: string, action: ChatFilePathAction) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatFilePathAction, sessionId, path, action),
-    listArtifacts: () => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts),
+    listArtifacts: (query?: ChatArtifactListQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts, query),
+    artifactCounts: () => ipcRenderer.invoke(IPC_CHANNELS.chatArtifactCounts),
     readArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifact, artifactId),
+    listArtifactVersions: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifactVersions, artifactId),
+    readArtifactVersion: (artifactId: string, version: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactVersion, artifactId, version),
     publishArtifact: (request: ChatArtifactPublishRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatPublishArtifact, request),
     readArtifactPublishState: (artifactId: string) =>

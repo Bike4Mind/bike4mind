@@ -2472,6 +2472,9 @@ importers:
       mongoose:
         specifier: ^8.24.7
         version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongoose-lean-virtuals:
+        specifier: ^2.1.0
+        version: 2.1.0(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       nodemailer:
         specifier: ^10.2.1
         version: 10.2.1

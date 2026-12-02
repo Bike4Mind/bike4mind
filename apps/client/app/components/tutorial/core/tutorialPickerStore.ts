@@ -17,6 +17,11 @@ interface TutorialPickerState {
   offerWaiting: boolean;
   /** The user took up or opened the offer this visit, so it no longer holds anything back. */
   offerAnswered: boolean;
+  /**
+   * The new-user welcome is mounted but cannot yet tell whether it shows (its notebooks or the admin settings are
+   * still loading), so the tour offer may still claim the first screen. Read only by What's New.
+   */
+  welcomeDeciding: boolean;
   setOpen: (open: boolean) => void;
   requestTrack: (track: TutorialTrack) => void;
   clearTrackRequest: () => void;
@@ -24,6 +29,7 @@ interface TutorialPickerState {
   setOfferWaiting: (offerWaiting: boolean) => void;
   setLaunching: (launching: boolean) => void;
   answerOffer: () => void;
+  setWelcomeDeciding: (welcomeDeciding: boolean) => void;
 }
 
 /** Lets entry points outside the core host (welcome card, account menu) open the picker or start a track. */
@@ -36,6 +42,7 @@ export const useTutorialPicker = create<TutorialPickerState>(set => ({
   walkPrompt: null,
   offerWaiting: false,
   offerAnswered: false,
+  welcomeDeciding: false,
   setOpen: open => set({ open }),
   requestTrack: requestedTrack => set({ requestedTrack, open: false }),
   clearTrackRequest: () => set({ requestedTrack: null }),
@@ -43,4 +50,5 @@ export const useTutorialPicker = create<TutorialPickerState>(set => ({
   setOfferWaiting: offerWaiting => set({ offerWaiting }),
   setLaunching: launching => set({ launching }),
   answerOffer: () => set({ offerAnswered: true, offerWaiting: false }),
+  setWelcomeDeciding: welcomeDeciding => set({ welcomeDeciding }),
 }));

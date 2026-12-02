@@ -43,7 +43,7 @@ describe('pickUpStep', () => {
   it.each(tours)('picks every step of %s up at a step a reload can show', (_, steps) => {
     for (const saved of steps) {
       const picked = pickUpStep(steps, saved.id)!;
-      const isDialog = saved.type === 'point' && !saved.anchor;
+      const isDialog = (saved.type === 'point' || saved.type === 'guided-point') && !saved.anchor;
       // A notebook tour has no dialog steps, so its reload stays exactly where it was.
       expect(picked.earlier).toBe(isDialog);
       if (isDialog) expect(picked.step.anchor).toBeDefined();

@@ -38,11 +38,12 @@ export function describeGitHubConnection(connection: DescribableGitHubConnection
   if (!connection.enabled) {
     return { label: 'Paused', title: `Syncing ${repo} is paused while the lake is archived`, color: 'neutral' };
   }
-  // Access lost is its own chip: a re-sync cannot fix it until the user restores access on GitHub.
+  // Access lost is its own chip: a re-sync alone cannot fix it. lastError names the cause - the App
+  // lost its read (fix on GitHub, then re-sync) or the connecting account did (reconnect).
   if (connection.status === 'access_lost') {
     return {
       label: 'Access lost',
-      title: `GitHub repository ${repo}: the App can no longer read it${detail}. Fix access on GitHub, then re-sync.`,
+      title: `GitHub repository ${repo}: access was lost${detail}. Restore access on GitHub and re-sync, or reconnect the repository.`,
       color: 'danger',
     };
   }

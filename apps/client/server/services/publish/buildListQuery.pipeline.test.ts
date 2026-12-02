@@ -38,6 +38,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+  Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) }) },
 }));
 
 // buildListQuery is left REAL - imported directly from its own file rather than via
@@ -61,6 +62,12 @@ vi.mock('@server/services/publish', async () => {
 import handler from '@pages/api/publish/artifacts';
 
 const USER = 'user-1';
+// ?mine keeps org-tier pages only for orgs the caller is still in (the orgFind mock returns org-1).
+const MINE_SCOPE = {
+  deletedAt: null,
+  ownerId: USER,
+  $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: ['org-1'] } }],
+};
 
 /** A sentinel the visibility mock returns, so the default-branch case below can assert it stays
  *  sealed inside scope's OWN $and clause rather than flattened alongside the narrowing. */
@@ -100,7 +107,7 @@ describe('buildListQuery in the route pipeline', () => {
 
     const match = matchStage();
     expect(match.ownerId).toBeUndefined(); // never spread onto the top level
-    expect(match.$and).toEqual([{ deletedAt: null, ownerId: USER }, { tags: 'northwind' }]);
+    expect(match.$and).toEqual([MINE_SCOPE, { tags: 'northwind' }]);
   });
 
   it('cannot smuggle an authorization key into the narrowing, whatever the caller sends', async () => {

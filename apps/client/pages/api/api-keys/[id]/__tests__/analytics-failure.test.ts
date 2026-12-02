@@ -37,8 +37,8 @@ const setApiKey = vi.hoisted(() => vi.fn());
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { deleteApiKey, setApiKey },
-  counterService: { incrementUserCounter },
 }));
+vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   mongoose: {},

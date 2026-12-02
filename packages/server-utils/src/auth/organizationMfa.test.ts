@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IUserDocument } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ membership: vi.fn(), exists: vi.fn() }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: mocks.membership },
   Organization: { exists: mocks.exists },
 }));

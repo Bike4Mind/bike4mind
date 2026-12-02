@@ -32,6 +32,7 @@ import {
   fallbackLakeSettingsRepository,
   latticeModelRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
@@ -185,6 +186,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },

@@ -47,8 +47,8 @@ vi.mock('@bike4mind/server-utils/utils/orgAccess', async orig =>
   (await import('@server/generations/__test__/routeHarness')).orgAccessMock(orig)
 );
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('@bike4mind/services', async orig =>
-  (await import('@server/generations/__test__/routeHarness')).servicesMock(orig)
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).validateApiKeyMock(orig)
 );
 vi.mock('@bike4mind/database', async orig => ({
   ...(await (await import('@server/generations/__test__/routeHarness')).databaseMock(orig)),
@@ -58,6 +58,22 @@ vi.mock('@bike4mind/database', async orig => ({
     createOrUpdate: (...a: unknown[]) => mockCreateOrUpdate(...a),
   },
 }));
+vi.mock('@bike4mind/database/connect', async () =>
+  (await import('@server/generations/__test__/routeHarness')).connectMock()
+);
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).userModelMock(orig)
+);
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      findByKey: (...a: unknown[]) => mockFindByKey(...a),
+      createOrUpdate: (...a: unknown[]) => mockCreateOrUpdate(...a),
+    },
+  };
+});
 // The meter the route bills through; the reserve/settle internals are covered by meterPlatformCompletion.test.ts.
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', async orig => ({
   ...(await orig<typeof import('@bike4mind/server-utils/billing/meterPlatformCompletion')>()),

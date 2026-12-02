@@ -38,6 +38,7 @@ import {
   slackDevWorkspaceRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   scopedSettingsRepository,
 } from '@bike4mind/database';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
@@ -182,6 +183,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },

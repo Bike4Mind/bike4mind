@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import type { IQaRunDocument, QaRunSource, QaRunStatus } from '@bike4mind/common';
 
