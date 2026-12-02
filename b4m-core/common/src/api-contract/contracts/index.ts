@@ -54,6 +54,12 @@ import {
 } from './obligations.contract';
 import { registerPushTokenContract, unregisterPushTokenContract } from './pushTokens.contract';
 import {
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
+} from './installedApps.contract';
+import {
   registerRemoteHostContract,
   listRemoteHostsContract,
   deleteRemoteHostContract,
@@ -335,6 +341,10 @@ export const CONTRACTS: readonly EndpointContract[] = [
   updateObligationContract,
   registerPushTokenContract,
   unregisterPushTokenContract,
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
   registerRemoteHostContract,
   listRemoteHostsContract,
   deleteRemoteHostContract,
