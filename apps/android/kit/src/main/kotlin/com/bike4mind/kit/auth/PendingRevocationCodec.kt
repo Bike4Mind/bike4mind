@@ -1,12 +1,13 @@
 package com.bike4mind.kit.auth
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** Rewrites undated pending revocations once before the existing age limit can inspect them. */
 object PendingRevocationCodec {
     @Serializable
-    private data class Stored(val baseUrl: String, val refreshToken: String, val createdAt: Long? = null)
+    private data class Stored(val baseUrl: String, @SerialName("refresh") val refreshToken: String, val createdAt: Long? = null)
 
     private val json = Json { ignoreUnknownKeys = true }
 

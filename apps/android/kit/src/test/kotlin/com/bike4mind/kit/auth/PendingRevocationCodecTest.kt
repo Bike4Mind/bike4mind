@@ -6,7 +6,7 @@ import kotlin.test.assertFailsWith
 
 class PendingRevocationCodecTest {
     private val now = 1_800_000_000_000L
-    private val legacy = """[{"baseUrl":"https://legacy.example.test","refreshToken":"legacy"}]"""
+    private val legacy = """[{"baseUrl":"https://legacy.example.test","refresh":"legacy"}]"""
 
     @Test
     fun anUndatedQueueIsPersistedOnceBeforeItIsReturned() {
@@ -32,7 +32,7 @@ class PendingRevocationCodecTest {
 
     @Test
     fun mixedRecordsKeepTheExistingTimestampAndAgeLimit() {
-        val mixed = """[{"baseUrl":"https://legacy.example.test","refreshToken":"legacy"},{"baseUrl":"https://dated.example.test","refreshToken":"dated","createdAt":0}]"""
+        val mixed = """[{"baseUrl":"https://legacy.example.test","refresh":"legacy"},{"baseUrl":"https://dated.example.test","refresh":"dated","createdAt":0}]"""
         val loaded = PendingRevocationCodec.load(mixed, now, persist = {}, confirmPersisted = {})
         assertEquals(listOf(now, 0L), loaded.map { it.createdAtMillis })
         assertEquals(listOf(loaded.first()), PendingRevocation.bounded(loaded, now))
@@ -79,6 +79,15 @@ class PendingRevocationCodecTest {
         failing = false
         assertEquals(emptyList(), load())
         assertEquals(null, persisted)
+    }
+
+    @Test
+    fun aDatedQueueWrittenByTheAndroidStoreLoadsWithoutMigration() {
+        val written = """[{"baseUrl":"https://example.test","refresh":"token","createdAt":123}]"""
+        var confirmations = 0
+        val loaded = PendingRevocationCodec.load(written, now, persist = { error("Already dated") }, confirmPersisted = { confirmations++ })
+        assertEquals(listOf(PendingRevocation("https://example.test", "token", 123)), loaded)
+        assertEquals(1, confirmations)
     }
 
 }
