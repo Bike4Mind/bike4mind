@@ -12,6 +12,7 @@ import {
   ListProposalsResponseSchema,
   ListResearchConfigsResponseSchema,
   ListResearchRunsResponseSchema,
+  MoveResearchSiteRequestSchema,
   ProposalParamSchema,
   ResearchConfigParamSchema,
   ResearchConfigResponseSchema,
@@ -191,6 +192,46 @@ export const updateDataLakeResearchConfigContract = defineEndpoint({
     429: { description: RATE_LIMITED, schema: ApiErrorSchema },
   },
   codeSample: { ...codeSample, body: UPDATE_CONFIG_EXAMPLE },
+});
+
+const MOVE_SITE_EXAMPLE = { domain: 'example.com', list: 'blocked' };
+
+export const moveDataLakeResearchSiteContract = defineEndpoint({
+  method: 'post',
+  path: '/api/v1/data-lakes/{id}/research/configs/{config_id}/sites',
+  operationId: 'moveDataLakeResearchSite',
+  summary: 'Move a site between research lists',
+  description:
+    "Puts one site on a config's Always use (`trusted`), Ask me first (`review`) or Never use (`blocked`) " +
+    'list, taking it off the other two, or takes it off all three (`none`). Only the three lists change, so ' +
+    'one site can be moved without resending the rest of the config. A move that changes nothing succeeds ' +
+    "and records nothing. Each move appears in the lake's History and can usually be undone there.",
+  tags: ['Data Lake Research'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_WRITE_API_KEY_SCOPES,
+  pathParams: ResearchConfigParamSchema,
+  request: MoveResearchSiteRequestSchema,
+  requestExample: MOVE_SITE_EXAMPLE,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'The config with its updated lists.', schema: ResearchConfigResponseSchema },
+    400: {
+      description:
+        'The move is refused and nothing changed. The message says why: `domain` is not a site address, the ' +
+        'target list already holds its maximum, a parent domain is on Never use and already covers the site, ' +
+        'the move would leave the config with no site it may search, or it would let unreviewed results in ' +
+        'from a site that is not safe to admit automatically.',
+      schema: ApiErrorSchema,
+    },
+    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    404: {
+      description: `${NOT_VISIBLE_LAKE} The same 404 answers a config that does not exist in this lake.`,
+      schema: ApiErrorSchema,
+    },
+    422: { description: BODY_422, schema: ApiErrorSchema },
+    429: { description: RATE_LIMITED, schema: ApiErrorSchema },
+  },
+  codeSample: { ...codeSample, body: MOVE_SITE_EXAMPLE },
 });
 
 export const deleteDataLakeResearchConfigContract = defineEndpoint({

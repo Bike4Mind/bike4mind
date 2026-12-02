@@ -1022,6 +1022,7 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       search?: string;
       limit?: number;
       offset?: number;
+      after?: { name: string; id: string };
       grantedLakeIds?: string[];
       orgGrantedLakes?: Record<string, string[]>;
       supersededOwnLakeIds?: string[];
@@ -1084,13 +1085,28 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
 
     // total is the unpaged count so the UI can show "showing X of Y" and drive load-more.
     const total = await this.dataLakeModel.countDocuments(filter);
+    // A keyset page continues the (name, _id) sort below, so it neither skips nor repeats a lake
+    // when the catalog changes between pages. An unusable id yields an empty page.
+    let pageFilter = filter;
+    if (opts?.after) {
+      const [afterId] = usableObjectIds([opts.after.id], 'DataLakeModel.findPublicLakes');
+      if (!afterId) return { lakes: [], total };
+      const name = opts.after.name;
+      pageFilter = {
+        ...filter,
+        $and: [
+          ...((filter.$and as Record<string, unknown>[] | undefined) ?? []),
+          { $or: [{ name: { $gt: name } }, { name, _id: { $gt: afterId } }] },
+        ],
+      };
+    }
     // `_id` breaks name ties so the ordering is total: without it, same-named lakes have no
     // stable order under skip/limit, and one could appear on two pages or be skipped between them.
     const results = await this.dataLakeModel
-      .find(filter)
+      .find(pageFilter)
       .select(LIST_PROJECTION)
       .sort({ name: 1, _id: 1 })
-      .skip(offset)
+      .skip(opts?.after ? 0 : offset)
       .limit(limit);
     return { lakes: results.map(r => r.toJSON() as IDataLakeDocument), total };
   }

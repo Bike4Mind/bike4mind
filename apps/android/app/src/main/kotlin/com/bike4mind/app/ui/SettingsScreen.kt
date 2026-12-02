@@ -94,7 +94,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = { TextButton(onClick = onBack) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("settings-back-btn")) },
             )
         },
     ) { padding ->

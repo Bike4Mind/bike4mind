@@ -17,6 +17,7 @@ import {
 } from '@client/app/hooks/data/admin';
 import { WafTrafficOverview } from './SecurityDashboard/WafTrafficOverview';
 import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
+import { AbuseControlsView } from './SecurityDashboard/AbuseControlsView';
 import { IncidentView } from './SecurityDashboard/IncidentView';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
 import { ProwlerScanRequestProvider, useProwlerScanRequest } from './SecurityDashboard/ProwlerScanRequest';
@@ -24,6 +25,7 @@ import { useSecurityDashboardSearch } from './SecurityDashboard/useSecurityDashb
 import { SECURITY_VIEWS, type SecurityScan, type SecurityView } from './securityDashboardSearch';
 import {
   AdminPageHeader,
+  AdminPermissionAction,
   ErrorState,
   LoadingState,
   SegmentedControl,
@@ -108,16 +110,21 @@ const SecurityWebTab = () => {
               No website security scan has been recorded yet for this stage.
             </Typography>
           </Box>
-          <Button
-            variant="soft"
-            color="primary"
-            size="sm"
-            onClick={() => runWebScan.mutate()}
-            loading={runWebScan.isPending}
-            data-testid="web-security-run-scan-btn"
-          >
-            Run Website Scan
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                disabled={blocked}
+                variant="soft"
+                color="primary"
+                size="sm"
+                onClick={() => runWebScan.mutate()}
+                loading={runWebScan.isPending}
+                data-testid="web-security-run-scan-btn"
+              >
+                Run Website Scan
+              </Button>
+            )}
+          </AdminPermissionAction>
         </Stack>
         <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md', bgcolor: 'background.surface' }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
@@ -134,17 +141,21 @@ const SecurityWebTab = () => {
                 </Typography>
               )}
             </Box>
-            <Switch
-              checked={schedule?.enabled ?? false}
-              onChange={e => {
-                if (!updateSchedule.isPending) {
-                  updateSchedule.mutate({ enabled: e.target.checked });
-                }
-              }}
-              disabled={updateSchedule.isPending}
-              aria-label="Weekly Automated Scan"
-              data-testid="web-security-schedule-toggle"
-            />
+            <AdminPermissionAction requirement="settings:manage">
+              {blocked => (
+                <Switch
+                  checked={schedule?.enabled ?? false}
+                  onChange={e => {
+                    if (!updateSchedule.isPending) {
+                      updateSchedule.mutate({ enabled: e.target.checked });
+                    }
+                  }}
+                  disabled={blocked || updateSchedule.isPending}
+                  aria-label="Weekly Automated Scan"
+                  data-testid="web-security-schedule-toggle"
+                />
+              )}
+            </AdminPermissionAction>
           </Stack>
         </Sheet>
       </Stack>
@@ -177,17 +188,21 @@ const SecurityWebTab = () => {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center">
-          <Button
-            variant="soft"
-            color="primary"
-            size="sm"
-            onClick={handleRunScan}
-            loading={runWebScan.isPending}
-            disabled={cooldownActive || runWebScan.isPending}
-            data-testid="web-security-run-scan-btn"
-          >
-            Run Website Scan
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                variant="soft"
+                color="primary"
+                size="sm"
+                onClick={handleRunScan}
+                loading={runWebScan.isPending}
+                disabled={blocked || cooldownActive || runWebScan.isPending}
+                data-testid="web-security-run-scan-btn"
+              >
+                Run Website Scan
+              </Button>
+            )}
+          </AdminPermissionAction>
           <Chip
             variant="soft"
             color={statusColorMap[snapshot.status]}
@@ -222,17 +237,21 @@ const SecurityWebTab = () => {
               </Typography>
             )}
           </Box>
-          <Switch
-            checked={schedule?.enabled ?? false}
-            onChange={e => {
-              if (!updateSchedule.isPending) {
-                updateSchedule.mutate({ enabled: e.target.checked });
-              }
-            }}
-            disabled={updateSchedule.isPending}
-            aria-label="Weekly Automated Scan"
-            data-testid="web-security-schedule-toggle"
-          />
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Switch
+                checked={schedule?.enabled ?? false}
+                onChange={e => {
+                  if (!updateSchedule.isPending) {
+                    updateSchedule.mutate({ enabled: e.target.checked });
+                  }
+                }}
+                disabled={blocked || updateSchedule.isPending}
+                aria-label="Weekly Automated Scan"
+                data-testid="web-security-schedule-toggle"
+              />
+            )}
+          </AdminPermissionAction>
         </Stack>
       </Sheet>
 
@@ -613,17 +632,21 @@ const InfrastructureBaselineSubTab = ({ initialSnapshot }: { initialSnapshot?: S
               No cloud security scan has been recorded yet for this stage.
             </Typography>
           </Box>
-          <Button
-            variant="soft"
-            color="primary"
-            size="sm"
-            onClick={runCloudScan.start}
-            disabled={runCloudScan.pending || runCloudScan.queued}
-            loading={runCloudScan.pending}
-            data-testid="cloud-security-run-scan-btn"
-          >
-            {runCloudScan.queued ? 'Cloud scan queued' : 'Run Cloud Scan'}
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                variant="soft"
+                color="primary"
+                size="sm"
+                onClick={runCloudScan.start}
+                disabled={blocked || runCloudScan.pending || runCloudScan.queued}
+                loading={runCloudScan.pending}
+                data-testid="cloud-security-run-scan-btn"
+              >
+                {runCloudScan.queued ? 'Cloud scan queued' : 'Run Cloud Scan'}
+              </Button>
+            )}
+          </AdminPermissionAction>
         </Stack>
         <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md', bgcolor: 'background.surface' }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
@@ -640,17 +663,21 @@ const InfrastructureBaselineSubTab = ({ initialSnapshot }: { initialSnapshot?: S
                 </Typography>
               )}
             </Box>
-            <Switch
-              checked={schedule?.enabled ?? false}
-              onChange={e => {
-                if (!updateSchedule.isPending) {
-                  updateSchedule.mutate({ enabled: e.target.checked });
-                }
-              }}
-              disabled={updateSchedule.isPending}
-              aria-label="Weekly Automated Scan"
-              data-testid="cloud-security-schedule-toggle"
-            />
+            <AdminPermissionAction requirement="settings:manage">
+              {blocked => (
+                <Switch
+                  checked={schedule?.enabled ?? false}
+                  onChange={e => {
+                    if (!updateSchedule.isPending) {
+                      updateSchedule.mutate({ enabled: e.target.checked });
+                    }
+                  }}
+                  disabled={blocked || updateSchedule.isPending}
+                  aria-label="Weekly Automated Scan"
+                  data-testid="cloud-security-schedule-toggle"
+                />
+              )}
+            </AdminPermissionAction>
           </Stack>
         </Sheet>
       </Stack>
@@ -674,19 +701,23 @@ const InfrastructureBaselineSubTab = ({ initialSnapshot }: { initialSnapshot?: S
           7 baseline checks across IAM, S3, CloudTrail, EC2, and Secrets Manager.
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
-          <Button
-            variant="soft"
-            color="primary"
-            size="sm"
-            onClick={() => {
-              if (!cooldownActive) runCloudScan.start();
-            }}
-            loading={runCloudScan.pending}
-            disabled={cooldownActive || runCloudScan.pending || runCloudScan.queued}
-            data-testid="cloud-security-run-scan-btn"
-          >
-            {runCloudScan.queued ? 'Cloud scan queued' : 'Run Cloud Scan'}
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                variant="soft"
+                color="primary"
+                size="sm"
+                onClick={() => {
+                  if (!cooldownActive) runCloudScan.start();
+                }}
+                loading={runCloudScan.pending}
+                disabled={blocked || cooldownActive || runCloudScan.pending || runCloudScan.queued}
+                data-testid="cloud-security-run-scan-btn"
+              >
+                {runCloudScan.queued ? 'Cloud scan queued' : 'Run Cloud Scan'}
+              </Button>
+            )}
+          </AdminPermissionAction>
           <Chip
             variant="soft"
             color={statusColorMap[snapshot.status]}
@@ -713,15 +744,19 @@ const InfrastructureBaselineSubTab = ({ initialSnapshot }: { initialSnapshot?: S
               </Typography>
             )}
           </Box>
-          <Switch
-            checked={schedule?.enabled ?? false}
-            onChange={e => {
-              if (!updateSchedule.isPending) updateSchedule.mutate({ enabled: e.target.checked });
-            }}
-            disabled={updateSchedule.isPending}
-            aria-label="Weekly Automated Scan"
-            data-testid="cloud-security-schedule-toggle"
-          />
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Switch
+                checked={schedule?.enabled ?? false}
+                onChange={e => {
+                  if (!updateSchedule.isPending) updateSchedule.mutate({ enabled: e.target.checked });
+                }}
+                disabled={blocked || updateSchedule.isPending}
+                aria-label="Weekly Automated Scan"
+                data-testid="cloud-security-schedule-toggle"
+              />
+            )}
+          </AdminPermissionAction>
         </Stack>
       </Sheet>
 
@@ -796,18 +831,22 @@ const ProwlerAuditSubTab = () => {
             ✓ Prowler scan queued — results will appear here in approximately 10 minutes.
           </Typography>
         ) : (
-          <Button
-            variant="soft"
-            color="primary"
-            size="sm"
-            onClick={handleRunProwler}
-            loading={runProwler.pending}
-            disabled={cooldownActive}
-            data-testid="prowler-run-scan-btn"
-            sx={{ alignSelf: 'flex-start' }}
-          >
-            {cooldownActive ? `Cooldown active (${hoursRemaining}h remaining)` : 'Run Prowler Scan'}
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                variant="soft"
+                color="primary"
+                size="sm"
+                onClick={handleRunProwler}
+                loading={runProwler.pending}
+                disabled={blocked || cooldownActive}
+                data-testid="prowler-run-scan-btn"
+                sx={{ alignSelf: 'flex-start' }}
+              >
+                {cooldownActive ? `Cooldown active (${hoursRemaining}h remaining)` : 'Run Prowler Scan'}
+              </Button>
+            )}
+          </AdminPermissionAction>
         )}
         {dispatchError && (
           <Typography level="body-xs" sx={{ color: 'danger.600' }}>
@@ -843,17 +882,21 @@ const ProwlerAuditSubTab = () => {
               ✓ Scan queued (~10 min)
             </Typography>
           ) : (
-            <Button
-              variant="soft"
-              color="primary"
-              size="sm"
-              onClick={handleRunProwler}
-              loading={runProwler.pending}
-              disabled={cooldownActive}
-              data-testid="prowler-run-scan-btn"
-            >
-              {cooldownActive ? `Cooldown active (${hoursRemaining}h remaining)` : 'Run Prowler Scan'}
-            </Button>
+            <AdminPermissionAction requirement="settings:manage">
+              {blocked => (
+                <Button
+                  variant="soft"
+                  color="primary"
+                  size="sm"
+                  onClick={handleRunProwler}
+                  loading={runProwler.pending}
+                  disabled={blocked || cooldownActive}
+                  data-testid="prowler-run-scan-btn"
+                >
+                  {cooldownActive ? `Cooldown active (${hoursRemaining}h remaining)` : 'Run Prowler Scan'}
+                </Button>
+              )}
+            </AdminPermissionAction>
           )}
           <Chip
             variant="soft"
@@ -968,6 +1011,7 @@ const VIEW_TABS: readonly ViewTab[] = [
   { id: 'incident', label: 'Incident' },
   { id: 'firewall', label: 'Firewall' },
   { id: 'scans', label: 'Scans' },
+  { id: 'abuse-controls', label: 'Abuse controls' },
 ];
 
 const isSecurityView = (id: string): id is SecurityView => SECURITY_VIEWS.some(view => view === id);
@@ -989,17 +1033,23 @@ const SecurityDashboardContent: React.FC = () => {
     <Stack gap={ADMIN_REGION_GAP} sx={{ minWidth: 0 }} data-testid="security-dashboard-root">
       <AdminPageHeader
         title="Security"
-        description="Live incident signals, firewall traffic and scan results."
+        description="Live incident signals, firewall traffic, scan results and every abuse control."
         actions={
           <>
-            <Button
-              variant="outlined"
-              color="neutral"
-              onClick={() => void openSecuritySettings()}
-              data-testid="security-dashboard-settings-btn"
-            >
-              Security settings
-            </Button>
+            {/* Same permission as the Settings tab it opens (adminTabPermissions). */}
+            <AdminPermissionAction requirement="settings:manage">
+              {blocked => (
+                <Button
+                  disabled={blocked}
+                  variant="outlined"
+                  color="neutral"
+                  onClick={() => void openSecuritySettings()}
+                  data-testid="security-dashboard-settings-btn"
+                >
+                  Security settings
+                </Button>
+              )}
+            </AdminPermissionAction>
             <ContextHelpButton helpId="admin/security-dashboard" tooltipText="Security dashboard help" />
           </>
         }
@@ -1020,6 +1070,7 @@ const SecurityDashboardContent: React.FC = () => {
         </Box>
       )}
       {view === 'scans' && <ScansView scan={scan} onSelectScan={setScan} />}
+      {view === 'abuse-controls' && <AbuseControlsView />}
     </Stack>
   );
 };

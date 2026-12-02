@@ -4,6 +4,7 @@ import { fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
 import {
   accountLine,
   failureMessage,
+  failureNextStep,
   failureTitle,
   formatLastSeen,
   hostActions,
@@ -14,7 +15,6 @@ import {
   hostStatusView,
   sendBlockAction,
   sendBlockedReason,
-  sshCommand,
   updateAvailable,
 } from './hostPresentation';
 
@@ -125,7 +125,7 @@ describe('hostStatusView', () => {
     expect(hostStatusView({ status: 'failed', failure }, '2.0.0', NOW)).toMatchObject({
       label: 'Failed',
       tone: 'danger',
-      detail: 'SSH could not connect',
+      detail: 'SSH sign-in was refused',
     });
   });
 });
@@ -167,6 +167,12 @@ describe('failure text', () => {
     expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
   });
 
+  it('names an old ssh on this computer, with an update or a terminal as the next step', () => {
+    const tooOld = { kind: 'sshTooOldForHostKeys' as const, detail: 'too old', stderrTail: '' };
+    expect(failureTitle(tooOld)).toBe("This computer's ssh is too old for Desktop to check host keys");
+    expect(failureNextStep(tooOld)).toMatch(/^Update OpenSSH on this computer to 7\.6 or newer.*ssh in a terminal/);
+  });
+
   it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
     const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
     expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
@@ -190,8 +196,20 @@ describe('failure text', () => {
     expect(failureMessage(failure, 'local')).toBe(failureMessage(failure));
   });
 
-  it('builds the command to reproduce it', () => {
-    expect(sshCommand('devbox')).toBe('ssh devbox');
+  it('names a recognised ssh failure and its one next step, and keeps the generic title otherwise', () => {
+    const ssh = (stderrTail: string) => ({ kind: 'sshFailed' as const, detail: 'x', stderrTail });
+    const unknownKey = ssh('No ED25519 host key is known for devbox and you have requested strict checking.');
+    expect(failureTitle(unknownKey)).toBe("This machine's host key is not trusted yet");
+    expect(failureNextStep(unknownKey)).toMatch(/Review its host key/);
+    const changed = ssh('WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.');
+    expect(failureTitle(changed)).toBe("This machine's host key has changed");
+    expect(failureNextStep(changed)).toMatch(/will not connect/);
+    expect(failureTitle(ssh('kex_exchange_identification: read: Connection reset'))).toBe('SSH could not connect');
+    expect(failureNextStep(ssh('kex_exchange_identification: read: Connection reset'))).toMatch(/own message/);
+    expect(failureMessage(ssh('debug1: x\nkex_exchange_identification: read: Connection reset\u001b[0m'))).toBe(
+      'kex_exchange_identification: read: Connection reset'
+    );
+    expect(failureNextStep({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toBeNull();
   });
 });
 

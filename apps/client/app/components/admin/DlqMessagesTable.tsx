@@ -28,6 +28,7 @@ import { ADMIN_REASON_PRESETS } from './shared/adminReason';
 import { FailureChip, failureText, REPLAY_CHIP, UNKNOWN_REPLAY_CHIP } from './DlqMessageDrawer';
 import { DlqRecommendation } from './DlqRecommendation';
 import { DlqTriageRecommendation } from './DlqTriageRecommendation';
+import { DlqFixAttach } from './DlqFixAttach';
 import { DLQ_SEARCH_KEYS } from './dlqSearch';
 import { defaultDiscardReason, rememberDiscardReason, toDlqRows, type DlqRow } from './dlqGroups';
 import { formatDuration, formatExpiresIn, getDlqExpiry } from './dlqExpiry';
@@ -166,6 +167,9 @@ const COLUMNS: readonly DataColumn<Row>[] = [
       <Stack gap={1}>
         <DlqRecommendation message={row} />
         <DlqTriageRecommendation queueLabel={row.queueLabel} messageId={row.messageId} />
+        {row.failure?.source === 'recorded' && row.failure.category === 'bug' && (
+          <DlqFixAttach queueLabel={row.queueLabel} messageId={row.messageId} />
+        )}
       </Stack>
     ),
   },

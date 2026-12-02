@@ -21,6 +21,8 @@ import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRa
 import { paginateById } from '@server/utils/cursorPagination';
 import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { loadRegistryLakeStats, toPublicDataLake } from '@server/dataLakes/toPublicDataLake';
+import { lakeAccessReason } from '@server/dataLakes/lakeAccessReason';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 
 const CURSOR_SCOPE = 'v1.data-lakes';
 
@@ -52,12 +54,17 @@ const handler = nextRouteForContract(listDataLakesContract, {
     const documents: IDataLakeDocument[] =
       dbLakeIds.length > 0 ? await dataLakeRepository.find({ _id: { $in: dbLakeIds } }) : [];
     const documentsById = new Map(documents.map(doc => [doc.id, doc]));
+    // Labels only: unlike GET /api/data-lakes, an unfollowed public lake stays on this list.
+    const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
 
     const data = await Promise.all(
       page.items.map(async lake => {
         const liveStats = await loadRegistryLakeStats(lake, { fabFiles: fabFileRepository, logger: req.logger });
         // `canManage` is the list's own grant-aware flag (canManageLake over one batched grant read).
-        return toPublicDataLake(documentsById.get(lake.id) ?? lake, liveStats, lake.canManage === true);
+        return toPublicDataLake(documentsById.get(lake.id) ?? lake, liveStats, lake.canManage === true, {
+          reason: lakeAccessReason(lake, caller),
+          isFollowed: followedLakeIds?.includes(lake.id),
+        });
       })
     );
 

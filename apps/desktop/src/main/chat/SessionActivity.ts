@@ -71,6 +71,11 @@ export class SessionActivity {
     return this.replying.has(sessionId) || this.preparing.has(sessionId) ? 'processing' : 'done';
   }
 
+  /** Whether a turn is being set up or a reply is running, whatever the user is being asked meanwhile. */
+  turnInProgress(sessionId: string): boolean {
+    return this.replying.has(sessionId) || this.preparing.has(sessionId);
+  }
+
   /** What a 'needs-action' session is waiting on, for the notice its parent gets; undefined when it waits on nothing. */
   waitingReason(sessionId: string): 'approval' | 'decision' | 'message' | undefined {
     if ((this.awaiting.get(sessionId) ?? 0) > 0) return 'approval';

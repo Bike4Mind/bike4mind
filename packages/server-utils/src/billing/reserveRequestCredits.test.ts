@@ -61,6 +61,9 @@ vi.mock('@bike4mind/database', () => ({
     personalSpendSince: async () => [],
   },
 }));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 const checkDailyCap = vi.hoisted(() => vi.fn());
 vi.mock('./freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: checkDailyCap }));
 vi.mock('@bike4mind/services', async () => {

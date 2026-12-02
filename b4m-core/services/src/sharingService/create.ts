@@ -28,9 +28,12 @@ import {
   MAX_ORG_LINK_AVAILABLE,
   MAX_INVITE_ALLOWED_DOMAINS,
   INVITE_HOSTNAME_PATTERN as HOSTNAME_PATTERN,
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
 import { pendingOrgInviteRecipients, pendingSpaceInviteRecipients } from './orgSeatReservations';
-import { BadRequestError, ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { assertCanManageOrgGroups } from '../organizationService/groupMembership';
 import { assertContentInvitePolicy } from './organizationPolicy';

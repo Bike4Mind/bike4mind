@@ -35,6 +35,21 @@ vi.mock('@bike4mind/services', () => ({
     resolveAddressedInvite: mocks.resolveAddressedInvite,
   },
 }));
+vi.mock('@bike4mind/services/sharingService', () => ({ resolveAddressedInvite: mocks.resolveAddressedInvite }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: { findById: vi.fn().mockResolvedValue(null) },
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: vi.fn(async () => false) }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),

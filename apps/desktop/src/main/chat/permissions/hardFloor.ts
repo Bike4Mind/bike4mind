@@ -363,8 +363,8 @@ const FORCE_OPTION = /^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|
 
 /**
  * A forced push whose destinations are not all plainly named branches the agent may rewrite: a
- * default-like branch, a pattern, a qualified ref, HEAD, or no destination at all (git then picks
- * one the scan cannot see). `push` is the target the scan read, when it read one.
+ * default-like branch, a pattern, a qualified ref, HEAD, a word filled at run time, or no destination
+ * at all (git then picks one the scan cannot see). `push` is the target the scan read, when it read one.
  */
 function forcesSharedBranch(
   push: { destinations: readonly string[]; force: boolean } | undefined,
@@ -390,6 +390,8 @@ function forcesSharedBranch(
       branch === '@' ||
       branch === 'HEAD' ||
       branch.includes('*') ||
+      // A word the shell fills at run time may name any branch.
+      /[$`]/.test(branch) ||
       /^(refs|heads|remotes|tags)\//.test(branch) ||
       SHARED_BRANCHES.test(branch)
     );

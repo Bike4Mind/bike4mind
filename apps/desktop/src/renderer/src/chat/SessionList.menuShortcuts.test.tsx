@@ -71,7 +71,6 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onToggleCollapsed={() => {}}
           onSelect={() => {}}
           onCreate={() => {}}
-          onOpenArtifacts={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
           onDelete={handlers.onDelete ?? (() => {})}

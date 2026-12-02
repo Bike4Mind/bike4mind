@@ -1,5 +1,4 @@
-import { ISessionRepository, IUserRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { ISessionRepository, IUserRepository, NotFoundError, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const getSessionSchema = z.object({

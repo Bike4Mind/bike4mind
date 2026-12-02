@@ -14,13 +14,22 @@ import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView } from '../
 import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunningWork';
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
-import { useHostAlias } from '../host/useSshAliases';
+import { useHostRoute } from '../host/useSshAliases';
 import { useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
 /** Everything the panel does not offer: Add and Remove belong to Settings > Connections. */
-const PANEL_ACTIONS = ['connect', 'reconnect', 'disconnect', 'update', 'signIn', 'signInApp', 'install'] as const;
+const PANEL_ACTIONS = [
+  'connect',
+  'reconnect',
+  'disconnect',
+  'update',
+  'signIn',
+  'signInApp',
+  'install',
+  'reviewHostKey',
+] as const;
 
 function PanelRow({ label, value, testId }: { label: string; value: string; testId: string }) {
   return (
@@ -43,7 +52,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
   const desktopVersion = useDesktopVersion();
   const now = useNow();
   const operation = useHostOperation(entry.hostId);
-  const alias = useHostAlias(entry);
+  const route = useHostRoute(entry);
   // The panel only exists while open, so this asks the host once per opening.
   const running = useHostRunningWork(entry.hostId, entry.state.status === 'connected');
   const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
@@ -71,9 +80,9 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
         </Typography>
       )}
       {state.status === 'failed' && (
-        <HostErrorDetail failure={state.failure} hostKind={entry.kind} alias={alias} testId="host-panel-failure" />
+        <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
-      <HostOperationNotice operation={operation} alias={alias} testId="host-panel-operation" />
+      <HostOperationNotice operation={operation} route={route} testId="host-panel-operation" />
       <Divider />
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>

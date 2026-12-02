@@ -17,6 +17,10 @@ import type { TutorialStepProps } from '../types';
  * keeps and what leaving the notebook restores (see `selectSessionModel` and `partialize` in LLMContext). That
  * holds however the walk ends, reload included, because the default is never written. The notebook keeps the
  * pick through its server-side `lastUsedModel`.
+ *
+ * Leaving the step (Skip, a jump, pausing, or a pick) closes the picker and the per-model details dialog if either
+ * is still open, or they would cover the next card. A pick is not enough to assume both are shut: clicking a model
+ * card closes the picker itself, but "Use this model" on the details screen commits without closing either.
  */
 type LLMState = ReturnType<typeof useLLM.getState>;
 
@@ -52,6 +56,15 @@ export function ModelSwitchStep({ complete, setAnchor, markDone }: TutorialStepP
         keepPriorDefault(state, prior);
         if (!isImageModel(state.model)) completeRef.current();
       }),
+    []
+  );
+  useEffect(
+    () => () => {
+      const settings = useAdvancedAISettings.getState();
+      // The two dialogs are independent flags on one store, so closing the picker does not close the details screen.
+      if (settings.modelDetailsOpen) settings.setModelDetailsOpen(false);
+      if (settings.showAdvancedSettings) settings.setShowAdvancedSettings(false);
+    },
     []
   );
 

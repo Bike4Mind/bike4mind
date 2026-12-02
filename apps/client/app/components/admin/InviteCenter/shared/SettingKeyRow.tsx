@@ -17,10 +17,19 @@ type SettingKeyRowProps = {
   testIdPrefix: string;
   derived?: string | null;
   lockedNote?: string;
+  hideAbuseBadge?: boolean;
 };
 
 /** One setting editor with its current and default value, for pages that edit a fixed list of keys. */
-export function SettingKeyRow({ settingKey, stored, index, testIdPrefix, derived, lockedNote }: SettingKeyRowProps) {
+export function SettingKeyRow({
+  settingKey,
+  stored,
+  index,
+  testIdPrefix,
+  derived,
+  lockedNote,
+  hideAbuseBadge,
+}: SettingKeyRowProps) {
   const setting = settingsMap[settingKey];
   const current = stored ?? setting.defaultValue;
   return (
@@ -31,6 +40,7 @@ export function SettingKeyRow({ settingKey, stored, index, testIdPrefix, derived
       setting={setting}
       defaultValue={current}
       lockedNote={lockedNote}
+      hideAbuseBadge={hideAbuseBadge}
       valueHelper={
         <>
           <Typography

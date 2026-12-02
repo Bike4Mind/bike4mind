@@ -10,8 +10,8 @@ import {
   isOrgMember,
   isSpaceManager,
   isSpaceMember,
+  ForbiddenError,
 } from '@bike4mind/common';
-import { ForbiddenError } from '@bike4mind/utils';
 import { assertCanManageOrgGroups } from '../organizationService/groupMembership';
 
 export interface InviteTypeAuthAdapters {

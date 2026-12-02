@@ -40,6 +40,20 @@ export function shouldShowNewUserWelcome({ sessionsLoaded, sessionCount, dismiss
 }
 
 /**
+ * The welcome cannot yet tell whether it, and the tour offer on it, will show: its notebooks are loading, or it would
+ * show but the admin settings that enable the offer have not landed. What's New waits while this holds.
+ */
+export function isNewUserWelcomeDeciding({
+  sessionsLoaded,
+  sessionCount,
+  dismissed,
+  adminSettingsLanded,
+}: WelcomeGateArgs & { adminSettingsLanded: boolean }): boolean {
+  if (dismissed) return false;
+  return !sessionsLoaded || (sessionCount === 0 && !adminSettingsLanded);
+}
+
+/**
  * A spent balance replaces the composer (CreditsWarning), so "type your own below" and the
  * starters, which send straight away, would lead nowhere.
  */

@@ -41,7 +41,7 @@ const db = vi.hoisted(() => ({
   users: { findByIds: vi.fn() },
   claims: { countBySpace: vi.fn(), listBySpace: vi.fn() },
 }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: db.orgs }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: db.orgs }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: db.orgs,
   spaceRepository: db.spaces,

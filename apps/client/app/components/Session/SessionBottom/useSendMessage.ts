@@ -461,7 +461,7 @@ export function useSendMessage({
       });
     }
 
-    // Host-managed first-message creation (e.g. /opti's TREATED OptiHashi session).
+    // Host-managed first-message creation (e.g. /opti's treated workspace session).
     // When there is no active session and a host route has registered a session factory
     // (useSessionRouter.hostCreateSession), delegate creation to it instead of falling
     // through to the server's generic getOrCreateSession path - which would mint a

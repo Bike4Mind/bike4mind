@@ -6,8 +6,8 @@ import {
   type MinimumClientVersions,
   type SettingKey,
 } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 
 /**
  * The client-version gate every contract transport runs (CONVENTIONS.md section 9):

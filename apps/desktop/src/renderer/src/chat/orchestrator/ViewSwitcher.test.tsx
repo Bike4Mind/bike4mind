@@ -12,6 +12,7 @@ import {
   RESET_LAYOUT,
   fitMenuToViewport,
   menuMaxHeight,
+  isComposerToggle,
   isFocusToggle,
   isViewReset,
   stepView,
@@ -65,6 +66,16 @@ describe('isFocusToggle', () => {
     expect(isFocusToggle(shortcut('KeyF', { shiftKey: false }))).toBe(false);
     expect(isFocusToggle(shortcut('KeyF', { altKey: true }))).toBe(false);
     expect(isFocusToggle(shortcut('KeyG'))).toBe(false);
+  });
+});
+
+describe('isComposerToggle', () => {
+  it('matches Mod+Shift+M only', () => {
+    expect(isComposerToggle(shortcut('KeyM'))).toBe(true);
+    expect(isComposerToggle(shortcut('KeyM', { shiftKey: false }))).toBe(false);
+    expect(isComposerToggle(shortcut('KeyM', { altKey: true }))).toBe(false);
+    expect(isComposerToggle(shortcut('KeyM', { metaKey: false, ctrlKey: false }))).toBe(false);
+    expect(isComposerToggle(shortcut('KeyF'))).toBe(false);
   });
 });
 

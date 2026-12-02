@@ -11,8 +11,9 @@ import {
   ISessionRepository,
   IUserDocument,
   SessionUpdateRequestSchema,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
 import { sessionGroundsOnNoLake } from '../dataLakeService/narrowLakeAccessToSession';
 import { deriveRetrievalTagsFromFiles, type DeriveRetrievalTagsAdapters } from './deriveRetrievalTags';
 import { resolveLakeScopeForcedRetrieval } from './resolveLakeScopeForcedRetrieval';
@@ -20,8 +21,8 @@ import {
   filterAccessibleKnowledgeIds,
   type FilterAccessibleKnowledgeIdsAdapters,
 } from './filterAccessibleKnowledgeIds';
-import { secureParameters } from '@bike4mind/utils';
-import { BaseStorage, getCachedSignedUrl } from '@bike4mind/utils';
+import { BaseStorage } from '@bike4mind/fab-pipeline/storage';
+import { getCachedSignedUrl } from '@bike4mind/utils/cachedSignedUrl';
 import uniq from 'lodash/uniq.js';
 import { z } from 'zod';
 

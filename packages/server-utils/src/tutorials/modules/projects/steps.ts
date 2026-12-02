@@ -31,15 +31,21 @@ export const PROJECTS_STEPS: TutorialStep[] = [
     type: 'guided-point',
     placement: 'left',
     avoid: '[data-testid="create-project-submit-btn"]',
-    params: { fill: { testid: 'name-input', value: 'Website refresh' }, completeWhen: { route: '^/projects/[^/]+' } },
+    // A rerun of the tutorial finds the earlier run's project, so the sample name takes a free suffix.
+    params: {
+      fill: { testid: 'name-input', value: 'Website refresh', uniqueAmong: 'projects' },
+      completeWhen: { route: '^/projects/[^/]+' },
+    },
     title: 'Name it',
-    body: 'A sample name, Website refresh, is filled in. Change it if you like, then press Create Project.',
+    body: 'A sample name is filled in. Change it if you like, then press Create Project.',
   },
   {
     id: 'projects-files-tab',
     type: 'point',
     anchor: 'project-tab-files',
     placement: 'below',
+    // Once File Browser opens over the tab, the card docks clear of the button that adds the picked file.
+    avoid: '[data-testid="file-browser-add-files-btn"]',
     title: 'Add a file',
     body: 'Open Project Files and press File Browser, then press Next.',
   },
@@ -57,6 +63,7 @@ export const PROJECTS_STEPS: TutorialStep[] = [
     type: 'point',
     anchor: 'project-tab-notebooks',
     placement: 'below',
+    avoid: '[data-testid="generic-add-items-submit-btn"]',
     title: 'Bring in this notebook',
     body: 'Open Notebooks and press Add Notebooks, then press Next.',
   },
