@@ -25,7 +25,11 @@ vi.mock('@server/middlewares/baseApi', () => {
 
 const createProject = vi.hoisted(() => vi.fn(async () => ({ id: 'p1', name: 'n', description: 'd' })));
 vi.mock('@bike4mind/services', () => ({ projectService: { createProject } }));
+vi.mock('@bike4mind/services/projectService', () => ({ createProject }));
 vi.mock('@bike4mind/database', () => ({ projectRepository: {}, fabFileRepository: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn(async () => {}) }));
 
 import '@pages/api/projects/index';

@@ -1,16 +1,19 @@
 import defineAbilitiesFor, { Ability } from '../auth/ability';
 import { accessibleBy } from '@casl/mongoose';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { compareMongoIds } from '@bike4mind/db-core';
+import { favoriteRepository } from '@bike4mind/database/models/content/FavoriteModel';
 import {
-  agentRepository,
-  cacheRepository,
-  compareMongoIds,
-  favoriteRepository,
-  mongoose,
   Session,
-  fabFileRepository,
-  projectRepository,
-  userRepository,
-} from '@bike4mind/database';
+  Session as SessionModel,
+  sessionListFilterQuery,
+  sessionRepository,
+} from '@bike4mind/database/models/auth/SessionModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { User, IUserObject, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import type mongoose from 'mongoose';
 import { NotFoundError } from '../utils/errors';
 import { getFilesStorage } from '../utils/storage/index';
 import {
@@ -24,12 +27,11 @@ import {
   SessionListFilters,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { User, IUserObject } from '@bike4mind/database';
 import { MongoQuery } from '@casl/ability';
 import { Logger } from '@bike4mind/observability';
 import { resolveRoleAdminPermissions } from '../auth/adminRoles';
-import { Session as SessionModel, sessionListFilterQuery, sessionRepository } from '@bike4mind/database/auth';
-import { sessionService, projectService } from '@bike4mind/services';
+import * as sessionService from '@bike4mind/services/sessionService';
+import * as projectService from '@bike4mind/services/projectService';
 import {
   notifySessionCreated,
   logSessionCreatedEvent,

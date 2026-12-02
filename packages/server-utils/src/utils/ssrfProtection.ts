@@ -14,8 +14,13 @@
  * and a shared fetch client from fab-pipeline's createPinnedFetch.
  */
 
-import { isPrivateIP, isPrivateOrInternalHostname } from '@bike4mind/fab-pipeline';
-import { PinnedFetchError, createPinnedFetch, type PinnedFetch } from '@bike4mind/fab-pipeline/ssrf';
+import {
+  isPrivateIP,
+  isPrivateOrInternalHostname,
+  PinnedFetchError,
+  createPinnedFetch,
+  type PinnedFetch,
+} from '@bike4mind/fab-pipeline/ssrf';
 import dns from 'dns';
 import { promisify } from 'util';
 

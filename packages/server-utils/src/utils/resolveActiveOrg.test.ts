@@ -6,7 +6,7 @@ const { mockFindAccessibleById, mockFindById } = vi.hoisted(() => ({
   mockFindById: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findById: mockFindById,
     shareable: {

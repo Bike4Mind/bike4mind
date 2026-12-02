@@ -2251,7 +2251,6 @@ export function ChatShell({
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSidebarSession}
             onCreate={() => void onCreate()}
-            onOpenArtifacts={() => selectPlace('artifacts')}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
             onCreateInSection={sectionId => void onCreateInSection(sectionId)}

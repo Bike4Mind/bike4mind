@@ -2,16 +2,14 @@
 import { rescopeUserSubscriptions } from '../websocket/rescopeUserSubscriptions';
 import type { TutorialRequest } from './routes/types';
 import { isTutorialSessionName, TUTORIAL_SESSION_PREFIX } from '@bike4mind/common';
-import {
-  fabFileRepository,
-  organizationRepository,
-  projectRepository,
-  sessionAgentConfigRepository,
-  sessionRepository,
-  userRepository,
-  withTransaction,
-} from '@bike4mind/database';
-import { sessionService } from '@bike4mind/services';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
+import * as sessionService from '@bike4mind/services/sessionService';
 import { getOrCreateSession } from '../managers/sessionCrud';
 import { setCoreSessionMarker } from './sessionMarker';
 import { tutorialSheets } from './sheet';

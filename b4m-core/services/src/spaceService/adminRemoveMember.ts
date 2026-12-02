@@ -6,8 +6,9 @@ import {
   ISpaceRepository,
   IUserDocument,
   isSpaceOwner,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 const adminRemoveMemberSchema = z.object({ spaceId: z.string().min(1), userId: z.string().min(1) });

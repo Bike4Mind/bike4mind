@@ -75,8 +75,8 @@ export default $config({
     // SST rejects top-level imports in sst.config.ts, so load the helper at run() time.
     const { resolveDefaultLogging } = await import('@bike4mind/infra');
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
-    const { consoleRedactionBanner } = await import('./infra/consoleRedactionBanner');
-    const CONSOLE_REDACTION_BANNER = consoleRedactionBanner($cli.paths.root);
+    const { consoleRedactionBanner, withBundleMark } = await import('./infra/consoleRedactionBanner');
+    const CONSOLE_REDACTION_BANNER = withBundleMark(consoleRedactionBanner($cli.paths.root));
     // Loaded here so the grant below exists before any Function is declared; undefined where the stage has no key.
     const { secretsAtRestKey, secretsAtRestDecryptPermission, secretsAtRestRoleTags } =
       await import('./infra/secretsAtRestKey');

@@ -6,7 +6,7 @@ import {
   IFabFileRepository,
   matchesTagPrefixArm,
 } from '@bike4mind/common';
-import { effectiveChunkTokenLimit } from '@bike4mind/fab-pipeline';
+import { effectiveChunkTokenLimit } from '@bike4mind/fab-pipeline/chunkTokenLimit';
 import { Logger } from '@bike4mind/observability';
 import { extractDataLakeMetaTags, isStaticRegistryDatalakeTag } from './authorizeLakeWrite';
 

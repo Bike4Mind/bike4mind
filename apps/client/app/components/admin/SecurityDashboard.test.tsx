@@ -34,6 +34,9 @@ vi.mock('./SecurityDashboard/WafTrafficOverview', () => ({
     <div data-testid="waf-overview-stub" data-active={String(isActive)} />
   ),
 }));
+vi.mock('./SecurityDashboard/AbuseControlsView', () => ({
+  AbuseControlsView: () => <div data-testid="abuse-controls-view-stub" />,
+}));
 vi.mock('./SecurityDashboard/ActiveDefenseTab', () => ({ default: () => <div data-testid="active-defense-stub" /> }));
 vi.mock('./SecurityDashboard/ScanSummaryTable', () => ({
   ScanSummaryTable: ({
@@ -94,6 +97,14 @@ describe('SecurityDashboard views', () => {
     fireEvent.click(screen.getByTestId('security-dashboard-views-incident-btn'));
     expect(fakeAdminRouter.search).not.toHaveProperty('securityView');
     expect(screen.queryByTestId('waf-overview-stub')).not.toBeInTheDocument();
+  });
+
+  it('opens the abuse controls view from the view tabs and from the URL', () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId('security-dashboard-views-abuse-controls-btn'));
+    expect(fakeAdminRouter.search).toMatchObject({ tab: 'security-dashboard', securityView: 'abuse-controls' });
+    expect(screen.getByTestId('abuse-controls-view-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('incident-view-stub')).not.toBeInTheDocument();
   });
 
   it('orders the Scans view: scans table, then the panel selector and panel', () => {
