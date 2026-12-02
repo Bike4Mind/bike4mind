@@ -12,17 +12,14 @@ import {
   isStorableFabFileMimeType,
   settingsMap,
   StorageLimitError,
-} from '@bike4mind/common';
-import {
   BadRequestError,
-  checkStorageLimitForOwner,
-  getFileExtension,
-  getSettingsMap,
-  getSettingsValue,
-  resolveSupportedMimeType,
   secureParameters,
-} from '@bike4mind/utils';
-import { GENERATED_AUDIO_OFFLOAD_PREFIX, type GeneratedAssetLineageEntry } from '@bike4mind/common';
+  GENERATED_AUDIO_OFFLOAD_PREFIX,
+  type GeneratedAssetLineageEntry,
+} from '@bike4mind/common';
+import { checkStorageLimitForOwner } from '@bike4mind/utils/user';
+import { getFileExtension, resolveSupportedMimeType } from '@bike4mind/utils/file';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { z } from 'zod';
 import { assertCanWriteDataLakeTags, assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
