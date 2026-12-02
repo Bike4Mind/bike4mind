@@ -28,6 +28,7 @@ import {
   OUTPUT_BUDGET_EXHAUSTED_SERVER_REPLY,
 } from './ChatCompletionProcess';
 import { outOfCreditsNotice } from './chatCreditCap';
+import { resolveChatPayer, type ChatPayer } from './chatPayer';
 import {
   buildAndSortMessages,
   calculateTotalTokenLength,
@@ -103,7 +104,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
-import type { ISkill, IDataLakeDocument } from '@bike4mind/common';
+import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
 import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
@@ -3655,12 +3656,20 @@ describe('ChatCompletionProcess', () => {
     });
 
     describe('releaseReservedCredits', () => {
-      type ReservationFields = { reservedCredits: number; reservedCreditsOwnerId: string };
+      type ReservationFields = { reservedCredits: number; reservedPayer: ChatPayer | null };
+      // A user payer on the current mockDb.users, as the turn's reservation would leave it.
+      const holdAgainst = (fields: ReservationFields, ownerId: string) => {
+        fields.reservedPayer = resolveChatPayer({
+          user: { id: ownerId } as IUserDocument,
+          organization: null,
+          db: mockDb,
+          logger: mockLogger,
+        });
+      };
 
       it('refunds once under concurrent calls', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         let release: (value: unknown) => void = () => {};
         const incrementCredits = vi.fn().mockReturnValue(
           new Promise(resolve => {
@@ -3668,6 +3677,7 @@ describe('ChatCompletionProcess', () => {
           })
         );
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         const first = service.releaseReservedCredits('q1', mockLogger);
         const second = service.releaseReservedCredits('q1', mockLogger);
@@ -3692,11 +3702,11 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         // The balance the reservation held it at: 50 had already come out of a 60 balance.
         fields.reservedCreditHolder = { currentCredits: 10 };
         const incrementCredits = vi.fn().mockResolvedValue({ id: 'owner-id', currentCredits: 60 });
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger);
 
@@ -3718,9 +3728,9 @@ describe('ChatCompletionProcess', () => {
       it('resolves and logs CRITICAL when the refund fails, without refunding twice', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         const incrementCredits = vi.fn().mockRejectedValue(new Error('db down'));
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         await expect(service.releaseReservedCredits('q1', mockLogger)).resolves.toBeUndefined();
         // The claim zeroed the counter even though the write failed, so a retry cannot double-refund.
@@ -3735,9 +3745,9 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         fields.reservedCreditHolder = { currentCredits: 10 };
         mockDb.users = { ...mockDb.users, incrementCredits: vi.fn().mockRejectedValue(new Error('db down')) };
+        holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger);
 
