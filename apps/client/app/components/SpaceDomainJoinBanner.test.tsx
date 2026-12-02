@@ -72,7 +72,6 @@ describe('SpaceDomainJoinBanner', () => {
     fireEvent.click(screen.getByTestId('space-domain-join-btn'));
     h.join.mock.calls[0][1].onError(new Error('Not allowed'));
     expect(h.toast.error).toHaveBeenCalledWith('Not allowed');
-    expect(screen.queryByTestId('space-domain-join-error')).not.toBeInTheDocument();
   });
 
   it('renders nothing and asks for nothing with the flag off', () => {

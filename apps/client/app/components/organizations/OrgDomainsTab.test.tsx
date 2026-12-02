@@ -107,7 +107,7 @@ describe('OrgDomainsTab', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Who can join set to Join automatically'));
   });
 
-  it('explains the policy lock while unverified and the policy once verified', async () => {
+  it('explains the policy lock while unverified', async () => {
     renderTab();
     expect(await screen.findByTestId('org-domains-policy-help')).toHaveTextContent(
       'Available once the domain is verified.'
