@@ -282,7 +282,9 @@ describe('useLLMSettingsAssembly › resolveTools', () => {
 });
 
 describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => {
-  const OPTI_TOOL = `${getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix}schedule` as B4MLLMTools;
+  const toolNamePrefix = getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix;
+  if (!toolNamePrefix) throw new Error('OPTI_SURFACE has no registered toolNamePrefix');
+  const OPTI_TOOL = `${toolNamePrefix}schedule` as B4MLLMTools;
 
   beforeEach(() => {
     userState.currentUser.preferences.hiddenSurfaces = ['opti'];
