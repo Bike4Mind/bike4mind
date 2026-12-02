@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { ChatModels } from '@bike4mind/common';
 import type { ChatApprovalMode, ChatModelOption, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +28,9 @@ type Wire = {
   options?: { reasoningEffort?: string };
 };
 
+// Offered beside the judge model, so a test that picks it would show the judge falling back.
 const HAIKU = 'claude-haiku-4-5-20251001';
+const JUDGE = ChatModels.CLAUDE_5_5_HAIKU;
 
 function frame(payload: unknown): string {
   return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
@@ -61,11 +64,14 @@ describe('ChatService approval judge', () => {
   let turns: PassThrough[];
   let judged: Wire[];
   let judgeReply: () => Promise<string>;
+  /** The judge request gets no reply at all, so only its timeout ends it. */
+  let judgeHangs: boolean;
   let setting: ApprovalJudgeSetting | undefined;
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
   let approvals: ApprovalGate;
   let root: string;
+  let models: ChatModelOption[];
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -81,6 +87,7 @@ describe('ChatService approval judge', () => {
     rules = ruleSet({});
     setting = 'shadow';
     judgeReply = async () => '{"risk":"low","authorized":"implied","verdict":"allow","reason":"Part of the task"}';
+    judgeHangs = false;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const testEvents: ChatStreamEvent[] = [];
     const testTurns: PassThrough[] = [];
@@ -94,6 +101,7 @@ describe('ChatService approval judge', () => {
       const stream = new PassThrough();
       if (isJudgeRequest(body)) {
         testJudged.push(body);
+        if (judgeHangs) return { data: stream, status: 200 };
         const text = await judgeReply();
         stream.write(frame({ type: 'content', text }));
         stream.end(frame('[DONE]'));
@@ -105,9 +113,10 @@ describe('ChatService approval judge', () => {
       }
       return { data: stream, status: 200 };
     });
-    const models: ChatModelOption[] = [
+    models = [
       { id: 'test-model', name: 'Test', supportsTools: true },
-      { id: HAIKU, name: 'Haiku', supportsTools: true },
+      { id: HAIKU, name: 'Haiku 4.5', supportsTools: true },
+      { id: JUDGE, name: 'Haiku 5.5', supportsTools: true },
     ];
     service = new ChatService({
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-judge-sessions-')), 'test-model'),
@@ -187,7 +196,7 @@ describe('ChatService approval judge', () => {
     expect(judged).toHaveLength(1);
     expect(entry.approval).toMatchObject({ outcome: 'denied', decidedBy: { kind: 'user' }, asked: true });
     expect(entry.judgeShadow).toEqual({
-      model: HAIKU,
+      model: JUDGE,
       decision: 'allow',
       risk: 'low',
       authorized: 'implied',
@@ -201,7 +210,7 @@ describe('ChatService approval judge', () => {
     await run('auto', UNCHECKED);
     await answer('once');
     const [request] = judged;
-    expect(request.model).toBe(HAIKU);
+    expect(request.model).toBe(JUDGE);
     expect(request.tools ?? []).toEqual([]);
     expect(request.options?.reasoningEffort).toBe('none');
     const body = String(request.messages?.[1]?.content);
@@ -220,7 +229,7 @@ describe('ChatService approval judge', () => {
     await run('auto', UNCHECKED);
     const entry = await answer('once');
     expect(entry.approval).toMatchObject({ outcome: 'allowed', decidedBy: { kind: 'user' }, asked: true });
-    expect(entry.judgeShadow).toMatchObject({ model: HAIKU, decision: 'ask', failure });
+    expect(entry.judgeShadow).toMatchObject({ model: JUDGE, decision: 'ask', failure });
   });
 
   it('never judges a hard-floor call', async () => {
@@ -256,5 +265,147 @@ describe('ChatService approval judge', () => {
     await run('ask', UNCHECKED);
     await answer('deny');
     expect(judged).toHaveLength(0);
+  });
+  describe('when on', () => {
+    const ASK_REPLY =
+      '{"risk":"medium","authorized":"none","verdict":"ask","reason":"Nothing you wrote asks for this"}';
+
+    beforeEach(() => {
+      setting = 'on';
+    });
+
+    /** Writes one tool call as the `index`th model turn of the chat. */
+    async function callTool(index: number, id: string, command: string): Promise<void> {
+      await vi.waitUntil(() => turns.length > index, { timeout: 5000, interval: 5 });
+      turns[index].write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id, name: 'bash_execute', arguments: JSON.stringify({ command, cwd: root }) }],
+        })
+      );
+      turns[index].write(frame('[DONE]'));
+    }
+
+    it('runs a call the judge allows without a card, and logs the judge as the decider', async () => {
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(bashExecute.run).toHaveBeenCalledTimes(1);
+      expect(judged).toHaveLength(1);
+      expect(judged[0].model).toBe(JUDGE);
+      const [entry] = logged;
+      expect(entry.approval).toMatchObject({
+        outcome: 'allowed',
+        asked: false,
+        decidedBy: {
+          kind: 'judge',
+          model: JUDGE,
+          risk: 'low',
+          authorized: 'implied',
+          reason: 'Part of the task',
+          ms: expect.any(Number),
+          cached: false,
+        },
+      });
+      expect(entry.judge).toMatchObject({ model: JUDGE, decision: 'allow' });
+      expect(entry).not.toHaveProperty('judgeShadow');
+    });
+
+    it('shows the card with the judge reason when it asks', async () => {
+      judgeReply = async () => ASK_REPLY;
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy).toEqual({ by: 'judge', reason: 'Nothing you wrote asks for this' });
+      const entry = await answer('deny');
+      expect(bashExecute.run).not.toHaveBeenCalled();
+      expect(entry.approval).toMatchObject({ outcome: 'denied', decidedBy: { kind: 'user' }, asked: true });
+      expect(entry.judge).toMatchObject({ decision: 'ask', risk: 'medium', authorized: 'none' });
+    });
+
+    const failures: [string, () => void, string][] = [
+      ['an unparseable reply', () => (judgeReply = async () => 'yes'), 'unparseable'],
+      ['an error', () => (judgeReply = () => Promise.reject(new Error('502'))), 'error'],
+      ['a timeout', () => (judgeHangs = true), 'timeout'],
+    ];
+    it.each(failures)('asks, unchecked, on %s', async (_label, arrange, failure) => {
+      arrange();
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy).toEqual({ by: 'unchecked', reason: "Couldn't check this automatically." });
+      const entry = await answer('once');
+      expect(entry.approval).toMatchObject({ decidedBy: { kind: 'user' }, asked: true });
+      expect(entry.judge).toMatchObject({ model: JUDGE, decision: 'ask', failure });
+    });
+
+    it('asks, unchecked, when no judge model is offered, and never falls back to Haiku 4.5', async () => {
+      models = models.filter(model => model.id !== JUDGE);
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy).toEqual({ by: 'unchecked', reason: "Couldn't check this automatically." });
+      const entry = await answer('once');
+      expect(judged).toHaveLength(0);
+      expect(entry.judge).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    it('never judges a hard-floor call, and says the floor asked', async () => {
+      await run('auto', 'npm publish');
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy?.by).toBe('floor');
+      expect(asked.approvalWhy?.reason).toBeTruthy();
+      const entry = await answer('deny');
+      expect(judged).toHaveLength(0);
+      expect(entry).not.toHaveProperty('judge');
+    });
+
+    it('never judges a call a deny rule refuses', async () => {
+      rules = ruleSet({ deny: ['Bash(git frobnicate)'] });
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'denied');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(judged).toHaveLength(0);
+      expect(logged[0]).not.toHaveProperty('judge');
+    });
+
+    it('never judges a call an ask rule holds', async () => {
+      rules = ruleSet({ ask: ['Bash(git frobnicate)'] });
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked).not.toHaveProperty('approvalWhy');
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+    });
+
+    it.each(['ask', 'full'] as const)('never judges in %s mode', async mode => {
+      await run(mode, 'git push --force origin main');
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+    });
+
+    it('stops judging for the rest of the turn after two denials, and judges again after the next message', async () => {
+      judgeReply = async () => ASK_REPLY;
+      const sessionId = await run('auto', UNCHECKED);
+      approvals.resolve((await awaitCall('c1', 'awaiting-approval')).approvalId!, { decision: 'deny' });
+      await callTool(1, 'c2', 'git frobnicate --again');
+      approvals.resolve((await awaitCall('c2', 'awaiting-approval')).approvalId!, { decision: 'deny' });
+      expect(judged).toHaveLength(2);
+
+      await callTool(2, 'c3', 'git frobnicate --third');
+      const third = await awaitCall('c3', 'awaiting-approval');
+      expect(judged).toHaveLength(2);
+      expect(third.approvalWhy).toEqual({ by: 'unchecked', reason: 'Asking for the rest of this turn.' });
+      approvals.resolve(third.approvalId!, { decision: 'deny' });
+      await vi.waitUntil(() => turns.length > 3, { timeout: 5000, interval: 5 });
+      turns[3].write(frame({ type: 'content', text: 'Stopping.' }));
+      turns[3].write(frame('[DONE]'));
+      await vi.waitUntil(() => logged.length === 3, { timeout: 5000, interval: 5 });
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 5000, interval: 5 });
+
+      judgeReply = async () => '{"risk":"low","authorized":"explicit","verdict":"allow","reason":"You asked"}';
+      await service.send(sessionId, 'go ahead and frobnicate');
+      await callTool(4, 'c4', 'git frobnicate --fourth');
+      await awaitCall('c4', 'done');
+      expect(judged).toHaveLength(3);
+    });
   });
 });

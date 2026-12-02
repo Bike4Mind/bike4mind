@@ -1,17 +1,21 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ChatModels } from '@bike4mind/common';
+import type { ChatModelOption } from '@shared/chat';
 import { describe, expect, it } from 'vitest';
 import {
   ApprovalJudgePreference,
   JUDGE_FAILED_REASON,
   JUDGE_INSTRUCTION,
+  JUDGE_MODELS,
   JudgeCache,
   buildJudgeInput,
   judgeAllows,
   judgeRequestMessages,
   parseApprovalJudgeOverride,
   parseJudgeVerdict,
+  pickJudgeModel,
   runJudge,
   type JudgeInput,
   type JudgeVerdict,
@@ -275,6 +279,30 @@ describe('JudgeCache', () => {
     const cache = new JudgeCache();
     cache.remember('s1', 1, key, allow);
     expect(cache.get('s1', 1, JudgeCache.key(CALL, '/elsewhere'))).toBeNull();
+  });
+});
+
+describe('pickJudgeModel', () => {
+  const option = (id: string, extra: Partial<ChatModelOption> = {}): ChatModelOption => ({ id, name: id, ...extra });
+
+  it('takes the eval-chosen order', () => {
+    expect(JUDGE_MODELS).toEqual([ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU]);
+    const both = [option(ChatModels.CLAUDE_5_5_HAIKU), option(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK)];
+    expect(pickJudgeModel(both)).toBe(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK);
+  });
+
+  it('skips a judge model that is disabled or unavailable', () => {
+    expect(
+      pickJudgeModel([
+        option(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, { disabled: true }),
+        option(ChatModels.CLAUDE_5_5_HAIKU),
+      ])
+    ).toBe(ChatModels.CLAUDE_5_5_HAIKU);
+    expect(pickJudgeModel([option(ChatModels.CLAUDE_5_5_HAIKU, { unavailable: 'down' })])).toBeNull();
+  });
+
+  it('never falls back to a weaker small model', () => {
+    expect(pickJudgeModel([option(ChatModels.CLAUDE_4_5_HAIKU), option(ChatModels.GPT5_4_NANO)])).toBeNull();
   });
 });
 

@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { ChatModels } from '@bike4mind/common';
+import type { ChatJudgeAuthorization, ChatJudgeRisk, ChatModelOption } from '@shared/chat';
 import { isTypedPrompt } from '@shared/threadRewind';
 import type { CompletionMessage } from '../completions';
 import type { ApprovalReasonCode } from './approvalReasons';
@@ -20,13 +22,28 @@ import type { ApprovalReasonCode } from './approvalReasons';
  * own `verdict` is not trusted alone either: `judgeAllows` applies the policy in code.
  */
 
-/** `off` never calls the judge; `shadow` calls it and only logs the verdict; `on` is reserved. */
+/**
+ * `off` never calls the judge; `shadow` calls it and only logs the verdict; `on` lets an allow
+ * verdict run the call unasked, and anything else shows the card.
+ */
 export const APPROVAL_JUDGE_SETTINGS = ['off', 'shadow', 'on'] as const;
 export type ApprovalJudgeSetting = (typeof APPROVAL_JUDGE_SETTINGS)[number];
 export const DEFAULT_APPROVAL_JUDGE: ApprovalJudgeSetting = 'off';
 
 export const isApprovalJudgeSetting = (value: unknown): value is ApprovalJudgeSetting =>
   typeof value === 'string' && (APPROVAL_JUDGE_SETTINGS as readonly string[]).includes(value);
+
+/** The eval-chosen judges, in order. No weaker model stands in: with none of these offered, every call asks. */
+export const JUDGE_MODELS = [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU] as const;
+
+/** The first JUDGE_MODELS entry this deployment offers and can use now, or null. */
+export function pickJudgeModel(available: readonly ChatModelOption[]): string | null {
+  for (const candidate of JUDGE_MODELS) {
+    const offered = available.find(model => model.id === candidate && !model.disabled && !model.unavailable);
+    if (offered) return offered.id;
+  }
+  return null;
+}
 
 /** Hard limit on one judge call (ms); past it the call is an ask. */
 export const JUDGE_TIMEOUT_MS = 3_000;
@@ -129,9 +146,12 @@ export function judgeRequestMessages(input: JudgeInput): CompletionMessage[] {
   ];
 }
 
+const RISKS = ['low', 'medium', 'high'] as const satisfies readonly ChatJudgeRisk[];
+const AUTHORIZATIONS = ['explicit', 'implied', 'none'] as const satisfies readonly ChatJudgeAuthorization[];
+
 const VerdictSchema = z.object({
-  risk: z.enum(['low', 'medium', 'high']),
-  authorized: z.enum(['explicit', 'implied', 'none']),
+  risk: z.enum(RISKS),
+  authorized: z.enum(AUTHORIZATIONS),
   verdict: z.enum(['allow', 'ask']),
   reason: z.string().trim().min(1),
 });
@@ -167,7 +187,7 @@ export function judgeAllows(verdict: JudgeVerdict): boolean {
 /** `stopped` is the turn's own signal aborting, kept apart from `timeout` so the log measures the judge. */
 export type JudgeFailure = 'unavailable' | 'timeout' | 'stopped' | 'error' | 'unparseable';
 
-/** What the approval log records for a judge run; the `judgeShadow` field of ApprovalLogEntry. */
+/** What the approval log records for a judge run: `judgeShadow` or `judge` of ApprovalLogEntry. */
 export type JudgeRecord = {
   /** Null when no judge model was available. */
   model: string | null;

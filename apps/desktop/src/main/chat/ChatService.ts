@@ -360,10 +360,12 @@ import {
   JudgeCache,
   buildJudgeInput,
   judgeFailed,
+  pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
+import { JudgeBreaker } from './permissions/judgeBreaker';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -1213,6 +1215,8 @@ export class ChatService {
   private readonly suggesting = new Map<string, AbortController>();
   /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
   private readonly judgeCache = new JudgeCache();
+  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
+  private readonly judgeBreaker = new JudgeBreaker();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -3709,6 +3713,7 @@ export class ChatService {
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
     this.clientToolsNoticed.delete(sessionId);
+    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -6981,6 +6986,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
+            judge: gated.judge,
           });
         }
         if (gated.settled) return gated.settled;
@@ -9046,6 +9052,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
+      judge?: JudgeRecord;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9079,6 +9086,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9308,11 +9316,37 @@ export class ChatService {
     }
 
     // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged.
-    const judgeShadow =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible
-        ? this.shadowJudge(sessionId, call, context, prompt, signal)
-        : undefined;
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
+    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
+    const judgeEligible = mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible;
+    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
+    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
+    let judge: JudgeRecord | undefined;
+    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
+    if (judgeMode === 'on') {
+      const epoch = await this.judgeEpoch(sessionId);
+      if (epoch !== null && this.judgeBreaker.tripped(sessionId, epoch)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+      } else {
+        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+        const decidedBy = judge ? judgeDecider(judge) : null;
+        if (judge && decidedBy) {
+          if (epoch !== null) this.judgeBreaker.recordAllow(sessionId, epoch);
+          return {
+            input: applyOption(call.input, runnable[0]),
+            approval: approvalRecord('allowed', decidedBy),
+            mode,
+            patterns,
+            reasonCodes,
+            judge,
+          };
+        }
+        approvalWhy =
+          judge && !judge.failure
+            ? { by: 'judge', reason: judge.reason }
+            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      }
+    }
 
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
@@ -9407,6 +9441,7 @@ export class ChatService {
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
+            ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
@@ -9566,10 +9601,15 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
+      if (answer.decision === 'deny' && decidedBy.kind === 'user') {
+        const epoch = await this.judgeEpoch(sessionId);
+        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch);
+      }
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
@@ -9583,6 +9623,7 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
@@ -9595,6 +9636,7 @@ export class ChatService {
       reasonCodes,
       judgeShadow,
       sandboxed,
+      judge,
     };
   }
 
@@ -9999,15 +10041,30 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
+  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
+  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
+    try {
+      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
+      return 'off';
+    }
+  }
+
+  /** The chat's count of user messages: a new one starts a new judge epoch (JudgeCache, JudgeBreaker). */
+  private async judgeEpoch(sessionId: string): Promise<number | null> {
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session ? userMessageCount(session) : null;
+  }
+
   /**
-   * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
-   * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
-   * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
-   * card the user is shown.
+   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
+   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
+   * decision is `ask`, and undefined means the judge did not run at all.
    *
    * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
    */
-  private async shadowJudge(
+  private async judgeCall(
     sessionId: string,
     call: ChatToolCall,
     context: ToolContext,
@@ -10015,17 +10072,15 @@ export class ChatService {
     signal: AbortSignal
   ): Promise<JudgeRecord | undefined> {
     try {
-      const setting = (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
-      if (setting === 'off') return undefined;
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = session.messages.filter(message => message.role === 'user' && !message.system).length;
+      const epoch = userMessageCount(session);
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
       const model = isLocalModel(session.model)
         ? null
-        : (pickSuggestionModel(this.deps.models?.cached() ?? (await this.listModels()).models)?.id ?? null);
+        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -11375,7 +11430,13 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
+  judge?: JudgeRecord;
 }
+
+/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
+const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
+const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;
 
@@ -11488,6 +11549,24 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
+}
+
+/** The decider for a judge allow, or null when the record does not allow the call. */
+function judgeDecider(record: JudgeRecord): ChatApprovalDecidedBy | null {
+  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
+  return {
+    kind: 'judge',
+    model: record.model,
+    risk: record.risk,
+    authorized: record.authorized,
+    reason: record.reason,
+    ms: record.ms,
+    cached: record.cached,
+  };
+}
+
+function userMessageCount(session: ChatSession): number {
+  return session.messages.filter(message => message.role === 'user' && !message.system).length;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {

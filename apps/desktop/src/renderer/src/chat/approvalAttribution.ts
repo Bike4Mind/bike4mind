@@ -26,6 +26,9 @@ export function describeApproval(approval: ChatToolApproval): string | null {
       return 'Denied in this chat';
     case 'floor':
       return `Blocked - ${decidedBy.reason}`;
+    case 'judge':
+      // A judge decision is only ever recorded as allowed.
+      return null;
     case 'mode':
       // A mode decision is only ever recorded as allowed today.
       return 'Denied by the approval mode';
