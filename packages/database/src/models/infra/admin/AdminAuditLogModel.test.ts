@@ -524,6 +524,55 @@ describe('AdminAuditLogRepository.sumCreditsGrantedTo', () => {
     await expect(adminAuditLogRepository.sumCreditsGrantedTo(USER_ID, since)).resolves.toBe(700);
     await expect(adminAuditLogRepository.sumCreditsGrantedTo('nobody', since)).resolves.toBe(0);
   });
+
+  it.each([
+    { ownerType: 'user', previousRate: 0 },
+    { ownerType: 'user', previousRate: 100_000 },
+    { ownerType: 'organization', previousRate: 0 },
+    { ownerType: 'organization', previousRate: 100_000 },
+  ])('excludes a $ownerType subscription rate change from $previousRate from received grants', async fixture => {
+    const since = new Date('2026-03-01T00:00:00Z');
+    const at = new Date('2026-03-02T00:00:00Z');
+    const credits = 100_001;
+    await adminAuditLogRepository.append(
+      entry(
+        {
+          action: 'user.credits.adjusted',
+          ...(fixture.ownerType === 'organization' ? { organizationId: ORG_ID } : {}),
+          changes: [
+            { field: 'customCreditsPerCycle', before: fixture.previousRate, after: fixture.previousRate + credits },
+          ],
+          details: {
+            credits,
+            subscriptionId: 'sub_rate_change',
+            previousCreditsPerCycle: fixture.previousRate,
+            creditsPerCycle: fixture.previousRate + credits,
+            selfGrant: false,
+          },
+        },
+        at
+      )
+    );
+
+    await expect(adminAuditLogRepository.sumCreditsGrantedTo(USER_ID, since)).resolves.toBe(0);
+    await expect(adminAuditLogRepository.listCreditGrantsTo(USER_ID, since, 3)).resolves.toEqual([]);
+    await expect(adminAuditLogRepository.sumCreditsGrantedToOrganization(ORG_ID, since)).resolves.toBe(0);
+    // Actor-level security thresholds intentionally retain the existing rate-change audit semantics.
+    await expect(adminAuditLogRepository.sumCreditsGranted('admin-1', since)).resolves.toBe(credits);
+
+    const granted = await adminAuditLogRepository.append(
+      entry(
+        {
+          action: 'user.subscription.granted',
+          details: { credits: 400, subscriptionId: 'sub_paid_grant', subscriptionType: 'individual' },
+        },
+        at
+      )
+    );
+    await expect(adminAuditLogRepository.sumCreditsGrantedTo(USER_ID, since)).resolves.toBe(400);
+    const listed = await adminAuditLogRepository.listCreditGrantsTo(USER_ID, since, 3);
+    expect(listed.map(row => row.id)).toEqual([granted.id]);
+  });
 });
 
 describe('AdminAuditLogRepository.listCreditGrantsTo', () => {

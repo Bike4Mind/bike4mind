@@ -15,6 +15,7 @@ import {
   settleAutoIndexBuilds,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { checkGrantSubscriptionCap, GrantSubscriptionParamsSchema } from './grantSubscription';
+import { checkCreditGrantCap } from './tierCap';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 const ORGANIZATION_ID = 'abcdefabcdefabcdefabcdef';
@@ -61,6 +62,37 @@ beforeEach(async () => {
 });
 
 describe('team grant cap canonical organization identity', () => {
+  it('allows a real grant after a subscription rate increase that paid no credits', async () => {
+    await AdminAuditLogModel.collection.insertOne({
+      action: 'user.credits.adjusted',
+      target: { kind: 'user', id: RECIPIENT_ID, displayName: 'Recipient' },
+      actor: { kind: 'user', scope: 'platform', userId: ACTOR_ID, name: 'Admin', wasAdmin: true },
+      occurredAt: new Date(),
+      details: {
+        credits: 100_001,
+        subscriptionId: 'sub_rate_change',
+        previousCreditsPerCycle: 0,
+        creditsPerCycle: 100_001,
+        selfGrant: false,
+      },
+    });
+
+    const result = await checkCreditGrantCap(
+      {
+        actor: req.user!,
+        recipient: { id: RECIPIENT_ID, displayName: 'Recipient' },
+        credits: 1,
+        targetsSelf: false,
+        approvalAvailable: true,
+        attemptedAction: 'user.credits.adjusted',
+      },
+      async () => undefined
+    );
+    expect(result.outcome).toBe('immediate');
+    if (result.outcome === 'immediate') await result.release();
+    expect(await AdminGateReservationModel.countDocuments()).toBe(0);
+  });
+
   it('counts canonical grant history for both valid ObjectId spellings in a read-only check', async () => {
     await AdminAuditLogModel.collection.insertOne({
       action: 'user.subscription.granted',

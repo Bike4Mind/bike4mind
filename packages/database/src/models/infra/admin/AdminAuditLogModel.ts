@@ -66,6 +66,8 @@ const creditGrantsToUser = (targetUserId: string, since: Date) => ({
   'details.credits': { $gt: 0 },
   'details.subscriptionType': { $ne: 'team' },
   'details.source': { $nin: [...SIGNUP_RELEASE_SOURCES] },
+  // Subscription override audits record a rate delta without paying credits to the recipient.
+  $nor: [{ action: 'user.credits.adjusted', 'details.previousCreditsPerCycle': { $exists: true } }],
 });
 
 const ActorSchema = new Schema(
