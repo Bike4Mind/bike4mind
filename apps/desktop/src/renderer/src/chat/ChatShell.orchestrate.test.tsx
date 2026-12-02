@@ -804,6 +804,111 @@ describe('orchestrate mode in the chat shell', () => {
     expect(getComputedStyle(el('chat-composer-region')).display === 'none').toBe(tucked);
   });
 
+  const streamHandler = () => {
+    const calls = onStreamEvent.mock.calls as unknown as unknown[][];
+    return calls[calls.length - 1]?.at(-1) as (event: Record<string, unknown>) => void;
+  };
+
+  it.each([
+    ['a notice', { type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }],
+    ['compaction progress', { type: 'auto-compact', sessionId: PARENT.id, running: true }],
+  ] as const)(
+    'keeps the composer shown while the region holds %s, even with Hide composer on',
+    async (_name, event) => {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+      expect(hidden()).toBe(true);
+      act(() => streamHandler()(event));
+      expect(hidden()).toBe(false);
+    }
+  );
+
+  it('keeps the composer shown for an unbound Code session, whose chips live in the region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
+    const unbound = { ...CODE, orchestrate: true, project: undefined } as unknown as ChatSessionSummary;
+    const agent = { ...CHILD, id: 'code-child', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
+    listed = [...SESSIONS, unbound, agent as ChatSessionSummary];
+    await openParent(CODE.title, 'code');
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('orchestrator-stage')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it('keeps a revealed composer open on Esc while an attachment is staged, even with no text', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const picked = {
+      id: 'att-1',
+      kind: 'text',
+      name: 'notes.txt',
+      mediaType: 'text/plain',
+      byteSize: 4,
+      sourceBytes: 4,
+    };
+    Object.assign(window.b4m.chat, { pickAttachments: async () => ({ attachments: [picked], rejected: [] }) });
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    act(() => el('orchestrator-show-composer-btn').click());
+    act(() => el('composer-plus-btn').click());
+    await act(async () => el('composer-attach-item').click());
+    await act(async () => undefined);
+    expect(el('chat-composer-input').closest('[data-testid="chat-composer-region"]')?.textContent).toContain(
+      'notes.txt'
+    );
+    act(() => {
+      el('chat-composer-input').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(hidden()).toBe(false);
+  });
+
+  it('does not reveal the tucked composer for / typed in an input or a scene dialogue', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const slashIn = (target: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    };
+    const input = document.createElement('input');
+    const dialogue = document.createElement('div');
+    dialogue.setAttribute('data-scene-dialogue', '');
+    const inner = document.createElement('span');
+    dialogue.appendChild(inner);
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.append(input, dialogue, menu);
+    try {
+      expect(slashIn(input).defaultPrevented).toBe(false);
+      expect(hidden()).toBe(true);
+      slashIn(inner);
+      expect(hidden()).toBe(true);
+      slashIn(menu);
+      expect(hidden()).toBe(true);
+      expect(slashIn(document.body).defaultPrevented).toBe(true);
+      expect(hidden()).toBe(false);
+    } finally {
+      input.remove();
+      dialogue.remove();
+      menu.remove();
+    }
+  });
+
   it('keeps the ambient settle off while the window is filled', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
