@@ -83,12 +83,14 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.share_title)) },
-                navigationIcon = { TopBarIconButton(
+                navigationIcon = {
+                    TopBarIconButton(
                         icon = R.drawable.ic_close,
                         label = stringResource(R.string.share_cancel),
                         onClick = onCancel,
                         modifier = Modifier.testTag("share-cancel-btn"),
-                    ) },
+                    )
+                },
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),
