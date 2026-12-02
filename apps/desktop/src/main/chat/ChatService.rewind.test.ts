@@ -175,6 +175,84 @@ describe('ChatService rewind', () => {
       expect(await thread(id)).toHaveLength(4);
     });
 
+    it('leaves the thread alone when the service is disposed while the edit is being accepted', async () => {
+      const id = await twoTurns();
+      const first = (await store.get(id))!.messages[0];
+      const before = await thread(id);
+
+      // Park the edit mid-acceptance, ahead of its truncation, then quit.
+      const internals = service as unknown as { reconcileModel: (session: unknown) => Promise<unknown> };
+      const realReconcile = internals.reconcileModel.bind(service);
+      const reached = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(internals, 'reconcileModel').mockImplementation(async session => {
+        reached.resolve();
+        await release.promise;
+        return realReconcile(session);
+      });
+      const postsBefore = post.mock.calls.length;
+
+      const edit = service.editMessage(id, first.id, 'first, edited');
+      await reached.promise;
+      service.dispose();
+      release.resolve();
+
+      expect(await edit).toMatchObject({ ok: false });
+      expect(await thread(id)).toEqual(before);
+      expect(post.mock.calls.length).toBe(postsBefore);
+    });
+
+    it('leaves the thread alone when the service is disposed during the worker task update of an edit', async () => {
+      const worker = await store.create('worker', {
+        workerTask: {
+          version: 1,
+          contract: {
+            version: 1,
+            outcome: 'Rewind',
+            rationale: 'Keep scope bounded',
+            role: 'implementation',
+            paths: [],
+            contextReferences: [],
+            ownedChanges: [],
+            coordinationConstraints: [],
+            nonGoals: [],
+            acceptanceCriteria: ['Focused test passes'],
+            verification: [],
+            assumptions: [],
+            escalationConditions: [],
+          },
+          automaticUpgrades: 0,
+          resolvedDecisions: [],
+          attempts: [{ id: 'attempt', model: 'worker', startedAt: '2026-11-19', trigger: 'initial' }],
+          state: { status: 'running' },
+        },
+      });
+      sessionIdOf = worker.id;
+      await service.send(worker.id, 'first');
+      await answer(0, 'reply one');
+      const first = (await store.get(worker.id))!.messages[0];
+      const before = await thread(worker.id);
+
+      const internals = service as unknown as { updateTask: (...args: unknown[]) => Promise<unknown> };
+      const realUpdate = internals.updateTask.bind(service);
+      vi.spyOn(internals, 'updateTask').mockImplementation(async (...args) => {
+        service.dispose();
+        return realUpdate(...args);
+      });
+
+      expect(await service.editMessage(worker.id, first.id, 'first, edited')).toMatchObject({ ok: false });
+      expect(await thread(worker.id)).toEqual(before);
+    });
+
+    it('refuses a send made after the service was disposed', async () => {
+      const { id } = await service.createSession();
+      service.dispose();
+
+      expect(await service.send(id, 'too late')).toMatchObject({ ok: false });
+      expect(await thread(id)).toEqual([]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
     it('refuses an empty edit without touching the thread', async () => {
       const id = await twoTurns();
       const first = (await store.get(id))!.messages[0];
@@ -246,6 +324,31 @@ describe('ChatService rewind', () => {
         'user:second',
         'assistant:reply two, again',
       ]);
+    });
+
+    it('keeps the reply when the service is disposed while the regenerate is being accepted', async () => {
+      const id = await twoTurns();
+      const before = await thread(id);
+
+      const internals = service as unknown as { resumeWorker: (id: string, session: unknown) => Promise<unknown> };
+      const realResume = internals.resumeWorker.bind(service);
+      const reached = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(internals, 'resumeWorker').mockImplementation(async (sessionId, session) => {
+        reached.resolve();
+        await release.promise;
+        return realResume(sessionId, session);
+      });
+      const postsBefore = post.mock.calls.length;
+
+      const regenerate = service.regenerateReply(id);
+      await reached.promise;
+      service.dispose();
+      release.resolve();
+
+      expect(await regenerate).toMatchObject({ ok: false });
+      expect(await thread(id)).toEqual(before);
+      expect(post.mock.calls.length).toBe(postsBefore);
     });
 
     it('is refused while a turn is running', async () => {
