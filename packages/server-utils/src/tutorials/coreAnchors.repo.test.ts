@@ -14,7 +14,7 @@ const CLIENT_APP = 'apps/client/app';
 // the whole client.
 const INDIRECT: Record<string, ReadonlyArray<readonly [file: string, fragment: string]>> = {
   'html-artifact-expand-btn': [
-    ['components/GenAI/ArtifactPreviewCard.tsx', '`${testIdPrefix}-artifact-expand-btn`'],
+    ['components/GenAI/ArtifactPreviewCard.tsx', 'data-testid={`${testIdPrefix}-artifact-expand-btn`}'],
     ['components/GenAI/HtmlArtifactPreviewCard.tsx', 'testIdPrefix="html"'],
   ],
   'new-project-btn': [
@@ -89,4 +89,8 @@ describe('the core tutorial selectors', () => {
       }
     }
   );
+
+  it.each([...CHECKED_ELSEWHERE])('still uses testid "%s", checked beside its module', id => {
+    expect(usedBy.has(id), 'no module uses it any more; drop the entry').toBe(true);
+  });
 });
