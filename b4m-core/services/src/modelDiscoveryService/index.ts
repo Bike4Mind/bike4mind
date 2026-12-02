@@ -6,6 +6,7 @@ export * from './dispatchProbe';
 export * from './pricePlan';
 export * from './lifecyclePlan';
 export * from './absence';
+export * from './absenceRecovery';
 export * from './runModelDiscovery';
 export * from './sources';
 export * from './modelListImpact';

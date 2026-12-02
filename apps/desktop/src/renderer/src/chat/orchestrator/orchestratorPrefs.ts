@@ -22,6 +22,7 @@ const FOCUS_KEY = 'b4m.orchestrator.focus';
 const SKIN_KEY = 'b4m.orchestrator.skin';
 const SOUND_PACK_KEY = 'b4m.orchestrator.soundPack';
 const PRESENTER_KEY = 'b4m.orchestrator.presenter';
+const HIDE_COMPOSER_KEY = 'b4m.orchestrator.hideComposer';
 
 /** Storage can be blocked or full; every preference then just falls back to its default. */
 function readItem(key: string): string | null {
@@ -247,4 +248,13 @@ export function readPresenter(): boolean {
 
 export function writePresenter(on: boolean): void {
   writeItem(PRESENTER_KEY, on ? '1' : '0');
+}
+
+/** Agent View's composer tucked away until asked for (a button or /). Off unless turned on. */
+export function readHideComposer(): boolean {
+  return readItem(HIDE_COMPOSER_KEY) === '1';
+}
+
+export function writeHideComposer(on: boolean): void {
+  writeItem(HIDE_COMPOSER_KEY, on ? '1' : '0');
 }

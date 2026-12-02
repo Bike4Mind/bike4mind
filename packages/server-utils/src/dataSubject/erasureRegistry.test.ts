@@ -37,7 +37,10 @@ vi.mock('./registry/index', async importOriginal => {
     },
   };
 });
-
+vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
+  premiumDataSubjectRegistries: [],
+  premiumDeclaredModelNames: [],
+}));
 vi.mock('./subjectErasureExecutor', () => ({
   SubjectErasureExecutor: class {
     constructor(...args: unknown[]) {

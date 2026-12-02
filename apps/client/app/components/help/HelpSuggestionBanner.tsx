@@ -6,6 +6,7 @@ import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import { Alert, IconButton, Link } from '@mui/joy';
 import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
 import { useRouteHelpSuggestions } from '@client/app/hooks/useRouteHelpSuggestions';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 interface DismissedSuggestionsState {
   dismissedPaths: string[];
@@ -74,12 +75,13 @@ export default function HelpSuggestionBanner() {
       sx={{
         // Bottom-center: the left sidebar occludes bottom-left, and the DataLakeUploadIndicator
         // owns bottom-right (fixed, bottom/right 24). Center clears both. zIndex sits above page
-        // content but well below modals/menus (~10000).
+        // content but one below the phone nav drawer, so it never covers the account menu at the
+        // bottom of the drawer.
         position: 'fixed',
         bottom: 16,
         left: '50%',
         transform: 'translateX(-50%)',
-        zIndex: 1200,
+        zIndex: `calc(${NAV_DRAWER_Z_INDEX} - 1)`,
         maxWidth: 320,
         boxShadow: 'sm',
         alignItems: 'center',

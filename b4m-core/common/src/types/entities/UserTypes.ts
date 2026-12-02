@@ -718,7 +718,7 @@ export interface IUser extends ICreditHolder {
     slackTeamId?: string;
     // User access token for user-scoped APIs (e.g., reminders). Protected by select: false in DB schema.
     slackUserToken?: string;
-    // OAuth scopes granted by the user (e.g., ['identity.basic', 'reminders:write'])
+    // OAuth scopes granted by the user (e.g., ['reminders:write'])
     slackUserScopes?: string[];
     defaultNotebookId?: string;
     autoCreateNotebook?: boolean;

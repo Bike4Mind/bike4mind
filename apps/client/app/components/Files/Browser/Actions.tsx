@@ -80,6 +80,15 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
     }
   }
 
+  // Below md the text spans are display:none, so each icon-only button carries its label as aria-label.
+  const previousLabel = t('file_browser.previous');
+  const nextLabel = t('file_browser.next');
+  const deleteLabel = t('file_browser.delete_count_file', { count: selectedCount });
+  const shareLabel = t('file_browser.share_count_file', { count: selectedCount });
+  const tagLabel = loading ? t('file_browser.tagging') : t('file_browser.tag_files');
+  const lakeLabel = lakeLoading ? t('file_browser.adding_to_lake') : t('file_browser.add_to_lake');
+  const selectAllLabel = selectedCount > 0 ? t('file_browser.unselect_all') : t('file_browser.select_all');
+
   return (
     <Box
       className="file-browser-actions-container"
@@ -97,6 +106,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Button
             data-testid="file-browser-prev-page-btn"
+            aria-label={previousLabel}
             variant="outlined"
             color="neutral"
             disabled={currentPage === 1 || isLoadingPage}
@@ -123,7 +133,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
           >
             <ChevronLeft />
             <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-              {t('file_browser.previous')}
+              {previousLabel}
             </Box>
           </Button>
           <Typography level="body-sm" sx={{ color: 'text.primary', fontSize: '14px', whiteSpace: 'nowrap' }}>
@@ -131,6 +141,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
           </Typography>
           <Button
             data-testid="file-browser-next-page-btn"
+            aria-label={nextLabel}
             variant="outlined"
             color="neutral"
             disabled={currentPage === totalPages || isLoadingPage}
@@ -156,7 +167,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
             }}
           >
             <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-              {t('file_browser.next')}
+              {nextLabel}
             </Box>
             <ChevronRight />
           </Button>
@@ -167,6 +178,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
       {selectedCount > 0 && (
         <Button
           data-testid="file-browser-delete-btn"
+          aria-label={deleteLabel}
           variant="soft"
           onClick={onDelete}
           sx={{
@@ -202,7 +214,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
         >
           <DeleteOutline />
           <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-            {t('file_browser.delete_count_file', { count: selectedCount })}
+            {deleteLabel}
           </Box>
         </Button>
       )}
@@ -211,6 +223,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
       {selectedCount > 0 && (
         <Button
           data-testid="file-browser-share-btn"
+          aria-label={shareLabel}
           variant="outlined"
           color="neutral"
           onClick={onShare}
@@ -244,7 +257,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
         >
           <IosShare />
           <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-            {t('file_browser.share_count_file', { count: selectedCount })}
+            {shareLabel}
           </Box>
         </Button>
       )}
@@ -254,6 +267,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
         <Dropdown>
           <MenuButton
             data-testid="file-browser-tag-menu-btn"
+            aria-label={tagLabel}
             variant="outlined"
             color="neutral"
             sx={{
@@ -293,7 +307,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
           >
             <LocalOffer />
             <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-              {loading ? t('file_browser.tagging') : t('file_browser.tag_files')}
+              {tagLabel}
             </Box>
           </MenuButton>
           <Menu
@@ -368,6 +382,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
         <Dropdown>
           <MenuButton
             data-testid="file-browser-lake-menu-btn"
+            aria-label={lakeLabel}
             variant="outlined"
             color="neutral"
             sx={{
@@ -403,7 +418,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
           >
             <DataLakeIcon />
             <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-              {lakeLoading ? t('file_browser.adding_to_lake') : t('file_browser.add_to_lake')}
+              {lakeLabel}
             </Box>
           </MenuButton>
           <Menu
@@ -452,6 +467,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
       {/* Select All / Unselect All Button */}
       <Button
         data-testid="file-browser-select-all-btn"
+        aria-label={selectAllLabel}
         variant="outlined"
         color="neutral"
         onClick={onSelectAll}
@@ -496,7 +512,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
 
         {/* Desktop text */}
         <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-          {selectedCount > 0 ? t('file_browser.unselect_all') : t('file_browser.select_all')}
+          {selectAllLabel}
         </Box>
       </Button>
 

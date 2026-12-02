@@ -14,7 +14,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -139,12 +138,12 @@ fun SessionListScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.sessions_title)) },
                 actions = {
-                    TextButton(onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn")) { Text(stringResource(R.string.sessions_brief)) }
+                    TopBarIconButton(icon = R.drawable.ic_today, label = stringResource(R.string.sessions_brief), onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn"))
                     if (state.artifactsEnabled) {
-                        TextButton(onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn")) { Text(stringResource(R.string.sessions_artifacts)) }
+                        TopBarIconButton(icon = R.drawable.ic_widgets, label = stringResource(R.string.sessions_artifacts), onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn"))
                     }
-                    TextButton(onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn")) { Text(stringResource(R.string.sessions_studio)) }
-                    TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn")) { Text(stringResource(R.string.sessions_settings)) }
+                    TopBarIconButton(icon = R.drawable.ic_photo_library, label = stringResource(R.string.sessions_studio), onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn"))
+                    TopBarIconButton(icon = R.drawable.ic_settings, label = stringResource(R.string.sessions_settings), onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn"))
                 },
             )
         },

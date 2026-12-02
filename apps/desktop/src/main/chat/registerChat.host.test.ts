@@ -80,7 +80,6 @@ describe('registerChat composes the local host', () => {
       {
         sessionClosed: () => undefined,
         releaseSessionTerminals: async () => () => undefined,
-        observeStream: () => undefined,
       }
     );
 
@@ -93,7 +92,14 @@ describe('registerChat composes the local host', () => {
     };
     // Recorded from registerChat before composeHost existed (on a Mac; elsewhere without the simulator).
     expect(keys(options.machine)).toEqual(
-      ['browser', 'model', 'prepareImage', 'screen', ...(process.platform === 'darwin' ? ['simulator'] : [])].sort()
+      [
+        'browser',
+        'clientTools',
+        'model',
+        'prepareImage',
+        'screen',
+        ...(process.platform === 'darwin' ? ['simulator'] : []),
+      ].sort()
     );
     expect(keys(options.collaborators)).toEqual([
       'artifacts',
@@ -104,6 +110,7 @@ describe('registerChat composes the local host', () => {
       'local',
       'mcp',
       'media',
+      'modelServerNames',
       'modelSettings',
       'models',
       'permissions',
@@ -115,7 +122,7 @@ describe('registerChat composes the local host', () => {
       'spawnLocation',
       'videoJobs',
     ]);
-    expect(keys(options.hooks)).toEqual(['observeStream', 'releaseSessionTerminals', 'sessionClosed']);
+    expect(keys(options.hooks)).toEqual(['releaseSessionTerminals', 'sessionClosed']);
     expect(options.environment.appName).toBe('Bike4Mind Test');
 
     const connection = chat.host.server.connect(() => undefined);

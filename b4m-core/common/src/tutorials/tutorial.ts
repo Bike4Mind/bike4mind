@@ -70,6 +70,8 @@ export interface TutorialProgressEntry {
   moduleVersion: number;
   /** Absent on walks begun before revisions existed, which counts as 0. */
   moduleRevision?: number;
+  /** Quests the last resume found to be the module's own unanswered prompts, for the page to pass over. */
+  settledQuestIds?: string[];
 }
 
 /** Whether a saved walk was started on the module as it stands now: same repo version, same live revision. */

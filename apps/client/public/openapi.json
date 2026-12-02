@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Bike4Mind API",
-    "version": "31.5.0",
-    "description": "Programmatic access to the Bike4Mind API. Schemas are generated from the same Zod definitions that validate requests at runtime, so this spec cannot drift from the implementation - with one documented exception: a `pollResult` schema (see the `x-poll-result` extension) describes a handoff response's outcome on a plain, non-contract endpoint, so it is hand-maintained against that handler rather than runtime-validated, and can drift if the handler changes without a matching schema update.\n\n## Getting started\n1. Create a key in the web app under **Profile > API Keys** (pick a scope preset).\n2. Make a first call: `GET /api/v1/me` with `Authorization: Bearer b4m_live_<key>`. It needs only the `me:read` scope, spends no credits, and returns your identity, plan tier and credit balance.\n3. Read the rest of this page for the behaviour shared across endpoints: rate limits, credits, errors and async jobs.\n\nEndpoints are grouped by tag: **AI** (chat, completions, embeddings, agent runs, tools, quest polling), **Images**, **Audio**, **Videos**, **Music**, **Transcriptions**, **Sessions**, **Artifacts**, **Files**, **Projects**, **Agents**, **Data Lakes**, **Data Lake Research**, **Skills**, **Functions** and **Account**.\n\n## Authentication\nSend an API key as `Authorization: Bearer b4m_live_<key>` (canonical), `x-api-key: b4m_live_<key>` (legacy), or `Authorization: ApiKey b4m_live_<key>`. A JWT access token is also accepted in the `Authorization: Bearer` header.\n\n## Scopes\nAPI keys carry `resource:action` scopes. The documented scopes are:\n- `notebooks:read`\n- `notebooks:write`\n- `files:read`\n- `files:write`\n- `ai:generate`\n- `ai:decide`\n- `ai:chat`\n- `projects:read`\n- `projects:write`\n- `agents:read`\n- `agents:write`\n- `me:read`\n- `personas:mint`\n- `marketing-reports:read`\n- `marketing-reports:write`\n- `hearth:read`\n- `hearth:write`\n- `datalake:read`\n- `datalake:write`\n- `datalake:share`\n- `datalake:query`\n- `overwatch:read`\n- `skills:read`\n- `skills:write`\n- `skills:review`\n- `bob:read`\n- `bob:run`\n- `slack:post`\n- `api-keys:manage`\n- `ai:end-user-id`\n- `artifacts:publish`\n- `functions:invoke`\n- `functions:author`\n\nPer-operation required scopes are published via the `x-required-scopes` extension. Semantics are OR: a key needs ANY ONE of an operation's listed scopes, not all of them. Operations with no `x-required-scopes` enforce no scope (e.g. the JWT-only tools endpoint).\n\n## Rate limits\nEach API key has a per-minute and a per-day request ceiling, by default 60 requests/minute and 1000 requests/day (a key can be minted with its own ceilings). Responses from rate-limited operations carry the current state of both windows (the streaming completions endpoint sends them only on an API-key `429`):\n- `X-RateLimit-Limit-Minute`\n- `X-RateLimit-Remaining-Minute`\n- `X-RateLimit-Reset-Minute`\n- `X-RateLimit-Limit-Day`\n- `X-RateLimit-Remaining-Day`\n- `X-RateLimit-Reset-Day`\n\nReset values are Unix epoch seconds. Exceeding a ceiling returns `429` with a `Retry-After` header; wait that long before retrying. This includes `POST /api/ai/v1/completions`, which rate-limits before it opens its event stream. `GET /api/v1/me`, `GET /api/v1/credits`, `GET /api/v1/models`, `GET /api/v1/image-models`, `GET /api/v1/video-models`, `GET /api/v1/music-models`, the `GET` list endpoints for `/api/v1/sessions`, `/api/v1/video-generations`, `/api/v1/music-generations` and `/api/v1/image-jobs`, and the poll endpoints listed under Async jobs are exempt from the per-day ceiling: a poll consumes no daily slot, and only the per-minute limit applies. A request refused at the route scope gate (`403`) or for a bad key (`401`) never reaches the limiter and carries no rate-limit headers.\n\n## Credits\nGeneration endpoints spend credits from the balance shown at `credits.balance` on `GET /api/v1/me` (the caller's personal ledger). A key without `me:read` reads the same number from `GET /api/v1/credits`, which accepts `ai:chat`, `ai:generate` and `ai:decide` too. A synchronous call that cannot be paid for fails with `422` and `errorCode: \"insufficient_credits\"`. On a queued job the same code arrives on the polled result instead (see Async jobs), so check both places.\n\n## Errors\nError bodies use one envelope, the `ErrorResponse` schema: `{ \"error\": string, \"request_id\"?: string }`, plus an `errorCode` on failures a client is expected to branch on (`insufficient_credits`, `spend_cap_exceeded`, `provider_not_configured`, ...). A deprecated `name` field may also appear until its sunset date; do not rely on it. Branch on the HTTP status and `errorCode`, never on the `error` prose. A few operations declare a bespoke error shape for a specific status (e.g. the `500` of the tools endpoint and the `413` of text-to-speech); each operation lists the statuses it can return and the body for each.\n\nThe shared statuses: a malformed JSON body is `400`, a body that fails schema validation is `422`, a missing or invalid credential is `401`, a valid key without the required scope is `403`, an unknown resource is `404` and an exceeded rate limit is `429`. A `401` carrying `errorCode: \"provider_rejected\"` means the upstream provider refused the provider key the request used - the platform key by default, or your own stored provider key when you configured one - so your API key itself was accepted.\n\n## Async jobs\nWork that is not provably fast is queued and polled rather than held open:\n- **Chat** (`POST /api/chat`) and the deprecated quest-based image routes (`POST /api/v1/image-generations`, `POST /api/v1/image-edits`) return a quest. Poll `GET /api/v1/quests/{id}` until `status` is `done` or `stopped`; chat text arrives in `reply`, generated images in `images`, edited images in `files[].url`. Check for failure before reading results: a job that ends `done` with `type: \"error\"` failed (the reason is in `reply`), and a job that ends `stopped` also failed even when `type` is not `\"error\"` (its `reply` carries an explanation, not an answer). The outcome schema of each of these quest handoffs is linked from its response via the `x-poll-result` extension. Chat also accepts `wait: true` to block until the reply is ready.\n- **Agent runs** (`POST /api/v1/agent-executions`) return `202`. Poll `GET /api/v1/agent-executions/{id}` until `status` is `completed`, `failed` or `aborted`.\n- **Image generation and editing** (`POST /api/v1/image-jobs`) returns `202` with one job per image. Poll `GET /api/v1/image-jobs/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Video generation** (`POST /api/v1/video-generations`) returns `202`. Poll `GET /api/v1/video-generations/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Music generation** (`POST /api/v1/music-generations`) returns `202`. Poll `GET /api/v1/music-generations/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Scene composition** (`POST /api/v1/scene-compositions`) returns `202`. Poll `GET /api/v1/scene-compositions/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Briefs** (`POST /api/v1/briefs`) return `202`. Poll `GET /api/v1/briefs/{id}` until `status` is `ready` or `failed`.\n- **Follow-up briefs** (`POST /api/v1/briefs/follow-ups`) return `202` too and are polled the same way, at `GET /api/v1/briefs/{id}`.\n- **Brief replies** (`POST /api/v1/briefs/{id}/decisions/{decisionId}/reply`) return `202` with the `executionId` of the agent run your reply started. Poll `GET /api/v1/agent-executions/{id}` with it.\n- **Research runs** (`POST /api/v1/data-lakes/{id}/research/runs`) return `202`. Poll `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` until `status` is `completed` or `failed`.\n- **Delegations** (`POST /api/v1/delegations`) return `202`. Poll `GET /api/v1/delegations/{id}` until `status` is `handled`, `needs_decision` or `failed`.\n- **Function calls** (`POST /api/v1/functions/{id}/invoke` with `mode: \"async\"`) return `202` with a `call_id`. Poll `GET /api/v1/functions/calls/{call_id}` until `status` is `finished`, then check `outcome` before reading `output`. Results are kept 24 hours. `POST /api/v1/functions/calls/{call_id}/cancel` cancels a call still `queued` or `running`.\n- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll `GET /api/v1/files/{id}` until `moderation_status` is `clean` before passing the id elsewhere.\n- **Audio** endpoints are synchronous and return the result directly. A text-to-speech (`POST /api/ai/tts`) or sound-effect (`POST /api/ai/sound-effects`) clip that outlasts the request answers `202` with its job resource instead; it cannot be polled yet, and unless `preview` was set the clip is saved to the file browser when it finishes.\n- **Transcriptions** (`POST /api/v1/transcriptions`) are synchronous too: after the upload, one call returns the text. Long audio can outlast the request timeout and fail with a `504`; see that endpoint for the limit.\n\nPoll with a backoff of a few seconds: each poll counts against the per-minute limit.\n\n## Versioning\nNew endpoints live under `/api/v1`. Published endpoints are forward-only: a live URL is never renamed or removed, and a breaking change ships as a new path while the old one keeps working. Nothing published is removed silently - a deprecated field or endpoint is marked `deprecated` in this spec with a sunset date in its description, and keeps working until that date.\n\n## CORS\nThe spec (`/api/v1/openapi.json`) is served publicly with permissive CORS. The API endpoints themselves are called server-to-server with a secret key and are not intended for browser CORS use.\n\n## Correlation\nEvery response carries an `X-Request-ID` header (echoed as `request_id`/`requestId` in bodies and events) for log correlation.",
+    "version": "32.0.0",
+    "description": "Programmatic access to the Bike4Mind API. Schemas are generated from the same Zod definitions that validate requests at runtime, so this spec cannot drift from the implementation - with one documented exception: a `pollResult` schema (see the `x-poll-result` extension) describes a handoff response's outcome on a plain, non-contract endpoint, so it is hand-maintained against that handler rather than runtime-validated, and can drift if the handler changes without a matching schema update.\n\n## Getting started\n1. Create a key in the web app under **Profile > API Keys** (pick a scope preset).\n2. Make a first call: `GET /api/v1/me` with `Authorization: Bearer b4m_live_<key>`. It needs only the `me:read` scope, spends no credits, and returns your identity, plan tier and credit balance.\n3. Read the rest of this page for the behaviour shared across endpoints: rate limits, credits, errors and async jobs.\n\nEndpoints are grouped by tag: **AI** (chat, completions, embeddings, agent runs, tools, quest polling), **Images**, **Audio**, **Videos**, **Music**, **Transcriptions**, **Sessions**, **Artifacts**, **Files**, **Projects**, **Agents**, **Data Lakes**, **Data Lake Research**, **Skills**, **Functions** and **Account**.\n\n## Authentication\nSend an API key as `Authorization: Bearer b4m_live_<key>` (canonical), `x-api-key: b4m_live_<key>` (legacy), or `Authorization: ApiKey b4m_live_<key>`. A JWT access token is also accepted in the `Authorization: Bearer` header.\n\n## Scopes\nAPI keys carry `resource:action` scopes. The documented scopes are:\n- `notebooks:read`\n- `notebooks:write`\n- `files:read`\n- `files:write`\n- `ai:generate`\n- `ai:decide`\n- `ai:chat`\n- `projects:read`\n- `projects:write`\n- `agents:read`\n- `agents:write`\n- `me:read`\n- `personas:mint`\n- `marketing-reports:read`\n- `marketing-reports:write`\n- `hearth:read`\n- `hearth:write`\n- `datalake:read`\n- `datalake:write`\n- `datalake:share`\n- `datalake:query`\n- `overwatch:read`\n- `skills:read`\n- `skills:write`\n- `skills:review`\n- `bob:read`\n- `bob:run`\n- `slack:post`\n- `api-keys:manage`\n- `ai:end-user-id`\n- `artifacts:publish`\n- `functions:invoke`\n- `functions:author`\n\nPer-operation required scopes are published via the `x-required-scopes` extension. Semantics are OR: a key needs ANY ONE of an operation's listed scopes, not all of them. Operations with no `x-required-scopes` enforce no scope (e.g. the JWT-only tools endpoint).\n\n## Rate limits\nEach API key has a per-minute and a per-day request ceiling, by default 60 requests/minute and 1000 requests/day (a key can be minted with its own ceilings). Responses from rate-limited operations carry the current state of both windows (the streaming completions endpoint sends them only on an API-key `429`):\n- `X-RateLimit-Limit-Minute`\n- `X-RateLimit-Remaining-Minute`\n- `X-RateLimit-Reset-Minute`\n- `X-RateLimit-Limit-Day`\n- `X-RateLimit-Remaining-Day`\n- `X-RateLimit-Reset-Day`\n\nReset values are Unix epoch seconds. Exceeding a ceiling returns `429` with a `Retry-After` header; wait that long before retrying. This includes `POST /api/ai/v1/completions`, which rate-limits before it opens its event stream. `GET /api/v1/me`, `GET /api/v1/credits`, `GET /api/v1/models`, `GET /api/v1/image-models`, `GET /api/v1/video-models`, `GET /api/v1/music-models`, the `GET` list endpoints for `/api/v1/sessions`, `/api/v1/video-generations`, `/api/v1/music-generations` and `/api/v1/image-jobs`, and the poll endpoints listed under Async jobs are exempt from the per-day ceiling: a poll consumes no daily slot, and only the per-minute limit applies. A request refused at the route scope gate (`403`) or for a bad key (`401`) never reaches the limiter and carries no rate-limit headers.\n\n## Credits\nGeneration endpoints spend credits from the balance shown at `credits.balance` on `GET /api/v1/me` (the caller's personal ledger). A key without `me:read` reads the same number from `GET /api/v1/credits`, which accepts `ai:chat`, `ai:generate` and `ai:decide` too. A synchronous call that cannot be paid for fails with `422` and `errorCode: \"insufficient_credits\"`. On a queued job the same code arrives on the polled result instead (see Async jobs), so check both places.\n\n## Errors\nError bodies use one envelope, the `ErrorResponse` schema: `{ \"error\": string, \"request_id\"?: string }`, plus an `errorCode` on failures a client is expected to branch on (`insufficient_credits`, `spend_cap_exceeded`, `provider_not_configured`, ...). Branch on the HTTP status and `errorCode`, never on the `error` prose. A few operations declare a bespoke error shape for a specific status (e.g. the `500` of the tools endpoint and the `413` of text-to-speech); each operation lists the statuses it can return and the body for each.\n\nThe shared statuses: a malformed JSON body is `400`, a body that fails schema validation is `422`, a missing or invalid credential is `401`, a valid key without the required scope is `403`, an unknown resource is `404` and an exceeded rate limit is `429`. A `401` carrying `errorCode: \"provider_rejected\"` means the upstream provider refused the provider key the request used - the platform key by default, or your own stored provider key when you configured one - so your API key itself was accepted.\n\n## Async jobs\nWork that is not provably fast is queued and polled rather than held open:\n- **Chat** (`POST /api/chat`) and the deprecated quest-based image routes (`POST /api/v1/image-generations`, `POST /api/v1/image-edits`) return a quest. Poll `GET /api/v1/quests/{id}` until `status` is `done` or `stopped`; chat text arrives in `reply`, generated images in `images`, edited images in `files[].url`. Check for failure before reading results: a job that ends `done` with `type: \"error\"` failed (the reason is in `reply`), and a job that ends `stopped` also failed even when `type` is not `\"error\"` (its `reply` carries an explanation, not an answer). The outcome schema of each of these quest handoffs is linked from its response via the `x-poll-result` extension. Chat also accepts `wait: true` to block until the reply is ready.\n- **Agent runs** (`POST /api/v1/agent-executions`) return `202`. Poll `GET /api/v1/agent-executions/{id}` until `status` is `completed`, `failed` or `aborted`.\n- **Image generation and editing** (`POST /api/v1/image-jobs`) returns `202` with one job per image. Poll `GET /api/v1/image-jobs/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Video generation** (`POST /api/v1/video-generations`) returns `202`. Poll `GET /api/v1/video-generations/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Music generation** (`POST /api/v1/music-generations`) returns `202`. Poll `GET /api/v1/music-generations/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Scene composition** (`POST /api/v1/scene-compositions`) returns `202`. Poll `GET /api/v1/scene-compositions/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.\n- **Briefs** (`POST /api/v1/briefs`) return `202`. Poll `GET /api/v1/briefs/{id}` until `status` is `ready` or `failed`.\n- **Follow-up briefs** (`POST /api/v1/briefs/follow-ups`) return `202` too and are polled the same way, at `GET /api/v1/briefs/{id}`.\n- **Brief replies** (`POST /api/v1/briefs/{id}/decisions/{decisionId}/reply`) return `202` with the `executionId` of the agent run your reply started. Poll `GET /api/v1/agent-executions/{id}` with it.\n- **Research runs** (`POST /api/v1/data-lakes/{id}/research/runs`) return `202`. Poll `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` until `status` is `completed` or `failed`.\n- **Delegations** (`POST /api/v1/delegations`) return `202`. Poll `GET /api/v1/delegations/{id}` until `status` is `handled`, `needs_decision` or `failed`.\n- **Function calls** (`POST /api/v1/functions/{id}/invoke` with `mode: \"async\"`) return `202` with a `call_id`. Poll `GET /api/v1/functions/calls/{call_id}` until `status` is `finished`, then check `outcome` before reading `output`. Results are kept 24 hours. `POST /api/v1/functions/calls/{call_id}/cancel` cancels a call still `queued` or `running`.\n- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll `GET /api/v1/files/{id}` until `moderation_status` is `clean` before passing the id elsewhere.\n- **Audio** endpoints are synchronous and return the result directly. A text-to-speech (`POST /api/ai/tts`) or sound-effect (`POST /api/ai/sound-effects`) clip that outlasts the request answers `202` with its job resource instead; it cannot be polled yet, and unless `preview` was set the clip is saved to the file browser when it finishes.\n- **Transcriptions** (`POST /api/v1/transcriptions`) are synchronous too: after the upload, one call returns the text. Long audio can outlast the request timeout and fail with a `504`; see that endpoint for the limit.\n\nPoll with a backoff of a few seconds: each poll counts against the per-minute limit.\n\n## Versioning\nNew endpoints live under `/api/v1`. Published endpoints are forward-only: a live URL is never renamed or removed, and a breaking change ships as a new path while the old one keeps working. Nothing published is removed silently - a deprecated field or endpoint is marked `deprecated` in this spec with a sunset date in its description, and keeps working until that date.\n\n## CORS\nThe spec (`/api/v1/openapi.json`) is served publicly with permissive CORS. The API endpoints themselves are called server-to-server with a secret key and are not intended for browser CORS use.\n\n## Correlation\nEvery response carries an `X-Request-ID` header (echoed as `request_id`/`requestId` in bodies and events) for log correlation.",
     "contact": {
       "name": "Bike4Mind",
       "url": "https://your-deployment.example.com"
@@ -57,11 +57,6 @@
           "request_id": {
             "type": "string",
             "description": "Correlation id, mirrors the X-Request-ID header."
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           }
         },
         "required": [
@@ -962,11 +957,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -1045,11 +1035,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -1075,11 +1060,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -1116,11 +1096,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "quest_id": {
             "type": "string"
           },
@@ -1141,11 +1116,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -1342,11 +1312,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -1627,11 +1592,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -2187,9 +2147,6 @@
               },
               "request_id": {
                 "type": "string"
-              },
-              "name": {
-                "type": "string"
               }
             },
             "required": [
@@ -2236,9 +2193,6 @@
               },
               "request_id": {
                 "type": "string"
-              },
-              "name": {
-                "type": "string"
               }
             },
             "required": [
@@ -2284,9 +2238,6 @@
                 "type": "string"
               },
               "request_id": {
-                "type": "string"
-              },
-              "name": {
                 "type": "string"
               }
             },
@@ -2346,11 +2297,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -2427,11 +2373,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -2491,11 +2432,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -2571,11 +2507,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -2906,11 +2837,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -2940,11 +2866,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -3024,11 +2945,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -3049,11 +2965,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -3078,11 +2989,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -3683,7 +3589,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -4167,11 +4074,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -4201,11 +4103,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -4284,11 +4181,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -4682,11 +4574,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -5010,11 +4897,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -5034,11 +4916,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -5197,7 +5074,8 @@
                     "suggestion",
                     "explore",
                     "review",
-                    "tool"
+                    "tool",
+                    "approval"
                   ],
                   "description": "`turn` when sent without one."
                 }
@@ -5437,11 +5315,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -5461,11 +5334,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -5751,11 +5619,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -5775,11 +5638,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -5801,11 +5659,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -6205,11 +6058,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6250,11 +6098,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6294,11 +6137,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -6385,11 +6223,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6461,11 +6294,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6505,11 +6333,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "provider": {
             "type": "string",
@@ -6551,11 +6374,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6596,11 +6414,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "provider": {
             "type": "string",
             "enum": [
@@ -6640,11 +6453,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "provider": {
             "type": "string",
@@ -6760,7 +6568,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -6917,11 +6726,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -7007,11 +6811,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -7378,11 +7177,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -7472,11 +7266,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -7500,11 +7289,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -7531,11 +7315,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -7615,7 +7394,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -9628,11 +9408,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -9689,11 +9464,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -11949,11 +11719,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -14324,11 +14089,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -14679,7 +14439,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -14816,11 +14577,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -15131,7 +14887,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -15396,11 +15153,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -15446,11 +15198,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -15516,11 +15263,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -15563,11 +15305,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -15780,7 +15517,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -16399,11 +16137,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -16470,11 +16203,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -17372,11 +17100,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -17398,11 +17121,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -17479,11 +17197,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -17505,11 +17218,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -17847,11 +17555,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -17872,11 +17575,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -17953,11 +17651,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -17981,11 +17674,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -18293,11 +17981,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -18331,11 +18014,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -18412,11 +18090,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -18450,11 +18123,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -18490,11 +18158,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -18528,11 +18191,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -20171,11 +19829,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -20250,11 +19903,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -20943,11 +20591,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -21023,11 +20666,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -21051,11 +20689,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -23019,11 +22652,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -23098,11 +22726,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -26042,11 +25665,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -26125,11 +25743,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -26168,11 +25781,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -26351,7 +25959,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -27328,11 +26937,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -27569,11 +27173,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -27619,11 +27218,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -27702,11 +27296,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -27795,7 +27384,8 @@
                   "suggestion",
                   "explore",
                   "review",
-                  "tool"
+                  "tool",
+                  "approval"
                 ],
                 "description": "What the request was for. Treated as `turn` when absent."
               },
@@ -28659,11 +28249,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -28925,11 +28510,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -28976,11 +28556,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -29007,11 +28582,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -29617,11 +29187,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -29721,11 +29286,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -29801,11 +29361,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -29829,11 +29384,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -31539,11 +31089,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -31564,11 +31109,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "violations": {
             "type": "array",
@@ -31768,11 +31308,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -31793,11 +31328,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "violations": {
             "type": "array",
@@ -31878,11 +31408,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -31951,11 +31476,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -32032,11 +31552,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -32060,11 +31575,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -33473,11 +32983,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -33553,11 +33058,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -33606,11 +33106,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -33687,11 +33182,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -33727,11 +33217,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -33808,11 +33293,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -33848,11 +33328,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -33928,11 +33403,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -34011,11 +33481,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -34158,11 +33623,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -34237,11 +33697,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -36186,11 +35641,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -36281,11 +35731,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -37871,11 +37316,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -37898,11 +37338,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -38086,11 +37521,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -38110,11 +37540,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -38136,11 +37561,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -38161,11 +37581,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -38185,11 +37600,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -38228,11 +37638,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -38252,11 +37657,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -38639,11 +38039,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "enum": [
@@ -38891,11 +38286,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "errorCode": {
             "type": "string",
             "enum": [
@@ -38958,11 +38348,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "problems": {
             "type": "array",
             "items": {
@@ -38996,11 +38381,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "outcome": {
             "type": "string",
@@ -39179,11 +38559,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "errorCode": {
             "type": "string",
@@ -40323,11 +39698,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -40365,11 +39735,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -40406,11 +39771,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -41807,11 +41167,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -41849,11 +41204,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -41890,11 +41240,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -42257,11 +41602,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -42629,11 +41969,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -42671,11 +42006,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -42712,11 +42042,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -43067,11 +42392,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -43108,11 +42428,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -43151,11 +42466,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -43192,11 +42502,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -43542,11 +42847,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -43584,11 +42884,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -43625,11 +42920,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -44274,11 +43564,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -44316,11 +43601,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -44357,11 +43637,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -44961,11 +44236,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -45002,11 +44272,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -45045,11 +44310,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -45086,11 +44346,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",
@@ -45500,11 +44755,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -45542,11 +44792,6 @@
           "request_id": {
             "type": "string"
           },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
-          },
           "code": {
             "type": "string",
             "description": "Why the request was refused, such as `version_changed` or `not_live`."
@@ -45583,11 +44828,6 @@
           },
           "request_id": {
             "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
           },
           "code": {
             "type": "string",

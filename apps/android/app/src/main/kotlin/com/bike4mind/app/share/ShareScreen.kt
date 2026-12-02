@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
 import com.bike4mind.app.ui.Spacing
+import com.bike4mind.app.ui.TopBarIconButton
 import com.bike4mind.kit.capture.CaptureDestination
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
@@ -82,7 +83,14 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.share_title)) },
-                navigationIcon = { TextButton(onClick = onCancel) { Text(stringResource(R.string.share_cancel)) } },
+                navigationIcon = {
+                    TopBarIconButton(
+                        icon = R.drawable.ic_close,
+                        label = stringResource(R.string.share_cancel),
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("share-cancel-btn"),
+                    )
+                },
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),

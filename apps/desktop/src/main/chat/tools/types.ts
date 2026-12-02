@@ -271,13 +271,26 @@ export type ScreenAccess =
   /** `message` is what the model is told, with where the user can change it. */
   | { state: 'denied' | 'unsupported'; message: string };
 
-/** The desktop's windows and displays: Electron's desktopCapturer in the app, a fake in tests. */
+/** What one look at the desktop found: whether capture is allowed and, when it is, what is open. */
+export interface ScreenInspection {
+  access: ScreenAccess;
+  /** Empty unless access is granted. */
+  sources: ScreenSource[];
+}
+
+/**
+ * The desktop's windows and displays, as a connected app window offers them (host/clientScreenCapturer.ts);
+ * a fake in tests. Nothing is cached: the user can grant access in System Settings at any time.
+ */
 export interface ScreenCapturer {
-  /** Read on every call, never cached: the user can grant it in System Settings at any time. */
-  access(): ScreenAccess;
-  list(): Promise<ScreenSource[]>;
-  /** A PNG at most `maxEdge` pixels on its long side; null when the source is gone or came back blank. */
-  capture(id: string, maxEdge: number): Promise<Buffer | null>;
+  inspect(): Promise<ScreenInspection>;
+  /**
+   * Asks the OS for access when it has not been asked yet, which raises its prompt. The answer
+   * applies only after the app relaunches, so this resolves with nothing to report.
+   */
+  requestAccess(): Promise<void>;
+  /** A PNG; null when the source is gone, minimized or came back blank. */
+  capture(id: string): Promise<Buffer | null>;
 }
 
 export interface ScreenContext {
@@ -409,6 +422,8 @@ export interface ToolContext {
    * the access token. A granted home folder would otherwise expose the vault to a shell command.
    */
   protectedPaths?: readonly string[];
+  /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
+  shellSandbox?: boolean;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -807,6 +822,8 @@ export interface ApprovalPrompt {
   repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
+  /** A shell command that will run under the macOS sandbox, for the approval log. */
+  sandboxed?: boolean;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that

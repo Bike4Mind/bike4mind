@@ -21,6 +21,7 @@ const PURPOSE_LABELS: Record<Purpose, string> = {
   suggestion: 'Suggestions',
   review: 'Reviews',
   tool: 'Paid tools',
+  approval: 'Approval checks',
 };
 
 const credits = (value: number) => formatAgentCost(undefined, value);

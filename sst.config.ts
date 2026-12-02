@@ -170,6 +170,7 @@ export default $config({
       subscriberFanout,
       scheduleTaskCron,
       allSecrets,
+      contributedSecrets,
       lambdaVpc,
       DEFAULT_LAMBDA_ENVIRONMENT,
       tavernHeartbeatQueue,
@@ -202,6 +203,7 @@ export default $config({
     contributeInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       slackErrorWebhookUrl: secrets.SLACK_ERROR_REPORTING_WEBHOOK_URL,
       // The same WAF log read grant the web function gets, and the web ACL link (undefined on a
@@ -216,6 +218,7 @@ export default $config({
     contributeBobInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       cluster,
       runWorker: bobRunQueueSubscription,
@@ -225,6 +228,7 @@ export default $config({
     contributePiInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       websocketApi,
@@ -250,6 +254,7 @@ export default $config({
     const tavernInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       fabFileBucket,
@@ -274,9 +279,10 @@ export default $config({
     // valid on every stage. Activation is pure config (set the image var + token secrets) —
     // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
     const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
-    contributeOptiInfra({
+    const optiInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       ...(instanceServiceWired
@@ -290,7 +296,8 @@ export default $config({
             },
           }
         : {}),
-    });
+    };
+    contributeOptiInfra(optiInfraContext);
 
     // Same generated-glue pattern as the overlays above: a no-op when the overlay is absent.
     // Also handed the shared resources and core wiring a package's own functions need: the bus, the
@@ -302,6 +309,7 @@ export default $config({
     const infrastructureContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       contributedQueues,

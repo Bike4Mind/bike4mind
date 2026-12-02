@@ -116,6 +116,17 @@ describe('alarm routing', () => {
     expect(policy).toContain("Principal: { Service: 'cloudwatch.amazonaws.com' }");
   });
 
+  it('gives every service-health topic policy statement a unique Sid, which SNS requires', () => {
+    const source = SOURCES.find(({ file }) => file === 'serviceHealthAlarms.ts')!.source;
+    const start = source.indexOf("new aws.sns.TopicPolicy('ServiceHealthAlarmTopicPolicy'");
+    const policy = source.slice(start, source.indexOf('\n  });', start));
+    const statementCount = policy.match(/Effect: 'Allow'/g)?.length ?? 0;
+    const sids = [...policy.matchAll(/Sid: '([^']+)'/g)].map(([, sid]) => sid);
+    expect(statementCount).toBeGreaterThan(1);
+    expect(sids).toHaveLength(statementCount);
+    expect(new Set(sids).size).toBe(sids.length);
+  });
+
   it('fails a production deploy that has no OPS_ALERT_EMAIL instead of leaving the topic empty', () => {
     const source = SOURCES.find(({ file }) => file === 'dlqAlarms.ts')!.source;
     expect(source).toMatch(

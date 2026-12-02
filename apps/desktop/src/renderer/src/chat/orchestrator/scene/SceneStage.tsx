@@ -21,6 +21,7 @@ import {
   AGENT_STATE_LABEL,
   describeAgentStates,
   spawnerName,
+  withBranchLine,
   type AgentState,
   type AgentView,
   type ParentView,
@@ -433,7 +434,10 @@ function Sprite({
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
-  const tooltip = `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`;
+  const tooltip = withBranchLine(
+    `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`,
+    agent
+  );
   return (
     <Box
       role="button"

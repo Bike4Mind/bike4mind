@@ -145,6 +145,13 @@ describe('core scripted turns on a marked session', () => {
     expect(await coreTutorialAnswersTurns({ user: USER, session: MARKED }, coreTutorialTurns)).toBe(false);
   });
 
+  it('leaves the turn to the model for an admin too while a required surface is switched off', async () => {
+    state.surfaceOn = false;
+    const admin = { ...USER, isAdmin: true, tags: ['admin'] };
+    expect(await respond(admin, MARKED, 'Hello fixture')).toBeNull();
+    expect(await coreTutorialAnswersTurns({ user: admin, session: MARKED }, coreTutorialTurns)).toBe(false);
+  });
+
   it('leaves the turn to the model when the switch goes off mid-walk', async () => {
     expect((await respond(USER, MARKED, 'Hello fixture'))?.replies).toEqual(['Hi there.']);
     state.switchOn = false;
