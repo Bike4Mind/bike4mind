@@ -114,10 +114,8 @@ describe('ChatCompletion ECS secrets', () => {
     expect(link).toMatch(/^\s+\.\.\.linkedSecrets,$/m);
     expect(link).not.toContain('allSecrets');
     expect(service).toMatch(/^\s+ssm: ecsSecretParameters,$/m);
-    expect(chatCompletion).toContain(
-      "ecsResourceSecrets('ChatCompletion', Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])), {"
-    );
-    expect(chatCompletion).toContain('advanced: ecsAdvancedSecretNames,');
+    expect(chatCompletion).toContain('...Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])),');
+    expect(chatCompletion).toContain('{ advanced: ecsAdvancedSecretNames }');
     const advanced = cut(chatCompletion, 'const ecsAdvancedSecretNames = [', '];');
     const advancedNames = [...advanced.matchAll(/'([A-Z0-9_]+)'/g)].map(m => m[1]);
     expect([...advancedNames].sort()).toEqual([...ADVANCED_NAMES].sort());
@@ -170,6 +168,42 @@ describe('ChatCompletion ECS secrets', () => {
       new RegExp(
         `\\.\\.\\.\\(originVerifyEnabled\\s*\\?\\s*\\[ecsEnvSecret\\('ChatCompletion', '${ORIGIN_ENV_NAME}', originVerifySecret\\.result\\)\\]\\s*:\\s*\\[\\]\\)`
       )
+    );
+  });
+});
+
+describe('ChatCompletion contributed ECS secrets', () => {
+  const env = cut(service, '\n  environment: {', '\n  },');
+
+  it('delivers plain contributed secrets through the same resource-secret group as the moved names', () => {
+    expect(chatCompletion).toContain(
+      '...Object.fromEntries(contributedSecretRouting.plain.map(n => [n, contributedSecrets[n]])),'
+    );
+  });
+
+  it('delivers env contributed secrets only as raw env secrets, never also as resource secrets', () => {
+    expect(chatCompletion).toMatch(
+      /\.\.\.contributedSecretRouting\.env\.map\(\(?n\)? =>\s*ecsEnvSecret\(\s*'ChatCompletion',\s*n,\s*contributedSecrets\[n\]\.value\.apply\(v => v \|\| 'not-configured'\)/
+    );
+    expect(chatCompletion).not.toMatch(/contributedSecretRouting\.env\.map\(n => \[n, contributedSecrets/);
+  });
+
+  it('drops the env-routed names from plain environment outside sst dev', () => {
+    expect(env).toContain('...contributedSecretEnvironment({ except: $dev ? [] : contributedSecretRouting.env }),');
+  });
+
+  it('excludes every contributed secret from link outside sst dev', () => {
+    expect(chatCompletion).toMatch(
+      /ecsSecretResources: sst\.Secret\[\] = \[[\s\S]*?\.\.\.Object\.values\(contributedSecrets\),\s*\];/
+    );
+  });
+
+  it('feeds every group, contributed ones included, into the version fingerprint', () => {
+    expect(service).toContain(
+      '...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),'
+    );
+    expect(cut(chatCompletion, 'const ecsSecretGroups = $dev', 'const ecsSecretParameters')).toContain(
+      'contributedSecretRouting.env.map'
     );
   });
 });

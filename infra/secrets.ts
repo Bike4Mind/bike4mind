@@ -11,6 +11,7 @@ import {
   coreResourceNames,
 } from './premium-generated/infraResources.generated';
 import { PRODUCTION_STAGES } from './constants';
+import { splitContributedForEcs } from './contributedSecretRouting';
 
 export const secrets = {
   MONGODB_URI: new sst.Secret('MONGODB_URI', 'my-secret-placeholder-value'),
@@ -249,11 +250,16 @@ export const contributedSecrets: Record<string, sst.Secret> = Object.fromEntries
   ])
 );
 
-/** Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*). */
-export function contributedSecretEnvironment() {
+export const contributedSecretRouting = splitContributedForEcs(contributedSecretPartition.registered);
+
+/**
+ * Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*).
+ * `except` omits names a consumer receives as task secrets instead, which must not also be plain environment.
+ */
+export function contributedSecretEnvironment(options: { except?: readonly string[] } = {}) {
   return Object.fromEntries(
     contributedSecretPartition.registered
-      .filter(spec => spec.env)
+      .filter(spec => spec.env && !options.except?.includes(spec.name))
       .map(spec => [spec.name, contributedSecrets[spec.name].value])
   );
 }
