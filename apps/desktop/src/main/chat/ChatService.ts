@@ -4222,6 +4222,9 @@ export class ChatService {
     // Last before the prompt is stored, so the boundary lands above it and the summary covers
     // everything the prompt follows on from. Every refusal above has already had its say: a
     // turn that will not go out must not cost a summary.
+    // Ahead of the task update, the edit's truncation and the summary: a quit must not rewrite
+    // the thread for a turn it then refuses.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     let taskClosed = reconciled.workerTask?.state.status === 'canceled';
     if (reconciled.workerTask && !options.spawnSeed && !taskClosed) {
       const updated = await this.updateTask(sessionId, task =>
