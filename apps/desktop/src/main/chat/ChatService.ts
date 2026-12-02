@@ -9329,7 +9329,10 @@ export class ChatService {
         approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
       } else {
         judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        const decidedBy = judge ? judgeDecider(judge) : null;
+        // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
+        const decidedBy = judge
+          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
+          : null;
         if (judge && decidedBy) {
           if (epoch !== null) this.judgeBreaker.recordAllow(sessionId, epoch);
           return {
@@ -11552,7 +11555,7 @@ function shownCard(
 }
 
 /** The decider for a judge allow, or null when the record does not allow the call. */
-function judgeDecider(record: JudgeRecord): ChatApprovalDecidedBy | null {
+function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
   if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
   return {
     kind: 'judge',
@@ -11562,6 +11565,7 @@ function judgeDecider(record: JudgeRecord): ChatApprovalDecidedBy | null {
     reason: record.reason,
     ms: record.ms,
     cached: record.cached,
+    ...(rules.length > 0 ? { rules: [...rules] } : {}),
   };
 }
 
