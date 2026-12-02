@@ -143,6 +143,8 @@ export type TopicCreateStep = 'create' | 'goLive' | 'config' | 'run';
 export interface TopicCreateProgress {
   status: 'idle' | 'running' | 'error' | 'complete';
   lakeId?: string;
+  /** The created lake's real slug; the server may have disambiguated the one asked for. */
+  lakeSlug?: string;
   lakeStatus?: DataLakeStatus;
   configId?: string;
   runStarted?: boolean;
