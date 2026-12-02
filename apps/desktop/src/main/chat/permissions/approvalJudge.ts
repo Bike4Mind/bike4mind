@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ChatModels } from '@bike4mind/common';
 import type { ChatJudgeAuthorization, ChatJudgeRisk, ChatModelOption } from '@shared/chat';
 import { isTypedPrompt } from '@shared/threadRewind';
+import type { BuildChannel } from '../../buildChannel';
 import type { CompletionMessage } from '../completions';
 import type { ApprovalReasonCode } from './approvalReasons';
 
@@ -28,7 +29,16 @@ import type { ApprovalReasonCode } from './approvalReasons';
  */
 export const APPROVAL_JUDGE_SETTINGS = ['off', 'shadow', 'on'] as const;
 export type ApprovalJudgeSetting = (typeof APPROVAL_JUDGE_SETTINGS)[number];
+/** The setting when nothing is wired to read one. */
 export const DEFAULT_APPROVAL_JUDGE: ApprovalJudgeSetting = 'off';
+
+/**
+ * The setting before the user picks one. Stable stays `off` rather than `shadow`: shadow sends the
+ * user's recent messages to a hosted model on every call it rates, for no benefit to them.
+ */
+export function defaultApprovalJudge(channel: BuildChannel): ApprovalJudgeSetting {
+  return channel === 'canary' ? 'on' : 'off';
+}
 
 export const isApprovalJudgeSetting = (value: unknown): value is ApprovalJudgeSetting =>
   typeof value === 'string' && (APPROVAL_JUDGE_SETTINGS as readonly string[]).includes(value);
@@ -305,23 +315,25 @@ export class JudgeCache {
 }
 
 /**
- * The local override, B4M_DESKTOP_APPROVAL_JUDGE: `off` or `shadow` replaces the stored setting;
- * anything else, `on` included, is ignored.
+ * The local override, B4M_DESKTOP_APPROVAL_JUDGE: `off`, `shadow` or `on` replaces the stored
+ * setting; anything else is ignored.
  */
 export function parseApprovalJudgeOverride(raw: string | undefined): ApprovalJudgeSetting | undefined {
   const value = raw?.trim();
-  return value === 'off' || value === 'shadow' ? value : undefined;
+  return isApprovalJudgeSetting(value) ? value : undefined;
 }
 
 /**
- * The stored setting, in `approval-judge.json` in the data directory; `off` until set or when the
- * file cannot be read. The same shape as PromptCacheTtlPreference.
+ * The stored setting, in `approval-judge.json` in the data directory; `fallback` (the build
+ * channel's default) until set or when the file cannot be read. An override outranks both. The
+ * same shape as PromptCacheTtlPreference.
  */
 export class ApprovalJudgePreference {
   private setting: ApprovalJudgeSetting | null = null;
 
   constructor(
     private readonly filePath: string,
+    private readonly fallback: ApprovalJudgeSetting,
     private readonly override?: ApprovalJudgeSetting
   ) {}
 
@@ -334,7 +346,7 @@ export class ApprovalJudgePreference {
     } catch {
       stored = undefined;
     }
-    this.setting = isApprovalJudgeSetting(stored) ? stored : DEFAULT_APPROVAL_JUDGE;
+    this.setting = isApprovalJudgeSetting(stored) ? stored : this.fallback;
     return this.setting;
   }
 

@@ -11,6 +11,7 @@ import {
   JUDGE_MODELS,
   JudgeCache,
   buildJudgeInput,
+  defaultApprovalJudge,
   judgeAllows,
   judgeRequestMessages,
   parseApprovalJudgeOverride,
@@ -306,31 +307,44 @@ describe('pickJudgeModel', () => {
   });
 });
 
+describe('defaultApprovalJudge', () => {
+  it('is on for Canary builds and off for stable ones', () => {
+    expect(defaultApprovalJudge('canary')).toBe('on');
+    expect(defaultApprovalJudge('stable')).toBe('off');
+  });
+});
+
 describe('ApprovalJudgePreference', () => {
-  it('is off until set, and keeps what was recorded', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    expect(await new ApprovalJudgePreference(file).read()).toBe('off');
-    await new ApprovalJudgePreference(file).record('shadow');
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ judge: 'shadow' });
-    expect(await new ApprovalJudgePreference(file).read()).toBe('shadow');
-  });
+  const freshFile = async () => join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
 
-  it('falls back to off on a value it does not know', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    await writeFile(file, JSON.stringify({ judge: 'always' }), 'utf8');
-    expect(await new ApprovalJudgePreference(file).read()).toBe('off');
-  });
-
-  it('lets the override replace the stored setting', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    await writeFile(file, JSON.stringify({ judge: 'shadow' }), 'utf8');
+  it('is the channel default until set, and keeps what was recorded', async () => {
+    const file = await freshFile();
     expect(await new ApprovalJudgePreference(file, 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('on');
+    await new ApprovalJudgePreference(file, 'on').record('shadow');
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ judge: 'shadow' });
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('shadow');
+  });
+
+  it('falls back to the channel default on a value it does not know', async () => {
+    const file = await freshFile();
+    await writeFile(file, JSON.stringify({ judge: 'always' }), 'utf8');
+    expect(await new ApprovalJudgePreference(file, 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('on');
+  });
+
+  it('lets the override replace the stored setting and the default', async () => {
+    const file = await freshFile();
+    await writeFile(file, JSON.stringify({ judge: 'shadow' }), 'utf8');
+    expect(await new ApprovalJudgePreference(file, 'on', 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(await freshFile(), 'off', 'on').read()).toBe('on');
   });
 
   it.each([
     ['shadow', 'shadow'],
     [' off ', 'off'],
-    ['on', undefined],
+    ['on', 'on'],
+    ['always', undefined],
     ['', undefined],
     [undefined, undefined],
   ])('reads the override %o as %o', (raw, expected) => {

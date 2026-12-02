@@ -73,6 +73,10 @@ export default defineConfig(({ mode }) => {
         // The keys the feed's manifest signatures must verify under; empty keeps unsigned manifests.
         'process.env.B4M_UPDATE_PUBLIC_KEYS': JSON.stringify(baked(mode, 'B4M_UPDATE_PUBLIC_KEYS')),
         'process.env.B4M_CURATED_MANIFEST_URL': JSON.stringify(curatedUrl),
+        // Which release line this build is; see src/main/buildChannel.ts.
+        'process.env.B4M_BUILD_CHANNEL': JSON.stringify(
+          process.env.B4M_BUILD_CHANNEL === 'canary' ? 'canary' : 'stable'
+        ),
         __B4M_CURATED_DEV_KEYS__: JSON.stringify(curatedDevKeys),
         __B4M_DEV_VERSION__: JSON.stringify(devVersion.version),
         __B4M_DEV_VERSION_BASIS__: JSON.stringify(devVersion.basis),
