@@ -1045,6 +1045,18 @@ describe('runModelDiscovery', () => {
           stubSource({ name, kind: 'aggregator', records: [{ modelId, lifecycleEvidence: 'typed', patch }] })
         );
       const GPT6_GRADUATED = { status: 'deprecated' as const, deprecationDate: '2026-07-29' };
+      /** A vendor sunset a day after gpt-6's graduation: mergeLifecycle clamps it back to the graduation. */
+      const LATER_SUNSET = { status: 'deprecated' as const, deprecationDate: '2026-07-30' };
+
+      /** gpt-6 as a catalog that never missed it holds it after one more run of `sources`. */
+      const neverMissed = async (sources: DiscoverySource[]) => {
+        const control = harness([openaiSource()]);
+        await runModelDiscovery(control.adapters, control.options);
+        control.adapters.sources = sources;
+        control.advance(DAY);
+        await runModelDiscovery(control.adapters, control.options);
+        return resolvedLifecycleOf(control, 'gpt-6');
+      };
 
       /** The profile id as the read path sees it: the merged lifecycle, and the date /api/models hides it from. */
       const readProfile = async (harnessed: Harness) => {
@@ -1154,35 +1166,107 @@ describe('runModelDiscovery', () => {
         expect(await resolvedLifecycleOf(bench, 'gpt-6')).toEqual(GPT6_GRADUATED);
       });
 
-      it('recovers on the run after a failed history read, past the active claim that run refused', async () => {
+      it('recovers after a run that skipped it, where the provider claimed active with a future date', async () => {
+        const activeWithDate: DiscoveredModel = {
+          ...gpt6,
+          lifecycleEvidence: 'typed',
+          patch: { ...gpt6.patch, lifecycle: { status: 'active', retirementDate: '2027-06-01' } },
+        };
         await missFor(bench, 3);
-        bench.adapters.sources = [
-          openaiSource([
-            {
-              ...gpt6,
-              lifecycleEvidence: 'typed',
-              patch: { ...gpt6.patch, contextWindow: 500_000, lifecycle: { status: 'active' } },
-            },
-          ]),
-        ];
+        bench.adapters.sources = [openaiSource([activeWithDate])];
         // Every pass of the run fails the read; the next run's succeeds.
         const history = vi.spyOn(bench.catalog, 'historyForModel').mockRejectedValue(new Error('cursor timed out'));
         bench.advance(DAY);
         await runModelDiscovery(bench.adapters, bench.options);
 
-        // The provider's "active" was clamped to the deprecation in force; it moved nothing, so it takes no credit.
-        const refused = bench.catalog.rows.at(-1);
-        expect(refused?.patch).toMatchObject({ contextWindow: 500_000, lifecycle: GPT6_GRADUATED });
-        expect(refused?.contributors).toContainEqual({ group: 'lifecycle', source: 'absence' });
+        // The date merged into the deprecation in force, but the claim reports no sunset, so absence keeps the credit.
+        const skipped = bench.catalog.rows.at(-1);
+        expect(skipped?.patch.lifecycle).toEqual({ ...GPT6_GRADUATED, retirementDate: '2027-06-01' });
+        expect(skipped?.contributors).toContainEqual({ group: 'lifecycle', source: 'absence' });
         expect(bench.warnings).toContainEqual(expect.stringContaining('gpt-6 history read failed'));
         expect(recoveryWritten(bench)).toBe(false);
 
         history.mockRestore();
+        for (let run = 0; run < 2; run += 1) {
+          bench.advance(DAY);
+          await runModelDiscovery(bench.adapters, bench.options);
+        }
+
+        expect(recoveryWritten(bench)).toBe(true);
+        const recovered = await resolvedLifecycleOf(bench, 'gpt-6');
+        expect(recovered).toEqual({ status: 'active', retirementDate: '2027-06-01' });
+        expect(recovered).toEqual(await neverMissed([openaiSource([activeWithDate])]));
+      });
+
+      it('recovers to the never-missed state when one aggregator alone reports a sunset', async () => {
+        const lone = aggregatorsReporting(['litellm'], 'gpt-6', {
+          lifecycle: { status: 'deprecated', deprecationDate: '2026-07-01' },
+        });
+        await missFor(bench, 3);
+        bench.adapters.sources = [openaiSource(), ...lone];
         bench.advance(DAY);
         await runModelDiscovery(bench.adapters, bench.options);
 
         expect(recoveryWritten(bench)).toBe(true);
-        expect(await resolvedLifecycleOf(bench, 'gpt-6')).toEqual({ status: 'active' });
+        const recovered = await resolvedLifecycleOf(bench, 'gpt-6');
+        expect(recovered).toEqual({ status: 'active' });
+        expect(recovered).toEqual(await neverMissed([openaiSource(), ...lone]));
+      });
+
+      it('credits a corroborated sunset that moves no value to its source once, then writes nothing', async () => {
+        await missFor(bench, 3);
+        bench.adapters.sources = [
+          openaiSource([]),
+          ...aggregatorsReporting(['litellm', 'models.dev'], 'gpt-6', { lifecycle: LATER_SUNSET }),
+        ];
+        bench.advance(DAY);
+        const first = await runModelDiscovery(bench.adapters, bench.options);
+
+        const recredited = bench.catalog.rows.at(-1);
+        expect(recredited?.patch.lifecycle).toEqual(GPT6_GRADUATED);
+        expect(recredited?.contributors?.find(credit => credit.group === 'lifecycle')?.source).toMatch(
+          /^(litellm|models\.dev)$/
+        );
+        expect(first.diff).toContainEqual(expect.objectContaining({ modelId: 'gpt-6', changedKeys: ['contributors'] }));
+        expect(first.lifecycle.transitions).toEqual([]);
+        expect(first.metrics.ModelsDeprecated).toBe(0);
+
+        const written = bench.catalog.rows.length;
+        for (let run = 0; run < 3; run += 1) {
+          bench.advance(DAY);
+          const result = await runModelDiscovery(bench.adapters, bench.options);
+          expect(result.metrics.ModelsDeprecated).toBe(0);
+        }
+        expect(bench.catalog.rows).toHaveLength(written);
+      });
+
+      it('keeps a re-credited deprecation through a relisting run the aggregators miss', async () => {
+        const reporting = aggregatorsReporting(['litellm', 'models.dev'], 'gpt-6', { lifecycle: LATER_SUNSET });
+        await missFor(bench, 3);
+        bench.adapters.sources = [openaiSource([]), ...reporting];
+        bench.advance(DAY);
+        await runModelDiscovery(bench.adapters, bench.options);
+
+        bench.adapters.sources = [
+          openaiSource(),
+          ...['litellm', 'models.dev'].map(name =>
+            stubSource({ name, kind: 'aggregator', result: { ok: false, error: 'HTTP 503' } })
+          ),
+        ];
+        bench.advance(DAY);
+        const relisted = await runModelDiscovery(bench.adapters, bench.options);
+
+        expect(relisted.absence.sighted).toEqual(['gpt-6']);
+        expect(recoveryWritten(bench)).toBe(false);
+        expect(await resolvedLifecycleOf(bench, 'gpt-6')).toEqual(GPT6_GRADUATED);
+
+        // Their return finds the model already deprecated, so nothing transitions or counts.
+        bench.adapters.sources = [openaiSource(), ...reporting];
+        bench.advance(DAY);
+        const returned = await runModelDiscovery(bench.adapters, bench.options);
+
+        expect(returned.lifecycle.transitions).toEqual([]);
+        expect(returned.metrics.ModelsDeprecated).toBe(0);
       });
 
       it('keeps an operator lifecycle in force over a recovered model', async () => {
@@ -1220,12 +1304,9 @@ describe('runModelDiscovery', () => {
         expect(await readProfile(bedrock)).toEqual({ lifecycle: seedSunset, servedDeprecationDate: '2026-11-15' });
       });
 
-      it.each([
-        { name: 'two aggregators agree on it', feeds: ['litellm', 'models.dev'] },
-        { name: 'one aggregator reports it alone', feeds: ['litellm'] },
-      ])('leaves the deprecation in force while a source reports a sunset this run: $name', async ({ feeds }) => {
+      it('leaves the deprecation in force while two aggregators agree on a sunset this run', async () => {
         const bedrock = bedrockListing(
-          aggregatorsReporting(feeds, PROFILE_ID, {
+          aggregatorsReporting(['litellm', 'models.dev'], PROFILE_ID, {
             lifecycle: { status: 'deprecated', deprecationDate: '2026-11-20' },
           })
         );

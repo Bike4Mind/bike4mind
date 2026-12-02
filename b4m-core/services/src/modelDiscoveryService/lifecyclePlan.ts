@@ -14,6 +14,7 @@ import type { ResolvedCatalogRecord } from '@bike4mind/llm-adapters';
 import omit from 'lodash/omit.js';
 import type { AbsenceRecovery } from './absenceRecovery';
 import {
+  ABSENCE_SOURCE,
   DISCOVERY_CONTRIBUTOR,
   claimedGroups,
   describeSchemaIssues,
@@ -58,14 +59,6 @@ export const ABSENCE_RECOVERY_NOTE_PREFIX = 'discovery:absence-recovery@';
 
 /** Suggestion `source` when a typed sunset's successor came from our own family heuristic. */
 export const HEURISTIC_SOURCE = 'heuristic';
-
-/**
- * Suggestion `source` for everything the K-miss protocol raised, successor included, and the lifecycle
- * credit on its graduation row, which every later row restating that lifecycle carries forward. A row
- * whose lifecycle a feed claimed is credited to that feed instead, and absenceRecovery.ts reads that as
- * a deprecation the feed stands behind.
- */
-export const ABSENCE_SOURCE = 'absence';
 
 /** Suggestion `source` for a catalog alias listed next to its own dated snapshot. */
 export const SNAPSHOT_ALIAS_SOURCE = 'snapshot-alias';

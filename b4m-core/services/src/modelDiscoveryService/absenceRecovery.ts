@@ -8,13 +8,8 @@ import {
 import { resolveCatalogRecords } from '@bike4mind/llm-adapters';
 import omit from 'lodash/omit.js';
 import { heardThisRun } from './absence';
-import { DISCOVERY_CONTRIBUTOR } from './catalogWrite';
-import {
-  ABSENCE_NOTE_PREFIX,
-  ABSENCE_RECOVERY_NOTE_PREFIX,
-  ABSENCE_SOURCE,
-  type LifecycleSignals,
-} from './lifecyclePlan';
+import { ABSENCE_SOURCE, DISCOVERY_CONTRIBUTOR, reportsSunset } from './catalogWrite';
+import { ABSENCE_NOTE_PREFIX, ABSENCE_RECOVERY_NOTE_PREFIX, type LifecycleSignals } from './lifecyclePlan';
 import type { DiscoveryLogger } from './types';
 
 /** History reads one run keeps in flight. */
@@ -44,9 +39,10 @@ export interface RunHearing {
  * what its seed rows in force resolve to.
  *
  * Absence-only is read off the lifecycle credit, not the values: catalogWrite's mergeLifecycle clamps a
- * sunset a source reports after a graduation to the graduation's status and dates, so only the credit
- * tells it from a restatement. Every discovery row since the newest graduation that claims lifecycle
- * must credit it to ABSENCE_SOURCE, except a row an earlier recovery wrote: its non-sunset claim is the
+ * sunset a source reports after a graduation to the graduation's status and dates, and merges in the
+ * future dates of a claim that reports none, so only the credit tells them apart (planOne keeps it with
+ * absence for the latter). Every discovery row since the newest graduation that claims lifecycle must
+ * credit it to ABSENCE_SOURCE, except a row an earlier recovery wrote: its non-sunset claim is the
  * lifecycle it restored and is skipped, and a sunset claim there means a source reported one that run.
  * A row written before graduations credited absence names the feed it re-claimed under, so it cannot be
  * told from a vendor sunset and its deprecation stays. Seed and operator rows are never touched.
@@ -69,7 +65,7 @@ export function planAbsenceRecovery(
   const at = discovery.findIndex(row => row.note?.includes(ABSENCE_NOTE_PREFIX));
   if (at < 0) return null;
   const graduation = discovery[at];
-  if (!sameSunset(claimedLifecycle(graduation), held)) return null;
+  if (claimedLifecycle(graduation)?.status !== held.status) return null;
   if (discovery.slice(0, at).some(sourceBacked)) return null;
 
   const ceded: IModelCatalogRow = {
@@ -102,8 +98,8 @@ export function planAbsenceRecovery(
 }
 
 /**
- * Every model a provider listed this run, and no source reported in a sunset, whose deprecation in
- * force is the absence protocol's alone. Only a discovery row in force that claims `deprecated` and
+ * Every model a provider listed this run, with no sunset the run would apply (sunsetsReported), whose
+ * deprecation in force is the absence protocol's alone. Only a discovery row in force that claims `deprecated` and
  * credits it to absence (or is the graduation itself) costs a history read; a read that fails leaves
  * that model for the next run.
  */
@@ -146,23 +142,18 @@ export async function findAbsenceRecoveries(
 }
 
 /**
- * Models a source reported in a sunset this run, whether or not the run may write it: the typed and
- * corroborated docs claims the catalog planner overlays, the aggregator sunsets withheld for review,
- * and every docs signal. `today` is the run's UTC calendar day.
+ * Models with a sunset this run's writer would apply: the typed claims and corroborated docs that
+ * planLifecycleSignals leaves in its contributions. A withheld aggregator sunset or an uncorroborated
+ * docs row deprecates no model that was never missed, so it keeps no relisted one hidden either.
+ * `today` is the run's UTC calendar day.
  */
-export function sunsetsReported(
-  signals: Pick<LifecycleSignals, 'contributions' | 'docs' | 'aggregatorSunsets'>,
-  today: string
-): Set<string> {
+export function sunsetsReported(signals: Pick<LifecycleSignals, 'contributions'>, today: string): Set<string> {
   const reported = new Set<string>();
-  const note = (modelId: string, lifecycle: unknown) => {
-    if (reportsSunset(lifecycle, today)) reported.add(modelId);
-  };
   for (const contribution of signals.contributions) {
-    for (const record of contribution.records) note(record.modelId, record.patch?.lifecycle);
+    for (const record of contribution.records) {
+      if (reportsSunset(record.patch?.lifecycle, today)) reported.add(record.modelId);
+    }
   }
-  for (const signal of signals.aggregatorSunsets.values()) note(signal.modelId, signal.lifecycle);
-  for (const signal of signals.docs.values()) note(signal.modelId, signal.lifecycle);
   return reported;
 }
 
@@ -172,29 +163,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isSunset = (lifecycle: Record<string, unknown>): boolean =>
   typeof lifecycle.status === 'string' && LIFECYCLE_SUNSET_STATUSES.has(lifecycle.status);
 
-/** A sunset status, or a date that has arrived: the read path hides the model from that day. */
-function reportsSunset(lifecycle: unknown, today: string): boolean {
-  if (!isRecord(lifecycle)) return false;
-  if (isSunset(lifecycle)) return true;
-  return [lifecycle.deprecationDate, lifecycle.retirementDate].some(date => typeof date === 'string' && date <= today);
-}
-
 /** Whether a discovery row written since the graduation claims a lifecycle some source reported. */
 function sourceBacked(row: IModelCatalogRow): boolean {
   const claim = claimedLifecycle(row);
   if (!claim) return false;
   if (row.note?.includes(ABSENCE_RECOVERY_NOTE_PREFIX)) return isSunset(claim);
   return lifecycleCredit(row) !== ABSENCE_SOURCE;
-}
-
-/** Whether two lifecycle blocks agree on the status and dates, the parts that hide a model. */
-function sameSunset(a: unknown, b: unknown): boolean {
-  if (!isRecord(a) || !isRecord(b)) return false;
-  return (
-    a.status === b.status &&
-    (a.deprecationDate ?? null) === (b.deprecationDate ?? null) &&
-    (a.retirementDate ?? null) === (b.retirementDate ?? null)
-  );
 }
 
 function claimedLifecycle(row: IModelCatalogRow | undefined): Record<string, unknown> | undefined {

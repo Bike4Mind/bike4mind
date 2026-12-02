@@ -51,6 +51,21 @@ import type {
 export const DISCOVERY_CONTRIBUTOR = 'discovery';
 
 /**
+ * Suggestion `source` for everything the K-miss protocol raised (lifecyclePlan.ts), successor included,
+ * and the lifecycle credit on its graduation row, which later rows restating that lifecycle carry
+ * forward. A source that reports a sunset of its own takes the credit (see planOne), and
+ * absenceRecovery.ts reads that as a deprecation the source stands behind.
+ */
+export const ABSENCE_SOURCE = 'absence';
+
+/** A sunset status, or a date that has arrived: the read path hides the model from that day. */
+export function reportsSunset(lifecycle: unknown, today: string): boolean {
+  if (!isPlainObject(lifecycle)) return false;
+  if (typeof lifecycle.status === 'string' && LIFECYCLE_SUNSET_STATUSES.has(lifecycle.status)) return true;
+  return [lifecycle.deprecationDate, lifecycle.retirementDate].some(date => typeof date === 'string' && date <= today);
+}
+
+/**
  * Groups no feed may claim (sec 5.5 authority table). `dispatch` encodes how to
  * shape a request and `presentation` is editorial; a source that guesses either
  * mis-routes traffic or overwrites a human's copy, so contributions to them are
@@ -526,12 +541,18 @@ function planOne(
 
   const lifecyclePatch = contributed.get('lifecycle');
   let claimsLifecycle = contributed.has('lifecycle');
-  let resurrectionRefused = false;
+  // Held under an absence deprecation, only a source's own sunset takes the lifecycle credit, even one
+  // that moves no value; any other claim leaves it with absence, so absenceRecovery.ts can still undo it.
+  const absenceHeld =
+    input.priorContributors?.get(candidate.modelId)?.find(entry => entry.group === 'lifecycle')?.source ===
+    ABSENCE_SOURCE;
+  const claimsOwnSunset = reportsSunset(lifecyclePatch, input.runStartedAt.toISOString().slice(0, 10));
+  let keepsAbsenceCredit = false;
   if (claimsLifecycle && isPlainObject(lifecyclePatch)) {
     const merged = mergeLifecycle(base, lifecyclePatch, candidate, dropped);
     if (merged) {
       draft.lifecycle = merged;
-      resurrectionRefused = refusedOutright(heldLifecycle(base), lifecyclePatch, merged);
+      keepsAbsenceCredit = absenceHeld && !claimsOwnSunset;
     } else {
       delete draft.lifecycle;
       claimsLifecycle = false;
@@ -762,8 +783,7 @@ function planOne(
 
   const priorContributors = input.priorContributors?.get(candidate.modelId);
   const credited = new Map<FieldGroup, string>();
-  const heldLifecycleCredit = priorContributors?.find(entry => entry.group === 'lifecycle')?.source;
-  if (resurrectionRefused && heldLifecycleCredit) credited.set('lifecycle', heldLifecycleCredit);
+  if (keepsAbsenceCredit) credited.set('lifecycle', ABSENCE_SOURCE);
   const sourceStatesApiSurface = API_SURFACE_KEYS.some(key => contributed.has(key));
   // Group provenance cannot distinguish carried sibling flags from fresh source claims, so release the
   // carried flags when a source starts speaking for the model. Build-described models release them too.
@@ -800,6 +820,14 @@ function planOne(
     (sourceReplacedSibling ||
       (record.autoDisabled === true && availabilitySource(contributors) !== availabilitySource(priorContributors)))
   ) {
+    changedKeys.push('contributors');
+    changedKeys.sort();
+  }
+  // Written once: the next run holds the source's credit, not absence's.
+  const lifecycleCredit = contributors.find(entry => entry.group === 'lifecycle')?.source;
+  const recreditsAbsence =
+    absenceHeld && claimsOwnSunset && lifecycleCredit !== undefined && lifecycleCredit !== ABSENCE_SOURCE;
+  if (existing && recreditsAbsence && !changedKeys.includes('contributors')) {
     changedKeys.push('contributors');
     changedKeys.sort();
   }
@@ -895,26 +923,6 @@ function mergeLifecycle(
     return undefined;
   }
   return merged;
-}
-
-/**
- * A non-sunset claim mergeLifecycle clamped all the way back to the sunset block in force. It moved
- * nothing, so the held lifecycle credit stands: absenceRecovery.ts reads a sunset credited to a feed as
- * that feed's own deprecation.
- */
-function refusedOutright(
-  held: Record<string, unknown>,
-  claim: Record<string, unknown>,
-  merged: Record<string, unknown>
-): boolean {
-  const heldStatus = typeof held.status === 'string' ? held.status : '';
-  const claimed = typeof claim.status === 'string' ? claim.status : '';
-  return (
-    LIFECYCLE_SUNSET_STATUSES.has(heldStatus) &&
-    claimed !== '' &&
-    !LIFECYCLE_SUNSET_STATUSES.has(claimed) &&
-    isEqual(merged, held)
-  );
 }
 
 function heldLifecycle(base: Record<string, unknown>): Record<string, unknown> {

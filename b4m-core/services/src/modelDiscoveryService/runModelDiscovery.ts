@@ -868,7 +868,7 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     droppedDocsSources: input.droppedDocsSources,
     catalogModelIds: catalogModelIdsAtRunStart,
   });
-  // A model sighted again after an absence-only deprecation, with no source reporting a sunset for it,
+  // A model sighted again after an absence-only deprecation, with no sunset this run would apply to it,
   // is planned as if the graduation never happened, so no transition or alarm fires for it.
   const recoveries = await findAbsenceRecoveries(
     storedInForce,

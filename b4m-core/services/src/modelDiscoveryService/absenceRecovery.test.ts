@@ -152,6 +152,14 @@ describe('planAbsenceRecovery', () => {
     expect(await recover(catalog, { status: 'active' })).toBeNull();
   });
 
+  it('recovers past a future date a claim reporting no sunset merged into the held deprecation', async () => {
+    const catalog = new FakeCatalogRepository();
+    await appendAbsenceHistory(catalog);
+    await lifecycleRow(catalog, '2026-10-01', { ...GRADUATED, retirementDate: '2027-06-01' }, 'absence');
+
+    expect(await recover(catalog, { status: 'active' })).not.toBeNull();
+  });
+
   it('leaves a deprecation whose date moved after the graduation', async () => {
     const catalog = new FakeCatalogRepository();
     await appendAbsenceHistory(catalog);
@@ -319,15 +327,17 @@ describe('findAbsenceRecoveries', () => {
 });
 
 describe('sunsetsReported', () => {
-  it('counts every sunset a source reported, written or withheld, and no live announcement', () => {
+  it('counts only the sunsets the writer would apply', () => {
     const contributions: SourceContribution[] = [
       {
         name: 'openai',
         kind: 'provider',
         records: [
           { modelId: 'typed-sunset', lifecycleEvidence: 'typed', patch: { lifecycle: { status: 'deprecated' } } },
-          { modelId: 'docs-sunset', patch: { lifecycle: { status: 'deprecated', deprecationDate: '2026-11-01' } } },
           { modelId: 'past-date', lifecycleEvidence: 'typed', patch: { lifecycle: { deprecationDate: '2026-11-30' } } },
+          // A provider page whose date a typed feed repeats is corroborated; one nobody repeats is not.
+          { modelId: 'dated-docs', patch: { lifecycle: { status: 'deprecated', deprecationDate: '2027-02-01' } } },
+          { modelId: 'lone-docs', patch: { lifecycle: { status: 'deprecated', deprecationDate: '2026-11-01' } } },
           { modelId: 'live', lifecycleEvidence: 'typed', patch: { lifecycle: { status: 'active' } } },
         ],
       },
@@ -337,9 +347,9 @@ describe('sunsetsReported', () => {
         records: [
           { modelId: 'lone-aggregator', lifecycleEvidence: 'typed', patch: { lifecycle: { status: 'deprecated' } } },
           {
-            modelId: 'future-date',
+            modelId: 'dated-docs',
             lifecycleEvidence: 'typed',
-            patch: { lifecycle: { deprecationDate: '2027-01-01' } },
+            patch: { lifecycle: { deprecationDate: '2027-02-01' } },
           },
         ],
       },
@@ -349,11 +359,6 @@ describe('sunsetsReported', () => {
       catalogModelIds: new Set(contributions.flatMap(c => c.records.map(record => record.modelId))),
     });
 
-    expect([...sunsetsReported(signals, '2026-12-01')].sort()).toEqual([
-      'docs-sunset',
-      'lone-aggregator',
-      'past-date',
-      'typed-sunset',
-    ]);
+    expect([...sunsetsReported(signals, '2026-12-01')].sort()).toEqual(['dated-docs', 'past-date', 'typed-sunset']);
   });
 });
