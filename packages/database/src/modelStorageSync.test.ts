@@ -158,24 +158,12 @@ describe('model collection and index sync on the @bike4mind/database registry', 
     expect((await createModelCollections(mongoose, logger)).length).toBe(collections.size);
     const { failed } = await createModelIndexes(mongoose, logger);
 
-    // mongod rejects these specs (sparse with partialFilterExpression, $ne in a partial filter), so
-    // mongoose's on-connect build never created them either.
-    const knownInvalid = [
-      'modals.generation_date_environment_unique',
-      'modals.source_modal_id_unique',
-      'modals.sync_query_index',
-      'orggithubconnections.org_github_connection_org_id',
-    ];
-    const rejected = failed.filter(({ collection, index }) => !knownInvalid.includes(`${collection}.${index}`));
     expect(
-      rejected.map(
-        ({ model, collection, index, code, message }) => `${model} ${collection}.${index} (${code}): ${message}`
+      failed.map(
+        ({ model, collection, index, code, codeName, message }) =>
+          `${model} ${collection}.${index} (${code} ${codeName}): ${message}`
       ),
       'mongod rejected these schema indexes; fix the index spec'
-    ).toEqual([]);
-    expect(
-      knownInvalid.filter(name => !failed.some(({ collection, index }) => `${collection}.${index}` === name)),
-      'These indexes now build; remove them from knownInvalid'
     ).toEqual([]);
   });
 });
