@@ -595,7 +595,7 @@ export const AgentSchema = new Schema<IAgent, IAgentModel, IAgentMethods>(
         id: { type: String, required: true },
         fromAgentId: { type: String, required: true },
         fromAgentName: { type: String, required: true },
-        text: { type: String, required: true, maxlength: 100 },
+        text: { type: String, required: true, maxlength: 2000 },
         threadId: { type: String, required: true },
         exchangeNumber: { type: Number, required: true },
         createdAt: { type: Date, required: true },

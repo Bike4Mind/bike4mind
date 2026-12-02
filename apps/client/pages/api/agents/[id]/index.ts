@@ -203,7 +203,7 @@ const updateBodySchema = z.object({
         id: z.string(),
         fromAgentId: z.string(),
         fromAgentName: z.string(),
-        text: z.string().max(100),
+        text: z.string().max(2000),
         threadId: z.string(),
         exchangeNumber: z.number(),
         createdAt: dateParamSchema,
