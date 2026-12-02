@@ -45,6 +45,7 @@ export const organizationLifecycleAuditActions: Readonly<Record<string, Organiza
   'org.member_budget.updated': 'policy.updated',
   'org.custom_mcp_policy.updated': 'policy.updated',
   'org.slack_channel_api_posting.updated': 'policy.updated',
+  'org.slack_channel_app_read.updated': 'policy.updated',
   'org.settings.updated': 'settings.updated',
   'org.logo.updated': 'settings.updated',
   'org.webhook.created': 'connector.connected',

@@ -136,12 +136,16 @@ export const resolveAdminAuditFromRequest = async (
 
 /**
  * `options.creditGrantPolicy` lets a caller writing many entries (a bulk batch) read the AdminSettings
- * thresholds once instead of once per entry.
+ * thresholds once instead of once per entry. `options.strictOrganizationEvent` rethrows a failed organization
+ * audit event; set it inside a transaction, where a swallowed failure aborts the transaction invisibly.
  */
 export const recordAdminActionFromRequest = async (
   req: AuditRequest,
   { actorScope, ...input }: RecordAdminActionFromRequestInput,
-  options: { creditGrantPolicy?: () => Promise<adminAuditService.CreditGrantPolicy> } = {}
+  options: {
+    creditGrantPolicy?: () => Promise<adminAuditService.CreditGrantPolicy>;
+    strictOrganizationEvent?: boolean;
+  } = {}
 ): Promise<AuditEntry | null> => {
   const actor = await resolveActor(req, actorScope ?? 'platform');
   const entry = await adminAuditService.recordAdminAction(
@@ -157,7 +161,7 @@ export const recordAdminActionFromRequest = async (
         action,
       });
     } catch (error) {
-      if (input.action === 'org.owner.transferred') throw error;
+      if (options.strictOrganizationEvent || input.action === 'org.owner.transferred') throw error;
       Logger.error('[ORGANIZATION_AUDIT_WRITE_FAILED]', { action, error });
     }
   }
