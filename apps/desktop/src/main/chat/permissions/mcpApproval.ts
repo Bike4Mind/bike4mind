@@ -37,7 +37,7 @@ const DELETE_VERBS: ReadonlySet<string> = new Set(['delete', 'destroy', 'drop', 
  * that only reads, runs as today. Any other tool stops "Approve for me", where the judge weighs the
  * code; a tool whose name deletes is held by the floor (hardFloor.ts) as a remote delete in every mode.
  */
-export function mcpApprovalFacts(remoteName: string, hints: McpToolHints | undefined): McpApprovalFacts {
+export function mcpApprovalFacts(remoteName: string, hints?: McpToolHints): McpApprovalFacts {
   const verb = leadingVerb(remoteName);
   if (DELETE_VERBS.has(verb)) {
     return asks('remote-delete', 'Deletes something on the server, which cannot be undone.', true);

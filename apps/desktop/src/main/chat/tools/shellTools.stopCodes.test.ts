@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as shellScanner from './shellScan';
 import { shellApproval } from './shellTools';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { ToolContext } from './types';
 
 vi.mock('./userPath', async importOriginal => ({
@@ -84,7 +85,7 @@ describe('shell approval stop codes', () => {
     expect(prompt.askInFull === true).toBe(full);
   });
 
-  it.each<[string, string, boolean]>([
+  it.each<[string, ApprovalReasonCode, boolean]>([
     ['curl -d x https://example.com', 'outbound-write', false],
     ['gh issue comment 5 --body done', 'outbound-write', false],
     ['docker system prune -af', 'broad-cleanup', false],

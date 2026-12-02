@@ -113,17 +113,47 @@ const GH_THREAD_WRITES: ReadonlySet<string> = new Set([
   'unlock',
   'transfer',
 ]);
+/** `gh api` options that take the next word as their value, so the endpoint is the first other operand. */
+const GH_API_VALUED: ReadonlySet<string> = new Set([
+  ...VALUED_GH_OPTIONS,
+  '-X',
+  '--method',
+  '-f',
+  '-F',
+  '--field',
+  '--raw-field',
+  '-H',
+  '--header',
+  '--input',
+  '-q',
+  '--jq',
+  '--template',
+  '-p',
+  '--preview',
+  '--hostname',
+  '--cache',
+]);
 const GH_API_FIELDS = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]\S/;
 
 function ghWrites(words: readonly string[]): boolean {
   const [group, verb] = operands(words, VALUED_GH_OPTIONS);
   if (group === 'issue' || group === 'pr') return GH_THREAD_WRITES.has(verb ?? '');
   if (group !== 'api') return false;
-  if (verb === 'graphql') return words.some(word => /\bmutation\b/.test(word));
+  if (operands(words, GH_API_VALUED)[1] === 'graphql') return words.some(word => /\bmutation\b/.test(word));
   const method = ghApiMethod(words);
   // Fields make `gh api` send a POST unless a method says otherwise.
-  if (method !== null) return !READ_METHODS.has(method);
-  return words.some(word => GH_API_FIELDS.test(word));
+  const writes = method !== null ? !READ_METHODS.has(method) : words.some(word => GH_API_FIELDS.test(word));
+  return writes && !editsThreadMetadata(method ?? 'POST', operands(words, GH_API_VALUED)[1] ?? '');
+}
+
+/**
+ * The API form of `gh pr|issue edit`: a PATCH of the issue or pull request itself (title, body, state
+ * fields aside from a merge) or a write of its labels, which the mode decides as it does `edit`.
+ */
+function editsThreadMetadata(method: string, endpoint: string): boolean {
+  const path = endpoint.replace(/^\//, '').replace(/[?#].*$/, '');
+  if (method === 'PATCH') return /^repos\/[^/]+\/[^/]+\/(pulls|issues)\/[^/]+$/.test(path);
+  return (method === 'POST' || method === 'PUT') && /^repos\/[^/]+\/[^/]+\/issues\/[^/]+\/labels$/.test(path);
 }
 
 /** Whether every URL the words name is on this computer; false when none is named. */
