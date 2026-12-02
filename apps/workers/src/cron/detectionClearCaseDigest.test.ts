@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { DetectionCaseBrief } from '@bike4mind/common';
+import type { UnreviewedCaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
+
+vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, connectDB: vi.fn() }));
+vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', () => ({ loadCaseBriefs: vi.fn() }));
+vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%' } }));
+
+import { DIGEST_WINDOW_HOURS, runDetectionClearCaseDigest, type ClearCaseDigestDeps } from './detectionClearCaseDigest';
+
+const NOW = new Date('2026-12-02T15:00:00Z');
+
+const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief =>
+  conclusion === 'likely_abuse'
+    ? {
+        conclusion,
+        headline: '2 accounts on one device',
+        reasons: [],
+        members: [],
+        recommendedVerdict: 'confirmed_abuse',
+        recommendedAction: { kind: 'none' },
+      }
+    : {
+        conclusion,
+        headline: 'needs a look',
+        reasons: [],
+        members: [],
+        recommendedVerdict: null,
+        recommendedAction: { kind: 'none' },
+      };
+
+const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
+  cases: conclusions.map((conclusion, index) => ({
+    item: {
+      id: String(index),
+      detector: 'accountCampaign',
+      policyVersion: 1,
+      wouldAction: 'contain',
+      summary: '',
+      userIds: [],
+      network: null,
+      signals: [],
+      windowMinutes: null,
+      group: null,
+      payment: null,
+      detectedAt: NOW,
+      verdict: null,
+      verdicts: [],
+      revision: 0,
+    },
+    brief: brief(conclusion),
+  })),
+  accounts: new Map(),
+  truncated: false,
+});
+
+function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
+  return {
+    readWebhookUrl: vi.fn(async () => ' https://hooks.slack.test/x '),
+    loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
+    postMessage: vi.fn(async () => true),
+    appUrl: 'https://app.example.test',
+    now: () => NOW,
+    ...overrides,
+  } satisfies ClearCaseDigestDeps;
+}
+
+describe('runDetectionClearCaseDigest', () => {
+  it('posts the clear cases from the last day to the trimmed security webhook', async () => {
+    const d = deps();
+
+    const result = await runDetectionClearCaseDigest(d);
+
+    expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1 });
+    expect(d.loadBriefs).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000));
+    expect(d.postMessage).toHaveBeenCalledWith(
+      'https://hooks.slack.test/x',
+      expect.stringContaining('1 likely-abuse case to review')
+    );
+    expect(d.postMessage.mock.calls[0][1]).toContain('https://app.example.test/admin?tab=shadow-detections');
+  });
+
+  it('is off, and reads nothing, when the webhook is unset', async () => {
+    const d = deps({ readWebhookUrl: vi.fn(async () => '  ') });
+
+    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'disabled' });
+    expect(d.loadBriefs).not.toHaveBeenCalled();
+    expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('posts nothing on a day with no clear case', async () => {
+    const d = deps({ loadBriefs: vi.fn(async () => briefs('needs_review')) });
+
+    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'nothing_to_report', scanned: 1 });
+    expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('throws when Slack does not take the post, so the run reaches the DLQ', async () => {
+    const d = deps({ postMessage: vi.fn(async () => false) });
+
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('not delivered');
+  });
+
+  it('posts without links when the app URL is unknown', async () => {
+    const d = deps({ appUrl: null });
+
+    await runDetectionClearCaseDigest(d);
+
+    expect(d.postMessage.mock.calls[0][1]).not.toContain('<');
+  });
+});

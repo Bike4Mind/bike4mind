@@ -24,6 +24,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { getDlqRegistry, getDlqUrl } from '../utils/dlqRegistry';
 import { getQueueAttributes } from '../utils/sqs';
+import { isLikelyAbuse, loadUnreviewedCaseBriefs } from '../security/detectionCaseBrief/unreviewedCaseBriefs';
 import {
   ADMIN_ACTION_COUNT_CAP,
   ADMIN_ACTION_COUNT_KEYS,
@@ -85,6 +86,31 @@ const countDeadLetters = async ({ now, cap }: AdminActionCountContext): Promise<
   return Math.min(deadLetterCache.total, cap);
 };
 
+const LIKELY_ABUSE_CACHE_MS = 60_000;
+
+let likelyAbuseCache: { total: number; expiresAt: number } | null = null;
+
+export const resetLikelyAbuseCountCacheForTests = (): void => {
+  likelyAbuseCache = null;
+};
+
+/**
+ * Ungraded detections whose case brief concludes likely_abuse. A brief takes a handful of batched reads
+ * over the whole Detections window, so one result per instance serves every admin's poll for a minute.
+ */
+const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext): Promise<number> => {
+  if (!likelyAbuseCache || likelyAbuseCache.expiresAt <= now.getTime()) {
+    const { cases } = await loadUnreviewedCaseBriefs({
+      onDeviceSpreadError: error =>
+        Logger.warn('[Admin] Detection device baseline unreadable; counting briefs without device links', {
+          errorName: error instanceof Error ? error.name : typeof error,
+        }),
+    });
+    likelyAbuseCache = { total: cases.filter(isLikelyAbuse).length, expiresAt: now.getTime() + LIKELY_ABUSE_CACHE_MS };
+  }
+  return Math.min(likelyAbuseCache.total, cap);
+};
+
 /** The permissions a viewer could decide an approval under; see canDecideAs in approvals/service.ts. */
 const decidablePermissions = (viewer: AdminActionCountViewer): AdminPermissionId[] =>
   ADMIN_PERMISSIONS.filter(permission => hasAdminPermission(viewer, permission));
@@ -119,6 +145,10 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
   signupRiskReview: {
     access: MODERATION_PAGE_READ,
     count: ({ cap }) => userRepository.countPendingRiskReviews({ limit: cap }),
+  },
+  likelyAbuseDetections: {
+    access: 'support:read',
+    count: countLikelyAbuseDetections,
   },
   approvals: {
     access: 'support:read',

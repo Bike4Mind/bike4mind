@@ -50,6 +50,7 @@ const mockDlqUrls = vi.hoisted(() => ({
     [
       'young-account-spend-alert',
       'api-probe-detector',
+      'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
       'spend-monitor',

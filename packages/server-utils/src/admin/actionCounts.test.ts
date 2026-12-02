@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
+  loadUnreviewedCaseBriefs: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -44,12 +45,17 @@ vi.mock('../utils/dlqRegistry', () => ({
   getDlqUrl: (label: string) => `https://sqs.test/${label}`,
 }));
 vi.mock('../utils/sqs', () => ({ getQueueAttributes: m.getQueueAttributes }));
+vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', () => ({
+  loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
+  isLikelyAbuse: ({ brief }: { brief: { conclusion: string } }) => brief.conclusion === 'likely_abuse',
+}));
 
 import {
   ADMIN_ACTION_COUNTERS,
   computeAdminActionCounts,
   computeAdminActionOldest,
   resetDeadLetterCountCacheForTests,
+  resetLikelyAbuseCountCacheForTests,
 } from './actionCounts';
 
 const NOW = new Date('2026-11-09T12:00:00.000Z');
@@ -58,6 +64,7 @@ const fullAdmin = { id: 'admin', isAdmin: true };
 beforeEach(() => {
   vi.clearAllMocks();
   resetDeadLetterCountCacheForTests();
+  resetLikelyAbuseCountCacheForTests();
   for (const fn of [
     m.countWaiting,
     m.countPendingReview,
@@ -77,6 +84,7 @@ beforeEach(() => {
   m.countUnreviewed.mockResolvedValue(1);
   m.getDlqRegistry.mockReturnValue([{ label: 'a' }, { label: 'b' }, { label: 'c' }]);
   m.getQueueAttributes.mockResolvedValue({ approximateMessageCount: 1, approximateNotVisibleCount: 5 });
+  m.loadUnreviewedCaseBriefs.mockResolvedValue({ cases: [], accounts: new Map(), truncated: false });
 });
 
 describe('computeAdminActionCounts access gating', () => {
@@ -110,6 +118,7 @@ describe('computeAdminActionCounts access gating', () => {
     expect(Object.keys(counts).sort()).toEqual([
       'approvals',
       'deadLetters',
+      'likelyAbuseDetections',
       'publishedPages',
       'signupDomainHolds',
       'signupRiskReview',
@@ -259,5 +268,61 @@ describe('dead letters count', () => {
 
     await computeAdminActionCounts(settingsManager, 's', new Date(NOW.getTime() + 60_000));
     expect(m.getQueueAttributes).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('likelyAbuseDetections count', () => {
+  const supportReader = { id: 'r', isAdmin: false, adminPermissions: ['support:read'] };
+  const brief = (conclusion: string) => ({ brief: { conclusion } });
+
+  it('counts only ungraded detections whose brief concludes likely_abuse', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue({
+      cases: [brief('likely_abuse'), brief('needs_review'), brief('likely_abuse'), brief('likely_legitimate')],
+      accounts: new Map(),
+      truncated: false,
+    });
+
+    const counts = await computeAdminActionCounts(supportReader, 'r', NOW);
+
+    expect(counts.likelyAbuseDetections).toBe(2);
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
+  });
+
+  it('builds the briefs at most once a minute per instance and caps the count', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue({
+      cases: Array.from({ length: ADMIN_ACTION_COUNT_CAP + 5 }, () => brief('likely_abuse')),
+      accounts: new Map(),
+      truncated: false,
+    });
+
+    const first = await computeAdminActionCounts(supportReader, 'r', NOW);
+    const withinMinute = await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 59_000));
+    expect(first.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
+    expect(withinMinute.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(1);
+
+    await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 60_000));
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
+  });
+
+  it('is null when the briefs cannot be built, and retries on the next poll', async () => {
+    m.loadUnreviewedCaseBriefs.mockRejectedValueOnce(new Error('db down'));
+
+    const failed = await computeAdminActionCounts(supportReader, 'r', NOW);
+    const next = await computeAdminActionCounts(supportReader, 'r', new Date(NOW.getTime() + 1_000));
+
+    expect(failed.likelyAbuseDetections).toBeNull();
+    expect(next.likelyAbuseDetections).toBe(0);
+  });
+
+  it('is hidden from a delegate without support:read', async () => {
+    const counts = await computeAdminActionCounts(
+      { id: 'd', isAdmin: false, adminPermissions: ['settings:manage'] },
+      'd',
+      NOW
+    );
+
+    expect(counts).not.toHaveProperty('likelyAbuseDetections');
+    expect(m.loadUnreviewedCaseBriefs).not.toHaveBeenCalled();
   });
 });
