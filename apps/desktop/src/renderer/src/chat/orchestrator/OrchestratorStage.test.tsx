@@ -270,6 +270,30 @@ describe('OrchestratorStage', () => {
       expect(value.onToggleShown).not.toHaveBeenCalled();
     });
 
+    it('leaves the toggle and its shortcut out while the stage is quiet', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, {
+        composer: value,
+        ambient: { settled: true, wake: vi.fn(), on: true, onToggle: vi.fn() },
+      });
+      expect(query('orchestrator-composer-toggle-btn')).toBeNull();
+      pressComposerToggle();
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('ignores the shortcut when another handler already took it', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      const takeIt = (event: KeyboardEvent) => event.preventDefault();
+      window.addEventListener('keydown', takeIt, { capture: true });
+      try {
+        pressComposerToggle();
+      } finally {
+        window.removeEventListener('keydown', takeIt, { capture: true });
+      }
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
     it('shows the shortcut on the view menu item', async () => {
       await renderStage(FIXTURE, { composer: composer({ hide: false, tucked: false }) });
       act(() => el('orchestrator-view-menu-btn').click());
