@@ -1,6 +1,7 @@
 import type { BackgroundProcessInfo } from '@shared/chat';
 import { shellCommandRan } from './sessionScripts';
 import { doubleWrapRefusal, refusalReason, resolveCwd, shellApproval, SHELL_DESCRIPTION_HINT } from './shellTools';
+import { requestsUnsandboxed, sandboxOffered, takeSandboxPlan, UNSANDBOXED_PROPERTIES } from './sandboxRouting';
 import {
   capOutput,
   optionalNumber,
@@ -125,6 +126,7 @@ export const bashBackground: ToolDefinition = {
           ].join(' '),
         },
         description: { type: 'string', description: SHELL_DESCRIPTION_HINT },
+        ...UNSANDBOXED_PROPERTIES,
       },
       required: ['command'],
       additionalProperties: false,
@@ -154,6 +156,17 @@ export const bashBackground: ToolDefinition = {
       cwd,
       roots: context.roots,
       protectedPaths: context.protectedPaths ?? [],
+      sandboxed: takeSandboxPlan(
+        {
+          sessionId,
+          callId: context.callId,
+          tool: 'bash_background',
+          cwd: typeof input.cwd === 'string' ? input.cwd : '',
+          command,
+        },
+        sandboxOffered(context, cwd),
+        requestsUnsandboxed(input)
+      ),
       wakeOnExit: true,
     });
 
