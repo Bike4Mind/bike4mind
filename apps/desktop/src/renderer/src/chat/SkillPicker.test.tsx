@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SkillSummary, SkillSource, SkillsScope, SkillsState } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { COMPOSER_COMMANDS } from './commands';
 import { SkillPicker } from './SkillPicker';
 import {
   highlightedTokens,
@@ -181,6 +182,26 @@ describe('SkillPicker', () => {
         "Skills aren't available on this host"
       );
       expect(container.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
+    });
+
+    it('still says the host cannot list skills when commands fill the menu', () => {
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <SkillPicker
+              commands={COMPOSER_COMMANDS.slice(0, 1)}
+              skills={[]}
+              activeIndex={0}
+              untrustedProject={null}
+              skillsUnavailable
+              onPick={() => {}}
+              onTrustProject={() => {}}
+            />
+          </CssVarsProvider>
+        )
+      );
+      expect(container.querySelector('[data-testid="command-picker-option"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
     });
 
     it.each([0, 1])(

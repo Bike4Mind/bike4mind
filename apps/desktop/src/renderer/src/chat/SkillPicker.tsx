@@ -107,7 +107,7 @@ export function SkillPicker({
           </Stack>
         )}
 
-        {skills.length === 0 && commands.length === 0 && (
+        {skills.length === 0 && (commands.length === 0 || skillsUnavailable) && (
           <Box sx={{ px: 1.5, py: 1 }}>
             <EmptySkillsMessage installedCount={installedCount} query={query} unavailable={skillsUnavailable} />
           </Box>
