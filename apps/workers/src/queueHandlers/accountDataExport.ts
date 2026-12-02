@@ -601,6 +601,7 @@ files/             The original bytes of every file you uploaded. files/index.js
                    the ${Math.round(MAX_FILE_BYTES / 1024 ** 3)} GB export limit, time limit, or missing from storage).
 overlay-files/     Only when there are any: overlay-files/index.json lists other files stored in
                    your own folders (each key, size and last change). Their bytes are not copied.
+                   { "omitted": "unavailable" } means the list could not be read.
 memories.json      Memories saved about you, from both memory systems.
 artifacts/         One JSON file per artifact you own, with its latest content. artifacts/index.json
                    lists every artifact; an "omitted" value of time_limit means the export ran out
@@ -733,8 +734,13 @@ async function buildArchive(
     const { planned, fileIdByPath } = await planFiles(names, userId);
     const notebooks = await writeNotebooks(archive, names, userId, fileIdByPath, budget, remainingMs, logger);
     const files = await writeFiles(archive, planned, storage, budget, remainingMs, logger);
-    const overlayFiles = await listContributedStorageKeys(userId, logger);
-    if (overlayFiles.length > 0) await appendEntry(archive, json(overlayFiles), 'overlay-files/index.json');
+    const overlayFiles = await listContributedStorageKeys(userId, logger).catch(error => {
+      logger.error('Could not list overlay files for the account export', { error });
+      return { omitted: 'unavailable' as const };
+    });
+    if (!Array.isArray(overlayFiles) || overlayFiles.length > 0) {
+      await appendEntry(archive, json(overlayFiles), 'overlay-files/index.json');
+    }
     const memories = await writeMemories(archive, userId);
     const artifacts = await writeArtifacts(archive, names, userId, remainingMs);
     const { agents, projects } = await writeAgentsAndProjects(archive, userId);

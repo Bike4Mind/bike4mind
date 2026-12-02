@@ -550,6 +550,14 @@ describe('account data export worker', () => {
     expect([...entries.keys()].filter(name => name.startsWith('overlay-files/'))).toEqual(['overlay-files/index.json']);
   });
 
+  it('marks the overlay file list unavailable, and still exports, when listing fails', async () => {
+    h.listOverlayKeys.mockRejectedValue(new Error('s3 down'));
+    await run();
+    const entries = await unzip(h.uploaded!);
+    expect(JSON.parse(entries.get('overlay-files/index.json')!)).toEqual({ omitted: 'unavailable' });
+    expect(entries.has('profile.json')).toBe(true);
+  });
+
   it('stops building notebooks on a low budget and lists the rest as omitted', async () => {
     // A full budget when the section starts, then seven minutes: past the notebook share, inside the file share.
     let calls = 0;

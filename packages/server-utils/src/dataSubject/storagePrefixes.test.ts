@@ -8,7 +8,7 @@ vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
 vi.mock('@bike4mind/fab-pipeline', () => ({ createS3Client: () => ({ send: h.send }) }));
 vi.mock('sst', () => ({ Resource: { appFilesBucket: { name: 'app-files' } } }));
 
-import { contributedStoragePrefixes, listContributedStorageKeys } from './storagePrefixes';
+import { contributedStoragePrefixes, erasableStoragePrefixes, listContributedStorageKeys } from './storagePrefixes';
 import type { ContributedStoragePrefix } from './types';
 
 const logger = { error: vi.fn() };
@@ -56,6 +56,23 @@ describe('contributedStoragePrefixes', () => {
 
   it('reads the generated overlay list by default', () => {
     expect(contributedStoragePrefixes('u1', logger)).toEqual([]);
+  });
+});
+
+describe('erasableStoragePrefixes', () => {
+  it('returns the valid prefixes', () => {
+    expect(erasableStoragePrefixes('u1', [[entry(o => `overlay/custom/${o}/`)]])).toEqual(['overlay/custom/u1/']);
+  });
+
+  it('throws, naming the overlay, when any prefix is invalid or prefixFor throws', () => {
+    const good = entry(o => `overlay/custom/${o}/`);
+    expect(() =>
+      erasableStoragePrefixes('u1', [[good, { ...entry(() => 'overlay/defaults/'), holds: 'bad' }]])
+    ).toThrow('Invalid overlay storage prefix for: bad');
+    const boom = entry(() => {
+      throw new Error('boom');
+    });
+    expect(() => erasableStoragePrefixes('u1', [[good], [boom]])).toThrow('Invalid overlay storage prefix for: test');
   });
 });
 

@@ -7,24 +7,23 @@ import type { ContributedStoragePrefix } from './types';
 
 type PrefixLogger = Pick<Logger, 'error'>;
 
+type Sources = readonly (readonly ContributedStoragePrefix[])[];
+type Rejected = { holds: string; prefix?: unknown; error?: unknown };
+
 /**
- * The app-files-bucket folders overlays keep for this user, for erasure and export. A prefix is used only when it
- * ends in the user's own folder (`.../<encodedUserId>/`) and is at least two levels deep, so a bad overlay cannot
- * reach another user's or a shared folder; anything else is logged and skipped.
+ * A prefix is used only when it ends in the user's own folder (`.../<encodedUserId>/`) and is at least two levels
+ * deep, so a bad overlay cannot reach another user's or a shared folder.
  */
-export function contributedStoragePrefixes(
-  userId: string,
-  logger: PrefixLogger,
-  sources: readonly (readonly ContributedStoragePrefix[])[] = premiumDataSubjectStoragePrefixes
-): string[] {
+function checkPrefixes(userId: string, sources: Sources): { prefixes: string[]; rejected: Rejected[] } {
   const owner = encodeURIComponent(userId);
   const prefixes: string[] = [];
+  const rejected: Rejected[] = [];
   for (const entry of sources.flat()) {
     let prefix: unknown;
     try {
       prefix = entry.prefixFor(owner);
     } catch (error) {
-      logger.error('Skipped an overlay storage prefix that threw', { holds: entry.holds, error });
+      rejected.push({ holds: entry.holds, error });
       continue;
     }
     if (
@@ -37,10 +36,36 @@ export function contributedStoragePrefixes(
         .slice(0, -1)
         .every(s => s !== '' && s !== '.' && s !== '..')
     ) {
-      logger.error('Skipped an invalid overlay storage prefix', { holds: entry.holds, prefix });
+      rejected.push({ holds: entry.holds, prefix });
       continue;
     }
     prefixes.push(prefix);
+  }
+  return { prefixes, rejected };
+}
+
+/** The app-files-bucket folders overlays keep for this user, for the export; a bad one is logged and skipped. */
+export function contributedStoragePrefixes(
+  userId: string,
+  logger: PrefixLogger,
+  sources: Sources = premiumDataSubjectStoragePrefixes
+): string[] {
+  const { prefixes, rejected } = checkPrefixes(userId, sources);
+  for (const r of rejected) logger.error('Skipped an invalid overlay storage prefix', r);
+  return prefixes;
+}
+
+/**
+ * The same folders for erasure. A bad one throws instead, so the purge fails and retries rather than reporting
+ * the user erased with the overlay's files still stored.
+ */
+export function erasableStoragePrefixes(
+  userId: string,
+  sources: Sources = premiumDataSubjectStoragePrefixes
+): string[] {
+  const { prefixes, rejected } = checkPrefixes(userId, sources);
+  if (rejected.length > 0) {
+    throw new Error(`Invalid overlay storage prefix for: ${rejected.map(r => r.holds).join(', ')}`);
   }
   return prefixes;
 }
@@ -51,7 +76,7 @@ export type ContributedStorageKey = { key: string; size?: number; lastModified?:
 export async function listContributedStorageKeys(
   userId: string,
   logger: PrefixLogger,
-  sources?: readonly (readonly ContributedStoragePrefix[])[]
+  sources?: Sources
 ): Promise<ContributedStorageKey[]> {
   const prefixes = contributedStoragePrefixes(userId, logger, sources);
   if (prefixes.length === 0) return [];

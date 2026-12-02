@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   cdnAdd: vi.fn(),
   cdnFlush: vi.fn(),
   appPrefixDelete: vi.fn(),
+  storagePrefixes: [] as unknown[][],
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -127,16 +128,15 @@ vi.mock('../services/cdn/invalidateRouterCdn', async importActual => ({
 }));
 vi.mock('sst', () => ({ Resource: { historyImportBucket: { name: 'imports' } } }));
 vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
-  premiumDataSubjectStoragePrefixes: [
-    [
-      { bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: (id: string) => `overlay-files/custom/${id}/` },
-      { bucket: 'appFilesBucket', holds: 'malformed', prefixFor: () => 'overlay-files/defaults/' },
-    ],
-  ],
+  get premiumDataSubjectStoragePrefixes() {
+    return h.storagePrefixes;
+  },
 }));
 vi.mock('../callableFunctions/dataPins', () => ({ purgeCallableFunctionDataForUser: h.functionDataPurge }));
 
 import { findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
+
+const ownFolder = (id: string) => `overlay-files/custom/${id}/`;
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const assertLease = vi.fn();
@@ -147,6 +147,7 @@ const file = { id: 'f1', userId: 'u1', filePath: 'files/current', versions: [{ f
 
 beforeEach(() => {
   vi.resetAllMocks();
+  h.storagePrefixes = [];
   h.find.mockResolvedValue([]);
   h.personalWorkspaces.mockResolvedValue([]);
   h.appFind.mockResolvedValue([]);
@@ -195,18 +196,28 @@ describe('purgeAccountFiles', () => {
     );
   });
 
-  it("permanently deletes only the user's own overlay folders, skipping a malformed one", async () => {
+  it("permanently deletes the user's own overlay folders", async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
     h.appPrefixDelete.mockResolvedValue(0);
     await purgeAccountFiles('u1', options);
     expect(h.appPrefixDelete.mock.calls).toEqual([['overlay-files/custom/u1/']]);
-    expect(logger.error).toHaveBeenCalledWith(
-      'Skipped an invalid overlay storage prefix',
-      expect.objectContaining({ prefix: 'overlay-files/defaults/' })
-    );
     expect(h.functionDataPurge).toHaveBeenCalled();
   });
 
+  it('fails the purge, deleting no overlay folder, when an overlay declares a malformed one', async () => {
+    h.storagePrefixes = [
+      [
+        { bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder },
+        { bucket: 'appFilesBucket', holds: 'malformed', prefixFor: () => 'overlay-files/defaults/' },
+      ],
+    ];
+    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('Invalid overlay storage prefix for: malformed');
+    expect(h.appPrefixDelete).not.toHaveBeenCalled();
+    expect(h.functionDataPurge).not.toHaveBeenCalled();
+  });
+
   it('stops before deleting an overlay folder when the purge lease is lost', async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
     assertLease.mockResolvedValue(undefined);
     h.importPrefixDelete.mockImplementationOnce(async () => {
       assertLease.mockRejectedValue(new Error('lease lost'));
