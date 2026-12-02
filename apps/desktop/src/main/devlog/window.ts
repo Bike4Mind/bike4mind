@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { BrowserWindow, type WebContents } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { trustRendererWindow } from '../ipcGate';
 import { markDeveloperWindow } from '../windows';
 import { isDevLogChord } from './chord';
 import { devLog } from './DevLogSink';
@@ -62,6 +63,8 @@ function createDevLogWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+  trustRendererWindow(window);
+
   // Not an app window: it must not receive the chat, auth or update broadcasts, must not keep
   // "reopen from the dock" from building a real window, and must not read as the app still
   // being open once the last real window has gone.

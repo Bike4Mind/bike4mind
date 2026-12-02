@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAppRequestHandler, INSTALLED_APP_CSP, isAllowedAppRequest } from './appProtocol';
+import { contentTypeFor, createAppRequestHandler, INSTALLED_APP_CSP, isAllowedAppRequest } from './appProtocol';
 import type { AppBundleFileRead, VerifiedAppBundle } from './bundleStore';
 import { appId, buildBundle } from './__tests__/support';
 
@@ -59,6 +59,49 @@ describe('the b4m-app request handler', () => {
     const handler = createAppRequestHandler(APP, { activeBundle: () => bundle, readFile });
     expect((await handler(new Request('b4m-app://app-one/my%20file.js'))).status).toBe(200);
     expect(readFile).toHaveBeenCalledWith(bundle, 'my file.js');
+  });
+
+  it('never reads a path outside the bundle, however it is encoded', async () => {
+    const bundle = await verifiedBundle({ 'index.html': 'x', 'a/page.js': 'y', 'secret.js': 'z' });
+    const readFile = vi.fn(async (_bundle: VerifiedAppBundle, path: string) => okRead(bundle, path, 'z'));
+    const handler = createAppRequestHandler(APP, { activeBundle: () => bundle, readFile });
+
+    for (const path of [
+      '..%2Fsecret.js',
+      'a%2Fpage.js',
+      'a%2fpage.js',
+      'a%5Cpage.js',
+      'a\\page.js',
+      'a%00.js',
+      '%25',
+      'a//page.js',
+      '%ZZ',
+    ]) {
+      expect((await handler(new Request(`b4m-app://app-one/${path}`))).status, path).toBe(404);
+    }
+    expect(readFile).not.toHaveBeenCalled();
+
+    // Dot segments, plain or encoded, are resolved by the URL parser inside the origin.
+    for (const path of ['a/%2e%2e/secret.js', 'a/%2E%2E/%2e%2e/secret.js', 'a/../../secret.js']) {
+      expect((await handler(new Request(`b4m-app://app-one/${path}`))).status, path).toBe(200);
+    }
+    for (const [, requested] of readFile.mock.calls) expect(requested).toBe('secret.js');
+  });
+
+  it('sets the Content-Type from the extension, not from the descriptor', async () => {
+    const bundle = await verifiedBundle({ 'index.html': 'x', 'notes.txt': '<script>', 'blob.bin': 'b', noext: 'n' });
+    for (const file of bundle.files.values()) Object.assign(file, { content_type: 'text/html' });
+    const handler = createAppRequestHandler(APP, {
+      activeBundle: () => bundle,
+      readFile: async (_bundle, path) => okRead(bundle, path, 'x'),
+    });
+    const typeOf = async (path: string) =>
+      (await handler(new Request(`b4m-app://app-one/${path}`))).headers.get('Content-Type');
+    expect(await typeOf('notes.txt')).toBe('text/plain; charset=utf-8');
+    expect(await typeOf('blob.bin')).toBe('application/octet-stream');
+    expect(await typeOf('noext')).toBe('application/octet-stream');
+    expect(contentTypeFor('a/b/Script.MJS')).toBe('text/javascript; charset=utf-8');
+    expect(contentTypeFor('.html')).toBe('application/octet-stream');
   });
 
   it('answers 500, not the bytes, for a file that failed verification', async () => {

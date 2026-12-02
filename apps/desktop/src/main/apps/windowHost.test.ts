@@ -3,6 +3,7 @@ import { AppIdentityRegistry } from './identity';
 import {
   appWindowWebPreferences,
   AppWindowHost,
+  appWindowTitle,
   isOwnAppUrl,
   type AppWindowPort,
   type AppWindowSpec,
@@ -33,7 +34,8 @@ function fakeWindowFactory(onLoad: (window: FakeWindow) => Promise<void> = async
       lockTitle: vi.fn(),
       loadURL: vi.fn(() => onLoad(window)),
       focus: vi.fn(),
-      close: vi.fn(() => window.fireClosed()),
+      // Electron reports a destroyed window closed asynchronously.
+      destroy: vi.fn(() => queueMicrotask(() => window.fireClosed())),
       onClosed: listener => window.closedListeners.push(listener),
       fireClosed: () => window.closedListeners.forEach(listener => listener()),
     };
@@ -68,7 +70,8 @@ describe('AppWindowHost', () => {
     expect(mappedAtLoad).toBe(APP_ONE);
     expect(window.loadURL).toHaveBeenCalledWith('b4m-app://app-one/index.html');
     expect(window.denyWindowOpen).toHaveBeenCalled();
-    expect(window.lockTitle).toHaveBeenCalledWith('App app-one');
+    expect(window.lockTitle).toHaveBeenCalledWith(appWindowTitle('App app-one'));
+    expect(appWindowTitle('App app-one')).toBe('App app-one - Bike4Mind app');
     expect(window.navigationGuard?.('b4m-app://app-one/other.html')).toBe(true);
     expect(window.navigationGuard?.('b4m-app://app-two/index.html')).toBe(false);
     expect(window.navigationGuard?.('https://example.com/')).toBe(false);
@@ -109,9 +112,27 @@ describe('AppWindowHost', () => {
     const host = new AppWindowHost({ createWindow, identity, onClosed: vi.fn() });
 
     expect(await host.open(spec(), 'index.html')).toEqual({ status: 'failed', message: 'ERR_FAILED (-2) loading' });
-    expect(created[0].close).toHaveBeenCalled();
+    expect(created[0].destroy).toHaveBeenCalled();
     expect(identity.appOf(created[0].webContentsId)).toBeNull();
     expect(host.isOpen(APP_ONE)).toBe(false);
+  });
+
+  it('unmaps a window it destroys at once, before Electron reports it closed', async () => {
+    const identity = new AppIdentityRegistry();
+    const onClosed = vi.fn();
+    const { createWindow, created } = fakeWindowFactory();
+    const host = new AppWindowHost({ createWindow, identity, onClosed });
+    await host.open(spec(APP_ONE), 'index.html');
+    await host.open(spec(APP_TWO), 'index.html');
+
+    host.destroyAll();
+
+    for (const window of created) expect(window.destroy).toHaveBeenCalledTimes(1);
+    expect(host.openAppIds()).toEqual([]);
+    expect(identity.appOf(created[0].webContentsId)).toBeNull();
+    expect(onClosed).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(onClosed.mock.calls).toEqual([[APP_ONE], [APP_TWO]]);
   });
 });
 

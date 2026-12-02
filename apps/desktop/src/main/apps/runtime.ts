@@ -3,7 +3,6 @@ import {
   isAppId,
   isInstalledAppRunnable,
   readInstalledAppListForClient,
-  type AppContentHash,
   type AppId,
   type InstalledApp,
   type InstalledAppForClient,
@@ -20,6 +19,7 @@ import type { WindowBounds } from '../windowBounds';
 import type { AppBridgeAppInfo } from './bridge';
 import type { AppBundleStore, VerifiedAppBundle } from './bundleStore';
 import type { AppSessionFactory, AppSessionPort } from './appSessions';
+import { appSlot, scopeTagOf, type AppSlot } from './appSlot';
 import { appIdOfEntry, stateOfEntry, type InstallCache } from './installCache';
 import type { PartitionCleanup } from './partitionCleanup';
 import { serverFailureOf, type InstalledAppsServer, type InstalledAppsServerFailure } from './serverClient';
@@ -36,7 +36,7 @@ export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
   cache: InstallCache;
   bundles: Pick<AppBundleStore, 'load' | 'prune'>;
   sessions: Pick<AppSessionFactory<S>, 'sessionFor' | 'clearData'>;
-  windows: Pick<AppWindowHost<S>, 'open' | 'close' | 'closeAll' | 'isOpen' | 'openAppIds'>;
+  windows: Pick<AppWindowHost<S>, 'open' | 'destroy' | 'destroyAll' | 'isOpen' | 'openAppIds'>;
   windowStates: Pick<AppWindowStateStore, 'placement' | 'sinkFor' | 'forget'>;
   partitions: Pick<PartitionCleanup, 'schedule' | 'cancel'>;
   /** The signed-in session's scope key, or null when signed out. */
@@ -47,18 +47,26 @@ export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
   onChange(snapshot: InstalledAppsSnapshot): void;
 };
 
-type RunningApp = { record: InstalledApp; bundle: VerifiedAppBundle };
+type RunningApp = { slot: AppSlot; record: InstalledApp; bundle: VerifiedAppBundle };
 
 type RefreshOutcome = { status: 'ok' } | { status: 'failed'; refusal: InstalledAppLaunchRefusal };
 
 /**
- * The installed-app lifecycle: list, open, close, uninstall, and acting on what the server's
- * records say. Online and signed-in only: every launch re-reads the records first, so a revoke
- * or an organization switch-off takes effect at the next launch on every device.
+ * The installed-app lifecycle: list, open, uninstall, and acting on what the server's records say.
+ * Online and signed-in only: every launch re-reads the records first, so a revoke or an
+ * organization switch-off takes effect at the next launch on every device, and every refresh
+ * applies to running apps too (closeUnrunnable).
+ *
+ * Steps that read or change the records and what follows from them (a refresh, an uninstall, the
+ * commit of an open) run one at a time (exclusive), so an open cannot show a window for a record a
+ * concurrent refresh has just revoked. closeAll is synchronous and bumps `generation`, which an
+ * open in flight checks before it commits.
  */
 export class InstalledAppRuntime<S extends AppSessionPort> {
   private readonly running = new Map<AppId, RunningApp>();
   private readonly opening = new Map<AppId, Promise<InstalledAppOpenResult>>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private generation = 0;
 
   constructor(private readonly deps: InstalledAppRuntimeDeps<S>) {}
 
@@ -115,43 +123,49 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   }
 
   async uninstall(rawAppId: string): Promise<InstalledAppUninstallResult> {
-    const scope = this.deps.signedInScope();
-    if (scope === null) return { status: 'failed', reason: 'signed_out' };
-    if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
-    if (!isAppId(rawAppId)) return { status: 'uninstalled' };
+    if (!isAppId(rawAppId)) return { status: 'failed', reason: 'not_installed' };
     const appId = rawAppId;
-
-    try {
-      await this.deps.server.revokeInstalledApp(appId);
-    } catch (error) {
-      const failure = serverFailureOf(error);
-      // Already gone on the server: there is nothing left to revoke, only local data to remove.
-      if (!(failure.kind === 'http' && failure.status === 404)) return uninstallFailure(failure);
-    }
-    await this.removeLocally(scope, appId);
+    const outcome = await this.exclusive(async (): Promise<InstalledAppUninstallResult> => {
+      const scope = this.deps.signedInScope();
+      if (scope === null) return { status: 'failed', reason: 'signed_out' };
+      if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
+      try {
+        await this.deps.server.revokeInstalledApp(appId);
+      } catch (error) {
+        const failure = serverFailureOf(error);
+        // Already gone on the server: there is nothing left to revoke, only local data to remove.
+        if (!(failure.kind === 'http' && failure.status === 404)) return uninstallFailure(failure);
+      }
+      if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
+      await this.removeLocally(scope, appId);
+      return { status: 'uninstalled' };
+    });
     // Best effort: the record now reads revoked, and removeLocally has already run for it.
-    await this.refreshRecords();
-    return { status: 'uninstalled' };
+    if (outcome.status === 'uninstalled') await this.refreshRecords();
+    return outcome;
   }
 
-  close(appId: AppId): void {
-    this.deps.windows.close(appId);
-  }
-
-  /** Signed out or switched account: no app may keep running under a session it does not own. */
+  /**
+   * Signed out, switched account or quitting: no app may keep running under a session it does not
+   * own, and none can delay that. Synchronous, so nothing interleaves with it.
+   */
   closeAll(): void {
-    this.deps.windows.closeAll();
+    this.generation++;
+    this.deps.windows.destroyAll();
     this.running.clear();
     this.emit();
   }
 
   /** The window host reports a window gone; its bundle is no longer servable. */
   windowClosed(appId: AppId): void {
+    // A late report for a window already replaced by a new one for the same app is not this one.
+    if (this.deps.windows.isOpen(appId)) return;
     this.running.delete(appId);
     this.emit();
   }
 
   private async openChecked(appId: AppId): Promise<InstalledAppOpenResult> {
+    const generation = this.generation;
     if (this.deps.signedInScope() === null) return refused({ reason: 'signed_out' });
     if (!this.deps.isOnline()) return refused({ reason: 'offline' });
 
@@ -167,34 +181,64 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     if (entry.compatibility !== 'supported') return refused({ reason: 'unsupported', detail: 'record' });
     const { record } = entry;
 
-    const running = this.running.get(appId);
-    if (running && this.deps.windows.isOpen(appId)) return this.showWindow(record, running.bundle);
-
     const loaded = await this.deps.bundles.load(appId, record.bundle_hash);
     if (loaded.status === 'refused') return refused(loaded.refusal);
     const { bundle } = loaded;
     if (!APP_BRIDGE_SUPPORTED_API_VERSIONS.includes(bundle.descriptor.manifest.api_version)) {
       return refused({ reason: 'unsupported', detail: 'api_version' });
     }
-    // The world may have moved while the bundle downloaded.
-    if (this.deps.signedInScope() !== scope) return refused({ reason: 'signed_out' });
-    return this.showWindow(record, bundle);
+
+    // Commit under the lock, against the records as they are now: the world may have moved while
+    // the bundle downloaded. The window is created and mapped inside; its page loads outside.
+    type Commit = { result: InstalledAppOpenResult } | { opening: Promise<InstalledAppOpenResult> };
+    const commit = await this.exclusive(async (): Promise<Commit> => {
+      if (this.generation !== generation || this.deps.signedInScope() !== scope) {
+        return { result: refused({ reason: 'signed_out' }) };
+      }
+      const current = this.deps.cache.find(scope, appId);
+      const stillBlocked = current ? recordRefusal(current) : { reason: 'not_installed' as const };
+      if (stillBlocked) return { result: refused(stillBlocked) };
+      if (current?.compatibility !== 'supported' || current.record.bundle_hash !== bundle.hash) {
+        return { result: refused({ reason: 'unavailable', detail: 'The app changed while opening; try again' }) };
+      }
+      const slot = appSlot(scopeTagOf(scope), appId);
+      const running = this.running.get(appId);
+      await this.deps.partitions.cancel(slot);
+      const session = await this.deps.sessions.sessionFor(slot);
+      if (this.generation !== generation) return { result: refused({ reason: 'signed_out' }) };
+      const shown = running && this.deps.windows.isOpen(appId) ? running.bundle : bundle;
+      return { opening: this.showWindow(slot, session, current.record, shown) };
+    });
+    return 'result' in commit ? commit.result : commit.opening;
   }
 
-  private async showWindow(record: InstalledApp, bundle: VerifiedAppBundle): Promise<InstalledAppOpenResult> {
+  /** Synchronously creates (or focuses) the window; the returned promise settles when it loaded. */
+  private showWindow(
+    slot: AppSlot,
+    session: S,
+    record: InstalledApp,
+    bundle: VerifiedAppBundle
+  ): Promise<InstalledAppOpenResult> {
     const appId = record.app_id;
-    await this.deps.partitions.cancel(appId);
-    this.running.set(appId, { record, bundle });
-    const opened = await this.deps.windows.open(
+    this.running.set(appId, { slot, record, bundle });
+    const opening = this.deps.windows.open(
       {
         appId,
         title: record.name,
-        session: this.deps.sessions.sessionFor(appId),
-        placement: this.deps.windowStates.placement(appId, this.deps.workAreas()),
-        stateSink: this.deps.windowStates.sinkFor(appId),
+        session,
+        placement: this.deps.windowStates.placement(slot, this.deps.workAreas()),
+        stateSink: this.deps.windowStates.sinkFor(slot),
       },
       bundle.descriptor.manifest.entry
     );
+    return this.settleOpen(appId, opening);
+  }
+
+  private async settleOpen(
+    appId: AppId,
+    opening: ReturnType<AppWindowHost<S>['open']>
+  ): Promise<InstalledAppOpenResult> {
+    const opened = await opening;
     if (opened.status === 'failed') {
       this.running.delete(appId);
       this.emit();
@@ -204,7 +248,18 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     return { status: 'opened' };
   }
 
-  private async refreshRecords(): Promise<RefreshOutcome> {
+  private refreshRecords(): Promise<RefreshOutcome> {
+    return this.exclusive(() => this.refreshRecordsNow());
+  }
+
+  /** Run `task` after every earlier exclusive task has settled, and before any later one starts. */
+  private exclusive<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async refreshRecordsNow(): Promise<RefreshOutcome> {
     const scope = this.deps.signedInScope();
     if (scope === null) return { status: 'failed', refusal: { reason: 'signed_out' } };
 
@@ -227,7 +282,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     const toRemove = await this.deps.cache.replace(scope, records);
     for (const appId of toRemove) await this.removeLocally(scope, appId);
     this.closeUnrunnable(scope);
-    await this.pruneBundles(scope);
+    await this.pruneBundles();
     this.emit();
     return { status: 'ok' };
   }
@@ -237,28 +292,38 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
    * session's data now, and its partition directory at the next launch.
    */
   private async removeLocally(scope: string, appId: AppId): Promise<void> {
-    this.deps.windows.close(appId);
+    const slot = appSlot(scopeTagOf(scope), appId);
+    this.deps.windows.destroy(appId);
     this.running.delete(appId);
-    await this.deps.sessions.clearData(appId);
-    await this.deps.partitions.schedule(appId);
-    await this.deps.windowStates.forget(appId);
+    await this.deps.sessions.clearData(slot);
+    await this.deps.partitions.schedule(slot);
+    await this.deps.windowStates.forget(slot);
     await this.deps.cache.markRemoved(scope, appId);
   }
 
-  /** A running app whose record stopped being runnable (disabled, say) is closed. */
+  /**
+   * A running app follows its record: it is closed once the record is no longer runnable, or pins
+   * a different bundle, or grants a different capability set. Closed rather than reloaded: the
+   * page was built and granted for the old record, and the next open loads the new one through
+   * every check a launch makes. A change to nothing the page runs under (the name) is taken over.
+   */
   private closeUnrunnable(scope: string): void {
     for (const appId of this.deps.windows.openAppIds()) {
       const entry = this.deps.cache.find(scope, appId);
-      if (!entry || !isInstalledAppRunnable(entry)) this.deps.windows.close(appId);
+      const app = this.running.get(appId);
+      const current = entry?.compatibility === 'supported' && isInstalledAppRunnable(entry) ? entry.record : null;
+      if (!current || !app || current.bundle_hash !== app.bundle.hash || !sameGrants(current, app.record)) {
+        this.deps.windows.destroy(appId);
+        this.running.delete(appId);
+        continue;
+      }
+      app.record = current;
     }
   }
 
-  private async pruneBundles(scope: string): Promise<void> {
-    const keep = new Set<AppContentHash>();
-    for (const entry of this.deps.cache.list(scope)) {
-      if (entry.compatibility === 'supported' && entry.record.status.state !== 'revoked')
-        keep.add(entry.record.bundle_hash);
-    }
+  private async pruneBundles(): Promise<void> {
+    // The store is shared by every scope on this device, so it keeps what any of them pins.
+    const keep = this.deps.cache.pinnedHashes();
     for (const app of this.running.values()) keep.add(app.bundle.hash);
     try {
       await this.deps.bundles.prune(keep);
@@ -270,6 +335,15 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   private emit(): void {
     this.deps.onChange(this.snapshot());
   }
+}
+
+function sameGrants(a: InstalledApp, b: InstalledApp): boolean {
+  const capabilities = (record: InstalledApp) =>
+    record.grants
+      .map(grant => JSON.stringify(grant.capability))
+      .sort()
+      .join('\n');
+  return capabilities(a) === capabilities(b);
 }
 
 /** Why the record itself stops a launch, from its known state, before compatibility. */

@@ -12,7 +12,7 @@ import type { AppBridgeRequest, AppBridgeResponse } from '@bike4mind/common';
  * IPC_CHANNELS.
  */
 export const INSTALLED_APP_CHANNELS = {
-  installedAppBridgeRequest: 'installed-app:bridge-request',
+  installedAppBridgeRequest: 'installedapp:bridge-request',
 } as const;
 
 export type InstalledAppPageApi = {

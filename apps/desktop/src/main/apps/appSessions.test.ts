@@ -1,75 +1,88 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AppSessionFactory, appPartition, type AppSessionPort } from './appSessions';
+import { AppSessionFactory, type AppSessionPort } from './appSessions';
+import { appPartition, appSlot, parseAppSlotKey, scopeTagOf } from './appSlot';
 import { appId } from './__tests__/support';
 
-function fakeSession(log: string[]): AppSessionPort {
-  return {
-    handleScheme: vi.fn(scheme => log.push(`handle:${scheme}`)),
-    denyAllPermissions: vi.fn(() => log.push('deny')),
-    blockDownloads: vi.fn(() => log.push('downloads')),
-    restrictRequests: vi.fn(() => log.push('requests')),
-    clearData: vi.fn(async () => undefined),
-  };
+const TAG = scopeTagOf('environment-a|account-a');
+const ONE = appSlot(TAG, appId('app-one'));
+const TWO = appSlot(TAG, appId('app-two'));
+
+function fakeSession(): AppSessionPort {
+  return { clearData: vi.fn(async () => undefined) };
 }
 
+describe('app slots', () => {
+  it('give the same app id its own partition per account and environment', () => {
+    const elsewhere = appSlot(scopeTagOf('environment-b|account-a'), appId('app-one'));
+    expect(appPartition(ONE)).toMatch(/^persist:app-[0-9a-f]{16}-app-one$/);
+    expect(appPartition(elsewhere)).not.toBe(appPartition(ONE));
+    expect(parseAppSlotKey(ONE.key)).toEqual(ONE);
+    // The scope key itself never appears in a name on disk.
+    expect(ONE.key).not.toContain('account-a');
+  });
+
+  it('read back only keys they wrote', () => {
+    for (const key of ['app-one', `app-${TAG}`, `app-${TAG}-../x`, `app-${TAG.toUpperCase()}-app-one`, '../app']) {
+      expect(parseAppSlotKey(key)).toBeNull();
+    }
+  });
+});
+
 describe('AppSessionFactory', () => {
-  it("creates each app's own partition and configures it fully before handing it out", () => {
-    const log: string[] = [];
+  it("creates each slot's own partition and hands it out only once its policy is in effect", async () => {
     const partitions: string[] = [];
-    const handlers = new Map<string, unknown>();
+    let finishConfigure = () => {};
+    const configure = vi.fn(
+      (_session: AppSessionPort, _appId: string) => new Promise<void>(resolve => (finishConfigure = resolve))
+    );
     const factory = new AppSessionFactory({
       fromPartition: partition => {
         partitions.push(partition);
-        return fakeSession(log);
+        return fakeSession();
       },
-      requestHandlerFor: id => {
-        const handler = async () => new Response(id);
-        handlers.set(id, handler);
-        return handler;
-      },
-      isAllowedRequest: () => false,
+      configure,
     });
 
-    const one = factory.sessionFor(appId('app-one'));
-    expect(log).toEqual(['handle:b4m-app', 'deny', 'downloads', 'requests']);
-    expect(one.handleScheme).toHaveBeenCalledWith('b4m-app', handlers.get('app-one'));
+    const pending = factory.sessionFor(ONE);
+    let resolved = false;
+    void pending.then(() => (resolved = true));
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    finishConfigure();
+    const one = await pending;
 
-    expect(factory.sessionFor(appId('app-one'))).toBe(one);
-    factory.sessionFor(appId('app-two'));
-    expect(partitions).toEqual([appPartition(appId('app-one')), appPartition(appId('app-two'))]);
-    expect(partitions).toEqual(['persist:app-app-one', 'persist:app-app-two']);
+    expect(configure).toHaveBeenCalledWith(one, 'app-one');
+    expect(await factory.sessionFor(ONE)).toBe(one);
+    expect(configure).toHaveBeenCalledTimes(1);
+    expect(partitions).toEqual([appPartition(ONE)]);
   });
 
-  it("filters the session's requests by its own app", () => {
-    const captured: { filter?: (url: string) => boolean } = {};
-    const isAllowedRequest = vi.fn(() => true);
-    const factory = new AppSessionFactory({
-      fromPartition: () => ({ ...fakeSession([]), restrictRequests: allow => (captured.filter = allow) }),
-      requestHandlerFor: () => async () => new Response(''),
-      isAllowedRequest,
-    });
-    factory.sessionFor(appId('app-one'));
-    captured.filter?.('https://example.com/');
-    expect(isAllowedRequest).toHaveBeenCalledWith('app-one', 'https://example.com/');
+  it('does not keep a session whose policy failed to apply', async () => {
+    const configure = vi.fn<(session: AppSessionPort, appId: string) => Promise<void>>();
+    configure.mockRejectedValueOnce(new Error('proxy failed')).mockResolvedValue(undefined);
+    const factory = new AppSessionFactory({ fromPartition: fakeSession, configure });
+
+    await expect(factory.sessionFor(ONE)).rejects.toThrow('proxy failed');
+    await expect(factory.sessionFor(ONE)).resolves.toBeDefined();
+    expect(configure).toHaveBeenCalledTimes(2);
   });
 
-  it("clears only the named app's data", async () => {
+  it("clears only the named slot's data", async () => {
     const sessions = new Map<string, AppSessionPort>();
     const factory = new AppSessionFactory({
       fromPartition: partition => {
-        const session = fakeSession([]);
+        const session = fakeSession();
         sessions.set(partition, session);
         return session;
       },
-      requestHandlerFor: () => async () => new Response(''),
-      isAllowedRequest: () => false,
+      configure: async () => undefined,
     });
-    factory.sessionFor(appId('app-one'));
-    factory.sessionFor(appId('app-two'));
+    await factory.sessionFor(ONE);
+    await factory.sessionFor(TWO);
 
-    await factory.clearData(appId('app-one'));
+    await factory.clearData(ONE);
 
-    expect(sessions.get('persist:app-app-one')?.clearData).toHaveBeenCalledTimes(1);
-    expect(sessions.get('persist:app-app-two')?.clearData).not.toHaveBeenCalled();
+    expect(sessions.get(appPartition(ONE))?.clearData).toHaveBeenCalledTimes(1);
+    expect(sessions.get(appPartition(TWO))?.clearData).not.toHaveBeenCalled();
   });
 });

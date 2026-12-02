@@ -43,10 +43,17 @@ vi.mock('electron', async () => {
         super();
         harness.windows.push(this);
       }
-      webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+      webContents = { id: harness.windows.length, setWindowOpenHandler: vi.fn(), on: vi.fn(), once: vi.fn() };
       loadFile = vi.fn();
     },
-    ipcMain: { handle: vi.fn() },
+    ipcMain: {
+      handle: vi.fn(),
+      handleOnce: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      removeListener: vi.fn(),
+      off: vi.fn(),
+    },
     screen: { getAllDisplays: () => [] },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
@@ -101,6 +108,7 @@ vi.mock('./chat/artifacts/sandboxProtocol', () => ({ registerArtifactScheme: vi.
 vi.mock('./chat/model3d/engineProtocol', () => ({ registerModelScheme: vi.fn() }));
 vi.mock('./chat/media/protocol', () => ({ registerMediaScheme: vi.fn() }));
 vi.mock('./mods/skinProtocol', () => ({ registerSkinScheme: vi.fn() }));
+vi.mock('./apps', () => ({ registerInstalledAppScheme: vi.fn(), registerInstalledApps: vi.fn(async () => ({})) }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
 vi.mock('./orchestrateMini', () => ({
   registerOrchestrateMini: () => ({

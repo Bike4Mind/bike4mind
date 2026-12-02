@@ -660,14 +660,14 @@ export const IPC_CHANNELS = {
   soundPacksChanged: 'soundpacks:changed',
   // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
   // are refused on them.
-  installedAppsList: 'installed-apps:list',
-  installedAppsRefresh: 'installed-apps:refresh',
-  installedAppsOpen: 'installed-apps:open',
-  installedAppsUninstall: 'installed-apps:uninstall',
+  installedAppsList: 'installedapps:list',
+  installedAppsRefresh: 'installedapps:refresh',
+  installedAppsOpen: 'installedapps:open',
+  installedAppsUninstall: 'installedapps:uninstall',
   /** main -> renderer push whenever the list or a window's running state changes. */
-  installedAppsChanged: 'installed-apps:changed',
+  installedAppsChanged: 'installedapps:changed',
   /** An installed app's `window.b4m` (preload/installedApp.ts); answers only installed-app main frames. */
-  installedAppBridgeRequest: 'installed-app:bridge-request',
+  installedAppBridgeRequest: 'installedapp:bridge-request',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

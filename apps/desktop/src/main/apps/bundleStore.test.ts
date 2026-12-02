@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBundleStore, type VerifiedAppBundle } from './bundleStore';
-import { InstalledAppsServerError } from './serverClient';
+import { BundleFileRejectedError, InstalledAppsServerError } from './serverClient';
 import { appId, buildBundle, bundleResponse, type BuiltBundle } from './__tests__/support';
 
 const APP = appId('app-one');
@@ -12,7 +12,7 @@ function fakeServer(bundle: BuiltBundle, response: unknown = bundleResponse(bund
   const byUrl = new Map(bundle.downloads.map(download => [download.url, bundle.bytes.get(download.path)]));
   return {
     fetchBundle: vi.fn(async () => response),
-    downloadFile: vi.fn(async (url: string) => {
+    downloadFile: vi.fn(async (url: string, _expected?: { size: number }) => {
       const bytes = byUrl.get(url);
       if (!bytes) throw new Error(`no such download ${url}`);
       return bytes;
@@ -95,6 +95,19 @@ describe('AppBundleStore', () => {
 
     expect(loaded).toEqual({ status: 'refused', refusal: { reason: 'unverifiable', detail: 'file_mismatch' } });
     expect(await filesUnder(root, 'descriptors')).toEqual([]);
+  });
+
+  it('asks for no more than each file declares, and refuses a download the client rejected', async () => {
+    const bundle = await buildBundle({ 'index.html': 'good' });
+    const server = fakeServer(bundle);
+    server.downloadFile.mockRejectedValueOnce(new BundleFileRejectedError('file_mismatch', 'too large'));
+
+    const loaded = await new AppBundleStore(await storeRoot(), server).load(APP, bundle.descriptor.hash);
+
+    expect(server.downloadFile).toHaveBeenCalledWith(bundle.downloads[0].url, {
+      size: bundle.bytes.get('index.html')?.byteLength,
+    });
+    expect(loaded).toEqual({ status: 'refused', refusal: { reason: 'unverifiable', detail: 'file_mismatch' } });
   });
 
   it('refuses a bundle using something this client does not know', async () => {

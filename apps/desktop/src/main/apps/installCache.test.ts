@@ -54,6 +54,20 @@ describe('InstallCache', () => {
     expect(await cache.replace('scope-a', [installRecord('app-one', HASH, { status: REVOKED_STATUS })])).toEqual([]);
   });
 
+  it('acts on a revoke again after the app was reinstalled under the same id', async () => {
+    const cache = new InstallCache(memoryFile());
+    await cache.replace('scope-a', [installRecord('app-one', HASH)]);
+    expect(await cache.replace('scope-a', [installRecord('app-one', HASH, { status: REVOKED_STATUS })])).toEqual([
+      'app-one',
+    ]);
+    await cache.markRemoved('scope-a', appId('app-one'));
+
+    expect(await cache.replace('scope-a', [installRecord('app-one', HASH)])).toEqual([]);
+    expect(await cache.replace('scope-a', [installRecord('app-one', HASH, { status: REVOKED_STATUS })])).toEqual([
+      'app-one',
+    ]);
+  });
+
   it("never shows or compares another account's records", async () => {
     const cache = new InstallCache(memoryFile());
     await cache.replace('scope-a', [installRecord('app-one', HASH)]);
@@ -62,6 +76,17 @@ describe('InstallCache', () => {
     expect(cache.find('scope-b', appId('app-one'))).toBeUndefined();
     // Switching account is not app-one vanishing: nothing of scope A is removed.
     expect(await cache.replace('scope-b', [])).toEqual([]);
+    // And scope A's records are still there when it signs back in.
+    expect(cache.find('scope-a', appId('app-one'))).toBeDefined();
+    expect(await cache.replace('scope-a', [installRecord('app-one', HASH)])).toEqual([]);
+  });
+
+  it("keeps every scope's pinned bundles", async () => {
+    const other = `sha256:${'b'.repeat(64)}`;
+    const cache = new InstallCache(memoryFile());
+    await cache.replace('scope-a', [installRecord('app-one', HASH)]);
+    await cache.replace('scope-b', [installRecord('app-one', other)]);
+    expect([...cache.pinnedHashes()].sort()).toEqual([HASH, other]);
   });
 
   it('survives a restart, re-reading the raw records', async () => {

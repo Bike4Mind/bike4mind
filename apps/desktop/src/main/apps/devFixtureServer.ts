@@ -19,20 +19,26 @@ import { InstalledAppsServerError, type InstalledAppsServer } from './serverClie
  * be exercised without a backend. Never used by a packaged build (see index.ts).
  *
  * Each subfolder named like an app id is one installed app; its files are the bundle and
- * `index.html` the entry. A `.tamper` file makes the served descriptor lie about its hash, to see
- * a bundle refused. Revoking marks the app revoked in memory, as the server would.
+ * `index.html` the entry. The folder is re-read on every list, so editing a file is a new bundle
+ * the next refresh sees. A `.tamper` file makes the served descriptor lie about its hash, to see a
+ * bundle refused; a `.disabled` file lists the app disabled. Revoking marks the app revoked in
+ * memory, as the server would.
  */
 export async function createDevFixtureServer(directory: string): Promise<InstalledAppsServer> {
   const fixtures = new Map<AppId, Fixture>();
-  for (const name of await readdir(directory)) {
-    if (!isAppId(name)) continue;
-    fixtures.set(name, await readFixture(join(directory, name), name));
-  }
+  const reload = async () => {
+    fixtures.clear();
+    for (const name of await readdir(directory)) {
+      if (!isAppId(name)) continue;
+      fixtures.set(name, await readFixture(join(directory, name), name));
+    }
+  };
+  await reload();
   const revoked = new Set<AppId>();
   const now = new Date().toISOString();
 
-  return {
-    listInstalledApps: async () => ({
+  function listPage() {
+    return {
       data: [...fixtures.values()].map(fixture => ({
         app_id: fixture.appId,
         owner_id: DEV_OBJECT_ID,
@@ -45,12 +51,22 @@ export async function createDevFixtureServer(directory: string): Promise<Install
         declined: [],
         status: revoked.has(fixture.appId)
           ? { state: 'revoked', reason: 'user_request', revoked_at: now, revoked_by: { kind: 'system' } }
-          : { state: 'active' },
+          : fixture.disabled
+            ? { state: 'disabled', reason: 'organization_setting', disabled_at: now, disabled_by: { kind: 'system' } }
+            : { state: 'active' },
         created_at: now,
         updated_at: now,
       })),
       next_cursor: null,
-    }),
+    };
+  }
+
+  return {
+    listInstalledApps: async () => {
+      await reload();
+      return listPage();
+    },
+
     revokeInstalledApp: async appId => {
       if (!fixtures.has(appId)) throw new InstalledAppsServerError({ kind: 'http', status: 404, message: 'Not found' });
       revoked.add(appId);
@@ -84,6 +100,7 @@ type Fixture = {
   descriptor: { hash: string; manifest: AppManifest; files: AppBundleFile[] };
   /** What fetchBundle sends: the descriptor, or a tampered copy of it. */
   served: unknown;
+  disabled: boolean;
 };
 
 // Minted per run: an ObjectId-shaped placeholder for fields the record schema requires.
@@ -101,10 +118,15 @@ const CONTENT_TYPES: Record<string, string> = {
 async function readFixture(directory: string, appId: AppId): Promise<Fixture> {
   const files: AppBundleFile[] = [];
   let tampered = false;
+  let disabled = false;
   for (const absolute of await listFiles(directory)) {
     const path = relative(directory, absolute).split(sep).join('/');
     if (path === '.tamper') {
       tampered = true;
+      continue;
+    }
+    if (path === '.disabled') {
+      disabled = true;
       continue;
     }
     const bytes = new Uint8Array(await readFile(absolute));
@@ -132,7 +154,7 @@ async function readFixture(directory: string, appId: AppId): Promise<Fixture> {
     files,
   };
   const served = tampered ? { ...descriptor, manifest: { ...manifest, name: `${appId} (tampered)` } } : descriptor;
-  return { appId, directory, descriptor, served };
+  return { appId, directory, descriptor, served, disabled };
 }
 
 function devFileUrl(appId: AppId, path: string): string {

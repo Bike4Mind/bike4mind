@@ -4,12 +4,18 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { privateFile } from '../privateFile';
 import { PartitionCleanup } from './partitionCleanup';
+import { appSlot } from './appSlot';
 import { appId } from './__tests__/support';
+
+const TAG = '0123456789abcdef';
+const ONE = appSlot(TAG, appId('app-one'));
+const TWO = appSlot(TAG, appId('app-two'));
+const ONE_ELSEWHERE = appSlot('fedcba9876543210', appId('app-one'));
 
 async function userData(): Promise<{ root: string; partitions: string; listFile: string }> {
   const root = await mkdtemp(join(tmpdir(), 'app-partitions-'));
   const partitions = join(root, 'Partitions');
-  for (const name of ['app-app-one', 'app-app-two', 'other']) {
+  for (const name of [ONE.key, TWO.key, ONE_ELSEWHERE.key, 'other']) {
     await mkdir(join(partitions, name, 'Local Storage'), { recursive: true });
     await writeFile(join(partitions, name, 'Local Storage', 'data'), name);
   }
@@ -19,13 +25,14 @@ async function userData(): Promise<{ root: string; partitions: string; listFile:
 describe('PartitionCleanup', () => {
   it("deletes only a scheduled app's partition, and only at the next start", async () => {
     const { partitions, listFile } = await userData();
-    await new PartitionCleanup(privateFile(listFile), partitions).schedule(appId('app-one'));
-    expect(await readdir(partitions)).toContain('app-app-one');
+    await new PartitionCleanup(privateFile(listFile), partitions).schedule(ONE);
+    expect(await readdir(partitions)).toContain(ONE.key);
 
     const deleted = await new PartitionCleanup(privateFile(listFile), partitions).runPending();
 
-    expect(deleted).toEqual(['app-one']);
-    expect((await readdir(partitions)).sort()).toEqual(['app-app-two', 'other']);
+    expect(deleted).toEqual([ONE.key]);
+    // The same app id installed by another account or environment keeps its data.
+    expect((await readdir(partitions)).sort()).toEqual([ONE_ELSEWHERE.key, TWO.key, 'other'].sort());
     // Done once: a further start has nothing left to delete.
     expect(await new PartitionCleanup(privateFile(listFile), partitions).runPending()).toEqual([]);
   });
@@ -33,19 +40,19 @@ describe('PartitionCleanup', () => {
   it('keeps a partition whose app came back into use before the restart', async () => {
     const { partitions, listFile } = await userData();
     const cleanup = new PartitionCleanup(privateFile(listFile), partitions);
-    await cleanup.schedule(appId('app-one'));
-    await cleanup.cancel(appId('app-one'));
+    await cleanup.schedule(ONE);
+    await cleanup.cancel(ONE);
 
     expect(await new PartitionCleanup(privateFile(listFile), partitions).runPending()).toEqual([]);
-    expect(await readdir(partitions)).toContain('app-app-one');
+    expect(await readdir(partitions)).toContain(ONE.key);
   });
 
-  it('ignores a list entry that is not an app id rather than deleting an arbitrary path', async () => {
+  it('ignores a list entry that is not a slot key rather than deleting an arbitrary path', async () => {
     const { partitions, listFile } = await userData();
-    await writeFile(listFile, JSON.stringify(['../other', 'app-two']));
+    await writeFile(listFile, JSON.stringify(['../other', 'other', TWO.key, `app-${TAG}-../other`]));
 
     await new PartitionCleanup(privateFile(listFile), partitions).runPending();
 
-    expect((await readdir(partitions)).sort()).toEqual(['app-app-one', 'other']);
+    expect((await readdir(partitions)).sort()).toEqual([ONE.key, ONE_ELSEWHERE.key, 'other'].sort());
   });
 });

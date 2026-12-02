@@ -1,4 +1,4 @@
-import { appIdFromUrl, type AppId } from '@bike4mind/common';
+import { AppBundlePathSchema, appIdFromUrl, type AppId } from '@bike4mind/common';
 import type { AppBundleFileRead, VerifiedAppBundle } from './bundleStore';
 
 /**
@@ -24,6 +24,55 @@ export const INSTALLED_APP_CSP = [
   "base-uri 'none'",
   "frame-ancestors 'none'",
 ].join('; ');
+
+/**
+ * The CSP a bundle's documents are served with. Every bundle gets INSTALLED_APP_CSP today; a
+ * manifest-declared need (WebAssembly, eval) would widen it here, per bundle, never globally.
+ */
+export function cspFor(_bundle: VerifiedAppBundle): string {
+  return INSTALLED_APP_CSP;
+}
+
+/**
+ * The Content-Type a file is served with, from its extension, never from the descriptor: the
+ * bundle chooses its file names, but not which of them the page may run as script or document.
+ * Anything not listed is served as opaque bytes, and nosniff keeps it so.
+ */
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  map: 'application/json; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  wasm: 'application/wasm',
+};
+
+export function contentTypeFor(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return CONTENT_TYPES[extension] ?? 'application/octet-stream';
+}
 
 /**
  * `standard` gives each app a real origin (`b4m-app://<appId>`) for storage and `'self'`;
@@ -71,29 +120,39 @@ export function createAppRequestHandler(
         return plain(404, 'Not found');
       case 'corrupt':
         return plain(500, 'Bundle file failed verification');
+      // Whole files only. Range requests (seeking in large media) would be answered here, from
+      // the verified bytes, with 206 and Content-Range.
       case 'ok':
         return new Response(request.method === 'HEAD' ? null : read.bytes, {
           status: 200,
-          headers: { ...SECURITY_HEADERS, 'Content-Type': read.file.content_type },
+          headers: {
+            ...SECURITY_HEADERS,
+            'Content-Security-Policy': cspFor(bundle),
+            'Content-Type': contentTypeFor(path),
+          },
         });
     }
   };
 }
 
 /**
- * The bundle path a request names: its URL pathname percent-decoded (the URL parser encodes some
- * characters a bundle path may hold), without the leading slash. The origin root is the entry.
+ * The bundle path a request names, or null when it names none: its URL pathname (which the URL
+ * parser has already resolved `.`/`..` and `%2e` segments in) percent-decoded, since the parser
+ * encodes some characters a bundle path may hold, without the leading slash. An encoded separator
+ * is refused rather than decoded into one, and the result must be a valid bundle path. The
+ * origin root is the entry.
  */
 function bundlePathOf(url: string, bundle: VerifiedAppBundle): string | null {
   const { pathname } = new URL(url);
+  if (pathname === '/') return bundle.descriptor.manifest.entry;
+  if (/%(2f|5c)/i.test(pathname)) return null;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(pathname);
+    decoded = decodeURIComponent(pathname.slice(1));
   } catch {
     return null;
   }
-  const path = decoded.replace(/^\//, '');
-  return path === '' ? bundle.descriptor.manifest.entry : path;
+  return AppBundlePathSchema.safeParse(decoded).success ? decoded : null;
 }
 
 const SECURITY_HEADERS = {

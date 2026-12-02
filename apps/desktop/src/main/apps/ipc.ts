@@ -6,52 +6,36 @@ import type { AppIdentityRegistry } from './identity';
 import type { InstalledAppRuntime } from './runtime';
 import type { AppSessionPort } from './appSessions';
 
-type IpcMainLike = {
-  handle(channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void;
-};
+type InvokeListener = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
 
 export type InstalledAppsIpcDeps<S extends AppSessionPort> = {
-  ipcMain: IpcMainLike;
+  /** The gated ipcMain: these handlers answer first-party windows only (main/ipcGate.ts). */
+  handle(channel: string, listener: InvokeListener): void;
+  /** Registers past the gate; for the bridge channel only (handleFromUntrustedRenderer). */
+  handleFromUntrustedRenderer(channel: string, listener: InvokeListener): void;
   identity: AppIdentityRegistry;
   /** Resolves once start-up (partition cleanup, cache load) is done; calls before that wait. */
   runtime(): Promise<Pick<InstalledAppRuntime<S>, 'snapshot' | 'refresh' | 'open' | 'uninstall'> & AppBridgeContext>;
 };
 
 /**
- * Two surfaces on one ipcMain. The main renderer's (list, refresh, open, uninstall) refuses any
- * installed-app window, so an app can never manage apps. The bridge channel answers only
- * installed-app main frames, resolved from the sender (identity.ts).
+ * Two surfaces. The main renderer's (list, refresh, open, uninstall) sit behind the trusted-sender
+ * gate like every other handler, so an installed app can never reach them. The bridge channel is
+ * the one an installed app may call; it answers only an installed-app main frame, which it
+ * resolves from the sender (identity.ts), and throws for anything else.
  */
 export function registerInstalledAppsIpc<S extends AppSessionPort>(deps: InstalledAppsIpcDeps<S>): void {
-  const { ipcMain, identity, runtime } = deps;
+  const { identity, runtime } = deps;
+  const appIdArgument = (value: unknown) => (typeof value === 'string' ? value : '');
 
-  const fromHostRenderer = <T>(handler: (...args: unknown[]) => Promise<T> | T) => {
-    return (event: IpcMainInvokeEvent, ...args: unknown[]): Promise<T> | T => {
-      if (identity.isAppWebContents(event.sender.id)) throw new Error('Not available to installed apps');
-      return handler(...args);
-    };
-  };
-  type Runtime = Awaited<ReturnType<typeof runtime>>;
-  const withRuntime =
-    <T>(use: (ready: Runtime, ...args: unknown[]) => Promise<T> | T) =>
-    async (...args: unknown[]): Promise<T> =>
-      use(await runtime(), ...args);
-
-  ipcMain.handle(
-    IPC_CHANNELS.installedAppsList,
-    fromHostRenderer(withRuntime((ready): InstalledAppsSnapshot => ready.snapshot()))
-  );
-  ipcMain.handle(IPC_CHANNELS.installedAppsRefresh, fromHostRenderer(withRuntime(ready => ready.refresh())));
-  ipcMain.handle(
-    IPC_CHANNELS.installedAppsOpen,
-    fromHostRenderer(withRuntime((ready, appId) => ready.open(typeof appId === 'string' ? appId : '')))
-  );
-  ipcMain.handle(
-    IPC_CHANNELS.installedAppsUninstall,
-    fromHostRenderer(withRuntime((ready, appId) => ready.uninstall(typeof appId === 'string' ? appId : '')))
+  deps.handle(IPC_CHANNELS.installedAppsList, async (): Promise<InstalledAppsSnapshot> => (await runtime()).snapshot());
+  deps.handle(IPC_CHANNELS.installedAppsRefresh, async () => (await runtime()).refresh());
+  deps.handle(IPC_CHANNELS.installedAppsOpen, async (_event, appId) => (await runtime()).open(appIdArgument(appId)));
+  deps.handle(IPC_CHANNELS.installedAppsUninstall, async (_event, appId) =>
+    (await runtime()).uninstall(appIdArgument(appId))
   );
 
-  ipcMain.handle(IPC_CHANNELS.installedAppBridgeRequest, async (event, message) =>
+  deps.handleFromUntrustedRenderer(IPC_CHANNELS.installedAppBridgeRequest, async (event, message) =>
     handleAppBridgeRequest(identity.resolveCaller(event), message, await runtime())
   );
 }

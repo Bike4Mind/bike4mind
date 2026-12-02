@@ -31,6 +31,7 @@ export function isOwnAppUrl(appId: AppId, url: string): boolean {
 
 export type AppWindowSpec<S> = {
   appId: AppId;
+  /** The app's name; the OS title bar shows it marked as an installed app (appWindowTitle). */
   title: string;
   session: S;
   placement: { bounds: WindowSize | WindowBounds; maximized: boolean };
@@ -38,8 +39,17 @@ export type AppWindowSpec<S> = {
 };
 
 /**
- * What the host needs from a BrowserWindow, as policy. The production adapter (index.ts) builds
- * the window with appWindowWebPreferences and maps each method onto its webContents.
+ * The OS title bar is the one part of an app window the page cannot draw over or change: it shows
+ * the app's name and that it is an installed app, never the page's own title. In-window first-party
+ * chrome (a toolbar, an origin badge) belongs with the install UI and would attach here.
+ */
+export function appWindowTitle(name: string): string {
+  return `${name} - Bike4Mind app`;
+}
+
+/**
+ * What the host needs from a BrowserWindow, as policy. The production adapter (appWindowPolicy.ts)
+ * builds the window with appWindowWebPreferences and maps each method onto it.
  */
 export type AppWindowPort = {
   readonly webContentsId: number;
@@ -51,7 +61,8 @@ export type AppWindowPort = {
   lockTitle(title: string): void;
   loadURL(url: string): Promise<void>;
   focus(): void;
-  close(): void;
+  /** Close now. The page gets no say: no unload handler can keep the window open. */
+  destroy(): void;
   onClosed(listener: () => void): void;
 };
 
@@ -96,22 +107,31 @@ export class AppWindowHost<S> {
     });
     window.denyWindowOpen();
     window.guardNavigation(url => isOwnAppUrl(appId, url));
-    window.lockTitle(spec.title);
+    window.lockTitle(appWindowTitle(spec.title));
 
     try {
       await window.loadURL(appUrl(appId, entry));
       return { status: 'opened' };
     } catch (error) {
-      window.close();
+      this.destroy(appId);
       return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
     }
   }
 
-  close(appId: AppId): void {
-    this.windows.get(appId)?.close();
+  /**
+   * Close the app's window because the runtime decided so (sign-out, account switch, uninstall,
+   * revoke, a changed record). It is unmapped at once, so the app is not running from here on even
+   * before Electron reports the window closed.
+   */
+  destroy(appId: AppId): void {
+    const window = this.windows.get(appId);
+    if (!window) return;
+    this.windows.delete(appId);
+    this.deps.identity.forget(window.webContentsId);
+    window.destroy();
   }
 
-  closeAll(): void {
-    for (const window of [...this.windows.values()]) window.close();
+  destroyAll(): void {
+    for (const appId of [...this.windows.keys()]) this.destroy(appId);
   }
 }

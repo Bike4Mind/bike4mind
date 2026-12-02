@@ -1,61 +1,45 @@
-import { APP_URL_SCHEME, type AppId } from '@bike4mind/common';
+import type { AppId } from '@bike4mind/common';
+import { appPartition, type AppSlot } from './appSlot';
 
-/** The partition an app's storage lives in; one per app, never shared. */
-export function appPartition(appId: AppId): string {
-  return `persist:app-${appId}`;
-}
-
-/** The directory Chromium keeps that partition in, relative to userData. */
-export function appPartitionDirectoryName(appId: AppId): string {
-  return `app-${appId}`;
-}
-
-/**
- * What the factory needs from an Electron session, phrased as the policy it applies. The
- * production adapter (electronAppSession in index.ts) maps each onto the Session API.
- */
+/** What the runtime needs from an app's session once it exists. */
 export type AppSessionPort = {
-  handleScheme(scheme: string, handler: (request: Request) => Promise<Response>): void;
-  /** Deny every permission request and check, device access and display capture. */
-  denyAllPermissions(): void;
-  /** Cancel every download the page starts. */
-  blockDownloads(): void;
-  /** Cancel any request whose URL `allow` refuses: the network stays closed below the CSP too. */
-  restrictRequests(allow: (url: string) => boolean): void;
-  /** Clear storage, cache and everything else the session holds on disk. */
+  /** Clear storage, cache and everything else the session holds. */
   clearData(): Promise<void>;
 };
 
 export type AppSessionFactoryDeps<S extends AppSessionPort> = {
   fromPartition(partition: string): S;
-  requestHandlerFor(appId: AppId): (request: Request) => Promise<Response>;
-  isAllowedRequest(appId: AppId, url: string): boolean;
+  /**
+   * Install the whole policy on a new session: its own `b4m-app` handler for `appId`, the
+   * permission, device, download and network rules (applyAppSessionPolicy in production).
+   */
+  configure(session: S, appId: AppId): Promise<void>;
 };
 
 /**
  * The one place an app's session is created. Electron's global `protocol.handle` serves only the
- * default session, so each app session gets its own `b4m-app` handler, and it, the permission
- * policy and the request filter are all installed here, before anything can load in it.
+ * default session, so each app session gets its own `b4m-app` handler, and it and the rest of the
+ * policy are installed here, before the session is handed to anything that could load in it.
  */
 export class AppSessionFactory<S extends AppSessionPort> {
-  private readonly sessions = new Map<AppId, S>();
+  private readonly sessions = new Map<string, Promise<S>>();
 
   constructor(private readonly deps: AppSessionFactoryDeps<S>) {}
 
-  sessionFor(appId: AppId): S {
-    const existing = this.sessions.get(appId);
+  /** The slot's session, resolved only once its whole policy is in effect. */
+  sessionFor(slot: AppSlot): Promise<S> {
+    const existing = this.sessions.get(slot.key);
     if (existing) return existing;
-    const session = this.deps.fromPartition(appPartition(appId));
-    session.handleScheme(APP_URL_SCHEME, this.deps.requestHandlerFor(appId));
-    session.denyAllPermissions();
-    session.blockDownloads();
-    session.restrictRequests(url => this.deps.isAllowedRequest(appId, url));
-    this.sessions.set(appId, session);
-    return session;
+    const session = this.deps.fromPartition(appPartition(slot));
+    const configured = this.deps.configure(session, slot.appId).then(() => session);
+    // A failed configuration is not cached: the next use tries again rather than inheriting it.
+    configured.catch(() => this.sessions.delete(slot.key));
+    this.sessions.set(slot.key, configured);
+    return configured;
   }
 
-  /** Wipe the app's stored data. Creates (and so configures) the session if this run had none. */
-  async clearData(appId: AppId): Promise<void> {
-    await this.sessionFor(appId).clearData();
+  /** Wipe the slot's stored data. Creates (and so configures) the session if this run had none. */
+  async clearData(slot: AppSlot): Promise<void> {
+    await (await this.sessionFor(slot)).clearData();
   }
 }

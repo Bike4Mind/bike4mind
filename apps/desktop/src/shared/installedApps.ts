@@ -29,7 +29,8 @@ export type InstalledAppLaunchRefusalReason = InstalledAppLaunchRefusal['reason'
 export type InstalledAppOpenResult = { status: 'opened' } | { status: 'refused'; refusal: InstalledAppLaunchRefusal };
 
 export type InstalledAppUninstallResult =
-  { status: 'uninstalled' } | { status: 'failed'; reason: 'signed_out' | 'offline' | 'unavailable'; detail?: string };
+  | { status: 'uninstalled' }
+  | { status: 'failed'; reason: 'signed_out' | 'offline' | 'not_installed' | 'unavailable'; detail?: string };
 
 /** One row of the installed-apps list, as the main renderer shows it. */
 export type InstalledAppSummary = {

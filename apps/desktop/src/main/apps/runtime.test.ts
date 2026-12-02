@@ -5,6 +5,7 @@ import type { AppId } from '@bike4mind/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { PrivateFile } from '../privateFile';
 import { AppSessionFactory, type AppSessionPort } from './appSessions';
+import { appPartition, appSlot, scopeTagOf, type AppSlot } from './appSlot';
 import { AppBundleStore } from './bundleStore';
 import { AppIdentityRegistry } from './identity';
 import { InstallCache } from './installCache';
@@ -72,22 +73,17 @@ async function harness(options: {
   const sessions = new Map<string, AppSessionPort>();
   const sessionFactory = new AppSessionFactory<AppSessionPort>({
     fromPartition: partition => {
-      const session: AppSessionPort = {
-        handleScheme: vi.fn(),
-        denyAllPermissions: vi.fn(),
-        blockDownloads: vi.fn(),
-        restrictRequests: vi.fn(),
-        clearData: vi.fn(async () => undefined),
-      };
+      const session: AppSessionPort = { clearData: vi.fn(async () => undefined) };
       sessions.set(partition, session);
       return session;
     },
-    requestHandlerFor: () => async () => new Response(''),
-    isAllowedRequest: () => false,
+    configure: async () => undefined,
   });
 
   const identity = new AppIdentityRegistry();
-  const windowsByApp = new Map<string, AppWindowPort & { fireClosed(): void }>();
+  const windowsByApp = new Map<string, FakeWindow>();
+  // Electron reports a destroyed window closed later; the test decides when.
+  const pendingCloses: (() => void)[] = [];
   let nextId = 1;
   let failLoads = false;
   let runtime: InstalledAppRuntime<AppSessionPort> | null = null;
@@ -96,7 +92,7 @@ async function harness(options: {
     onClosed: id => runtime?.windowClosed(id),
     createWindow: spec => {
       const listeners: (() => void)[] = [];
-      const window = {
+      const window: FakeWindow = {
         webContentsId: nextId++,
         denyWindowOpen: vi.fn(),
         guardNavigation: vi.fn(),
@@ -105,8 +101,12 @@ async function harness(options: {
           if (failLoads) throw new Error('ERR_FAILED');
         }),
         focus: vi.fn(),
-        close: vi.fn(() => window.fireClosed()),
-        onClosed: (listener: () => void) => listeners.push(listener),
+        // The page has a beforeunload handler: a plain close() would leave it open.
+        close: vi.fn(),
+        destroy: vi.fn(() => pendingCloses.push(() => window.fireClosed())),
+        onClosed: (listener: () => void) => {
+          listeners.push(listener);
+        },
         fireClosed: () => listeners.splice(0).forEach(listener => listener()),
       };
       windowsByApp.set(spec.appId, window);
@@ -115,13 +115,13 @@ async function harness(options: {
   });
 
   const partitions = {
-    schedule: vi.fn(async (_id: AppId) => undefined),
-    cancel: vi.fn(async (_id: AppId) => undefined),
+    schedule: vi.fn(async (_slot: AppSlot) => undefined),
+    cancel: vi.fn(async (_slot: AppSlot) => undefined),
   };
   const windowStates = {
     placement: () => ({ bounds: { width: 800, height: 600 }, maximized: false }),
     sinkFor: () => ({ update: async () => undefined }),
-    forget: vi.fn(async (_id: AppId) => undefined),
+    forget: vi.fn(async (_slot: AppSlot) => undefined),
   };
   const state = { scope: 'scope-a' as string | null, online: true };
   const onChange = vi.fn();
@@ -152,10 +152,31 @@ async function harness(options: {
     windowStates,
     state,
     onChange,
+    cache,
+    setRecords: (next: unknown[]) => {
+      records = next;
+    },
     failNextLoads: () => {
       failLoads = true;
     },
+    /** Electron reports every destroyed window closed. */
+    flushCloses: () => pendingCloses.splice(0).forEach(close => close()),
   };
+}
+
+type FakeWindow = AppWindowPort & { close: ReturnType<typeof vi.fn>; fireClosed(): void };
+
+/** The partition `id` uses under `scope`. */
+function partitionOf(id: string, scope = 'scope-a'): string {
+  return appPartition(appSlot(scopeTagOf(scope), id as AppId));
+}
+
+const slotIds = (calls: [AppSlot][]) => calls.map(([slot]) => slot.appId);
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>(settle => (resolve = settle));
+  return { promise, resolve };
 }
 
 async function oneApp(recordOverrides: Record<string, unknown> = {}, manifest = {}): Promise<Harness> {
@@ -331,8 +352,120 @@ describe('InstalledAppRuntime.open', () => {
 
     await h.runtime.refresh();
 
-    expect(h.windowsByApp.get('app-one')?.close).toHaveBeenCalled();
+    expect(h.windowsByApp.get('app-one')?.destroy).toHaveBeenCalled();
     expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+  });
+
+  it('closes a running app whose record now pins another bundle or grants another capability set', async () => {
+    const first = await buildBundle({ 'index.html': '<p>v1</p>' });
+    const second = await buildBundle({ 'index.html': '<p>v2</p>' });
+    const h = await harness({
+      records: [installRecord('app-one', first.descriptor.hash)],
+      bundles: { 'app-one': first },
+    });
+
+    await h.runtime.open('app-one');
+    h.setRecords([installRecord('app-one', first.descriptor.hash, { name: 'Renamed' })]);
+    await h.runtime.refresh();
+    // Nothing the page runs under changed: it keeps running, and app.info reads the new record.
+    expect(h.windowsByApp.get('app-one')?.destroy).not.toHaveBeenCalled();
+    expect(h.runtime.appInfo('app-one' as AppId)?.name).toBe('Renamed');
+
+    h.setRecords([installRecord('app-one', second.descriptor.hash)]);
+    await h.runtime.refresh();
+    expect(h.windowsByApp.get('app-one')?.destroy).toHaveBeenCalled();
+    expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+
+    h.flushCloses();
+    const granted = installRecord('app-one', first.descriptor.hash, {
+      grants: [
+        {
+          capability: { kind: 'notifications' },
+          granted_at: '2026-12-01T00:00:00.000Z',
+          granted_by: { kind: 'system' },
+          bundle_hash: first.descriptor.hash,
+        },
+      ],
+    });
+    h.setRecords([installRecord('app-one', first.descriptor.hash)]);
+    expect(await h.runtime.open('app-one')).toEqual({ status: 'opened' });
+    h.setRecords([granted]);
+    await h.runtime.refresh();
+    expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+  });
+
+  it('does not open an app revoked while its bundle was downloading', async () => {
+    const h = await oneApp();
+    const fetched = deferred<void>();
+    const original = h.server.fetchBundle.getMockImplementation();
+    h.server.fetchBundle.mockImplementationOnce(async id => {
+      await fetched.promise;
+      return original?.(id);
+    });
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.server.fetchBundle).toHaveBeenCalled());
+    await h.runtime.uninstall('app-one');
+    fetched.resolve();
+
+    expect(await opening).toEqual({ status: 'refused', refusal: { reason: 'revoked', detail: 'user_request' } });
+    expect(h.windowsByApp.size).toBe(0);
+    expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+  });
+
+  it('does not open an app whose account signed out while it was opening', async () => {
+    const h = await oneApp();
+    const fetched = deferred<void>();
+    const original = h.server.fetchBundle.getMockImplementation();
+    h.server.fetchBundle.mockImplementationOnce(async id => {
+      await fetched.promise;
+      return original?.(id);
+    });
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.server.fetchBundle).toHaveBeenCalled());
+    h.runtime.closeAll();
+    fetched.resolve();
+
+    expect(await opening).toEqual({ status: 'refused', refusal: { reason: 'signed_out' } });
+    expect(h.windowsByApp.size).toBe(0);
+  });
+
+  it("keeps a reopened app running when its old window's close is reported late", async () => {
+    const h = await oneApp();
+    await h.runtime.open('app-one');
+    const first = h.windowsByApp.get('app-one');
+    h.runtime.closeAll();
+    expect(await h.runtime.open('app-one')).toEqual({ status: 'opened' });
+    expect(h.windowsByApp.get('app-one')).not.toBe(first);
+
+    h.flushCloses();
+
+    expect(h.runtime.activeBundle('app-one' as AppId)).not.toBeNull();
+    expect(h.runtime.snapshot().apps[0]?.running).toBe(true);
+  });
+});
+
+describe('InstalledAppRuntime scopes', () => {
+  it("keeps each account's copy of the same app id in its own partition", async () => {
+    const h = await oneApp();
+    await h.runtime.open('app-one');
+    h.runtime.closeAll();
+    h.flushCloses();
+
+    h.state.scope = 'scope-b';
+    await h.runtime.open('app-one');
+    expect(h.sessions.has(partitionOf('app-one', 'scope-a'))).toBe(true);
+    expect(h.sessions.has(partitionOf('app-one', 'scope-b'))).toBe(true);
+
+    expect(await h.runtime.uninstall('app-one')).toEqual({ status: 'uninstalled' });
+    expect(h.sessions.get(partitionOf('app-one', 'scope-b'))?.clearData).toHaveBeenCalledTimes(1);
+    expect(h.sessions.get(partitionOf('app-one', 'scope-a'))?.clearData).not.toHaveBeenCalled();
+    expect(h.partitions.schedule.mock.calls.map(([slot]) => slot.key)).toEqual([
+      appSlot(scopeTagOf('scope-b'), 'app-one' as AppId).key,
+    ]);
+    // Scope A's records are untouched by B's uninstall.
+    expect(h.cache.find('scope-a', 'app-one' as AppId)).toMatchObject({ compatibility: 'supported' });
   });
 });
 
@@ -350,12 +483,12 @@ describe('InstalledAppRuntime.uninstall', () => {
     expect(await h.runtime.uninstall('app-one')).toEqual({ status: 'uninstalled' });
 
     expect(h.server.revokeInstalledApp).toHaveBeenCalledWith('app-one');
-    expect(h.windowsByApp.get('app-one')?.close).toHaveBeenCalled();
-    expect(h.windowsByApp.get('app-two')?.close).not.toHaveBeenCalled();
-    expect(h.sessions.get('persist:app-app-one')?.clearData).toHaveBeenCalledTimes(1);
-    expect(h.sessions.get('persist:app-app-two')?.clearData).not.toHaveBeenCalled();
-    expect(h.partitions.schedule.mock.calls).toEqual([['app-one']]);
-    expect(h.windowStates.forget.mock.calls).toEqual([['app-one']]);
+    expect(h.windowsByApp.get('app-one')?.destroy).toHaveBeenCalled();
+    expect(h.windowsByApp.get('app-two')?.destroy).not.toHaveBeenCalled();
+    expect(h.sessions.get(partitionOf('app-one'))?.clearData).toHaveBeenCalledTimes(1);
+    expect(h.sessions.get(partitionOf('app-two'))?.clearData).not.toHaveBeenCalled();
+    expect(slotIds(h.partitions.schedule.mock.calls)).toEqual(['app-one']);
+    expect(slotIds(h.windowStates.forget.mock.calls)).toEqual(['app-one']);
     expect(h.runtime.activeBundle('app-two' as AppId)).not.toBeNull();
     expect(await h.runtime.open('app-one')).toEqual({
       status: 'refused',
@@ -367,8 +500,14 @@ describe('InstalledAppRuntime.uninstall', () => {
     const h = await oneApp({ status: REVOKED_STATUS });
     await h.runtime.refresh();
     await h.runtime.refresh();
-    expect(h.partitions.schedule.mock.calls).toEqual([['app-one']]);
-    expect(h.sessions.get('persist:app-app-one')?.clearData).toHaveBeenCalledTimes(1);
+    expect(slotIds(h.partitions.schedule.mock.calls)).toEqual(['app-one']);
+    expect(h.sessions.get(partitionOf('app-one'))?.clearData).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a malformed id without calling the server', async () => {
+    const h = await oneApp();
+    expect(await h.runtime.uninstall('../etc')).toEqual({ status: 'failed', reason: 'not_installed' });
+    expect(h.server.revokeInstalledApp).not.toHaveBeenCalled();
   });
 
   it('keeps local data when the server does not confirm the revoke', async () => {
@@ -389,11 +528,14 @@ describe('InstalledAppRuntime.uninstall', () => {
 });
 
 describe('InstalledAppRuntime.closeAll', () => {
-  it('closes every app window and serves nothing afterwards', async () => {
+  it('closes every app window, even one whose page would refuse a close, and serves nothing afterwards', async () => {
     const h = await oneApp();
     await h.runtime.open('app-one');
+    const window = h.windowsByApp.get('app-one');
     h.runtime.closeAll();
-    expect(h.windowsByApp.get('app-one')?.close).toHaveBeenCalled();
+    expect(window?.destroy).toHaveBeenCalled();
+    expect(window?.close).not.toHaveBeenCalled();
     expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+    expect(h.runtime.snapshot().apps[0]?.running).toBe(false);
   });
 });

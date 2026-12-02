@@ -12,8 +12,11 @@ export type InstalledAppsServer = {
   revokeInstalledApp(appId: AppId): Promise<unknown>;
   /** `GET /api/v1/installed-apps/{appId}/bundle`: the descriptor plus short-lived download URLs. */
   fetchBundle(appId: AppId): Promise<unknown>;
-  /** Download one bundle file from a URL the bundle response gave. Never sends credentials. */
-  downloadFile(url: string): Promise<Uint8Array>;
+  /**
+   * Download one bundle file from a URL the bundle response gave. Never sends credentials, and
+   * never buffers more than `expected.size` bytes; the caller checks size and hash of the result.
+   */
+  downloadFile(url: string, expected: { size: number }): Promise<Uint8Array>;
 };
 
 /**
@@ -38,3 +41,17 @@ export function serverFailureOf(error: unknown): InstalledAppsServerFailure {
 export const INSTALLED_APPS_PATH = '/api/v1/installed-apps';
 /** The list endpoint's page size cap (PaginationQuerySchema). */
 export const INSTALLED_APPS_PAGE_LIMIT = 100;
+
+/**
+ * A bundle file download the client refused itself: a non-https URL (`malformed`) or a body larger
+ * than the descriptor declares (`file_mismatch`). Never retried as a server fault.
+ */
+export class BundleFileRejectedError extends Error {
+  constructor(
+    readonly detail: 'malformed' | 'file_mismatch',
+    message: string
+  ) {
+    super(message);
+    this.name = 'BundleFileRejectedError';
+  }
+}

@@ -1,5 +1,7 @@
 // First, before any module that could read userData or touch safeStorage; see appIdentity.ts.
 import './bootstrapIdentity';
+// Second, before any module that registers an IPC handler; see ipcGate.ts.
+import './installIpcGate';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
@@ -39,6 +41,7 @@ import { persistConsoleWarnings } from './logFile';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
 import { registerSkinScheme } from './mods/skinProtocol';
 import { registerSkins } from './mods';
+import { trustRendererWindow } from './ipcGate';
 import { registerInstalledApps, registerInstalledAppScheme } from './apps';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
@@ -102,6 +105,8 @@ function createWindow(): void {
       sandbox: true,
     },
   });
+
+  trustRendererWindow(window);
 
   // Showing only once the renderer has painted avoids a flash of empty chrome.
   // maximize() shows the window too, so it stands in for show() rather than following it.

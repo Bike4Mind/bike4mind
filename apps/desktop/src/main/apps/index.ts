@@ -8,8 +8,11 @@ import { sessionScopeFor, sessionScopeKey } from '../chat/sessionScope';
 import { trackMainWindowState } from '../mainWindowState';
 import { privateFile } from '../privateFile';
 import { appWindows, markInstalledAppWindow } from '../windows';
-import { createAppRequestHandler, INSTALLED_APP_SCHEME_PRIVILEGES, isAllowedAppRequest } from './appProtocol';
+import { handleFromUntrustedRenderer } from '../ipcGate';
+import { createAppRequestHandler, INSTALLED_APP_SCHEME_PRIVILEGES } from './appProtocol';
+import { applyAppSessionPolicy } from './appSessionPolicy';
 import { AppSessionFactory, type AppSessionPort } from './appSessions';
+import { appWindowPort } from './appWindowPolicy';
 import { AppBundleStore } from './bundleStore';
 import { createDevFixtureServer } from './devFixtureServer';
 import { createHttpInstalledAppsServer } from './httpServerClient';
@@ -19,7 +22,13 @@ import { registerInstalledAppsIpc } from './ipc';
 import { PartitionCleanup } from './partitionCleanup';
 import { InstalledAppRuntime } from './runtime';
 import type { InstalledAppsServer } from './serverClient';
-import { appWindowWebPreferences, AppWindowHost, type AppWindowPort, type AppWindowSpec } from './windowHost';
+import {
+  appWindowTitle,
+  appWindowWebPreferences,
+  AppWindowHost,
+  type AppWindowPort,
+  type AppWindowSpec,
+} from './windowHost';
 import { APP_WINDOW_MIN_SIZE, AppWindowStateStore } from './windowState';
 
 // Attach points left for later work: a deep link (`open app <appId>` only) and a macOS launcher
@@ -48,7 +57,12 @@ type InstalledAppsOptions = {
 export function registerInstalledApps(options: InstalledAppsOptions): Promise<InstalledAppRuntime<ElectronAppSession>> {
   const identity = new AppIdentityRegistry();
   const ready = startInstalledApps(options, identity);
-  registerInstalledAppsIpc({ ipcMain, identity, runtime: () => ready });
+  registerInstalledAppsIpc({
+    handle: (channel, listener) => ipcMain.handle(channel, listener),
+    handleFromUntrustedRenderer: (channel, listener) => handleFromUntrustedRenderer(ipcMain, channel, listener),
+    identity,
+    runtime: () => ready,
+  });
   return ready;
 }
 
@@ -66,7 +80,10 @@ async function startInstalledApps(
   const devFixtures = app.isPackaged ? undefined : process.env[DEV_FIXTURES_ENV];
   const server: InstalledAppsServer = devFixtures
     ? await createDevFixtureServer(devFixtures)
-    : createHttpInstalledAppsServer({ getApiClient: () => options.auth.getApiClient(), fetch: url => net.fetch(url) });
+    : createHttpInstalledAppsServer({
+        getApiClient: () => options.auth.getApiClient(),
+        fetch: (url, init) => net.fetch(url, init),
+      });
   const signedInScope = devFixtures ? () => 'dev-fixtures' : () => scopeOf(options.auth.getState());
 
   const cache = new InstallCache(privateFile(join(root, 'records.json')));
@@ -79,13 +96,19 @@ async function startInstalledApps(
   // The handler and the window host need the runtime, and it needs them; they reach it lazily.
   let runtime: InstalledAppRuntime<ElectronAppSession> | null = null;
   const sessions = new AppSessionFactory<ElectronAppSession>({
-    fromPartition: partition => electronAppSession(electronSession.fromPartition(partition)),
-    requestHandlerFor: appId =>
-      createAppRequestHandler(appId, {
-        activeBundle: id => runtime?.activeBundle(id) ?? null,
-        readFile: (bundle, path) => bundles.readFile(bundle, path),
-      }),
-    isAllowedRequest: isAllowedAppRequest,
+    fromPartition: partition => {
+      const session = electronSession.fromPartition(partition);
+      return { session, clearData: () => session.clearData() };
+    },
+    configure: ({ session }, appId) =>
+      applyAppSessionPolicy(
+        session,
+        appId,
+        createAppRequestHandler(appId, {
+          activeBundle: id => runtime?.activeBundle(id) ?? null,
+          readFile: (bundle, path) => bundles.readFile(bundle, path),
+        })
+      ),
   });
   const windows = new AppWindowHost<ElectronAppSession>({
     createWindow: spec => createElectronAppWindow(spec, preloadPath),
@@ -111,14 +134,16 @@ async function startInstalledApps(
 
   let scope = signedInScope();
   const live = runtime;
+  const refreshInBackground = () =>
+    live.refresh().catch((error: unknown) => console.error('INSTALLED APPS: refresh failed', error));
   options.onAuthStateChanged(() => {
     const next = signedInScope();
     if (next === scope) return;
     scope = next;
     live.closeAll();
-    if (next !== null) void live.refresh();
+    if (next !== null) void refreshInBackground();
   });
-  if (scope !== null) void live.refresh();
+  if (scope !== null) void refreshInBackground();
   return live;
 }
 
@@ -128,80 +153,17 @@ function scopeOf(state: AuthState): string | null {
   return scope ? sessionScopeKey(scope) : null;
 }
 
-function electronAppSession(session: Session): ElectronAppSession {
-  return {
-    session,
-    handleScheme: (scheme, handler) => session.protocol.handle(scheme, handler),
-    denyAllPermissions: () => {
-      session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-      session.setPermissionCheckHandler(() => false);
-      session.setDevicePermissionHandler(() => false);
-      // An empty answer rejects the capture request.
-      session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
-      // Unhandled, these pickers would select the first device on their own.
-      session.on('select-hid-device', (event, _details, callback) => {
-        event.preventDefault();
-        callback();
-      });
-      session.on('select-serial-port', (event, _ports, _webContents, callback) => {
-        event.preventDefault();
-        callback('');
-      });
-      session.on('select-usb-device', (event, _details, callback) => {
-        event.preventDefault();
-        callback();
-      });
-    },
-    blockDownloads: () => session.on('will-download', event => event.preventDefault()),
-    restrictRequests: allow =>
-      session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !allow(details.url) })),
-    clearData: () => session.clearData(),
-  };
-}
-
 function createElectronAppWindow(spec: AppWindowSpec<ElectronAppSession>, preloadPath: string): AppWindowPort {
   const window = new BrowserWindow({
     ...spec.placement.bounds,
     minWidth: APP_WINDOW_MIN_SIZE.width,
     minHeight: APP_WINDOW_MIN_SIZE.height,
     show: false,
-    title: spec.title,
+    title: appWindowTitle(spec.title),
     webPreferences: { ...appWindowWebPreferences(preloadPath), session: spec.session.session },
   });
   markInstalledAppWindow(window);
   window.once('ready-to-show', () => (spec.placement.maximized ? window.maximize() : window.show()));
   trackMainWindowState(window, spec.stateSink);
-  const contents = window.webContents;
-  contents.on('select-bluetooth-device', (event, _devices, callback) => {
-    event.preventDefault();
-    callback('');
-  });
-  contents.on('will-attach-webview', event => event.preventDefault());
-
-  return {
-    webContentsId: contents.id,
-    denyWindowOpen: () => contents.setWindowOpenHandler(() => ({ action: 'deny' })),
-    guardNavigation: allow => {
-      const guard = (details: { url: string; preventDefault(): void }) => {
-        if (!allow(details.url)) details.preventDefault();
-      };
-      contents.on('will-navigate', guard);
-      contents.on('will-redirect', guard);
-      contents.on('will-frame-navigate', guard);
-    },
-    lockTitle: title => {
-      window.on('page-title-updated', event => event.preventDefault());
-      window.setTitle(title);
-    },
-    loadURL: url => window.loadURL(url),
-    focus: () => {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-    },
-    close: () => {
-      if (!window.isDestroyed()) window.close();
-    },
-    onClosed: listener => window.on('closed', listener),
-  };
+  return appWindowPort(window);
 }

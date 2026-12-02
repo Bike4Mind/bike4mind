@@ -12,7 +12,7 @@ import {
 } from '@bike4mind/common';
 import { z } from 'zod';
 import type { InstalledAppLaunchRefusal } from '@shared/installedApps';
-import { serverFailureOf, type InstalledAppsServer } from './serverClient';
+import { BundleFileRejectedError, serverFailureOf, type InstalledAppsServer } from './serverClient';
 
 /** A bundle whose descriptor matched its own hash and the install's pin. Only this is served. */
 export type VerifiedAppBundle = {
@@ -134,8 +134,9 @@ export class AppBundleStore {
     if (url === undefined) return { reason: 'unverifiable', detail: 'malformed' };
     let bytes: Uint8Array;
     try {
-      bytes = await this.server.downloadFile(url);
+      bytes = await this.server.downloadFile(url, { size: file.size });
     } catch (error) {
+      if (error instanceof BundleFileRejectedError) return { reason: 'unverifiable', detail: error.detail };
       return refusalForServerError(error);
     }
     if (bytes.byteLength !== file.size || contentHash(bytes) !== file.hash) {
