@@ -332,12 +332,21 @@ export function PointStep({ step, next, complete }: TutorialStepProps) {
         nextRef.current?.focus({ preventScroll: true });
       }
     };
+    // The user's own click or key ends the wait early: a click on page text focuses the layout's tabindex="-1"
+    // <main>, and arrow keys move a menu's tabindex="-1" rows, and neither is the layout's heading focus.
+    const stop = () => {
+      document.removeEventListener('focusin', handOff);
+      document.removeEventListener('pointerdown', stop, true);
+      document.removeEventListener('keydown', stop, true);
+    };
     handOff();
     document.addEventListener('focusin', handOff);
-    const settled = setTimeout(() => document.removeEventListener('focusin', handOff), ROUTE_FOCUS_SETTLE_MS);
+    document.addEventListener('pointerdown', stop, true);
+    document.addEventListener('keydown', stop, true);
+    const settled = setTimeout(stop, ROUTE_FOCUS_SETTLE_MS);
     return () => {
       clearTimeout(settled);
-      document.removeEventListener('focusin', handOff);
+      stop();
     };
   }, []);
 

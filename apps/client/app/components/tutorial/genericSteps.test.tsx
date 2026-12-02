@@ -424,6 +424,29 @@ describe('PointStep reached by a route change', () => {
     expect(control).toHaveFocus();
   });
 
+  it('leaves focus on the page the user clicked into while the page settles', async () => {
+    const main = add('<main tabindex="-1" data-testid="page-main"><p>Some text</p></main>');
+    render(point('files'));
+    act(() => {
+      fireEvent.pointerDown(main.firstElementChild as HTMLElement);
+      main.focus();
+    });
+    await settle();
+    expect(main).toHaveFocus();
+  });
+
+  it('leaves focus on a menu row the user arrows to while the page settles', async () => {
+    const menu = add('<ul role="menu"><li role="menuitem" tabindex="-1" data-testid="menu-row">Settings</li></ul>');
+    const row = menu.firstElementChild as HTMLElement;
+    render(point('files'));
+    act(() => {
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      row.focus();
+    });
+    await settle();
+    expect(row).toHaveFocus();
+  });
+
   it('leaves the body alone on a step that mounts without a route change', async () => {
     render(point('files'));
     await settle();
