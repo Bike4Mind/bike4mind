@@ -35,6 +35,7 @@ export function SkillPicker({
   query = '',
   activeIndex,
   untrustedProject,
+  skillsUnavailable = false,
   onPickCommand,
   onPick,
   onTrustProject,
@@ -51,6 +52,8 @@ export function SkillPicker({
   activeIndex: number;
   /** The bound project whose skills are being withheld, if any. See SkillsState. */
   untrustedProject: string | null;
+  /** The session's host cannot list its skills, so the empty state says that instead of "none found". */
+  skillsUnavailable?: boolean;
   onPickCommand?: (command: ComposerCommand) => void;
   onPick: (skill: SkillSummary) => void;
   onTrustProject: () => void;
@@ -68,7 +71,7 @@ export function SkillPicker({
     return (
       <Box sx={{ ...contentColumnSx, pt: 1 }}>
         <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 2, py: 1.25 }} data-testid="skill-picker">
-          <EmptySkillsMessage installedCount={installedCount} query={query} />
+          <EmptySkillsMessage installedCount={installedCount} query={query} unavailable={skillsUnavailable} />
           {onBrowseMarket && <BrowseMarketLink onBrowse={onBrowseMarket} />}
         </Sheet>
       </Box>
@@ -106,7 +109,7 @@ export function SkillPicker({
 
         {skills.length === 0 && commands.length === 0 && (
           <Box sx={{ px: 1.5, py: 1 }}>
-            <EmptySkillsMessage installedCount={installedCount} query={query} />
+            <EmptySkillsMessage installedCount={installedCount} query={query} unavailable={skillsUnavailable} />
           </Box>
         )}
 
@@ -196,7 +199,22 @@ export function SkillPicker({
   );
 }
 
-function EmptySkillsMessage({ installedCount, query }: { installedCount: number; query: string }) {
+function EmptySkillsMessage({
+  installedCount,
+  query,
+  unavailable,
+}: {
+  installedCount: number;
+  query: string;
+  unavailable: boolean;
+}) {
+  if (unavailable) {
+    return (
+      <Typography level="body-xs" textColor="text.tertiary" data-testid="skill-picker-unavailable-text">
+        Skills aren't available on this host. Update the host to list its skills here.
+      </Typography>
+    );
+  }
   return installedCount > 0 ? (
     <Typography level="body-xs" textColor="text.tertiary" data-testid="skill-picker-no-match-text">
       No skills match /{query}.

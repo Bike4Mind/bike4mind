@@ -143,6 +143,7 @@ describe('composeHost with headless dependencies', () => {
       'clientRequests',
       'localUsage',
       'turnCursor',
+      'skills',
     ]);
     const options = lastRuntimeOptions();
     // Only the screen, which is reached through a connected app window.

@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import type { ChatSessionStatusEvent } from '@shared/chat';
+import { NO_SKILLS, type SkillsState } from '@shared/skills';
 import { hostErrorData, hostMethods, type HostResult } from '@shared/hostProtocol';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import { HostRuntime, hostProtectedLocations, type HostEnvironment, type HostEventSink } from '.';
@@ -343,6 +344,56 @@ describe('HostRuntime readAttachment', () => {
     );
 
     await expect(runtime.readAttachment(sessionId, attachmentId)).resolves.toEqual({ ok: true, content: 'hi' });
+  });
+});
+
+describe('HostRuntime skills without Electron', () => {
+  const listed: SkillsState = {
+    skills: [{ name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' }],
+    projectDirectory: null,
+    untrustedProject: null,
+  };
+
+  async function withServiceSpies() {
+    const { runtime, dataDirectory } = await headlessRuntime();
+    const list = vi.spyOn(runtime.service, 'listSkills').mockResolvedValue(listed);
+    const trust = vi.spyOn(runtime.service, 'setProjectSkillsTrusted').mockResolvedValue(listed);
+    return { runtime, dataDirectory, list, trust };
+  }
+
+  it('lists nothing, without asking the service, for a relative draft folder', async () => {
+    const { runtime, list } = await withServiceSpies();
+    await expect(runtime.listSkills({ draftDirectory: 'relative/repo' })).resolves.toEqual(NO_SKILLS);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('forwards a session scope, an absolute draft folder and a Chat draft to the service', async () => {
+    const { runtime, dataDirectory, list } = await withServiceSpies();
+    await expect(runtime.listSkills({ sessionId: 's1' })).resolves.toEqual(listed);
+    await expect(runtime.listSkills({ draftDirectory: dataDirectory })).resolves.toEqual(listed);
+    await expect(runtime.listSkills({ draftDirectory: null })).resolves.toEqual(listed);
+    expect(list.mock.calls.map(([scope]) => scope)).toEqual([
+      { sessionId: 's1' },
+      { draftDirectory: dataDirectory },
+      { draftDirectory: null },
+    ]);
+  });
+
+  it('refuses a relative draft folder or a relative trust target without trusting anything', async () => {
+    const { runtime, dataDirectory, trust } = await withServiceSpies();
+    await expect(runtime.setProjectSkillsTrusted({ draftDirectory: 'repo' }, true, dataDirectory)).resolves.toEqual(
+      NO_SKILLS
+    );
+    await expect(runtime.setProjectSkillsTrusted({ draftDirectory: dataDirectory }, true, 'repo')).resolves.toEqual(
+      NO_SKILLS
+    );
+    expect(trust).not.toHaveBeenCalled();
+  });
+
+  it('forwards a valid trust request with the resolved target', async () => {
+    const { runtime, dataDirectory, trust } = await withServiceSpies();
+    await expect(runtime.setProjectSkillsTrusted({ sessionId: 's1' }, true, dataDirectory)).resolves.toEqual(listed);
+    expect(trust).toHaveBeenCalledExactlyOnceWith({ sessionId: 's1' }, true, dataDirectory);
   });
 });
 

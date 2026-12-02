@@ -68,6 +68,8 @@ export type HostServerRuntime = Pick<
   | 'sendQueuedNow'
   | 'forgetRecentFolder'
   | 'inspectProject'
+  | 'listSkills'
+  | 'setProjectSkillsTrusted'
   | 'continueReply'
   | 'editMessage'
   | 'regenerateReply'
@@ -333,6 +335,10 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
+      'skills/list': async ({ scope }) => ({ state: await runtime.listSkills(scope) }),
+      'skills/setProjectTrusted': async ({ scope, trusted, expectedProjectDirectory }) => ({
+        state: await runtime.setProjectSkillsTrusted(scope, trusted, expectedProjectDirectory),
+      }),
       'model/list': async ({ force, scope }) => ({
         models:
           scope === 'webChat'

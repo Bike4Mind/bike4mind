@@ -35,6 +35,7 @@ describe('sessionCapabilities', () => {
       sessionSettings: true,
       turnRevision: true,
       sessionActions: true,
+      skills: true,
     };
     expect(sessionCapabilities({}, [])).toEqual(all);
     expect(sessionCapabilities({ hostId: LOCAL_HOST_ID }, [])).toEqual(all);
@@ -56,6 +57,7 @@ describe('sessionCapabilities', () => {
       sessionSettings: false,
       turnRevision: false,
       sessionActions: false,
+      skills: false,
     });
   });
 
@@ -92,6 +94,14 @@ describe('sessionCapabilities', () => {
     expect(offered(remote([]))).toBe(false);
     expect(offered(remote(['sessionActions'], true, 5))).toBe(false);
     expect(offered(remote(['sessionActions'], false))).toBe(false);
+  });
+
+  it('offers the skill picker on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).skills;
+    expect(offered(remote(['skills']))).toBe(true);
+    expect(offered(remote([]))).toBe(false);
+    expect(offered(remote(['skills'], true, 5))).toBe(false);
+    expect(offered(remote(['skills'], false))).toBe(false);
   });
 
   it('offers the queue only when the remote host advertises it and is connected', () => {
