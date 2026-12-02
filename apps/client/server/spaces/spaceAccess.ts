@@ -36,6 +36,7 @@ export interface SpaceView {
 export interface SpaceInviteLinkView {
   id: string;
   link: string;
+  createdAt: Date | null;
   expiresAt: Date | null;
   remaining: number;
   accepted: number;
@@ -153,6 +154,7 @@ export function toOrgSpaceView(
 export const toSpaceInviteLinkView = (invite: IInviteDocument): SpaceInviteLinkView => ({
   id: invite.id,
   link: generateInviteLink(invite),
+  createdAt: invite.createdAt ?? null,
   expiresAt: invite.expiresAt ?? null,
   remaining: invite.remaining,
   accepted: invite.recipients?.accepted?.length ?? invite.accepted ?? 0,

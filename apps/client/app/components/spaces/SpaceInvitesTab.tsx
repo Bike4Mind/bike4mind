@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Box, Button, FormControl, FormLabel, Input, Stack, Typography } from '@mui/joy';
+import { Box, Button, FormControl, FormHelperText, FormLabel, Input, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import { useCancelSpaceInvite, useInviteToSpace, useSpaceInvites } from '@client/app/hooks/data/spaces';
 import { buildPendingInviteRows } from '@client/app/components/organizations/pendingInviteRows';
@@ -15,6 +15,7 @@ const SpaceInvitesTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const rows = useMemo(() => buildPendingInviteRows(invites ?? []), [invites]);
   const trimmed = email.trim();
   const valid = EMAIL_PATTERN.test(trimmed);
+  const showInvalid = trimmed !== '' && !valid;
 
   const handleSend = () => {
     if (!valid) return;
@@ -29,7 +30,7 @@ const SpaceInvitesTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   return (
     <Stack spacing={2} data-testid="space-invites-tab">
       <Stack direction="row" spacing={1} alignItems="flex-end">
-        <FormControl size="sm" sx={{ flex: 1 }}>
+        <FormControl size="sm" error={showInvalid} sx={{ flex: 1 }}>
           <FormLabel>Invite by email</FormLabel>
           <Input
             type="email"
@@ -38,6 +39,9 @@ const SpaceInvitesTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
             onChange={e => setEmail(e.target.value)}
             slotProps={{ input: { 'data-testid': 'space-invite-email-input' } }}
           />
+          {showInvalid && (
+            <FormHelperText data-testid="space-invite-email-error">Enter a valid email address.</FormHelperText>
+          )}
         </FormControl>
         <Button
           size="sm"

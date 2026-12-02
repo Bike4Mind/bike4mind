@@ -29,7 +29,7 @@ import {
   MAX_INVITE_ALLOWED_DOMAINS,
   INVITE_HOSTNAME_PATTERN as HOSTNAME_PATTERN,
 } from '@bike4mind/common';
-import { pendingOrgInviteRecipients } from './orgSeatReservations';
+import { pendingOrgInviteRecipients, pendingSpaceInviteRecipients } from './orgSeatReservations';
 import { BadRequestError, ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { assertCanManageOrgGroups } from '../organizationService/groupMembership';
@@ -227,6 +227,7 @@ export const createInvite = async (
   // with the join itself happening on accept - see accept.ts. None of that is this check's
   // concern, so it stays scoped to FabFile/Session only.
   let pending: string[];
+  let namedUsers: Array<Pick<IUserDocument, 'id' | 'email'>> = [];
   if ((type === InviteType.FabFile || type === InviteType.Session) && recipientsArray.length > 0) {
     // Per-recipient, not a shared matched-set: (1) a username match with no email is not
     // actually shareable (accept.ts's recipients.pending/accepted are keyed on email, and
@@ -270,9 +271,8 @@ export const createInvite = async (
           : u.username?.toLowerCase() === recipient.toLowerCase()
       )
     );
-    const resolvedEmails = [...matchedByEmailOrName, ...byId]
-      .map(u => u.email)
-      .filter((email): email is string => Boolean(email));
+    namedUsers = [...matchedByEmailOrName, ...byId];
+    const resolvedEmails = namedUsers.map(u => u.email).filter((email): email is string => Boolean(email));
     // A Project or Organization invite may name someone with no account yet by exact address: they register with
     // that email and find the invite waiting. Stored lowercased; an SSO signup keeps the provider's
     // casing, which is why accept.ts and refuseWholeInvite.ts match pending case-insensitively.
@@ -315,6 +315,19 @@ export const createInvite = async (
       db.organizations,
       namesNobody
     );
+  }
+
+  if (type === InviteType.Space && !isLinkInvite) {
+    const space = doc as ISpaceDocument;
+    const memberIds = new Set([space.ownerUserId, ...space.members.map(member => member.userId)]);
+    if (namedUsers.some(named => memberIds.has(named.id))) {
+      throw new BadRequestError('A recipient is already a member of this Space');
+    }
+    pending = Array.from(new Set(pending.map(email => email.trim().toLowerCase())));
+    const alreadyInvited = new Set(pendingSpaceInviteRecipients(await db.invites.findAllByDocumentId(space.id)));
+    if (pending.some(email => alreadyInvited.has(email))) {
+      throw new BadRequestError('A recipient already has a pending invitation to this Space');
+    }
   }
 
   let seatsLeft = 0;

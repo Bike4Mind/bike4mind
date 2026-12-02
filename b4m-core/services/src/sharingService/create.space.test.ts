@@ -88,4 +88,45 @@ describe('sharingService - createInvite (Space arm)', () => {
     space = null;
     await expect(link(asUser('owner'))).rejects.toBeInstanceOf(NotFoundError);
   });
+
+  const named = (user: IUserDocument, recipient: string) =>
+    createInvite(
+      user,
+      { id: SPACE_ID, type: InviteType.Space, permissions: [Permission.read], recipients: [recipient] } as never,
+      { db }
+    );
+
+  it('refuses a second pending invite to the same address, ignoring case', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => [
+      {
+        type: InviteType.Space,
+        remaining: 1,
+        expiresAt: new Date(Date.now() + 60000),
+        recipients: { pending: ['X@Y.com'] },
+      },
+    ]);
+    await expect(named(asUser('owner'), ' x@y.COM ')).rejects.toThrow(
+      new BadRequestError('A recipient already has a pending invitation to this Space')
+    );
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
+
+  it('ignores revoked and expired invites when checking for duplicates', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => [
+      { type: InviteType.Space, remaining: 1, revokedAt: new Date(), recipients: { pending: ['x@y.com'] } },
+      { type: InviteType.Space, remaining: 1, expiresAt: new Date(0), recipients: { pending: ['x@y.com'] } },
+    ]);
+    await expect(named(asUser('owner'), 'x@y.com')).resolves.toBeTruthy();
+  });
+
+  it('refuses an invite to someone who is already a member or the owner', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ id: 'plain', email: 'plain@y.com', username: 'plain' }]);
+    await expect(named(asUser('owner'), 'plain@y.com')).rejects.toThrow(
+      new BadRequestError('A recipient is already a member of this Space')
+    );
+    db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ id: 'owner', email: 'o@y.com', username: 'o' }]);
+    await expect(named(asUser('admin'), 'o@y.com')).rejects.toThrow(BadRequestError);
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
 });
