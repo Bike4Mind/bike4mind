@@ -72,12 +72,15 @@ test.describe('deep research tutorial', () => {
     await expect(page.getByTestId('tutorial-picker')).toBeVisible();
   };
 
-  // The step lets Next through when the panel would refuse the toggle (no provider key), so only flip it when it can be.
+  // The step lets Next through when the panel would refuse the toggle (no provider key). A gated row is only dimmed
+  // by a data-tool-disabled wrapper with pointer events off, and its switch still reports enabled, so check the
+  // wrapper rather than isEnabled(), or the click waits for an element that never takes a pointer event.
   const turnOnDeepResearch = async (page: Page) => {
     await page.getByTestId('session-tools-dropdown-toggle').click();
     const toggle = page.getByTestId('tool-row-deep_research').getByRole('switch');
     await expect(toggle).toBeVisible();
-    if (await toggle.isEnabled()) await toggle.click();
+    const gated = page.locator('[data-tool-disabled="true"] [data-testid="tool-row-deep_research"]');
+    if ((await gated.count()) === 0) await toggle.click();
     await page.keyboard.press('Escape');
   };
 
