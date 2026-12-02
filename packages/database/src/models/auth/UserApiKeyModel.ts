@@ -239,9 +239,22 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       .exec();
   }
 
-  async claimExpiryReminder(id: string, claimedAt: Date): Promise<boolean> {
+  async claimExpiryReminder(
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ): Promise<boolean> {
     const result = await this.model.updateOne(
-      { _id: id, expiryReminderSentAt: null },
+      {
+        _id: id,
+        userId: expectedUserId,
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        // Keep the selected window and recipient valid across renewal, revocation or holder rotation.
+        expiresAt: { $eq: expectedExpiresAt, $gt: claimedAt },
+        expiryReminderSentAt: null,
+      },
       { $set: { expiryReminderSentAt: claimedAt } },
       { runValidators: true }
     );

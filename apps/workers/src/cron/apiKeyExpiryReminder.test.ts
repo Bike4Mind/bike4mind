@@ -46,6 +46,7 @@ describe('runApiKeyExpiryReminder', () => {
   it('emails each claimed key with its name, expiry and renewal link', async () => {
     h.findExpiring.mockResolvedValue([key('a')]);
     await expect(runApiKeyExpiryReminder(now)).resolves.toEqual({ found: 1, reminded: 1, failed: 0 });
+    expect(h.claim).toHaveBeenCalledWith('a', expect.any(Date), new Date('2027-01-14T00:00:00Z'), 'u-a');
     expect(h.notify).toHaveBeenCalledWith(
       {
         holderUserId: 'u-a',

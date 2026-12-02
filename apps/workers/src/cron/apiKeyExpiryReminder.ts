@@ -22,13 +22,15 @@ export async function runApiKeyExpiryReminder(now: Date = new Date()) {
   let reminded = 0;
   let failed = 0;
   for (const key of keys) {
+    const { expiresAt, userId: holderUserId } = key;
+    if (!expiresAt) continue;
     const claimedAt = new Date();
     let claimed = false;
     try {
-      if (!(await userApiKeyRepository.claimExpiryReminder(key.id, claimedAt))) continue;
+      if (!(await userApiKeyRepository.claimExpiryReminder(key.id, claimedAt, expiresAt, holderUserId))) continue;
       claimed = true;
       const queued = await userApiKeyService.notifyApiKeyExpiring(
-        { holderUserId: key.userId, keyName: key.name, expiresAt: key.expiresAt!, renewUrl },
+        { holderUserId, keyName: key.name, expiresAt, renewUrl },
         { db: { users: userRepository }, mailer: queuedMailer, logger }
       );
       if (!queued) throw new Error('reminder email was not queued');
