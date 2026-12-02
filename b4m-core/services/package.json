@@ -779,6 +779,16 @@
         "types": "./dist/audienceVariants/index.d.cts",
         "default": "./dist/audienceVariants/index.cjs"
       }
+    },
+    "./userApiKeyService": {
+      "import": {
+        "types": "./dist/userApiKeyService/index.d.mts",
+        "default": "./dist/userApiKeyService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/userApiKeyService/index.d.cts",
+        "default": "./dist/userApiKeyService/index.cjs"
+      }
     }
   },
   "files": [

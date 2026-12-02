@@ -91,6 +91,7 @@ export default defineConfig({
     'src/friendshipService/list.ts',
     'src/cacheService/getCachedData.ts',
     'src/audienceVariants/index.ts',
+    'src/userApiKeyService/index.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,
