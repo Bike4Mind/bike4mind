@@ -29,6 +29,7 @@ import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
 import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlog';
 import { registerFleet } from './fleet';
+import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
 import { registerArtifactScheme } from './chat/artifacts/sandboxProtocol';
 import { registerModelScheme } from './chat/model3d/engineProtocol';
@@ -212,7 +213,6 @@ void app.whenReady().then(async () => {
   });
   registerAccount(auth);
   registerUsage(auth);
-  const fleet = registerFleet();
   const {
     service: chat,
     background,
@@ -230,8 +230,6 @@ void app.whenReady().then(async () => {
     localContext,
     modelSettings,
     capabilityLedger,
-    respondToApproval,
-    store: sessions,
     host,
   } = registerChat(
     auth,
@@ -239,14 +237,6 @@ void app.whenReady().then(async () => {
     {
       sessionClosed: sessionId => terminals.killSession(sessionId),
       releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
-      observeStream: event => {
-        fleet.observe(event);
-        watch.observeStream(event);
-      },
-      observeSessionStatus: event => {
-        needsYou.observe(event);
-        watch.observeStatus(event);
-      },
       cancelModelPull: key => models.stop(key),
       pinnedProjectors: () => models.pinnedProjectors(),
       catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
@@ -286,6 +276,11 @@ void app.whenReady().then(async () => {
     ...(localDaemon ? { localConnector: localDaemon.connector } : {}),
   });
   if (localDaemon) hostConnections.onStateChanged(hosts => localDaemon.observe(hosts));
+  // Main's own consumers read this computer's sessions through the local host connection, the
+  // same way with the host in process or in the daemon.
+  const localHost = registerLocalHost(hostConnections, message => host.logger.warn(message));
+  const localSessions = localHost.sessions;
+  const fleet = registerFleet(localSessions);
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),
     version: currentVersion(),
@@ -298,10 +293,7 @@ void app.whenReady().then(async () => {
     { localContext: () => localContext.read(), modelSettings: modelId => modelSettings.get(modelId) },
     capabilityLedger
   );
-  const needsYou = attention.watchNeedsYou({
-    listSessions: () => chat.listSessions(),
-    sessionMessages: async sessionId => (await chat.getSession(sessionId))?.messages ?? [],
-  });
+  const needsYou = attention.watchNeedsYou(localSessions);
   // The Orchestrate mini window: fed by the stage, toggled from its view menu and the menu-bar item.
   const orchestrateMini = registerOrchestrateMini({
     openSession: open => attention.openSession(open),
@@ -310,12 +302,7 @@ void app.whenReady().then(async () => {
   });
   // The menu-bar item and the mini Tavern: the same status feed and approval gate as above.
   const watch = registerWatch({
-    sources: {
-      listSessions: () => chat.listSessions(),
-      sessionStatuses: () => chat.sessionStatuses(),
-      sessionMessages: async sessionId => (await chat.getSession(sessionId))?.messages ?? [],
-      resolveApproval: respondToApproval,
-    },
+    sessions: localSessions,
     openSession: open => attention.openSession(open),
     showApp: showMainWindow,
     appIcon,
@@ -342,12 +329,7 @@ void app.whenReady().then(async () => {
     needsYou.scopeChanged();
     watch.scopeChanged();
   });
-  registerLocalUsage(auth, sessions, modelServers);
-  fleet.setDirectoryResolver(async sessionId => {
-    const session = await chat.getSession(sessionId);
-    return session?.project?.workingDirectory ?? session?.grantedDirectories?.[0] ?? null;
-  });
-  fleet.setModelResolver(async sessionId => (await chat.getSession(sessionId))?.model ?? null);
+  registerLocalUsage(localHost.usage);
   closeAgentBrowsers = () => browser.closeAll();
   const terminals = registerTerminals(async sessionId => {
     const session = await chat.getSession(sessionId);
@@ -453,6 +435,7 @@ void app.whenReady().then(async () => {
     composerDrafts.flushSync();
     auth.dispose();
     fleet.dispose();
+    localSessions.dispose();
     models.dispose();
     chat.dispose();
     sshHosts.dispose();

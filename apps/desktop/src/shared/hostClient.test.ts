@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
 import type { HostBridgeApi, HostNotificationDelivery } from '@shared/hostBridge';
 import { HOST_ERROR_CODES, HostRequestError, hostNotification } from '@shared/hostProtocol';
-import { createHostClient } from './HostClient';
+import { createHostClient } from './hostClient';
 
 function fakeBridge(respond: HostBridgeApi['request'] = async () => ({ ok: true, result: {} })) {
   const listeners = new Set<(delivery: HostNotificationDelivery) => void>();

@@ -21,6 +21,8 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'turnRevision',
   'sessionActions',
   'clientRequests',
+  'localUsage',
+  'turnCursor',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
