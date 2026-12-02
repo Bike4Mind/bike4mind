@@ -12,8 +12,7 @@ import { InstalledAppSchema } from '../../installedApps/installRecord';
 
 /**
  * Installed apps: an HTML or React artifact installed from the desktop app as a standalone app.
- * These contracts are not in CONTRACTS yet; they are registered (and so published in the spec)
- * together with their handlers.
+ * Registered in CONTRACTS and served by apps/client/pages/api/v1/installed-apps/.
  */
 
 const JWT_ONLY_NOTE =
