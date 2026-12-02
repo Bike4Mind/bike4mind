@@ -69,8 +69,8 @@ describe('AppBundlePathSchema', () => {
     ['a%2e', /printable ASCII/],
     ['caf\u00e9.js', /printable ASCII/],
   ])('rejects %j', (path, message) => {
-    const messages = AppBundlePathSchema.safeParse(path).error?.issues.map(issue => issue.message) ?? [];
-    expect(messages.some(text => message.test(text))).toBe(true);
+    const issues = AppBundlePathSchema.safeParse(path).error?.issues ?? [];
+    expect(issues.some(issue => issue.path.length === 0 && message.test(issue.message))).toBe(true);
   });
 });
 

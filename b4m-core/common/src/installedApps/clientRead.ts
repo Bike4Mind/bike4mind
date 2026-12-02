@@ -10,6 +10,10 @@ import { InstalledAppSchema, type InstalledApp, type InstalledAppState } from '.
  * understands is `supported`; anything else is `unsupported` and never runnable here, while
  * still carrying what the client can safely show (name, and the state when it is a known one,
  * so a revoked app is still removed).
+ *
+ * Unknown fields on a supported record are dropped, so a new restriction (a grant expiry, say)
+ * must arrive as a new capability kind, state or reason, or a version bump, never as an optional
+ * field on an existing shape: an older client would silently ignore it.
  */
 export type InstalledAppForClient =
   | { compatibility: 'supported'; record: InstalledApp }

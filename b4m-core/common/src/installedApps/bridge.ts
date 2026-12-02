@@ -45,7 +45,10 @@ export const AppBridgeAppInfoResultSchema = z.object({
   name: z.string().min(1),
   artifactId: ObjectIdStringSchema,
   artifactVersion: ArtifactVersionSchema,
-  /** What the user GRANTED this install, with scopes; not what the manifest requested. */
+  /**
+   * What the user GRANTED this install, with scopes; not what the manifest requested. Folder
+   * labels and connector ids are visible to the page on purpose: an app shows which it can use.
+   */
   grantedCapabilities: AppGrantedCapabilitySetSchema,
 });
 

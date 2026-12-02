@@ -3,6 +3,7 @@ import { AppIdSchema } from './appId';
 import {
   APP_BRIDGE_METHODS,
   APP_BRIDGE_SUPPORTED_API_VERSIONS,
+  AppBridgeErrorResponseSchema,
   AppBridgeEventSchema,
   AppBridgeProgressSchema,
   AppBridgeRequestSchema,
@@ -91,12 +92,14 @@ describe('responses', () => {
     expect(AppBridgeResponseSchema.parse(viaWire(failure))).toEqual(failure);
   });
 
-  it('rejects an unknown error code and a success without a result', () => {
+  it('rejects an unknown error code and a success without a result at their fields', () => {
     const unknownCode = { ...appBridgeFailure(appInfo, 'internal', 'x'), error: { code: 'nope', message: 'x' } };
+    expect(issuePaths(AppBridgeErrorResponseSchema.safeParse(unknownCode))).toEqual(['error.code']);
+    const noResult = { apiVersion: 1, id: 'a', ok: true, method: 'app.info' };
+    expect(issuePaths(AppBridgeSuccessResponseSchema.safeParse(noResult))).toEqual(['result']);
+    // Through the combined schema neither parses, so a client can never mistake them for a reply.
     expect(AppBridgeResponseSchema.safeParse(unknownCode).success).toBe(false);
-    expect(AppBridgeResponseSchema.safeParse({ apiVersion: 1, id: 'a', ok: true, method: 'app.info' }).success).toBe(
-      false
-    );
+    expect(AppBridgeResponseSchema.safeParse(noResult).success).toBe(false);
   });
 });
 

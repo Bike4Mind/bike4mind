@@ -30,7 +30,8 @@ describe('AppIdSchema', () => {
     ['hex number', '0x1f'],
     ['non-ASCII', 'caf\u00e9'],
   ])('rejects %s', (_label, value) => {
-    expect(AppIdSchema.safeParse(value).success).toBe(false);
+    // An id is a scalar, so every issue sits at the root.
+    expect(AppIdSchema.safeParse(value).error?.issues.map(issue => issue.path)).toEqual(expect.arrayContaining([[]]));
   });
 
   it('narrows with isAppId', () => {
