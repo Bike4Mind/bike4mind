@@ -1,7 +1,7 @@
 import passport from 'passport';
 import { ACCOUNT_DELETION_PENDING_CODE, type IUserDocument } from '@bike4mind/common';
 import ability from '@bike4mind/server-utils/auth/ability';
-import { User } from '@bike4mind/database';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 
 import { Request, RequestHandler, Response } from 'express';
 import { ExtractJwt, Strategy as JwtStrategy } from 'passport-jwt';

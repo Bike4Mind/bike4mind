@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, RootFilterQuery, Schema } from 'mongoose';
 import {
   AdminSettingDoc,
@@ -86,7 +87,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
 
   async findBySettingName(settingName: IAdminSettings['settingName']) {
     // lean({ virtuals: true }) keeps the id virtual the prior hydrated toJSON produced
-    // (mongoose-lean-virtuals only fires with the flag - see packages/database/src/index.ts).
+    // (mongoose-lean-virtuals only fires with the flag - see packages/database/src/registerMongoosePlugins.ts).
     const setting = await this.model.findOne({ settingName }).lean({ virtuals: true });
     return decryptSettingInPlace(setting as (IAdminSettings & { settingName: string }) | null);
   }

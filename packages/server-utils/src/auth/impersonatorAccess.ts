@@ -1,5 +1,5 @@
 import { hasAdminPermission } from '@bike4mind/common';
-import { User } from '@bike4mind/database';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
 import { resolveRoleAdminPermissions } from './adminRoles';
 

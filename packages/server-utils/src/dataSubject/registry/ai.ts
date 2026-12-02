@@ -182,6 +182,10 @@ export const aiHolders = {
     ],
     secretPaths: ['rawProviderError'],
   },
+  LakeFollow: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   LakeAccessEvent: {
     kind: 'holder',
     references: [

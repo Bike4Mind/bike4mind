@@ -37,7 +37,7 @@ vi.mock('@server/middlewares/apiKeyAuth', () => ({ apiKeyAuth: () => () => {} })
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({ apiKeyAnomalyDetection: () => () => {} }));
 vi.mock('@server/analytics/analyticsMiddleware', () => ({ analyticsMiddleware: () => () => {} }));
 vi.mock('@server/middlewares/checkBlockedIP', () => ({ checkBlockedIP: () => () => {} }));
-vi.mock('@bike4mind/database', () => ({ connectDB: async () => {} }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { MONGODB_URI: 'mongodb://test/%STAGE%', STAGE: 'test' },
   isDevelopment: () => true,

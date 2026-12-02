@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   IOrgGitHubConnectionDocument,
   IOrgGitHubConnectionRepository,
@@ -78,9 +79,8 @@ OrgGitHubConnectionSchema.index(
   { organizationId: 1 },
   {
     unique: true,
-    sparse: true,
     name: 'org_github_connection_org_id',
-    partialFilterExpression: { organizationId: { $ne: null } },
+    partialFilterExpression: { organizationId: { $type: 'string' } },
   }
 );
 

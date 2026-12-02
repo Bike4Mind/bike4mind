@@ -78,7 +78,13 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/services', () => ({ fabFilesService: { createFabFile, deleteFabFile } }));
 vi.mock('../../utils/storage/index', () => ({ getFilesStorage: () => ({}) }));
 
-import { ensureTutorialSheet, sheetContentTag, tutorialSheetSlotId } from '../sheet';
+import {
+  ensureTutorialMedia,
+  ensureTutorialSheet,
+  mediaContentTag,
+  sheetContentTag,
+  tutorialSheetSlotId,
+} from '../sheet';
 
 type SheetFixture = TutorialModule & { sheet: NonNullable<TutorialModule['sheet']> };
 const CONFIG = { tag: 'tutorial', legacyCopyIsCurrent: (m: TutorialModule) => m.id === 'fixture' };
@@ -89,28 +95,30 @@ const sheetModule = {
 const req = { user: { id: 'u1' }, logger: { warn: vi.fn() } } as unknown as TutorialRequest;
 const slot = (n: number) => tutorialSheetSlotId('u1', TAG, sheetModule.sheet.name, n);
 
-describe('ensureTutorialSheet', () => {
-  beforeEach(() => {
-    db.rows = [];
-    db.queries = [];
-    db.inserted = 0;
-    db.restamps = [];
-    db.restampFails = false;
-    createFabFile
-      .mockReset()
-      .mockImplementation(
-        async (
-          _userId: string,
-          params: { fileName: string; tags: Row['tags'] },
-          adapters: { db: { fabFiles: { create: (d: unknown) => Promise<unknown> } } }
-        ) => adapters.db.fabFiles.create({ fileName: params.fileName, tags: params.tags })
-      );
-    deleteFabFile.mockReset().mockImplementation(async (_userId: string, { id }: { id: string }) => {
-      const row = db.rows.find(r => r._id === id);
-      if (row) row.deletedAt = new Date();
-      return { action: 'deleted' };
-    });
+function resetDb() {
+  db.rows = [];
+  db.queries = [];
+  db.inserted = 0;
+  db.restamps = [];
+  db.restampFails = false;
+  createFabFile
+    .mockReset()
+    .mockImplementation(
+      async (
+        _userId: string,
+        params: { fileName: string; tags: Row['tags'] },
+        adapters: { db: { fabFiles: { create: (d: unknown) => Promise<unknown> } } }
+      ) => adapters.db.fabFiles.create({ fileName: params.fileName, tags: params.tags })
+    );
+  deleteFabFile.mockReset().mockImplementation(async (_userId: string, { id }: { id: string }) => {
+    const row = db.rows.find(r => r._id === id);
+    if (row) row.deletedAt = new Date();
+    return { action: 'deleted' };
   });
+}
+
+describe('ensureTutorialSheet', () => {
+  beforeEach(resetDb);
 
   it("looks only at the user's live copies carrying the module's tag", async () => {
     db.rows = [{ _id: 'f1', fileName: sheetModule.sheet.name }];
@@ -291,7 +299,7 @@ describe('ensureTutorialSheet', () => {
       db.restampFails = true;
       expect(await ensureTutorialSheet(CONFIG, req, sheetModule, { toTop: true })).toBe('f1');
       expect(req.logger.warn).toHaveBeenCalledWith(
-        'Could not move the tutorial sheet to the top of Recent',
+        'Could not move a tutorial file to the top of Recent',
         expect.objectContaining({ fileId: 'f1' })
       );
     });
@@ -301,5 +309,72 @@ describe('ensureTutorialSheet', () => {
       expect(await ensureTutorialSheet(CONFIG, req, sheetModule)).toBe('f1');
       expect(db.restamps).toEqual([]);
     });
+  });
+});
+
+describe('ensureTutorialMedia', () => {
+  beforeEach(resetDb);
+
+  // The 8-byte PNG signature and one more byte: enough for the seeding, which never decodes the image.
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  type MediaFixture = TutorialModule & { media: NonNullable<TutorialModule['media']> };
+  const mediaModule = {
+    id: 'fixture',
+    sheet: sheetModule.sheet,
+    media: { name: 'sample.png', mimeType: 'image/png', base64: PNG.toString('base64'), retired: ['old.png'] },
+  } as unknown as MediaFixture;
+  const mediaSlot = (n: number) => tutorialSheetSlotId('u1', TAG, 'sample.png', n);
+
+  it('creates the image as a generated image under the module tag, stored under its extension', async () => {
+    expect(await ensureTutorialMedia(CONFIG, req, mediaModule)).toBe(mediaSlot(0));
+    expect(createFabFile).toHaveBeenCalledTimes(1);
+    const [, params, adapters] = createFabFile.mock.calls[0];
+    expect(params).toMatchObject({
+      fileName: 'sample.png',
+      mimeType: 'image/png',
+      contentType: 'image/png',
+      fileSize: PNG.length,
+      tags: [
+        { name: TAG, strength: 1 },
+        { name: mediaContentTag(CONFIG.tag, PNG), strength: 1 },
+        { name: 'generated', strength: 1 },
+        { name: 'image', strength: 1 },
+      ],
+    });
+    expect(Buffer.isBuffer(params.content) && params.content.equals(PNG)).toBe(true);
+    expect(adapters).toMatchObject({ objectKey: `${mediaSlot(0)}.png` });
+    // No generation record: nothing claims a provider or model made the sample.
+    expect(adapters.provenance).not.toHaveProperty('sourceMetadata');
+  });
+
+  it('reuses the copy holding the same bytes', async () => {
+    db.rows = [
+      { _id: 'm1', fileName: 'sample.png', tags: [{ name: TAG }, { name: mediaContentTag(CONFIG.tag, PNG) }] },
+    ];
+    expect(await ensureTutorialMedia(CONFIG, req, mediaModule)).toBe('m1');
+    expect(createFabFile).not.toHaveBeenCalled();
+  });
+
+  it('reissues a copy with no content tag: media never predates content tags', async () => {
+    db.rows = [{ _id: 'm1', fileName: 'sample.png', tags: [{ name: TAG }] }];
+    expect(await ensureTutorialMedia(CONFIG, req, mediaModule)).toBe(mediaSlot(0));
+    expect(deleteFabFile.mock.calls.map(c => [c[0], c[1]])).toEqual([['u1', { id: 'm1' }]]);
+  });
+
+  it("removes a retired image but leaves the same module's sheet alone, and the sheet leaves the image alone", async () => {
+    const sheetCopy = {
+      _id: 's1',
+      fileName: sheetModule.sheet.name,
+      tags: [{ name: TAG }, { name: sheetContentTag(CONFIG.tag, sheetModule.sheet.csv) }],
+    };
+    const imageCopy = {
+      _id: 'm1',
+      fileName: 'sample.png',
+      tags: [{ name: TAG }, { name: mediaContentTag(CONFIG.tag, PNG) }],
+    };
+    db.rows = [sheetCopy, imageCopy, { _id: 'm0', fileName: 'old.png', tags: [{ name: TAG }] }];
+    expect(await ensureTutorialMedia(CONFIG, req, mediaModule)).toBe('m1');
+    expect(await ensureTutorialSheet(CONFIG, req, mediaModule as unknown as SheetFixture)).toBe('s1');
+    expect(deleteFabFile.mock.calls.map(c => [c[0], c[1]])).toEqual([['u1', { id: 'm0' }]]);
   });
 });

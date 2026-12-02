@@ -10,11 +10,14 @@ const h = vi.hoisted(() => ({
   readiness: vi.fn(),
   attempt: vi.fn(),
   consumer: vi.fn(),
+  fixLink: vi.fn(),
+  recordCheck: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   adminAiSuggestionRepository: { findByKey: h.find, findLatestForEntity: h.latest, createPending: h.create },
   dlqFailureRepository: { findForMessages: h.failures },
+  dlqFixLinkRepository: { find: h.fixLink, recordCheck: h.recordCheck },
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsMap: vi.fn(), getSettingsValue: h.config }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
@@ -55,10 +58,146 @@ describe('DLQ triage orchestration', () => {
     h.latest.mockImplementation(async () => h.create.mock.results[0]?.value ?? null);
     vi.mocked(sampleDlqConsumerLogs).mockResolvedValue({ status: 'unavailable', sampledEvents: 0 });
     h.consumer.mockResolvedValue(null);
+    h.fixLink.mockResolvedValue(null);
+    h.recordCheck.mockResolvedValue(undefined);
+  });
+  it('carries a verified fix into the evidence and supersedes the earlier suggestion', async () => {
+    const running = 'b'.repeat(40);
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.consumer.mockResolvedValue({ region: 'us-east-2', logGroups: [], retryWindowMs: 0, consumerCommit: running });
+    const first = await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
+    expect(first?.proposedAction).toMatchObject({ facts: { fixVerification: 'unavailable', fixPr: null } });
+    h.fixLink.mockResolvedValue({
+      queueLabel: 'source',
+      signature: 'sig',
+      repository: 'owner/repo',
+      pullNumber: 7,
+      attachedBy: 'u',
+      attachedAt: new Date(),
+      check: { runningCommit: running, status: 'verified', checkedAt: new Date() },
+    });
+    await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' });
+    expect(h.create.mock.calls[1]?.[0].proposedAction).toMatchObject({
+      facts: { fixVerification: 'verified', fixPr: { repository: 'owner/repo', pullNumber: 7 } },
+    });
+    expect(h.create).toHaveBeenCalledTimes(2);
+    expect(h.create.mock.calls[0][0].inputHash).not.toBe(h.create.mock.calls[1][0].inputHash);
+  });
+  it('hands the built evidence to the caller even when the recommendation is hidden', async () => {
+    h.readiness.mockResolvedValue({ canRecommend: false, canAct: false });
+    const onEvidence = vi.fn();
+    expect(await triageDlqMessage('fixture', 'm1', { onEvidence })).toBeNull();
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ coverage: 'partial-sqs-sample' }));
+  });
+  it('keeps the prior decision when GitHub cannot be asked about the fix', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'c'.repeat(40),
+    });
+    h.fixLink.mockResolvedValue({
+      queueLabel: 'source',
+      signature: 'sig',
+      repository: 'owner/repo',
+      pullNumber: 7,
+      attachedBy: 'u',
+      attachedAt: new Date(),
+      check: { runningCommit: 'b'.repeat(40), status: 'verified', checkedAt: new Date() },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 429, json: async () => ({}) }))
+    );
+    try {
+      expect(await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' })).toBeNull();
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.recordCheck).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('resolves the running commit after the log-fallback deadline has passed', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.consumer.mockResolvedValue({
+      region: 'us-east-2',
+      logGroups: [],
+      retryWindowMs: 0,
+      consumerCommit: 'b'.repeat(40),
+    });
+    await triageDlqMessage('fixture', 'm1', {
+      sourceQueueUrl: 'https://example.test/source',
+      logFallbackDeadline: Date.now() - 1,
+    });
+    expect(h.create.mock.calls[0][0].proposedAction).toMatchObject({ facts: { runningCommit: 'b'.repeat(40) } });
+  });
+  it('does not downgrade a verified fix when the running commit cannot be read', async () => {
+    h.failures.mockResolvedValue([
+      {
+        queueLabel: 'source',
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+      },
+    ]);
+    h.fixLink.mockResolvedValue({
+      queueLabel: 'source',
+      signature: 'sig',
+      repository: 'owner/repo',
+      pullNumber: 7,
+      attachedBy: 'u',
+      attachedAt: new Date(),
+      check: { runningCommit: 'b'.repeat(40), status: 'verified', checkedAt: new Date() },
+    });
+    h.consumer.mockResolvedValue(null);
+    expect(await triageDlqMessage('fixture', 'm1', { sourceQueueUrl: 'https://example.test/source' })).toBeNull();
+    expect(h.create).not.toHaveBeenCalled();
+  });
+  it('does not triage when the attached fix cannot be read', async () => {
+    h.fixLink.mockRejectedValue(new Error('db down'));
+    expect(await triageDlqMessage('fixture', 'm1')).toBeNull();
+    expect(h.create).not.toHaveBeenCalled();
   });
   it('compares the failing commit with the commit the consumer runs now', async () => {
     h.failures.mockResolvedValue([
-      { category: 'bug', failedAt: new Date('2026-01-01'), consumerVersion: '$LATEST', consumerCommit: 'a'.repeat(40) },
+      {
+        category: 'bug',
+        errorType: 'Error',
+        errorMessage: 'boom',
+        failedAt: new Date('2026-01-01'),
+        consumerVersion: '$LATEST',
+        consumerCommit: 'a'.repeat(40),
+      },
     ]);
     h.consumer.mockResolvedValue({
       region: 'us-east-2',

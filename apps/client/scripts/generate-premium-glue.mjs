@@ -30,6 +30,7 @@
  *   premiumSystemPrompts.generated.ts - system prompt contributions
  *   premiumNavigableViews.generated.ts - navigation view registry contributions
  *   premiumAgentExtensions.generated.ts - agent surface profiles + tool-map guards
+ *   premiumToolSideEffects.generated.ts - tool side-effect classifications
  *   premiumAdminSettings.generated.ts - contributed admin setting definitions
  *   premiumTutorialOwners.generated.ts - tutorial owner contributions
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
@@ -37,6 +38,7 @@
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
+ *   premiumMcpTools.generated.ts - MCP tools advertised by GET /api/mcp/tools
  *   premiumDataSubjectRegistry.generated.ts - overlay data-subject classifications
  *
  * Two distinct "empty" forms when no premium packages are present:
@@ -1080,6 +1082,199 @@ function generateApiKeyScopes(packages) {
   );
 }
 
+// --- Generate MCP tool manifest ---
+
+// Overlays declare the REST operations an MCP client may expose as tools
+// (b4mContributions.mcpTools). Pure data, so nothing here imports overlay code; GET /api/mcp/tools
+// serves it and the CLI turns each entry into a tool.
+const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
+const MCP_TOOL_PATH_RE = /^\/api\/premium-[a-z0-9][a-z0-9-]*\/[A-Za-z0-9._~/{}-]*$/;
+const MCP_TOOL_METHODS = ['GET', 'POST', 'PATCH'];
+const MCP_TOOL_FIELDS = [
+  'name',
+  'title',
+  'description',
+  'method',
+  'path',
+  'requiredScopes',
+  'requiredEntitlement',
+  'params',
+];
+const MCP_PARAM_FIELDS = ['name', 'type', 'enum', 'description', 'required', 'in'];
+const MCP_PARAM_TYPES = ['string', 'number', 'boolean', 'enum', 'object'];
+const MCP_PARAM_LOCATIONS = ['path', 'query', 'body'];
+const MCP_PARAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const MCP_TEXT_MAX = 1000;
+const MCP_TOOLS_MAX = 200;
+const MCP_PARAMS_MAX = 50;
+
+function generateMcpTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumMcpTools.generated.ts');
+  const typeImport = `import type { PremiumMcpTool } from '@bike4mind/common';`;
+
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid mcpTools from package "${pkg.name}": ${detail}`);
+  };
+  const readText = (pkg, where, value) => {
+    if (
+      typeof value !== 'string' ||
+      value.length > MCP_TEXT_MAX ||
+      !GRANT_LABEL_RE.test(value) ||
+      /\p{Cc}/u.test(value)
+    ) {
+      fail(pkg, `${where} must be 1-${MCP_TEXT_MAX} characters with no control characters or edge whitespace`);
+    }
+    return value;
+  };
+
+  const declaredScopes = new Map();
+  for (const pkg of packages) {
+    const scopes = pkg.contributions.apiKeyScopes;
+    if (!Array.isArray(scopes)) continue;
+    for (const scope of scopes) {
+      if (isPlainObject(scope) && typeof scope.value === 'string') {
+        declaredScopes.set(scope.value, scope.requiredEntitlement);
+      }
+    }
+  }
+
+  const tools = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.mcpTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array, got ${JSON.stringify(declared)}`);
+    for (const entry of declared) {
+      if (!isPlainObject(entry)) fail(pkg, `rows must be objects, got ${JSON.stringify(entry)}`);
+      for (const field of Object.keys(entry)) {
+        if (!MCP_TOOL_FIELDS.includes(field)) fail(pkg, `unknown field ${JSON.stringify(field)}`);
+      }
+      const { name } = entry;
+      if (typeof name !== 'string' || !MCP_TOOL_NAME_RE.test(name)) {
+        fail(pkg, `name ${JSON.stringify(name)} must match ${MCP_TOOL_NAME_RE}`);
+      }
+      if (tools.has(name)) {
+        fail(pkg, `name "${name}" is already declared by package "${tools.get(name).from}"; names must be unique`);
+      }
+      if (!MCP_TOOL_METHODS.includes(entry.method)) {
+        fail(pkg, `method of "${name}" must be one of ${MCP_TOOL_METHODS.join(', ')}`);
+      }
+      const { path } = entry;
+      if (typeof path !== 'string' || path.length > MCP_TEXT_MAX || !MCP_TOOL_PATH_RE.test(path)) {
+        fail(
+          pkg,
+          `path ${JSON.stringify(path)} of "${name}" must start with /api/premium-<overlay>/ and match ${MCP_TOOL_PATH_RE}`
+        );
+      }
+      if (
+        !Array.isArray(entry.requiredScopes) ||
+        entry.requiredScopes.length === 0 ||
+        entry.requiredScopes.some(scope => typeof scope !== 'string')
+      ) {
+        fail(pkg, `requiredScopes of "${name}" must be a non-empty array of scope values`);
+      }
+      if (path.split('/').some(segment => segment === '.' || segment === '..')) {
+        fail(pkg, `path ${JSON.stringify(path)} of "${name}" cannot contain a "." or ".." segment`);
+      }
+      for (const scope of entry.requiredScopes) {
+        if (!declaredScopes.has(scope)) {
+          fail(pkg, `requiredScopes of "${name}" names "${scope}", which no overlay declares in apiKeyScopes`);
+        }
+      }
+      const row = {
+        name,
+        title: readText(pkg, `title of "${name}"`, entry.title),
+        description: readText(pkg, `description of "${name}"`, entry.description),
+        method: entry.method,
+        path,
+        requiredScopes: [...new Set(entry.requiredScopes)],
+      };
+      if (entry.requiredEntitlement !== undefined) {
+        if (typeof entry.requiredEntitlement !== 'string' || !GRANT_KEY_RE.test(entry.requiredEntitlement)) {
+          fail(pkg, `requiredEntitlement of "${name}" must be lowercase and match ${GRANT_KEY_RE}`);
+        }
+        row.requiredEntitlement = entry.requiredEntitlement;
+      } else {
+        const inherited = new Set(row.requiredScopes.map(scope => declaredScopes.get(scope)));
+        if (inherited.size > 1) {
+          fail(pkg, `"${name}" requires scopes with different entitlements; declare requiredEntitlement on the entry`);
+        }
+        const [only] = inherited;
+        if (only !== undefined) row.requiredEntitlement = only;
+      }
+      if (!Array.isArray(entry.params) || entry.params.length > MCP_PARAMS_MAX) {
+        fail(pkg, `params of "${name}" must be an array of at most ${MCP_PARAMS_MAX} entries`);
+      }
+      const paramNames = new Set();
+      row.params = entry.params.map(param => {
+        if (!isPlainObject(param)) fail(pkg, `params of "${name}" must be objects, got ${JSON.stringify(param)}`);
+        for (const field of Object.keys(param)) {
+          if (!MCP_PARAM_FIELDS.includes(field)) fail(pkg, `unknown param field ${JSON.stringify(field)} in "${name}"`);
+        }
+        if (typeof param.name !== 'string' || !MCP_PARAM_NAME_RE.test(param.name)) {
+          fail(pkg, `param name ${JSON.stringify(param.name)} of "${name}" must match ${MCP_PARAM_NAME_RE}`);
+        }
+        if (paramNames.has(param.name)) fail(pkg, `param "${param.name}" of "${name}" is declared twice`);
+        paramNames.add(param.name);
+        const where = `param "${param.name}" of "${name}"`;
+        if (!MCP_PARAM_TYPES.includes(param.type))
+          fail(pkg, `type of ${where} must be one of ${MCP_PARAM_TYPES.join(', ')}`);
+        if (!MCP_PARAM_LOCATIONS.includes(param.in))
+          fail(pkg, `"in" of ${where} must be one of ${MCP_PARAM_LOCATIONS.join(', ')}`);
+        if (typeof param.required !== 'boolean') fail(pkg, `required of ${where} must be a boolean`);
+        if (param.in === 'path' && !param.required) fail(pkg, `${where} is in the path, so it must be required`);
+        if (param.type === 'object' && param.in !== 'body')
+          fail(pkg, `${where} is an object, so it must be in the body`);
+        if (param.in === 'body' && entry.method === 'GET') fail(pkg, `${where} cannot be in the body of a GET`);
+        const out = {
+          name: param.name,
+          type: param.type,
+          description: readText(pkg, `description of ${where}`, param.description),
+          required: param.required,
+          in: param.in,
+        };
+        if (param.enum !== undefined) {
+          if (param.type !== 'enum') fail(pkg, `${where} has enum values but its type is "${param.type}"`);
+        }
+        if (param.type === 'enum') {
+          if (
+            !Array.isArray(param.enum) ||
+            param.enum.length === 0 ||
+            param.enum.some(value => typeof value !== 'string' || value.length === 0 || value.length > 100)
+          ) {
+            fail(pkg, `${where} needs a non-empty enum array of strings`);
+          }
+          out.enum = [...param.enum];
+        }
+        return out;
+      });
+      const placeholders = [...path.matchAll(/\{([^}]*)\}/g)].map(match => match[1]);
+      for (const placeholder of placeholders) {
+        if (placeholders.indexOf(placeholder) !== placeholders.lastIndexOf(placeholder)) {
+          fail(pkg, `path of "${name}" repeats {${placeholder}}; each placeholder may appear once`);
+        }
+        const match = row.params.find(param => param.name === placeholder && param.in === 'path');
+        if (!match)
+          fail(pkg, `path of "${name}" has {${placeholder}} but no param with in "path" named "${placeholder}"`);
+      }
+      for (const param of row.params) {
+        if (param.in === 'path' && !placeholders.includes(param.name)) {
+          fail(pkg, `param "${param.name}" of "${name}" is in the path but the path has no {${param.name}}`);
+        }
+      }
+      tools.set(name, { row, from: pkg.name });
+    }
+  }
+  if (tools.size > MCP_TOOLS_MAX) {
+    throw new Error(`[codegen] mcpTools declares ${tools.size} tools; the limit is ${MCP_TOOLS_MAX}`);
+  }
+
+  const rows = [...tools.values()].map(({ row }) => row);
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumMcpTools: readonly PremiumMcpTool[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
 // --- Generate localStorage key prefixes ---
 
 // Overlays own localStorage keys core cannot name without naming their surface, so
@@ -1667,6 +1862,38 @@ function generateAgentExtensions(packages) {
     outPath,
     `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\nexport const premiumAgentExtensions: AgentExtensionContribution[] = [\n${items}\n];\n`
   );
+}
+
+// Premium packages can contribute tool side-effect classifications
+// (b4mContributions.toolSideEffectsExport -> a module exporting `toolSideEffects:
+// Record<string, 'none' | 'local' | 'external'>`). server-utils' lib/toolSideEffects/
+// registerContributedToolSideEffects.ts imports this file; with no contributor it is an empty map.
+function generateToolSideEffects(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumToolSideEffects.generated.ts');
+  const typeImport = `import type { ToolSideEffects } from '@bike4mind/common';`;
+  const decl = 'export const premiumToolSideEffects: readonly Readonly<Record<string, ToolSideEffects>>[]';
+
+  const contributors = packages.filter(p => p.contributions.toolSideEffectsExport);
+
+  if (contributors.length === 0) {
+    writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\n${decl} = [];\n`);
+    return;
+  }
+
+  contributors.forEach(p =>
+    assertModuleSpecifier(p.contributions.toolSideEffectsExport, p.name, 'toolSideEffectsExport')
+  );
+
+  const imports = contributors
+    .map((p, i) => {
+      const spec = relativeOverlayImport(p, p.contributions.toolSideEffectsExport, 'toolSideEffectsExport', outPath);
+      return `import { toolSideEffects as sideEffects${i} } from '${spec}';`;
+    })
+    .join('\n');
+
+  const items = contributors.map((_, i) => `  sideEffects${i}`).join(',\n');
+
+  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${decl} = [\n${items}\n];\n`);
 }
 
 // --- Generate admin setting contributions ---
@@ -2392,6 +2619,7 @@ generateLlmTools(linkedPackages);
 generateSystemPrompts(linkedPackages);
 generateNavigableViews(linkedPackages);
 generateAgentExtensions(linkedPackages);
+generateToolSideEffects(linkedPackages);
 generateAdminSettings(linkedPackages);
 generateDataSubjectRegistry(linkedPackages);
 generateTutorialOwners(linkedPackages);
@@ -2412,6 +2640,7 @@ generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
+generateMcpTools(packages);
 generateInfraResources(packages);
 
 console.log('[codegen] done.');

@@ -132,6 +132,46 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      update: (...a: unknown[]) => mockUserUpdate(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // The org-billed key path reads the key's org via organizationRepository.findById.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
+    },
+  };
+});
 
 vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({
   getOrCreateSession: (...a: unknown[]) => mockGetOrCreateSession(...a),

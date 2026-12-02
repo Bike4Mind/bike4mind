@@ -47,7 +47,8 @@ describePosix('the process transport against the built b4m-host', () => {
   const connectSpec = (): ProcessSpec => ({
     command: process.execPath,
     args: [bin, 'connect', '--data-dir', dataDirectory],
-    env: { PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root },
+    // Keeps the host off this machine's session bus, so it uses 0600 files as on an SSH host.
+    env: { PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, DBUS_SESSION_BUS_ADDRESS: 'disabled:' },
     cwd: root,
     label: 'loopback',
   });

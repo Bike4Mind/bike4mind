@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 
 export type DlqFailureCategory = 'refused' | 'timeout' | 'invalid output' | 'bug' | 'unknown';

@@ -49,7 +49,7 @@ It covers the read side of:
 
 Firewall reads run metered cloud queries, and some GitHub reads call the GitHub API. They stay on `support:read` and are rate-limited per user.
 
-A page whose edits need `settings:manage` also opens to `settings:manage` alone for reading, so a settings manager does not need `support:read` to see what they edit. This applies to tool definitions, gears, and stuck agent executions. `settings:manage` does not imply `support:read` anywhere else.
+A page whose edits need `settings:manage` also opens to `settings:manage` alone for reading, so a settings manager does not need `support:read` to see what they edit. This applies to tool definitions, gears, and stuck agent executions. `settings:manage` does not imply `support:read` anywhere else. Security and Rapid reply need `support:read` to open; their writes also need `settings:manage`.
 
 ## Credit and subscription access
 
@@ -86,16 +86,16 @@ Organization and user-profile tabs still require full admin access. Their delega
 
 ## Console tabs
 
-| Tab                                                                                                                                   | Opens with                          |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Modals                                                                                                                                | `settings:manage`                   |
-| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections | `support:read`                      |
-| Subscriptions                                                                                                                         | `support:read` or `credits:adjust`  |
-| Held signup grants                                                                                                                    | `credits:adjust`                    |
-| Tools, Gears, Stuck executions                                                                                                        | `support:read` or `settings:manage` |
-| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                             | `support:read` or `users:moderate`  |
+| Tab                                                                                                                                                                                                                       | Opens with                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Modals, System health, Identity providers, Slack workspaces, Team                                                                                                                                                         | `settings:manage`                   |
+| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections, Analytics, Model metrics, Slack metrics, Revenue & payments, Security, Rapid reply | `support:read`                      |
+| Subscriptions                                                                                                                                                                                                             | `support:read` or `credits:adjust`  |
+| Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
+| Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |
+| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                                                 | `support:read` or `users:moderate`  |
 
-Other tabs require full admin access. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
+Other tabs require full admin access. Moderation review and Spaces stay full-admin even for `users:moderate`, because the incident view shows the flagged images and Spaces lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
 ## Full-admin-only actions
 

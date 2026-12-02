@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   ADMIN_PERMISSIONS,
   ADMIN_ROLE_DESCRIPTION_MAX_LENGTH,

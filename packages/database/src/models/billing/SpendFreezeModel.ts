@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { ClientSession, FilterQuery, Model, Schema, Types, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {

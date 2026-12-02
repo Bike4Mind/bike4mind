@@ -19,6 +19,7 @@ const echoHost = {
       close: () => undefined,
     }),
   },
+  auth: { secretProtection: () => ({ kind: 'file-permissions' }) },
   dispose: () => undefined,
 } as unknown as HeadlessHost;
 

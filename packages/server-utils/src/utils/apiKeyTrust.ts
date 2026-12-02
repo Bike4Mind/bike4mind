@@ -1,5 +1,6 @@
 import { CreditHolderType, type IUserApiKeyRateLimit, type OAuthClientUnpaidAccountLimits } from '@bike4mind/common';
-import { adminSettingsRepository, oauthClientRepository } from '@bike4mind/database';
+import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { Logger } from '@bike4mind/observability';
 import * as userApiKeyTrust from '@bike4mind/services/userApiKeyService/trust';
 import {

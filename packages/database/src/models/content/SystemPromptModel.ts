@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IAdminSystemPrompt, IAdminSystemPromptDocument, IAdminSystemPromptHistory } from '@bike4mind/common';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';

@@ -1,5 +1,5 @@
 import { isMfaForcedForUser, type IUserDocument } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { isMfaEnforcementExempt, userHasMFAConfigured } from '@bike4mind/auth/mfaService/utils';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { requiresOrganizationMfaEnrollment } from './organizationMfa';

@@ -230,6 +230,16 @@
         "default": "./dist/registrableDomain.cjs"
       }
     },
+    "./emailToken": {
+      "import": {
+        "types": "./dist/emailToken.d.mts",
+        "default": "./dist/emailToken.mjs"
+      },
+      "require": {
+        "types": "./dist/emailToken.d.cts",
+        "default": "./dist/emailToken.cjs"
+      }
+    },
     "./decisionProviders": {
       "import": {
         "types": "./dist/decisionProviders/index.d.mts",
@@ -268,6 +278,16 @@
       "require": {
         "types": "./dist/embeddingProviders/index.d.cts",
         "default": "./dist/embeddingProviders/index.cjs"
+      }
+    },
+    "./embeddingCredentials": {
+      "import": {
+        "types": "./dist/embeddingProviders/credentials.d.mts",
+        "default": "./dist/embeddingProviders/credentials.mjs"
+      },
+      "require": {
+        "types": "./dist/embeddingProviders/credentials.d.cts",
+        "default": "./dist/embeddingProviders/credentials.cjs"
       }
     },
     "./imageProviders": {

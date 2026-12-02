@@ -56,6 +56,21 @@ vi.mock('@bike4mind/database', async orig => {
     userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => h.findUser(...a),
+      updateMany: vi.fn().mockResolvedValue(undefined),
+    }),
+    userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
+  };
+});
 // A JWT caller is the one with `Authorization: Bearer jwt`; anyone else without a key is a 401.
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),

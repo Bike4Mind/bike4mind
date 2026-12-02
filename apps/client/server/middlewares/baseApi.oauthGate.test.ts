@@ -50,7 +50,13 @@ vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({ apiKeyAnomalyDete
 vi.mock('@server/middlewares/apiKeyRateLimit', () => ({ apiKeyRateLimit: () => () => {} }));
 vi.mock('@server/analytics/analyticsMiddleware', () => ({ analyticsMiddleware: () => () => {} }));
 vi.mock('@server/middlewares/checkBlockedIP', () => ({ checkBlockedIP: () => () => {} }));
-vi.mock('@bike4mind/database', () => ({ connectDB: async () => {} }));
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: async () => {},
+}));
+// Never reached here; stubbed so the real models do not load against the @bike4mind/common mock below.
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({}));
 vi.mock('@bike4mind/common', () => ({ ApiKeyScope: {} }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { MONGODB_URI: 'mongodb://test/%STAGE%', STAGE: 'test' },

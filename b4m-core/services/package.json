@@ -370,6 +370,16 @@
         "default": "./dist/sessionService/index.cjs"
       }
     },
+    "./sessionService/searchOwn": {
+      "import": {
+        "types": "./dist/sessionService/searchOwn.d.mts",
+        "default": "./dist/sessionService/searchOwn.mjs"
+      },
+      "require": {
+        "types": "./dist/sessionService/searchOwn.d.cts",
+        "default": "./dist/sessionService/searchOwn.cjs"
+      }
+    },
     "./llm/modelAdmission": {
       "import": {
         "types": "./dist/llm/modelAdmission.d.mts",

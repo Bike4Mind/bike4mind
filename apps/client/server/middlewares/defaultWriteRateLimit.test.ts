@@ -11,8 +11,10 @@ const mocks = vi.hoisted(() => ({
   isDevelopment: vi.fn(() => false),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: mocks.tryIncrement },
 }));
 vi.mock('@bike4mind/utils/settings', async importOriginal => ({

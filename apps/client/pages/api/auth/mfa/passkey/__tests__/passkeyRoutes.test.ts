@@ -41,6 +41,16 @@ vi.mock('@bike4mind/database', () => ({
   passkeyChallengeRepository: {},
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findById: (...a: unknown[]) => mockFindById(...a),
+    findByIdWithMfaSecrets: (...a: unknown[]) => mockFindByIdWithMfaSecrets(...a),
+    atomicRecordMfaFailedAttempt: (...a: unknown[]) => mockRecordFailedAttempt(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
+}));
 
 const RP = { rpID: 'app.example.com', rpName: 'Example', origin: 'https://app.example.com' };
 const mockFinishAuthentication = vi.fn();

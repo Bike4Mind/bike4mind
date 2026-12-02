@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({ findById: vi.fn(), resolveRoles: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({ User: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: { findById: h.findById } }));
 vi.mock('./adminRoles', () => ({ resolveRoleAdminPermissions: h.resolveRoles }));
 vi.mock('@bike4mind/services/userService/accountState', () => ({
   accountBlockReasons: (user: { isBanned?: boolean }) => (user.isBanned ? ['banned'] : []),

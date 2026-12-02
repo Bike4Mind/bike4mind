@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { PROBES_TRIGGERS, type ProbesTrigger } from '@bike4mind/common/status';
 
