@@ -1,5 +1,4 @@
-// Must stay in sync with the preview test in isPersonalMailStage (infra/personalMailDefaults.ts).
-export const isPreviewStage = process.env.IS_PREVIEW === 'true' || /^pr\d+$/.test($app.stage);
+export const isPreviewStage = process.env.IS_PREVIEW === 'true' || isPreviewStageName($app.stage);
 const isStagingStage = $app.stage === 'dev';
 
 /**
@@ -14,7 +13,7 @@ export const runsScheduledJobs = SCHEDULED_JOB_STAGES.includes($app.stage);
 export const migratorRunsOnDeploy = process.env.CI === 'true' && !$dev;
 /** Stages that run at full production scale (reserved concurrency, full memory, etc.).
  * Declared in @bike4mind/infra so the admin System Secrets page reads the same roster. */
-import { PRODUCTION_STAGES, SCHEDULED_JOB_STAGES } from '@bike4mind/infra';
+import { PRODUCTION_STAGES, SCHEDULED_JOB_STAGES, isPreviewStageName } from '@bike4mind/infra';
 export { PRODUCTION_STAGES };
 
 /** Stage default for log groups set in `infra/`; must match `resolveDefaultLogging` in b4m-core/infra. */

@@ -337,7 +337,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '1509db58716ac7ef24d43c1a3f1bee9334f5ea9f18403fc1815ce458a8a2d0b5',
     'Isolates hosted callable function source fetches outside the VPC with no secrets; self-host runs the same pinned fetch in-process when no fetch function is named.'
   ),
-  gap('function:infra/database.ts:DatabaseCleaner', 'e52f8c2f59b621e25176f06917724c82cd678c213de7325e2d9ad064c2971b70'),
+  gap('function:infra/database.ts:DatabaseCleaner', '4a9e9671adff8ab970cdf7bfb2d405f5308aa47dbe1bcf4c98c7072d57b1b78a'),
   gap(
     'function:infra/database.ts:DatabaseMigrator',
     '462c6f058dbb71387b5743c26322a4f3bcafec7040bf8eb2b68e1c437c30837c'
@@ -397,7 +397,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailIngestion.ts:emailAnalysisQueue',
-    'a02abd3f0b12c1f4057875aa1658668ce997a6c09d95ca632a9bd9a36ed55b87',
+    '82241a076eb6546b878c577c4feceec8249829f80b15fe37c940453cbf04a626',
     'Enqueued only by the inbound-email parser, which consumes emailIngestionQueue, so nothing produces it on self-host. Wire both together if inbound email is ever supported.',
     ['bedrock:InvokeModel']
   ),
@@ -407,7 +407,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailIngestion.ts:emailIngestionQueue',
-    '470d3dc2f83160742089dc27032ae07782edd97ccd48bad12006e3514a789f5b',
+    'eca1e78032e9e15270ee5b700519795fc33dac3bb4e0555238b8361358d5063f',
     'Filled only by the SES inbound-mail bucket notification, which self-host has no equivalent of. Registered in the manifest, but nothing produces or consumes it locally.',
     ['bedrock:*']
   ),
@@ -417,7 +417,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailBatchQueue',
-    '5bf17f11c35d5235b8f6b504a61b4ad231aeae08614ecd4f0c325be098a1642d',
+    '9bb0ee7e3968d3f36a60fd20dc231d858a450d00d39d728ab89f909da30a9565',
     'Fed only by the email job orchestrator (the emailJobQueue consumer), so it stays empty until emailJobQueue is wired. Wire the two together.'
   ),
   broker(
@@ -426,7 +426,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailJobQueue',
-    'b2c76c1b7a98c20402863db9c1b25502526341372920d9a07e8b39f6cf9b966a',
+    '030d7fc859015e74cc3cf2d26af3dbe417f0cab306f60f91089e8b0a1e97e634',
     'The admin email-job start and send routes enqueue here, but no self-host consumer runs the email job orchestrator, so a started job never sends. Needs a consumer and an outbound mail provider decision.'
   ),
   broker(
@@ -622,7 +622,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:githubLakeIngestQueue',
-    'd5bf9dcf09ef16cf0bea531a9d03eceb4e58f8c7a35e95e219f94cdabd59236c',
+    'c0c8871a91462f7947cd839e5b2af837574936381c57ed06297dbc0f602793bd',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:githubLakeIngestQueue',
@@ -635,7 +635,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:githubLakeRevokeQueue',
-    '70755d8fb0016af113da6842cc1335e83461923fedffb0ef0835501f6ed90e54',
+    'aa31ce5ee69edebeddad12cbd9ef163d98589de091a5daa36a31cc434691264f',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:githubLakeRevokeQueue',
@@ -655,7 +655,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/queues.ts:generatedMediaPurgeQueueDLQ',
     'c2d58c32249e95e85b54c27855e71c6dc8512ff1fc4965a78013fd5eee539abc'
   ),
-  gap('queue:infra/queues.ts:githubWebhookQueue', '6fed8fe8e418c474e7615d1a3090ec7344536e15f8864f1c86479c63d18620e9', [
+  gap('queue:infra/queues.ts:githubWebhookQueue', 'e566086f2287990ad2231a33ef60e86ad711b49866ece41d5eb0196c2020dfc9', [
     'import:@aws-sdk/client-cloudwatch',
   ]),
   broker(
@@ -743,7 +743,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'queue:infra/queues.ts:overwatchAnalyticsQueue',
-    '9cb823c8171933b2ca00cd9023fde24c5bcb4faa73db7965b29d60bed7737b22',
+    '44b3f4dcc91fde174f748003a4b99826ef8d83588e7f061de6b119fc0fc627e1',
     ['cloudwatch:PutMetricData']
   ),
   broker(
@@ -846,20 +846,20 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/queues.ts:riskEvidenceQueueDLQ',
     'c0f2898d8395eaa08e1c942c2697bdb2180b5d7ea4ce4cb969ae1411db1659fc'
   ),
-  gap('queue:infra/queues.ts:slackExportQueue', '68f38e363a04f80f675d884ee4a292ff84353add86a6efc0018ebcff9ea5cc29'),
+  gap('queue:infra/queues.ts:slackExportQueue', 'fe0ef7190408dc65810965c0ffd2ded8387c7be4d311e54dff7764de7c36b6d3'),
   broker(
     'queue:infra/queues.ts:slackExportQueueDLQ',
     'e6f709c7a77ad92a6420578b8802c7199d3580045da4a245ec379dca2b2f2a84'
   ),
   gapBecause(
     'queue:infra/queues.ts:sreFixQueue',
-    '64900b939f9aa0cd7b750efeb1cdda2e374a2aeef2e08aaffd8f23dc4cd20aa2',
+    'd0063a218bc3bec98f4b47e02f5466beb82cd9c7d0e86dd4f6ded35d1a9fbf7e',
     'Reached from the SRE Slack approval path and, on hosted, an EventBridge rule. Part of the SRE pipeline with sreJobQueue, which self-host does not run; decide the two together.'
   ),
   broker('queue:infra/queues.ts:sreFixQueueDLQ', '209afa13455584e3d213f4664f8bb372f97c4047b441a13c140c10a2d3b9950c'),
   gapBecause(
     'queue:infra/queues.ts:sreJobQueue',
-    'dcedce8d2a640076d0a90810734ad6368f78257b091c93fcf76e0b8eb20e8096',
+    '7c4703bd9e278e6e0299c7089444134882df944afd3f8ab9e73d99350641e6ff',
     'Not registered. The admin SRE rerun/retry routes and the GitHub SRE webhook enqueue here; the handler needs Bedrock and CloudWatch, which self-host does not provide.',
     ['bedrock:InvokeModel', 'cloudwatch:PutMetricData']
   ),
@@ -881,7 +881,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:whatsNewGenerationQueue',
-    '235245848c15e940229884146d1cb811139d034deb10813936101c0435ff8ce5',
+    '23b36c285cc71b30ab064a426811df2ba69ccfc2eeb7277d3a68d3e301f980b3',
     'Not registered. whatsNewJob.dispatch consumes release notes and admin-triggered highlights; self-host has no release-notes pipeline or highlights consumer.',
     [
       'bedrock:InvokeModel',
@@ -1352,7 +1352,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    '16402dd626139276a4848189e08bed130e47a18796984c4533805e2fd1370cc2',
+    '4e1bc0ef36b12493c84694f80cdfec347ed89649db67849267122b07be4b8372',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',
@@ -1363,13 +1363,13 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'service:infra/renderWorker.ts:RenderWorker',
-    '45dc01b107b094d7b2b7a3f5e2490002b0083b7cc20f2fdb0e8cb2dc7365d355',
+    '8124f256db0e247b5a93a158d86c19cc60efc5a7dc57fd52f36b561d532ca82b',
     'Hosted Fargate twin of the render worker; self-host runs the same image through the chart renderWorker Deployment or the render-worker compose profile (both opt-in).'
   ),
   gap('service:infra/searxng.ts:Searxng', 'fef5f4ce5e094d32525bb4a13828a34b67ba75a38ab72c70e526ba908c31f049'),
   gap(
     'service:infra/subscriberFanout.ts:subscriberFanoutV2',
-    '93a5312a4a0ff8b50927169d7801ec022068b8f1c7aa5f6b75afff7f1c3451ba'
+    'f29c11fa648dba6ef9e277094defccd8058f3cdb3128b13520183f5cd49efde7'
   ),
   gap(
     'sesRule:infra/emailIngestion.ts:emailReceiptRule',
