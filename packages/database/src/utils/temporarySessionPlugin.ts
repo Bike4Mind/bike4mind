@@ -18,8 +18,11 @@ import {
  * An `_id: { $in: [...] }` list is a listing, not an open, so it is filtered too. A new list or
  * search path is therefore safe without knowing the mode exists.
  *
- * Writes: a temporary session can never hold a share. A save or update that grants one (users,
- * groups, isGlobalRead, isGlobalWrite) is refused here, under every route that writes sharing.
+ * Writes: a temporary session can never hold a share. A save, update or replace that grants one
+ * (users, groups, isGlobalRead, isGlobalWrite) is refused here. Hooked: save, updateOne,
+ * findOneAndUpdate, updateMany, replaceOne, findOneAndReplace. Not hooked: bulkWrite and insertMany,
+ * which also skip the save backstop below; no Session writer uses them, and a new one must check
+ * the mode itself.
  */
 export const TEMPORARY_SESSION_EXCLUSION = { retentionMode: { $ne: 'temporary' } } as const;
 
@@ -120,7 +123,7 @@ export function temporarySessionPlugin(schema: Schema): void {
     if (isShared(doc)) assertSessionNotTemporary(doc, 'share');
   });
 
-  schema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], async function () {
+  schema.pre(['updateOne', 'findOneAndUpdate', 'updateMany', 'replaceOne', 'findOneAndReplace'], async function () {
     if (!updateGrantsShare(this.getUpdate())) return;
     const temporary = await this.model
       .exists({ ...this.getFilter(), retentionMode: 'temporary' })
