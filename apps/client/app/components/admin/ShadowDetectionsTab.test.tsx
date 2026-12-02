@@ -22,6 +22,7 @@ const m = vi.hoisted(() => ({
   realWatch: false,
   advisory: { data: undefined } as { data?: { advisories: Record<string, unknown>[] } },
   assessments: [] as Record<string, unknown>[],
+  bulkPending: false,
 }));
 vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => m.advisory }));
 vi.mock('@client/app/hooks/data/shadowDetections', () => ({
@@ -162,7 +163,7 @@ vi.mock('./Users/List/UsersBulkActionDialog', () => ({
     <button
       data-testid={`bulk-dialog-stub-${type}`}
       onClick={() => {
-        onDone({ reason: initialReason?.note ?? '', pending: false });
+        onDone({ reason: initialReason?.note ?? '', pending: m.bulkPending });
         onClose();
       }}
     />
@@ -172,6 +173,7 @@ vi.mock('./Users/List/UsersBulkActionDialog', () => ({
 describe('ShadowDetectionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    m.bulkPending = false;
     window.localStorage.clear();
     m.search = {};
     m.verdictError = null;
@@ -1903,6 +1905,65 @@ describe('ShadowDetectionsTab case brief', () => {
           /The accounts were changed, but confirmed abuse was not recorded: network down/
         )
       ).toBeTruthy();
+    });
+
+    it('grades confirmed abuse when the bulk write goes to approval', async () => {
+      m.bulkPending = true;
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({ verdict: 'confirmed_abuse', reason: BRIEF_REASON })
+        )
+      );
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+    });
+
+    it('names the approval request when grading fails after the write went to approval', async () => {
+      m.bulkPending = true;
+      m.mutateAsync.mockRejectedValue(new Error('network down'));
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          /Submitted for approval, but confirmed abuse was not recorded: network down/
+        )
+      ).toBeTruthy();
+    });
+
+    it('grades the related detections confirmed abuse after the admin picked another verdict', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      m.bulkMutateAsync.mockResolvedValue({
+        graded: [detection({ verdict: 'confirmed_abuse' }), detection({ id: RELATED_ID, verdict: 'confirmed_abuse' })],
+        conflicts: [],
+        missing: [],
+        failed: [],
+      });
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST] }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
+      expect(screen.getByTestId('shadow-detection-apply-related-checkbox')).toBeChecked();
+      fireEvent.click(screen.getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() =>
+        expect(m.bulkMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: [
+              { id: DETECTION_ID, expectedRevision: 4 },
+              { id: RELATED_ID, expectedRevision: 2 },
+            ],
+            verdict: 'confirmed_abuse',
+          })
+        )
+      );
     });
 
     it('offers Contain with the domain for a block-domain recommendation', async () => {
