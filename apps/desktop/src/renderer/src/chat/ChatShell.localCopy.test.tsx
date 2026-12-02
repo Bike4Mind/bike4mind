@@ -179,7 +179,7 @@ describe('a synced web chat asks before continuing as a local copy', () => {
 
     await act(async () => el('local-copy-dialog-continue-btn')?.click());
 
-    expect(continueAsLocalCopy).toHaveBeenCalledWith(SYNCED);
+    expect(continueAsLocalCopy.mock.calls[0]?.[0]).toBe(SYNCED);
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: COPY, text: '/review this' }));
     expect(el('local-copy-dialog')).toBeNull();
     expect(JSON.parse(window.localStorage.getItem('b4m.chat.lastSession') ?? '{}')).toMatchObject({ id: COPY });

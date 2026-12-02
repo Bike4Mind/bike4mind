@@ -1040,7 +1040,8 @@ export interface DesktopApi {
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
     /** Copy a synced web chat into a new local conversation, leaving the synced one as it is. */
-    continueAsLocalCopy(sessionId: string): Promise<ContinueAsLocalCopyResult>;
+    /** `attachmentIds`: the refused send's files, copied into the new conversation. */
+    continueAsLocalCopy(sessionId: string, attachmentIds?: readonly string[]): Promise<ContinueAsLocalCopyResult>;
     /**
      * Ground a Code session that already exists: its first directory, or a different directory,
      * branch or workspace choice. Refused while the session is busy - see UpdateProjectResult.

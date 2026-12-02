@@ -1625,9 +1625,13 @@ export class ChatService {
    * Copy a synced web chat into a new local conversation with the same history, for what only
    * this machine can do (attachments, skills, folders, rewinds). The synced chat is not touched,
    * so it keeps following its web notebook. Refused while a reply is still being written, which
-   * would otherwise be copied half done.
+   * would otherwise be copied half done. `attachmentIds` are the refused send's files, which belong
+   * to the synced chat and are copied so the copy can send them.
    */
-  async continueAsLocalCopy(sessionId: string): Promise<ContinueAsLocalCopyResult> {
+  async continueAsLocalCopy(
+    sessionId: string,
+    attachmentIds: readonly string[] = []
+  ): Promise<ContinueAsLocalCopyResult> {
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -1640,6 +1644,7 @@ export class ChatService {
       title: localCopyTitle(session.title),
       messages: session.messages,
     });
+    await this.deps.attachments?.copyToSession(sessionId, copy.id, attachmentIds);
     return { ok: true, session: copy };
   }
 

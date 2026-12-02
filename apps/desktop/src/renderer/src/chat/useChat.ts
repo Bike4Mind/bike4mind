@@ -1044,6 +1044,8 @@ export interface ProjectBindingController {
 export interface LocalCopyRequest {
   sessionId: string;
   reason: LocalCopyReason;
+  /** The refused send's files, which belong to the synced chat until the copy is given its own. */
+  attachmentIds?: readonly string[];
   /** Redoes the action in the copy; resolves to what refused it there, or null. */
   replay?: (copyId: string) => Promise<string | null>;
   /** Puts back what the refusal took (the typed text) when the user keeps the synced chat. */
@@ -1771,6 +1773,7 @@ export function useConversation(
         setLocalCopy({
           sessionId,
           reason: result.localCopy,
+          ...(attachments.length > 0 ? { attachmentIds: attachments.map(attachment => attachment.id) } : {}),
           replay: async copyId => {
             const sent = await hostChat.sendMessage({ sessionId: copyId, ...turn });
             if (sent.ok) return null;
@@ -2228,7 +2231,7 @@ export function useConversation(
 
   const continueAsLocalCopy = useCallback(async (): Promise<ContinueAsLocalCopyResult> => {
     if (!localCopy) return { ok: false, error: 'There is nothing to continue.' };
-    const copy = await window.b4m.chat.continueAsLocalCopy(localCopy.sessionId);
+    const copy = await window.b4m.chat.continueAsLocalCopy(localCopy.sessionId, localCopy.attachmentIds);
     if (!copy.ok) return copy;
     setLocalCopy(null);
     const refused = localCopy.replay ? await localCopy.replay(copy.session.id) : null;

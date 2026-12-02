@@ -431,6 +431,21 @@ describe('ChatService linked web turns', () => {
       expect(await store.get(SESSION_ID)).toEqual(before);
     });
 
+    it("gives the copy its own copy of the refused send's files", async () => {
+      const attachmentStore = deps.attachments as AttachmentStore;
+      const [attachment] = (
+        await attachmentStore.add(SESSION_ID, [
+          { source: 'bytes', name: 'packing.txt', data: new TextEncoder().encode('passport') },
+        ])
+      ).attachments;
+      const refused = await service.send(SESSION_ID, 'check this', [attachment]);
+      expect(refused).toMatchObject({ ok: false, localCopy: 'attachment' });
+
+      const result = await service.continueAsLocalCopy(SESSION_ID, [attachment.id]);
+      if (!result.ok) throw new Error(result.error);
+      expect((await attachmentStore.read(result.session.id, attachment.id))?.toString()).toBe('passport');
+    });
+
     it('lets the copy do what the synced chat refused, on the local path', async () => {
       const result = await service.continueAsLocalCopy(SESSION_ID);
       if (!result.ok) throw new Error(result.error);
