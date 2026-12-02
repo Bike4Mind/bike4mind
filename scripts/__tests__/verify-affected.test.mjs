@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   forwardedConcurrency,
+  keepsFullCoverage,
   needsFullRun,
   packageOfFile,
   packagesReachedByForeignInputs,
@@ -13,6 +14,8 @@ import {
   readTurboJson,
   resolveForeignInput,
   selectAffected,
+  stampCovers,
+  stampFor,
   turboFilters,
 } from '../verify-affected.mjs';
 
@@ -155,8 +158,13 @@ describe('parseArgs', () => {
       lint: false,
       guards: true,
       dry: false,
+      skipIfVerified: false,
       turboArgs: ['--concurrency=4'],
     });
+  });
+
+  it('reads --skip-if-verified as its own flag, not a turbo arg', () => {
+    expect(parseArgs(['--skip-if-verified'])).toMatchObject({ skipIfVerified: true, turboArgs: [] });
   });
 
   it('turns the repo guards off with --no-guards only', () => {
@@ -195,6 +203,47 @@ describe('planRepoChecks', () => {
 
   it('hands the guards an empty base, never their own origin/main default, without a merge-base', () => {
     expect(planRepoChecks(parseArgs([]), undefined).guards).toEqual(['bash', ['scripts/repo-guards.sh', '--base', '']]);
+  });
+});
+
+describe('keepsFullCoverage', () => {
+  it('accepts turbo args that do not narrow the run', () => {
+    expect(keepsFullCoverage([])).toBe(true);
+    expect(keepsFullCoverage(['--concurrency', '4', '--continue', '--force', '--concurrency=2'])).toBe(true);
+  });
+
+  it('rejects anything else, such as a filter', () => {
+    expect(keepsFullCoverage(['--filter=@bike4mind/client'])).toBe(false);
+    expect(keepsFullCoverage(['--concurrency=4', '--only'])).toBe(false);
+  });
+});
+
+describe('stampCovers', () => {
+  const verify = parseArgs([]);
+  const prePush = parseArgs(rootPackage.scripts['pre-push'].split(' ').slice(2));
+  const stamp = stampFor(verify, 'tree-a', 'base-a');
+
+  it('lets the pre-push hook skip a tree that `pnpm verify` passed', () => {
+    expect(stampCovers(stamp, stampFor(prePush, 'tree-a', 'base-a'))).toBe(true);
+  });
+
+  it('reruns for a different tree or merge-base', () => {
+    expect(stampCovers(stamp, stampFor(prePush, 'tree-b', 'base-a'))).toBe(false);
+    expect(stampCovers(stamp, stampFor(prePush, 'tree-a', 'base-b'))).toBe(false);
+    expect(stampCovers(stampFor(verify, 'tree-a', undefined), stampFor(prePush, 'tree-a', 'base-a'))).toBe(false);
+  });
+
+  it('reruns when the stamp skipped a check the hook wants', () => {
+    const noGuards = stampFor(parseArgs(['--no-guards']), 'tree-a', 'base-a');
+    const testOnly = stampFor(parseArgs(['--tasks', 'test']), 'tree-a', 'base-a');
+    expect(stampCovers(noGuards, stampFor(prePush, 'tree-a', 'base-a'))).toBe(false);
+    expect(stampCovers(testOnly, stampFor(prePush, 'tree-a', 'base-a'))).toBe(false);
+  });
+
+  it('never trusts a missing or malformed stamp', () => {
+    const wanted = stampFor(prePush, 'tree-a', 'base-a');
+    expect(stampCovers(null, wanted)).toBe(false);
+    expect(stampCovers({ tree: 'tree-a', mergeBase: 'base-a', guards: true }, wanted)).toBe(false);
   });
 });
 

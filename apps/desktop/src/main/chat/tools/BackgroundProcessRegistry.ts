@@ -50,6 +50,8 @@ export interface StartRequest {
   cwd: string;
   roots: readonly string[];
   protectedPaths: readonly string[];
+  /** Run under the macOS sandbox, as approval routed it (sandboxRouting.ts). */
+  sandboxed?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
   wakeOnExit?: boolean;
 }
@@ -157,7 +159,9 @@ export class BackgroundProcessRegistry {
     this.enforceLimits(request.sessionId);
 
     const wrapped = wrapWithParentWatchdog(request.command);
-    const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd);
+    const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd, {
+      sandboxed: request.sandboxed,
+    });
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, new Date().toISOString());
 

@@ -409,6 +409,8 @@ export interface ToolContext {
    * the access token. A granted home folder would otherwise expose the vault to a shell command.
    */
   protectedPaths?: readonly string[];
+  /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
+  shellSandbox?: boolean;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -807,6 +809,8 @@ export interface ApprovalPrompt {
   repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
+  /** A shell command that will run under the macOS sandbox, for the approval log. */
+  sandboxed?: boolean;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that

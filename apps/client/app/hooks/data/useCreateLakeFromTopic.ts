@@ -67,7 +67,7 @@ export async function runTopicCreate(
       lakeId = created.id;
       lakeStatus = created.status;
       options.onLakeId?.(lakeId);
-      update({ lakeId, lakeStatus });
+      update({ lakeId, lakeSlug: created.slug, lakeStatus });
     }
 
     if (topic.goLive && lakeStatus !== 'active') {

@@ -42,6 +42,7 @@ import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -121,6 +122,7 @@ export class HostRuntime {
   readonly store: SessionStore;
   readonly access: AccessStore;
   readonly turnExtensions: TurnExtensionsPreference;
+  readonly shellSandbox: ShellSandboxPreference;
   readonly approvals: ApprovalGate;
   readonly approvalLog: ApprovalLog;
   readonly activity: SessionActivity;
@@ -208,6 +210,7 @@ export class HostRuntime {
       join(dataDirectory, 'approval-judge.json'),
       APPROVAL_JUDGE_OVERRIDE
     );
+    this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is
@@ -273,6 +276,7 @@ export class HostRuntime {
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
       approvalJudge: () => approvalJudge.read(),
+      shellSandbox: () => this.shellSandbox.read(),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
