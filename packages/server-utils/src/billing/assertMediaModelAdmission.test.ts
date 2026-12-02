@@ -12,14 +12,20 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   org: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
   userRepository: { findById: mocks.user },
-  adminSettingsRepository: { findOne: async () => null },
-  organizationRepository: { findById: mocks.org },
-  usageEventRepository: {},
 }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
+  adminSettingsRepository: { findOne: async () => null },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: mocks.org },
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: mocks.settings,
 }));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements: mocks.entitlements }));

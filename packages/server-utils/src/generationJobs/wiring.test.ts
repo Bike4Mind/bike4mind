@@ -94,6 +94,11 @@ vi.mock('@bike4mind/auth', async importOriginal => {
     },
   };
 });
+vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
+  getEffectiveLLMApiKeys: vi.fn(async () => ({})),
+  getEffectiveApiKey: vi.fn(async () => 'e-key'),
+}));
 vi.mock('../utils/sqs', () => ({ sendToQueue }));
 vi.mock('@bike4mind/database', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/database')>();
@@ -118,6 +123,10 @@ vi.mock('@bike4mind/utils', async importOriginal => {
     },
   };
 });
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap,
+}));
 
 import { adminSettingsRepository } from '@bike4mind/database';
 import { ImageModerationBlockedError } from '@bike4mind/utils/imageModeration';
