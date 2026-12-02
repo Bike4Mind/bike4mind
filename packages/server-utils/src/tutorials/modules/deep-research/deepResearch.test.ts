@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Quest } from '@bike4mind/database';
+import { resolveCoreTutorial } from '../../registry';
 import { deepResearchModule } from './module';
 import { DEEP_RESEARCH_PROMPT, DEEP_RESEARCH_STEPS } from './steps';
 import transcript from './transcript.json';
@@ -14,6 +15,10 @@ describe('the deep-research tutorial', () => {
         expect(text, step.id).not.toContain('!');
       }
     }
+  });
+
+  it('is gated on the Deep Research setting in the real registry', () => {
+    expect(resolveCoreTutorial('deep-research')?.requires).toEqual(['EnableDeepResearch']);
   });
 
   it('stays within two to four steps', () => {

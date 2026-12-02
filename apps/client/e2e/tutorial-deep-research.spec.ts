@@ -28,12 +28,12 @@ test.describe('deep research tutorial', () => {
     const adminToken = getTestUsers().admin.accessToken;
     const settings = await apiGetAdminSettings(request, adminToken);
     let allOn = true;
+    flipped = true;
     for (const flag of FLAGS) {
       prior.set(flag, settings.get(flag));
       if (settings.get(flag) !== true) allOn = false;
       await apiUpdateAdminSetting(request, adminToken, flag, true);
     }
-    flipped = true;
     if (allOn) return;
     test.setTimeout(SETTINGS_CACHE_TTL_MS + CACHE_MARGIN_MS + 30_000);
     await new Promise(resolve => setTimeout(resolve, SETTINGS_CACHE_TTL_MS + CACHE_MARGIN_MS));
@@ -42,7 +42,7 @@ test.describe('deep research tutorial', () => {
   test.afterAll(async ({ request }) => {
     if (!flipped) return;
     const adminToken = getTestUsers().admin.accessToken;
-    for (const flag of FLAGS) await apiUpdateAdminSetting(request, adminToken, flag, prior.get(flag) ?? false);
+    for (const [flag, value] of prior) await apiUpdateAdminSetting(request, adminToken, flag, value ?? false);
   });
 
   const card = (page: Page) => page.getByTestId('tutorial-coach-card');

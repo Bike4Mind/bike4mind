@@ -96,8 +96,10 @@ const specProjects = [
     skipWarmup: true,
   },
   // Plays a recorded Deep Research run only, so it makes no model call and starts no job.
+  // Runs after tutorial-basics because both specs flip the global EnableCoreTutorials setting.
   {
     name: 'tutorial-deep-research',
+    after: ['tutorial-basics'],
     setupMatch: /(?:^|\/)tutorial-deep-research\.setup\.ts$/,
     testMatch: /(?:^|\/)tutorial-deep-research\.spec\.ts$/,
     auth: './e2e/.auth/tutorial-deep-research-user.json',
@@ -300,15 +302,17 @@ const config = defineConfig({
       ],
     },
     // Per-spec test projects (each depends only on its own setup)
-    ...specProjects.map(({ name, testMatch, auth }) => ({
-      name,
-      use: {
-        ...devices['Desktop Chrome'],
-        storageState: auth,
-      },
-      dependencies: [`setup-${name}`],
-      testMatch: [testMatch],
-    })),
+    ...specProjects.map(
+      ({ name, testMatch, auth, after }: { name: string; testMatch: RegExp; auth: string; after?: string[] }) => ({
+        name,
+        use: {
+          ...devices['Desktop Chrome'],
+          storageState: auth,
+        },
+        dependencies: [`setup-${name}`, ...(after ?? [])],
+        testMatch: [testMatch],
+      })
+    ),
     // Model discovery for the CI full-matrix job (AI_LATENCY_RUN only). Reuses the
     // short-answers test user/auth so it sees the same modal a latency spec would.
     ...(process.env.AI_LATENCY_RUN === 'true'
