@@ -320,6 +320,10 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/analytics/log-event.ts', []],
   ['apps/client/pages/api/analytics/visit.ts', []],
   ['apps/client/pages/api/analytics/page.ts', []],
+  // Shared modules that many routes import for one helper: the pinned fetch and the LLM backends load at first use.
+  ['packages/server-utils/src/utils/ssrfProtection.ts', []],
+  ['packages/server-utils/src/services/operationsModelService.ts', []],
+  ['b4m-core/services/src/userApiKeyService/index.ts', []],
 ];
 
 describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = []) => {
