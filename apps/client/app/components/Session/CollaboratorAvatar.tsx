@@ -3,7 +3,7 @@ import { Avatar } from '@mui/joy';
 import type { SxProps } from '@mui/joy/styles/types';
 import type { Collaborator } from '@client/app/hooks/useCollaborator';
 
-const FONT_PX = { 20: 8.5, 26: 10, 34: 12 } as const;
+const FONT_PX = { 20: 8.5, 26: 10, 28: 10.5, 34: 12 } as const;
 
 /** A person's face in their own colour, the same wherever a shared notebook shows them. */
 const CollaboratorAvatar: FC<{
