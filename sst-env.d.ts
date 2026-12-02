@@ -260,22 +260,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "OPTIHASHI_API_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_API_URL": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET_PREVIOUS": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "ChatCompletion": {
       "type": "sst.aws.Service"
       "url": string

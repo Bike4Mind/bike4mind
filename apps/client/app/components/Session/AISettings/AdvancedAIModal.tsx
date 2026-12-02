@@ -1869,6 +1869,14 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
   const detailsBackButtonRef = useRef<HTMLButtonElement>(null);
   // The count keys the status node so an identical repeat message remounts and is re-announced.
   const [selectionAnnouncement, setSelectionAnnouncement] = useState<{ text: string; count: number } | null>(null);
+
+  // The store flag can be flipped from outside (e.g. the tutorial), which skips handleDetailsClose.
+  useEffect(() => {
+    if (!modelDetailsOpen) {
+      setDetailsModel(null);
+      setSelectionAnnouncement(null);
+    }
+  }, [modelDetailsOpen]);
   const handleUseShownModel = (shown: ModelInfo) => {
     if (handleModelSelection(shown.id)) {
       setSelectionAnnouncement(previous => ({ text: `Now using ${shown.name}`, count: (previous?.count ?? 0) + 1 }));

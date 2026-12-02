@@ -24,7 +24,6 @@ import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
   ChatArtifactPublishRequest,
-  ChatSessionStatusEvent,
   ChatStreamEvent,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
@@ -131,7 +130,6 @@ import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
@@ -349,9 +347,6 @@ export function registerChat(
   /** What the local host reports as its version and how it hears of Desktop's sign-in changes. */
   localHost: { version: string; onAuthStateChanged(listener: (state: AuthState) => void): () => void },
   hooks: Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-    observeStream?(event: ChatStreamEvent): void;
-    /** Every session status push, as the renderers get it; main's needs-you watch reads these. */
-    observeSessionStatus?(event: ChatSessionStatusEvent): void;
     /** Revoking a model-pull grant in Settings stops that download; true once it no longer runs. */
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
@@ -563,7 +558,6 @@ export function registerChat(
     sessionSummary: summary => logDownstream('session/summaryChanged', summary),
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
-      hooks.observeSessionStatus?.(event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
       // starting or ending re-sends 'done' without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
@@ -591,7 +585,6 @@ export function registerChat(
     events,
     machine: {
       browser,
-      screen: desktopScreenCapturer(environment.appName),
       model: modelViews,
       prepareImage: prepareToolImage,
     },
@@ -617,9 +610,9 @@ export function registerChat(
       pullRequests: () => pullRequests,
       local,
       artifacts,
+      modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
     },
     hooks: {
-      observeStream: hooks.observeStream,
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
@@ -802,9 +795,6 @@ export function registerChat(
       announce: () => send(IPC_CHANNELS.chatModelsChanged, undefined),
     }),
   });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPinned, (_event, sessionId: string, pinned: boolean) =>
-    service.setSessionPinned(sessionId, pinned)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSetSessionOrchestratorLabel, (_event, sessionId: string, label: unknown) => {
     if (!isOrchestratorLabel(label)) throw new Error(`Unknown orchestrator label: ${String(label)}`);
     return service.setSessionOrchestratorLabel(sessionId, label);
@@ -997,10 +987,6 @@ export function registerChat(
     service.loopCommand(sessionId, args)
   );
   ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
-    service.compactContext(sessionId, focus ?? '')
-  );
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );

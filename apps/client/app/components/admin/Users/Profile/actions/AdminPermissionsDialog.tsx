@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import { Checkbox, Stack, Typography } from '@mui/joy';
 import {
   ADMIN_PERMISSIONS,
-  EXPLICIT_ONLY_ADMIN_PERMISSIONS,
   hasAdminPermission,
-  isExplicitOnlyAdminPermission,
+  isHolderGrantedAdminPermission,
   sortAdminPermissions,
   sortAdminRoleIds,
   type AdminPermissionId,
@@ -16,7 +15,7 @@ import { useAdminUserPermissionsUpdate } from './useAdminUserPermissionsUpdate';
 import type { ProfileDialogProps } from './profileActions';
 import { ADMIN_PERMISSION_LABELS, displayName } from '../userProfileModel';
 import {
-  UNHELD_EXPLICIT_ONLY_HINT,
+  UNHELD_HOLDER_GRANTED_HINT,
   describeProvenance,
   permissionProvenance,
   roleGrantBlockedReason,
@@ -39,9 +38,8 @@ const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
 /**
  * Delegated admin access: the roles a user holds plus direct grants for one-off exceptions. Super
- * Admin is a role and stays in Change role; a Super Admin already holds every other permission, so for one
- * this edits only the permissions that role does not imply (EXPLICIT_ONLY_ADMIN_PERMISSIONS). The server
- * refuses self-changes.
+ * Admin is a role and stays in Change role; a Super Admin already holds every permission, so for one this only
+ * lists what they hold. The server refuses self-changes.
  */
 export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onClose, onAudit }) => {
   const { currentUser } = useUser();
@@ -64,7 +62,6 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
   const superAdmin = !!user.isAdmin;
   // A Super Admin's roles add nothing, so they are neither shown nor sent.
   const sendsRoles = rolesReady && !superAdmin;
-  const listed: readonly AdminPermissionId[] = superAdmin ? EXPLICIT_ONLY_ADMIN_PERMISSIONS : ADMIN_PERMISSIONS;
   const rolesUnchanged = !sendsRoles || sameSet(roleIds, beforeRoleIds);
   const unchanged = sameSet(selected, before) && rolesUnchanged;
   const effective = permissionProvenance(selected, roleIds, roles);
@@ -99,7 +96,7 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
       title="Edit admin access"
       description={
         superAdmin
-          ? `${displayName(user)} is a Super Admin and holds every permission except these, which are only ever granted directly.`
+          ? `${displayName(user)} is a Super Admin and holds every permission. Change their role to limit their access.`
           : `Delegated access for ${displayName(user)}. Roles and direct permissions each open part of the admin area without making them a Super Admin.`
       }
       reasonPresets={ADMIN_REASON_PRESETS.permissionsChange}
@@ -110,7 +107,7 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
           ? 'You cannot change your own admin permissions.'
           : unchanged
             ? superAdmin
-              ? 'Change a permission first.'
+              ? 'A Super Admin already holds every permission.'
               : 'Change a role or permission first.'
             : null
       }
@@ -184,62 +181,66 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
           )}
         </Stack>
       )}
-      <Stack gap={1.25} data-testid="admin-permissions-dialog-list">
-        <SectionLabel>Direct permissions</SectionLabel>
-        {listed.map(id => {
-          // Only a holder can grant or revoke an explicit-only permission (assertCanChangeExplicitOnlyPermissions).
-          const unheld = isExplicitOnlyAdminPermission(id) && !hasAdminPermission(currentUser, id);
-          return (
-            <Checkbox
-              key={id}
-              checked={selected.includes(id)}
-              disabled={isSelf || unheld}
-              onChange={event => toggle(id, event.target.checked)}
-              label={
-                <Stack>
-                  <Typography level="body-sm" fontWeight="md">
-                    {ADMIN_PERMISSION_LABELS[id].label}
-                  </Typography>
-                  <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-                    {ADMIN_PERMISSION_LABELS[id].description}
-                  </Typography>
-                  {unheld && (
-                    <Typography
-                      level="body-xs"
-                      sx={{ color: 'admin.inkMuted' }}
-                      data-testid={`admin-permissions-dialog-${testIdOf(id)}-unheld`}
-                    >
-                      {UNHELD_EXPLICIT_ONLY_HINT}
+      {!superAdmin && (
+        <Stack gap={1.25} data-testid="admin-permissions-dialog-list">
+          <SectionLabel>Direct permissions</SectionLabel>
+          {ADMIN_PERMISSIONS.map(id => {
+            // Only a holder can grant or revoke a holder-granted permission (assertCanChangeHolderGrantedPermissions).
+            const unheld = isHolderGrantedAdminPermission(id) && !hasAdminPermission(currentUser, id);
+            return (
+              <Checkbox
+                key={id}
+                checked={selected.includes(id)}
+                disabled={isSelf || unheld}
+                onChange={event => toggle(id, event.target.checked)}
+                label={
+                  <Stack>
+                    <Typography level="body-sm" fontWeight="md">
+                      {ADMIN_PERMISSION_LABELS[id].label}
                     </Typography>
-                  )}
-                </Stack>
-              }
-              data-testid={`admin-permissions-dialog-${testIdOf(id)}-checkbox`}
-            />
-          );
-        })}
-      </Stack>
-      <Stack gap={0.5} data-testid="admin-permissions-dialog-effective">
-        <SectionLabel>Effective permissions</SectionLabel>
-        {effective.length === 0 ? (
-          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-            None
-          </Typography>
-        ) : (
-          effective.map(entry => (
-            <Typography
-              key={entry.id}
-              level="body-xs"
-              data-testid={`admin-permissions-dialog-effective-${testIdOf(entry.id)}`}
-            >
-              {ADMIN_PERMISSION_LABELS[entry.id].label}{' '}
-              <Typography component="span" sx={{ color: 'admin.inkMuted' }}>
-                ({describeProvenance(entry)})
-              </Typography>
+                    <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+                      {ADMIN_PERMISSION_LABELS[id].description}
+                    </Typography>
+                    {unheld && (
+                      <Typography
+                        level="body-xs"
+                        sx={{ color: 'admin.inkMuted' }}
+                        data-testid={`admin-permissions-dialog-${testIdOf(id)}-unheld`}
+                      >
+                        {UNHELD_HOLDER_GRANTED_HINT}
+                      </Typography>
+                    )}
+                  </Stack>
+                }
+                data-testid={`admin-permissions-dialog-${testIdOf(id)}-checkbox`}
+              />
+            );
+          })}
+        </Stack>
+      )}
+      {!superAdmin && (
+        <Stack gap={0.5} data-testid="admin-permissions-dialog-effective">
+          <SectionLabel>Effective permissions</SectionLabel>
+          {effective.length === 0 ? (
+            <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+              None
             </Typography>
-          ))
-        )}
-      </Stack>
+          ) : (
+            effective.map(entry => (
+              <Typography
+                key={entry.id}
+                level="body-xs"
+                data-testid={`admin-permissions-dialog-effective-${testIdOf(entry.id)}`}
+              >
+                {ADMIN_PERMISSION_LABELS[entry.id].label}{' '}
+                <Typography component="span" sx={{ color: 'admin.inkMuted' }}>
+                  ({describeProvenance(entry)})
+                </Typography>
+              </Typography>
+            ))
+          )}
+        </Stack>
+      )}
       {!sameSet(selected, before) && (
         <Typography level="body-xs" data-testid="admin-permissions-dialog-preview">
           Direct: {describeSet(before)} {'\u2192'} {describeSet(selected)}

@@ -61,15 +61,10 @@ const SHARED_AGENT_EXECUTOR_CONFIG = {
     ...DEFAULT_LAMBDA_ENVIRONMENT,
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
+    // Read as plain env by a premium tool on the agent path, as on the chat path (infra/chatCompletion.ts).
+    OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value,
     // Personal sst dev stages serve files via the local proxy (apps/client/pages/api/app-files/serve); deployed stages use the real distribution.
     NEXT_PUBLIC_CDN_URL: cdnUrlForLambdaEnv(),
-    // Instance-service dataset seam, consumed by optihashi_decompose. It reads these as
-    // plain env (linking alone only exposes SST_RESOURCE_*), so the agent path needs the
-    // same explicit wiring as the chat path (infra/chatCompletion.ts) — without it, agent
-    // mode always degrades to LLM formulation even where the dataset service is live. Both
-    // default 'not-configured' (inert until ops sets them).
-    OPTIHASHI_INSTANCE_SERVICE_URL: secrets.OPTIHASHI_INSTANCE_SERVICE_URL.value,
-    OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value,
     // Internal SearXNG (infra/searxng.ts), only where it is deployed. The agent path's
     // web_search/deep_research tools need the same explicit wiring as the chat path
     // (infra/chatCompletion.ts) -- without it, agent-mode web search never sees the backup

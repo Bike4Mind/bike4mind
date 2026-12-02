@@ -1831,45 +1831,47 @@ function declaredModelNames(pkg) {
 
 // Premium packages can classify their own models for data-subject erasure and export
 // (b4mContributions.dataSubjectRegistryExport -> a module whose import registers the package's
-// mongoose models and which exports `dataSubjectRegistry: ContributedDataHolderRegistry`).
-// packages/server-utils/src/dataSubject/registry/index.ts statically imports this file, so it must exist in BOTH forms.
+// mongoose models and which exports `dataSubjectRegistry: ContributedDataHolderRegistry`), and name
+// per-user storage folders for the same (b4mContributions.dataSubjectStoragePrefixesExport -> a module
+// exporting `dataSubjectStoragePrefixes: readonly ContributedStoragePrefix[]`; it may be the same module).
+// packages/server-utils/src/dataSubject/registry/index.ts and dataSubject/storagePrefixes.ts statically import
+// this file, so it must exist in BOTH forms.
 // One entry per package, not a spread, so the registry merge sees a model two packages both claim.
 function generateDataSubjectRegistry(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumDataSubjectRegistry.generated.ts');
-  const typeImport = `import type { ContributedDataHolderRegistry } from '../dataSubject/types';`;
-  const declaration = 'export const premiumDataSubjectRegistries: readonly ContributedDataHolderRegistry[]';
+  const typeImport = `import type { ContributedDataHolderRegistry, ContributedStoragePrefix } from '../dataSubject/types';`;
 
   const modelNames = [...new Set(packages.flatMap(p => [...declaredModelNames(p)]))].sort();
   const modelNamesDeclaration = `export const premiumDeclaredModelNames: readonly string[] = ${JSON.stringify(modelNames)};\n`;
 
-  const contributors = packages.filter(p => p.contributions.dataSubjectRegistryExport);
-
-  if (contributors.length === 0) {
-    writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\n${declaration} = [];\n\n${modelNamesDeclaration}`);
-    return;
-  }
-
-  contributors.forEach(p =>
-    assertModuleSpecifier(p.contributions.dataSubjectRegistryExport, p.name, 'dataSubjectRegistryExport')
+  const imports = [];
+  const declare = (key, exportName, alias, declaration) => {
+    const contributors = packages.filter(p => p.contributions[key]);
+    contributors.forEach(p => assertModuleSpecifier(p.contributions[key], p.name, key));
+    contributors.forEach((p, i) => {
+      const spec = relativeOverlayImport(p, p.contributions[key], key, outPath);
+      imports.push(`import { ${exportName} as ${alias}${i} } from '${spec}';`);
+    });
+    if (contributors.length === 0) return `${declaration} = [];\n`;
+    return `${declaration} = [\n${contributors.map((_, i) => `  ${alias}${i}`).join(',\n')}\n];\n`;
+  };
+  const registries = declare(
+    'dataSubjectRegistryExport',
+    'dataSubjectRegistry',
+    'registry',
+    'export const premiumDataSubjectRegistries: readonly ContributedDataHolderRegistry[]'
+  );
+  const prefixes = declare(
+    'dataSubjectStoragePrefixesExport',
+    'dataSubjectStoragePrefixes',
+    'prefixes',
+    'export const premiumDataSubjectStoragePrefixes: readonly (readonly ContributedStoragePrefix[])[]'
   );
 
-  const imports = contributors
-    .map((p, i) => {
-      const spec = relativeOverlayImport(
-        p,
-        p.contributions.dataSubjectRegistryExport,
-        'dataSubjectRegistryExport',
-        outPath
-      );
-      return `import { dataSubjectRegistry as registry${i} } from '${spec}';`;
-    })
-    .join('\n');
-
-  const items = contributors.map((_, i) => `  registry${i}`).join(',\n');
-
+  const importBlock = imports.length ? `\n${imports.join('\n')}` : '';
   writeFile(
     outPath,
-    `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${declaration} = [\n${items}\n];\n\n${modelNamesDeclaration}`
+    `${GENERATED_BANNER}\n${typeImport}${importBlock}\n\n${registries}\n${prefixes}\n${modelNamesDeclaration}`
   );
 }
 
