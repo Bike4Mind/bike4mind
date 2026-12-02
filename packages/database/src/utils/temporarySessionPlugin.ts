@@ -16,7 +16,8 @@ import {
  *   - names `retentionMode` itself (the caller has taken the decision over), or
  *   - sets the `includeTemporary` option (deletion, purge and data-subject paths that must reach every row).
  * An `_id: { $in: [...] }` list is a listing, not an open, so it is filtered too. A new list or
- * search path is therefore safe without knowing the mode exists.
+ * search path is therefore safe without knowing the mode exists. Artifacts made in a temporary
+ * session reuse the same read rule (excludeTemporaryReads, applied in ArtifactModel).
  *
  * Writes: a temporary session can never hold a share. A save, update or replace that grants one
  * (users, groups, isGlobalRead, isGlobalWrite) is refused here. Hooked: save, updateOne,
@@ -36,10 +37,45 @@ function pinsOneSession(filter: Record<string, unknown>): boolean {
   return typeof id === 'string' || id instanceof mongoose.Types.ObjectId;
 }
 
-export function shouldExcludeTemporary(filter: Record<string, unknown>, options: Record<string, unknown>): boolean {
+type OpensOne = (filter: Record<string, unknown>) => boolean;
+
+export function shouldExcludeTemporary(
+  filter: Record<string, unknown>,
+  options: Record<string, unknown>,
+  opensOne: OpensOne = pinsOneSession
+): boolean {
   if (options[INCLUDE_TEMPORARY_SESSIONS_OPTION] === true) return false;
   if ('retentionMode' in filter) return false;
-  return !pinsOneSession(filter);
+  return !opensOne(filter);
+}
+
+/**
+ * The read half of this plugin, shared with the Artifact model: hides `retentionMode: 'temporary'`
+ * rows from every read unless `opensOne(filter)` says the read opens one row (or one chat).
+ */
+export function excludeTemporaryReads(schema: Schema, opensOne: OpensOne): void {
+  for (const op of READ_OPS) {
+    schema.pre(op, function () {
+      if (
+        shouldExcludeTemporary(
+          this.getFilter() as Record<string, unknown>,
+          this.getOptions() as Record<string, unknown>,
+          opensOne
+        )
+      ) {
+        this.where(TEMPORARY_SESSION_EXCLUSION);
+      }
+    });
+  }
+
+  schema.pre('aggregate', function () {
+    if (this.options?.[INCLUDE_TEMPORARY_SESSIONS_OPTION] === true) return;
+    const pipeline = this.pipeline();
+    // These stages must stay first in a pipeline, so the exclusion goes right after them.
+    const first = pipeline[0];
+    const at = first && FIRST_ONLY_STAGES.some(stage => stage in first) ? 1 : 0;
+    pipeline.splice(at, 0, { $match: TEMPORARY_SESSION_EXCLUSION } as PipelineStage.Match);
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,27 +123,7 @@ function isShared(doc: ShareState): boolean {
 }
 
 export function temporarySessionPlugin(schema: Schema): void {
-  for (const op of READ_OPS) {
-    schema.pre(op, function () {
-      if (
-        shouldExcludeTemporary(
-          this.getFilter() as Record<string, unknown>,
-          this.getOptions() as Record<string, unknown>
-        )
-      ) {
-        this.where(TEMPORARY_SESSION_EXCLUSION);
-      }
-    });
-  }
-
-  schema.pre('aggregate', function () {
-    if (this.options?.[INCLUDE_TEMPORARY_SESSIONS_OPTION] === true) return;
-    const pipeline = this.pipeline();
-    // These stages must stay first in a pipeline, so the exclusion goes right after them.
-    const first = pipeline[0];
-    const at = first && FIRST_ONLY_STAGES.some(stage => stage in first) ? 1 : 0;
-    pipeline.splice(at, 0, { $match: TEMPORARY_SESSION_EXCLUSION } as PipelineStage.Match);
-  });
+  excludeTemporaryReads(schema, pinsOneSession);
 
   schema.pre('save', function () {
     // Backstop for writers that bypass sessionService.createSession (imports, direct repository
