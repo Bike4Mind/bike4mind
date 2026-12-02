@@ -674,6 +674,18 @@ const DLQ_REGISTRY = [
     describe: noEntity,
   },
   {
+    label: 'detection-clear-case-digest',
+    displayName: 'Detection Clear-Case Digest',
+    application: 'Security',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed daily detection clear-case digest invocations for inspection.',
+    replayNote:
+      "No SQS replay destination. Each run covers the 24h before its scheduled time, so a failed day's cases are not in the next digest: review them on the Detections page.",
+    owner: 'Security ops',
+    describe: noEntity,
+  },
+  {
     label: 'image-moderation-review-sweep',
     displayName: 'Image Moderation Review Sweep',
     application: 'Moderation',

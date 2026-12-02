@@ -1,4 +1,5 @@
 import {
+  SHADOW_DETECTION_DETECTOR_PARAM,
   SHADOW_DETECTION_VERDICTS,
   SHADOW_DETECTORS,
   type ShadowDetectionListQuery,
@@ -10,7 +11,7 @@ import {
 export const SHADOW_DETECTION_SEARCH_KEYS = {
   query: 'detectionQuery',
   view: 'detectionView',
-  filters: { detector: 'detectionDetector', verdict: 'detectionVerdict' },
+  filters: { detector: SHADOW_DETECTION_DETECTOR_PARAM, verdict: 'detectionVerdict' },
 } as const;
 export const CAMPAIGN_WATCH_SEARCH_PARAM = 'campaignWatch';
 export const SHADOW_DETECTION_TAB_PARAMS = [

@@ -921,6 +921,14 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/signupGrantHeldReleaseDeadLetter.ts:signupGrantHeldReleaseDlq',
     '1856afc8013710101dc260617d02b2feca7f30a05c0a2444f823a5e1ae6b21c8'
   ),
+  broker(
+    'queue:infra/detectionClearCaseDigestDeadLetter.ts:detectionClearCaseDigestDlq',
+    '3a756ce3b8b87bdfd603dd6a8bc3adee3014b79e655ce44623c80a5963963511'
+  ),
+  gap(
+    'schedule:infra/cron.ts:detectionClearCaseDigest',
+    '62d6dd7ff479d3dc2d15ebddd813dee009a6744bcfe7aedbe7272301dec8f369'
+  ),
   gap(
     'schedule:infra/cron.ts:accountCampaignSweep',
     'fbf102bff1f9fb5a03579c16cfb667e3fa6ac242a68535d2e33de491e50def17',

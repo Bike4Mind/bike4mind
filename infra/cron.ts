@@ -40,6 +40,7 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
 import './imageModerationReviewSweep';
@@ -656,6 +657,44 @@ const adminAuditAlertsCron = runsScheduledJobs
       },
     })
   : undefined;
+
+// Detection Clear-Case Digest - posts ungraded detections whose case brief concludes likely abuse to the
+// security Slack webhook (AdminSettings SlackSecurityAlertsWebhookUrl; unset = off) once a day. A failed
+// post or a degraded brief build throws into the DLQ; the next run does not re-cover that day, so its
+// cases are reviewed on the Detections page. APP_URL builds the Detections links.
+const detectionClearCaseDigest =
+  runsScheduledJobs && detectionClearCaseDigestDeadLetter
+    ? new sst.aws.Cron('detectionClearCaseDigest', {
+        schedule: 'cron(0 15 * * ? *)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/detectionClearCaseDigest.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          retries: 0,
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+          },
+          permissions: [detectionClearCaseDigestDeadLetter.sendPermission],
+          transform: detectionClearCaseDigestDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...detectionClearCaseDigestDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (detectionClearCaseDigest && detectionClearCaseDigestDeadLetter) {
+  detectionClearCaseDigestDeadLetter.allowRules([$util.output(detectionClearCaseDigest)]);
+}
 
 // OAuth Abuse Auto-Block - blocks IPs whose failed OAuth sign-ins reach the admin-set threshold, with
 // escalating durations. The admin evaluate endpoint runs the same code on demand.

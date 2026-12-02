@@ -280,6 +280,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         tab: AdminTab.ShadowDetections,
         label: 'Detections',
         testid: 'admin-shadow-detections-btn',
+        badge: 'likelyAbuseDetections',
       },
       {
         Icon: Gavel,
