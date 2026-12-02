@@ -245,4 +245,11 @@ export {
   findFunctionRecipientContract,
   getFunctionCallSummaryContract,
 } from './contracts/functionsAuthoring.contract';
+export {
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
+  INSTALLED_APP_CONTRACTS,
+} from './contracts/installedApps.contract';
 export { CONTRACTS } from './contracts';

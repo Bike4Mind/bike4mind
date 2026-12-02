@@ -56,6 +56,10 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
   const [loading, setLoading] = useState(false);
   const [lakeLoading, setLakeLoading] = useState(false);
   const { t } = useTranslation();
+  const addButtonLabel =
+    selectedCount > 0
+      ? t(addButtonLabelKey ?? 'file_browser.add_files_to_notebook', { count: selectedCount })
+      : t('file_browser.add_files');
 
   async function handleTagging(tag: IFileTag) {
     setLoading(true);
@@ -515,6 +519,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
       {/* Add Files Button */}
       <Button
         data-testid="file-browser-add-files-btn"
+        aria-label={addButtonLabel}
         onClick={onAdd}
         disabled={selectedCount === 0}
         sx={{
@@ -556,9 +561,7 @@ const FileBrowserActions: FC<FileBrowserActionsProps> = ({
       >
         <Add sx={{ strokeWidth: '2' }} />
         <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
-          {selectedCount > 0
-            ? t(addButtonLabelKey ?? 'file_browser.add_files_to_notebook', { count: selectedCount })
-            : t('file_browser.add_files')}
+          {addButtonLabel}
         </Box>
       </Button>
     </Box>
