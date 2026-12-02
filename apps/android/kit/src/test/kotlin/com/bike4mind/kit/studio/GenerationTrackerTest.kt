@@ -72,7 +72,7 @@ class GenerationTrackerTest {
     }
 
     @Test
-    fun pollingStopsAfterTheWindow() = runTest {
+    fun aGenerationStillRunningAfterTheWindowStopsTrackingAndCanBeDismissed() = runTest {
         val tracker = tracker()
         tracker.track(handle())
         advanceTimeBy(GenerationTracker.POLL_WINDOW_MILLIS + 60_000)
@@ -88,6 +88,21 @@ class GenerationTrackerTest {
         runCurrent()
         assertTrue(tracker.generations.value.isEmpty())
         assertTrue(store.handles.isEmpty())
+    }
+
+    @Test
+    fun aResumedGenerationOlderThanTheWindowIsPolledOnceForItsOutcome() = runTest {
+        advanceTimeBy(GenerationTracker.POLL_WINDOW_MILLIS + 10 * 60_000)
+        store.handles = listOf(handle(startedAt = 0))
+        api.statuses["j1"] = mutableListOf(GenerationStatus(GenerationPhase.Succeeded, "https://cdn.example.test/v.mp4", "f1"))
+        val tracker = tracker()
+
+        tracker.resume()
+        advanceTimeBy(2_001)
+
+        assertEquals(1, api.statusCalls.size)
+        assertEquals(GenerationPhase.Succeeded, tracker.generations.value.single().phase)
+        assertEquals(1, tracker.succeededCount.value)
     }
 
     @Test

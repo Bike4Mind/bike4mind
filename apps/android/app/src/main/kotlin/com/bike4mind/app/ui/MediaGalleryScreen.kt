@@ -78,18 +78,18 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
     val create = graph.studioCreate(viewModelScope).also { it.loadModels() }
     val generations = graph.generations.also { it.resume() }
 
-    /** Set when the last cancel was refused; cleared by the next one. */
-    val cancelFailed = MutableStateFlow(false)
+    /** The generation whose last cancel was refused; the error shows only while that one is still running. */
+    val cancelFailedId = MutableStateFlow<String?>(null)
 
     fun cancel(generation: TrackedGeneration) {
         viewModelScope.launch {
-            cancelFailed.value = try {
+            cancelFailedId.value = try {
                 generations.cancel(generation.id)
-                false
+                null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (refused: Exception) {
-                true
+                generation.id
             }
         }
     }
@@ -181,7 +181,8 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     val create by model.create.state.collectAsStateWithLifecycle()
     val generations by model.generations.generations.collectAsStateWithLifecycle()
     val succeeded by model.generations.succeededCount.collectAsStateWithLifecycle()
-    val cancelFailed by model.cancelFailed.collectAsStateWithLifecycle()
+    val cancelFailedId by model.cancelFailedId.collectAsStateWithLifecycle()
+    val cancelFailed = generations.any { it.id == cancelFailedId && !it.phase.isTerminal }
     var showsSettings by rememberSaveable { mutableStateOf(false) }
     // Something new landed: show it. Saved so a rotation does not refresh again.
     var seenSucceeded by rememberSaveable { mutableIntStateOf(succeeded) }

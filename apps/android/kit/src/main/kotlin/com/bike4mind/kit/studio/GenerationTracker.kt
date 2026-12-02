@@ -87,7 +87,8 @@ data class TrackedGeneration(
 
 /**
  * Follows every generation started from Studio until it settles, by polling on a backoff. Polling stops at a
- * terminal phase or after [POLL_WINDOW_MILLIS], so a job the server lost cannot poll forever. Twin of apps/ios
+ * terminal phase or after [POLL_WINDOW_MILLIS]. Local expiry stops tracking without inventing a remote outcome,
+ * and the tile can be dismissed. Twin of apps/ios
  * B4MKit/Studio/GenerationTracker.swift, without its realtime `generation_job_updated` listener: the Android socket
  * carries chat frames only, so a tile can lag a finished job by up to one poll delay.
  */

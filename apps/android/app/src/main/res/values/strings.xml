@@ -172,6 +172,7 @@
     <string name="studio_failure_spend_cap">This would go over your spending limit.</string>
     <string name="studio_failure_blocked">This request was blocked by the content policy. Try a different prompt.</string>
     <string name="studio_failure_model">That model isn\'t available right now. Pick another one.</string>
+    <string name="studio_prompt_length">%1$d of %2$d characters</string>
     <string name="studio_failure_other">Something went wrong while creating this. Try again.</string>
     <string name="studio_tile_description">%1$s: %2$s, %3$s</string>
     <string name="studio_tile_queued">Queued</string>
