@@ -66,19 +66,22 @@ export const ABUSE_CONTROL_EXTERNAL_LEVERS: readonly ExternalLever[] = [
     group: 'traffic',
     name: 'emergency-ip-block',
     kind: 'waf',
-    where: 'WAF rule and IP set in infra/waf.ts. Runtime edits are made on the web ACL, not here.',
+    where:
+      'On a stage with its own web ACL, the rule and IP set come from infra/waf.ts. Stages that attach an external ACL (WAF_WEB_ACL_NAME, including production) define it on that ACL.',
   },
   {
     group: 'traffic',
     name: 'WAF_BLOCKED_IPS',
     kind: 'env',
-    where: 'Deploy variable that only seeds the emergency block set on first create (infra/waf.ts).',
+    where:
+      'Deploy variable that only seeds the emergency block set on first create (infra/waf.ts). Stage-owned ACLs only: it has no effect where WAF_WEB_ACL_NAME is set; edit the external ACL there.',
   },
   {
     group: 'traffic',
     name: 'WAF_RATE_EXEMPT_IPS',
     kind: 'env',
-    where: 'Deploy variable that only seeds the rate-limit exempt set on first create (infra/waf.ts).',
+    where:
+      'Deploy variable applied to the rate-limit exempt set on every deploy (infra/waf.ts), so edits made on the web ACL are overwritten. Stage-owned ACLs only: it has no effect where WAF_WEB_ACL_NAME is set.',
   },
   {
     group: 'traffic',
