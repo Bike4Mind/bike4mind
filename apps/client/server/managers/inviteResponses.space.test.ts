@@ -76,7 +76,7 @@ vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   fabFileRepository: db.fabFileRepository,
 }));
 vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: db.Group }));
-vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {}, userRepository: db.userRepository }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: db.spaceRepository }));
 
 import { acceptInviteForUser, refuseInviteForUser } from './inviteResponses';

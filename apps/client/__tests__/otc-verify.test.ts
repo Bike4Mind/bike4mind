@@ -138,6 +138,9 @@ vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
 vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({
   oauthClientRepository: {},
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({
+  orgDomainClaimRepository: { findVerifiedJoinableByDomain: vi.fn(async () => null) },
+}));
 
 vi.mock('@bike4mind/services', () => ({
   userService: {
