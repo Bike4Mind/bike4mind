@@ -110,7 +110,9 @@ export const dlqTriageEvidenceSchema = z.object({
   failedCommit: z.string().optional(),
   runningCommit: z.string().optional(),
   commitRelation: z.enum(['same-commit', 'different-commit', 'unknown']).optional(),
-  fixVerification: z.literal('unavailable'),
+  failureSignature: z.string().optional(),
+  fixPr: z.object({ repository: z.string(), pullNumber: z.number().int().positive() }).nullable().optional(),
+  fixVerification: z.enum(['unavailable', 'unverified', 'verified']),
   entityContext: z.enum(['present-id-withheld', 'unavailable']),
   owner: z.string().nullable(),
   expiry: z.object({

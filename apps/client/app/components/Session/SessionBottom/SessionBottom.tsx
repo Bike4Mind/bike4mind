@@ -592,6 +592,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
     <Box
       ref={ref}
       className="session-bottom"
+      data-testid="session-bottom"
       sx={{
         pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
         // The status line above the box (its own padding) replaces the top padding.

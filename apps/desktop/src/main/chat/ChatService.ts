@@ -346,6 +346,15 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
+import {
+  DEFAULT_APPROVAL_JUDGE,
+  JudgeCache,
+  buildJudgeInput,
+  judgeFailed,
+  runJudge,
+  type ApprovalJudgeSetting,
+  type JudgeRecord,
+} from './permissions/approvalJudge';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -465,7 +474,10 @@ type TaskDecisionIndexLoad = {
   ready: Promise<void>;
 };
 
-type AuxiliaryPurpose = Extract<CompletionRunAttribution['purpose'], 'title' | 'compaction' | 'suggestion'>;
+type AuxiliaryPurpose = Extract<
+  CompletionRunAttribution['purpose'],
+  'title' | 'compaction' | 'suggestion' | 'approval'
+>;
 type AuxiliaryRun = { session: ChatSession; run: CompletionRunAttribution; budgeted: boolean; payer: BillingPayer };
 
 /** A server run and the account it was minted for, which pays for every call attached to it. */
@@ -789,6 +801,11 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
+  /**
+   * The approval judge setting (permissions/approvalJudge.ts), read per call. Absent is `off`: the
+   * judge is never called.
+   */
+  approvalJudge?: () => Promise<ApprovalJudgeSetting>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -1154,6 +1171,8 @@ export class ChatService {
    * the end of the conversation. An answer arriving after that describes a state that has gone.
    */
   private readonly suggesting = new Map<string, AbortController>();
+  /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
+  private readonly judgeCache = new JudgeCache();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -6835,6 +6854,7 @@ export class ChatService {
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
             mcpHints: tool.mcpHints,
+            judgeShadow: gated.judgeShadow,
           });
         }
         if (gated.settled) return gated.settled;
@@ -8877,6 +8897,7 @@ export class ChatService {
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
       mcpHints?: McpToolHints;
+      judgeShadow?: Promise<JudgeRecord | undefined>;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -8892,6 +8913,8 @@ export class ChatService {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
       });
+      // Bounded by the judge's own timeout; written on the same line as the user's answer so the two compare.
+      const judgeShadow = await details.judgeShadow;
       await log.append({
         ts: approval.decidedAt,
         sessionId,
@@ -8906,6 +8929,7 @@ export class ChatService {
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
+        ...(judgeShadow ? { judgeShadow } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9126,6 +9150,13 @@ export class ChatService {
         reasonCodes,
       };
     }
+
+    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged.
+    const judgeShadow =
+      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible
+        ? this.shadowJudge(sessionId, call, context, prompt, signal)
+        : undefined;
 
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
@@ -9369,14 +9400,32 @@ export class ChatService {
         approval,
       };
       this.emit({ type: 'tool-end', sessionId, messageId, call: redirected });
-      return { settled: redirected, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
+      return {
+        settled: redirected,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+      };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
-      return { settled: denied, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
+      return {
+        settled: denied,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+      };
     }
 
     return {
@@ -9386,6 +9435,7 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
+      judgeShadow,
     };
   }
 
@@ -9787,6 +9837,70 @@ export class ChatService {
   private async modelDefaults(model: string): Promise<ModelSettings | undefined> {
     if (!isLocalModel(model) || !this.deps.modelSettings) return undefined;
     return this.deps.modelSettings.get(model);
+  }
+
+  /**
+   * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
+   * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
+   * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
+   * card the user is shown.
+   *
+   * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
+   */
+  private async shadowJudge(
+    sessionId: string,
+    call: ChatToolCall,
+    context: ToolContext,
+    prompt: ApprovalPrompt,
+    signal: AbortSignal
+  ): Promise<JudgeRecord | undefined> {
+    try {
+      const setting = (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+      if (setting === 'off') return undefined;
+      const session = await this.deps.store.get(sessionId);
+      if (!session) return undefined;
+      const epoch = session.messages.filter(message => message.role === 'user' && !message.system).length;
+      const key = JudgeCache.key(call, context.workingDirectory ?? null);
+      const cached = this.judgeCache.get(sessionId, epoch, key);
+      if (cached) return cached;
+      const model = isLocalModel(session.model)
+        ? null
+        : (pickSuggestionModel(this.deps.models?.cached() ?? (await this.listModels()).models)?.id ?? null);
+      let attributed: AuxiliaryRun | undefined;
+      try {
+        attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
+      } catch (error) {
+        this.deps.logger.debug(`PERMISSIONS: approval judge has no run for ${sessionId}: ${String(error)}`);
+        return judgeFailed('error', model, 0);
+      }
+      const api = this.deps.getApiClient();
+      const record = await runJudge({
+        model,
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes),
+        signal,
+        complete: async (request, judgeSignal) => {
+          let reply = '';
+          await this.streamAuxiliary(
+            api,
+            { ...request, tools: [] },
+            event => {
+              if (event.type === 'content') reply += event.text ?? '';
+            },
+            judgeSignal,
+            attributed
+          );
+          return reply;
+        },
+      });
+      this.judgeCache.remember(sessionId, epoch, key, record);
+      if (record.failure && record.failure !== 'unavailable') {
+        this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
+      }
+      return record;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: approval judge did not run: ${String(error)}`);
+      return undefined;
+    }
   }
 
   /**
@@ -11097,6 +11211,8 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
+  /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
+  judgeShadow?: Promise<JudgeRecord | undefined>;
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;

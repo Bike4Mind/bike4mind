@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readFile, stat } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import type {
   TokenResponse,
 } from '@bike4mind/client-auth';
 import { createHeadlessHostAuth, type HeadlessHostAuth, type HeadlessHostAuthOptions } from './HeadlessHostAuth';
+import type { KeyLookup, KeyObtained, WrappingKeyStore } from './wrappingKeyStore';
 
 // Any import of electron, direct or transitive, fails the suite: the host runs without it.
 const electronGuard = vi.hoisted(() => ({ imported: false }));
@@ -26,6 +28,7 @@ vi.mock('electron', () => {
 
 const HOSTED = 'https://b4m.example.com';
 const VAULT_FILE = 'auth-vault.json';
+const KEY_REFERENCE_FILE = 'secret-key.json';
 const POSIX = process.platform !== 'win32';
 
 /** A JWT-shaped token whose payload carries only the `id` claim the vault labels tokens with. */
@@ -97,6 +100,8 @@ function build(dataDirectory: string, overrides: Partial<HeadlessHostAuthOptions
     defaultApiUrl: HOSTED,
     createDeviceFlowClient: () => device,
     createApiClient: () => ({ get }) as unknown as AuthenticatedApiClient,
+    // Never the real session bus: tests that exercise a key store pass a fake.
+    secretKeyStore: null,
     ...overrides,
   });
   instances.push(auth);
@@ -326,5 +331,251 @@ describe('createHeadlessHostAuth', () => {
     const { auth } = build(await scratchDirectory(), { defaultApiUrl: 'not a url' });
 
     await expect(auth.initialize()).rejects.toThrow();
+  });
+});
+
+/**
+ * A vault exactly as the 0600 cipher on main wrote it (TokenVault + permissionProtectedCipher):
+ * the token blob is base64 of the token JSON. Hardcoded so a format change cannot hide behind a
+ * round trip through the new code.
+ */
+const LEGACY_VAULT =
+  '{\n  "version": 1,\n  "environment": {\n    "preset": "custom",\n    "customUrl": "https://b4m.example.com"\n  },\n  "tokens": {\n    "https://b4m.example.com": "eyJhY2Nlc3NUb2tlbiI6ImhlYWRlci5leUpwWkNJNkluVnpaWEl0TVNKOS5zaWduYXR1cmUiLCJyZWZyZXNoVG9rZW4iOiJyZWZyZXNoLTEiLCJleHBpcmVzQXQiOiIyMDMwLTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJ1c2VySWQiOiJ1c2VyLTEifQ=="\n  }\n}';
+
+async function legacyDataDirectory(): Promise<string> {
+  const dataDirectory = await scratchDirectory();
+  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  await writeFile(join(dataDirectory, VAULT_FILE), LEGACY_VAULT, { mode: 0o600 });
+  return dataDirectory;
+}
+
+function fakeKeyStore(state: { obtain: () => KeyObtained; read?: (keyId: string) => KeyLookup }): WrappingKeyStore {
+  return {
+    backend: 'secret-service',
+    read: async keyId => (state.read ? state.read(keyId) : { state: 'missing' }),
+    obtain: async () => state.obtain(),
+  };
+}
+
+async function signedInWith(dataDirectory: string, secretKeyStore: WrappingKeyStore) {
+  const built = build(dataDirectory, { secretKeyStore });
+  await built.auth.initialize();
+  await built.auth.startSignIn();
+  await vi.waitFor(() => expect(built.auth.status().account).not.toBeNull());
+  return built;
+}
+
+function workingKeyStore(): WrappingKeyStore {
+  const keyId = randomUUID();
+  const key = randomBytes(32);
+  return fakeKeyStore({
+    obtain: () => ({ state: 'found', keyId, key: Buffer.from(key) }),
+    read: id => (id === keyId ? { state: 'found', key: Buffer.from(key) } : { state: 'missing' }),
+  });
+}
+
+describe.skipIf(!POSIX)('stored-secret protection', () => {
+  it.each([
+    ['no OS store', null],
+    ['no Secret Service on the bus', fakeKeyStore({ obtain: () => ({ state: 'absent' }) })],
+  ])('reads a vault the 0600 code wrote, unchanged, with %s', async (_name, secretKeyStore) => {
+    const dataDirectory = await legacyDataDirectory();
+    const { auth, device } = build(dataDirectory, { secretKeyStore });
+    await auth.initialize();
+
+    expect(auth.status().account).toMatchObject({ userId: 'user-1', environmentUrl: HOSTED });
+    expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+    expect(auth.secretProtection().kind).toBe('file-permissions');
+    expect(auth.getState().storage).toBe('file-permissions');
+    expect(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')).toBe(LEGACY_VAULT);
+  });
+
+  it('writes byte-identical 0600 blobs when no OS store is in use', async () => {
+    const dataDirectory = await scratchDirectory();
+    await signedIn(dataDirectory);
+    const vault = JSON.parse(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')) as {
+      tokens: Record<string, string>;
+    };
+    const stored = JSON.parse(Buffer.from(vault.tokens[HOSTED] ?? '', 'base64').toString('utf8')) as {
+      refreshToken: string;
+    };
+    expect(stored.refreshToken).toBe(REFRESH_TOKEN);
+  });
+
+  it('seals tokens under the OS key and keeps them across a restart', async () => {
+    const dataDirectory = await scratchDirectory();
+    const secretKeyStore = workingKeyStore();
+    const first = build(dataDirectory, { secretKeyStore });
+    await first.auth.initialize();
+    await first.auth.startSignIn();
+    await vi.waitFor(() => expect(first.auth.status().account).not.toBeNull());
+    expect(first.auth.secretProtection()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+    expect(first.auth.getState().storage).toBe('available');
+
+    const raw = await readFile(join(dataDirectory, VAULT_FILE), 'utf8');
+    expect(raw).not.toContain(REFRESH_TOKEN);
+    expect(raw).not.toContain(Buffer.from(REFRESH_TOKEN).toString('base64').slice(0, 8));
+    first.auth.dispose();
+
+    const second = build(dataDirectory, { secretKeyStore });
+    await second.auth.initialize();
+    expect(second.auth.status().account).toMatchObject({ userId: 'user-1' });
+    expect(second.device.initiateDeviceFlow).not.toHaveBeenCalled();
+  });
+
+  it('re-seals a 0600 vault once the OS key is available', async () => {
+    const dataDirectory = await legacyDataDirectory();
+    const { auth } = build(dataDirectory, { secretKeyStore: workingKeyStore() });
+    await auth.initialize();
+    expect(auth.status().account).toMatchObject({ userId: 'user-1' });
+    const vault = JSON.parse(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')) as {
+      tokens: Record<string, string>;
+    };
+    expect(
+      Buffer.from(vault.tokens[HOSTED] ?? '', 'base64')
+        .subarray(0, 7)
+        .toString('ascii')
+    ).toBe('b4m-hk1');
+  });
+
+  it('adopts a store that came up after start-up when sign-in begins, and restores its session', async () => {
+    const dataDirectory = await legacyDataDirectory();
+    const working = workingKeyStore();
+    let up = false;
+    const secretKeyStore: WrappingKeyStore = {
+      backend: 'secret-service',
+      read: (keyId, signal) => working.read(keyId, signal),
+      obtain: async signal => (up ? working.obtain(signal) : { state: 'absent' }),
+    };
+    const { auth, device } = build(dataDirectory, { secretKeyStore });
+    await auth.initialize();
+    expect(auth.secretProtection().kind).toBe('file-permissions');
+    await auth.signOut();
+    expect(auth.status().account).toBeNull();
+
+    up = true;
+    const started = await auth.startSignIn();
+    expect(started.userCode).toBe(deviceFlowResponse.user_code);
+    expect(auth.secretProtection()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+    expect(auth.getState().storage).toBe('available');
+    expect(device.initiateDeviceFlow).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to sign in while a recorded key is locked, then restores the stored session once unlocked', async () => {
+    const dataDirectory = await scratchDirectory();
+    const working = workingKeyStore();
+    const first = await signedInWith(dataDirectory, working);
+    first.auth.dispose();
+
+    let locked = true;
+    const secretKeyStore: WrappingKeyStore = {
+      backend: 'secret-service',
+      read: async (keyId, signal) => (locked ? { state: 'locked' } : working.read(keyId, signal)),
+      obtain: async signal => (locked ? { state: 'locked' } : working.obtain(signal)),
+    };
+    const { auth, device } = build(dataDirectory, { secretKeyStore });
+    await auth.initialize();
+    expect(auth.status().account).toBeNull();
+
+    await expect(auth.startSignIn()).rejects.toThrow(/Cannot sign in: the Secret Service is locked/);
+    expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+    // Nothing memory-only was started, so nothing can diverge from the sealed session on disk.
+    expect(auth.getState().status).toBe('signed-out');
+
+    locked = false;
+    await expect(auth.startSignIn()).rejects.toThrow(/Already signed in/);
+    expect(auth.status().account).toMatchObject({ userId: 'user-1' });
+    expect(auth.secretProtection().kind).toBe('os-key');
+    expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+  });
+
+  it('replaces a key the store lost when sign-in begins, dropping what it sealed', async () => {
+    const dataDirectory = await scratchDirectory();
+    const first = await signedInWith(dataDirectory, workingKeyStore());
+    first.auth.dispose();
+
+    const replacement = workingKeyStore();
+    const { auth, device } = build(dataDirectory, { secretKeyStore: replacement });
+    await auth.initialize();
+    expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'key-missing' });
+
+    const started = await auth.startSignIn();
+    expect(started.credentialsReset).toMatchObject({ kind: 'credentials-reset', reason: 'key-missing' });
+    expect(auth.secretProtection().kind).toBe('os-key');
+    expect(device.initiateDeviceFlow).toHaveBeenCalledTimes(1);
+    const vault = JSON.parse(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')) as { tokens: object };
+    expect(vault.tokens).toEqual({});
+  });
+
+  describe('with the key record deleted and sealed tokens on disk', () => {
+    async function sealedWithoutRecord(working: WrappingKeyStore): Promise<string> {
+      const dataDirectory = await scratchDirectory();
+      const first = await signedInWith(dataDirectory, working);
+      first.auth.dispose();
+      await rm(join(dataDirectory, KEY_REFERENCE_FILE));
+      return dataDirectory;
+    }
+
+    it('keeps the tokens and refuses sign-in while the keyring is locked', async () => {
+      const working = workingKeyStore();
+      const dataDirectory = await sealedWithoutRecord(working);
+      const sealedVault = await readFile(join(dataDirectory, VAULT_FILE), 'utf8');
+      const obtain = vi.fn(async (): Promise<KeyObtained> => ({ state: 'locked' }));
+      const { auth, device } = build(dataDirectory, {
+        secretKeyStore: { backend: 'secret-service', read: async () => ({ state: 'locked' }), obtain },
+      });
+      await auth.initialize();
+
+      expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'locked' });
+      await expect(auth.startSignIn()).rejects.toThrow(/Cannot sign in: the Secret Service is locked/);
+      expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+      expect(obtain).not.toHaveBeenCalled();
+      expect(await readFile(join(dataDirectory, VAULT_FILE), 'utf8')).toBe(sealedVault);
+      await expect(stat(join(dataDirectory, KEY_REFERENCE_FILE))).rejects.toThrow();
+    });
+
+    it('rebuilds the record and reads the tokens when the key is still held', async () => {
+      const working = workingKeyStore();
+      const dataDirectory = await sealedWithoutRecord(working);
+      const { auth, device } = build(dataDirectory, { secretKeyStore: working });
+      await auth.initialize();
+
+      expect(auth.secretProtection()).toEqual({ kind: 'os-key', backend: 'secret-service' });
+      expect(auth.status().account).toMatchObject({ userId: 'user-1' });
+      expect(device.initiateDeviceFlow).not.toHaveBeenCalled();
+      await expect(stat(join(dataDirectory, KEY_REFERENCE_FILE))).resolves.toBeTruthy();
+    });
+
+    it('replaces the key at sign-in only once the store says it is missing, and says so once', async () => {
+      const dataDirectory = await sealedWithoutRecord(workingKeyStore());
+      const { auth, logger } = build(dataDirectory, { secretKeyStore: workingKeyStore() });
+      await auth.initialize();
+      expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason: 'key-missing' });
+
+      const started = await auth.startSignIn();
+      expect(started.credentialsReset).toMatchObject({ reason: 'key-missing', previousKeyIds: [expect.any(String)] });
+      expect(auth.secretProtection().kind).toBe('os-key');
+      const resets = logger.warn.mock.calls.filter(([line]) => String(line).includes('were reset'));
+      expect(resets).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ['locked', { state: 'locked' } as const, /locked/],
+    ['store-missing', { state: 'absent' } as const, /not running/],
+  ])('reports a recorded key whose store is %s as that reason, not as signed out', async (reason, lookup, phrase) => {
+    const dataDirectory = await scratchDirectory();
+    const secretKeyStore = workingKeyStore();
+    const first = build(dataDirectory, { secretKeyStore });
+    await first.auth.initialize();
+    first.auth.dispose();
+
+    const { auth, logger } = build(dataDirectory, {
+      secretKeyStore: fakeKeyStore({ obtain: () => ({ state: 'absent' }), read: () => lookup }),
+    });
+    await auth.initialize();
+    expect(auth.secretProtection()).toMatchObject({ kind: 'unavailable', reason });
+    expect(auth.getState().storage).toBe('unavailable');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(phrase));
   });
 });
