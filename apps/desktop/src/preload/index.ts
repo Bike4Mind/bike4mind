@@ -1,4 +1,4 @@
-import type { RolePolicy, TaskAction } from '@shared/orchestration';
+import type { RolePolicy } from '@shared/orchestration';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
@@ -299,8 +299,6 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatSetModelSettings, modelId, settings),
     getModelLoadOffer: (modelId: string, draftTokens?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetModelLoadOffer, modelId, draftTokens),
-    setSessionPinned: (sessionId: string, pinned: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionPinned, sessionId, pinned),
     setSessionOrchestratorLabel: (sessionId: string, label: OrchestratorLabel) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionOrchestratorLabel, sessionId, label),
     setSessionOrchestrate: (sessionId: string, orchestrate: boolean, budgetCredits?: number) =>
@@ -311,8 +309,6 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatRaiseRunBudget, sessionId, budgetCredits),
     getRolePolicy: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetRolePolicy),
     setRolePolicy: (policy: RolePolicy) => ipcRenderer.invoke(IPC_CHANNELS.chatSetRolePolicy, policy),
-    taskAction: (sessionId: string, action: TaskAction) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatTaskAction, sessionId, action),
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
     exportSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
@@ -342,9 +338,6 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.chatLoopChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLoopChanged, handler);
     },
-    clearContext: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatClearContext, sessionId),
-    compactContext: (sessionId: string, focus?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatCompactContext, sessionId, focus),
     suggestNextPrompt: (sessionId: string, model?: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSuggestNextPrompt, sessionId, model ?? null),
     getRunSpend: (rootSessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetRunSpend, rootSessionId),

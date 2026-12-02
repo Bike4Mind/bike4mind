@@ -15,6 +15,7 @@ import type {
 } from '@shared/chat';
 import type { PendingTaskDecision, TaskDecisionAnswer } from '@shared/orchestration';
 import type { SessionSettingsPatch } from '@shared/hostProtocol';
+import type { UserTaskAction } from '@shared/orchestration';
 import type { AttachmentStore } from '../main/chat/AttachmentStore';
 import { attachFilePath } from '../main/chat/filePathLinks';
 import { attachStoredImage } from '../main/chat/imageMenuIpc';
@@ -444,6 +445,26 @@ export class HostRuntime {
   /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
   regenerateReply(sessionId: string, messageId?: string) {
     return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** `/clear`: refused as a result, never thrown; see ContextBoundaryResult. */
+  clearContext(sessionId: string) {
+    return this.service.clearContext(sessionId);
+  }
+
+  /** `/compact`: all or nothing, and refused while a turn is replying. */
+  compactContext(sessionId: string, focus?: string) {
+    return this.service.compactContext(sessionId, focus);
+  }
+
+  /** Null for an unknown session. */
+  setSessionPinned(sessionId: string, pinned: boolean) {
+    return this.service.setSessionPinned(sessionId, pinned);
+  }
+
+  /** The user's decision about a worker's task (never the worker's report); throws a plain error when it cannot apply. */
+  actOnTask(sessionId: string, action: UserTaskAction) {
+    return this.service.actOnTask(null, sessionId, action);
   }
 
   /** Null for an unknown session. */

@@ -34,6 +34,7 @@ import {
 } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { hostChat } from '../host/hostChat';
+import { offeredCommandNames } from './commands';
 import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sessionCapabilities';
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
@@ -436,6 +437,7 @@ export function ChatShell({
   const sessionDraft = useSessionDraft(setActiveId, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
   const capabilities = useSessionCapabilities(activeId);
+  const offeredCommands = useMemo(() => offeredCommandNames(capabilities), [capabilities]);
   // A remote session's grounding is changed over IPC today, so only its draft can edit it.
   const groundingLocked = !capabilities.desktopChat && !isSessionDraft(activeId);
   // The id the IPC-backed hooks act on: none for a session on another host, which Desktop's main
@@ -2903,10 +2905,11 @@ export function ChatShell({
                 }
                 onSend={text => void onSend(text)}
                 onStop={conversation.stop}
-                {...(capabilities.desktopChat && {
+                {...(offeredCommands.size > 0 && {
                   onRunCommand: (name: string, args: string) => void conversation.runCommand(name, args),
-                  onBrowseSkillMarket: () => openSkillMarket(),
+                  offeredCommands,
                 })}
+                {...(capabilities.desktopChat && { onBrowseSkillMarket: () => openSkillMarket() })}
                 // A Code session shares folders from its workspace controls instead. Both must say
                 // Chat: for a frame after a mode switch, the open session is still the old mode's.
                 addFolder={

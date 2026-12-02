@@ -2246,8 +2246,11 @@ export class ChatService {
     return this.liveSummary(this.deps.store.setGeneration(sessionId, generation));
   }
 
-  setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
-    return this.liveSummary(this.deps.store.setPinned(sessionId, pinned));
+  /** Emits the summary too, so another window or client attached to the session sees the pin at once. */
+  async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setPinned(sessionId, pinned);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
   }
 
   /** Emits the summary too, so an open Code draft and other windows see the change at once. */
