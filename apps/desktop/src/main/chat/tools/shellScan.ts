@@ -9923,7 +9923,7 @@ export async function scanShell(
         more.length === 0 &&
         inner?.type === 'command' &&
         makesTempFile(words(inner)) &&
-        !/TMPDIR/.test(gateText) &&
+        !/\bTMPDIR\b/.test(gateText) &&
         tempFolder !== undefined &&
         /^[\w./-]+$/.test(tempFolder) &&
         tempUsesStayIn(name.text, gateText) &&

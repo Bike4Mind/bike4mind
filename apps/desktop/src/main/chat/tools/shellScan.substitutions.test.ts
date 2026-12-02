@@ -98,6 +98,8 @@ describe('shell scan following substitutions, loops and temp files', () => {
       `wc -l $(git ls-files $(cat list.txt))`,
       `wc -l $(git ls-files src; cat list.txt)`,
       `wc -l $(cd .. && git ls-files)`,
+      `wc -l $(git ls-files -z src)`,
+      `git ls-files -z src | while read f; do wc -l "$f"; done`,
       `IFS=/; cat $(find src)`,
     ])('still asks when the substitution is not a lister it can follow: %s', async command => {
       expect((await decide(command)).auto).toBe(false);
@@ -119,10 +121,14 @@ describe('shell scan following substitutions, loops and temp files', () => {
       expect(await decide(command)).toEqual({ auto: true, full: true });
     });
 
+    it('follows printf without -v, which only prints its operands', async () => {
+      expect(await decide(`printf '%s\\n' "$(git rev-parse --git-dir)/x"`)).toEqual({ auto: true, full: true });
+    });
+
     it.each([
       `echo "$(git rev-parse HEAD)" > ../protected/value`,
       `echo "x/$(cat ../protected/value)"`,
-      `printf -v GIT_DIR '%s' "$(git rev-parse --git-dir)/x"`,
+      `printf -v x '%s' "$(git rev-parse --git-dir)/x"`,
     ])('still asks for what printing cannot cover: %s', async command => {
       expect((await decide(command)).auto).toBe(false);
     });
@@ -207,7 +213,23 @@ describe('shell scan following substitutions, loops and temp files', () => {
       `n=$(grep -rn export src | head -1 | cut -d: -f1); sed -n "\${n}p" src/a.ts`,
       `n=$(grep -n export src/a.ts | head -1 | cut -d: -f2); sed -n "\${n}p" src/a.ts`,
       `n=$(grep -n export src/a.ts | head -1 | cut -d: -f1); sed -n "\${n}w ../protected/value" src/a.ts`,
+      `n=$(grep -n export src/a.ts | head -1 | cut -d: -f1); sed -n "$n,$((n+m))p" src/a.ts`,
+      `n=$(grep -n export src/a.ts | head -1 | cut -d: -f1); sed -n "$((n/2))p" src/a.ts`,
     ])('still asks when the value is not one it can follow: %s', async command => {
+      expect((await decide(command)).auto).toBe(false);
+    });
+  });
+
+  describe('variables set to a literal', () => {
+    it('follows a write under a folder named by a literal variable', async () => {
+      expect(await decide(`d=src; echo x > "$d/z"`)).toEqual({ auto: true, full: true });
+    });
+
+    it.each([
+      `d=.claude; echo x > "$d/settings.json"`,
+      `d=../protected; echo x > "$d/value"`,
+      `d=src; echo x > "$d"/*.ts`,
+    ])('still asks when the write lands somewhere guarded: %s', async command => {
       expect((await decide(command)).auto).toBe(false);
     });
   });
