@@ -831,6 +831,40 @@ export function useBrowsePublicDataLakes(search: string) {
   });
 }
 
+/**
+ * Follow or unfollow a public lake. Following adds it to the caller's lake list and unscoped
+ * retrieval (while EnableLakeFollow is on), so both the list and the Discover cards refresh.
+ */
+function useLakeFollowMutation(follow: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const url = `/api/data-lakes/${id}/follow`;
+      const response = follow ? await api.post(url) : await api.delete(url);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      const lake = name ? `"${name}"` : 'lake';
+      toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) || error.message || (follow ? 'Failed to follow lake' : 'Failed to unfollow lake')
+      );
+    },
+  });
+}
+
+export function useFollowDataLake() {
+  return useLakeFollowMutation(true);
+}
+
+export function useUnfollowDataLake() {
+  return useLakeFollowMutation(false);
+}
+
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';
 
 async function postLifecycle(id: string, action: LifecycleAction) {

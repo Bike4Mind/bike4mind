@@ -131,6 +131,9 @@ export function clientIdFromAuthorizeRedirect(redirectTo: unknown): string | und
 /** Lets a federated app's server ask /api/oauth/federated-admin whether its user is a B4M admin. */
 export const FEDERATED_ADMIN_STATUS_SCOPE = 'federated:admin-status';
 
+/** Releases the `roles` claim: the user's role keys for the requesting relying-party app only. */
+export const OAUTH_ROLES_SCOPE = 'roles';
+
 // Default allowedScopes at registration (createOAuthClient); a federated client also gets the federated defaults.
 export const OAUTH_IDENTITY_SCOPES = ['openid', 'email', 'profile'] as const;
 export const OAUTH_FEDERATED_DEFAULT_SCOPES = ['ai:generate', 'me:read'] as const;

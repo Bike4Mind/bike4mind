@@ -15,6 +15,13 @@ export default defineConfig({
     'src/models/ai/index.ts',
     'src/models/infra/index.ts',
     'src/models/hearth/index.ts',
+    // Every model file, for `./models/*`: a route that imports only the models it uses compiles
+    // those instead of the whole domain.
+    'src/models/**/*.ts',
+    '!src/models/**/*.test.ts',
+    '!src/models/**/__tests__/**',
+    'src/priceCatalogBootstrap.ts',
+    'src/utils/ability.ts',
   ],
   format: ['esm'],
   dts: true,

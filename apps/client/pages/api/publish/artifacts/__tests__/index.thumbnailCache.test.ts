@@ -27,6 +27,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
   Project: { find: () => ({ select: () => ({ lean: () => Promise.resolve([]) }) }) },
+  Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([]) }) }) },
 }));
 
 vi.mock('@server/services/publish', () => ({

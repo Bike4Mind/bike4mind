@@ -62,7 +62,6 @@ import {
   deepAgentWakeQueueDLQ,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueueDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
@@ -568,14 +567,6 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     application: 'DeepAgent',
     sourceQueue: 'deepAgentWakeQueue',
     queue: deepAgentWakeQueueDLQ,
-  },
-  // queues.ts - secops
-  {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    queue: secopsTriageQueueDLQ,
   },
   // queues.ts - overwatch
   {

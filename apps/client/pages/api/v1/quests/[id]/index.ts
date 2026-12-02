@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { questRepository, sessionRepository } from '@bike4mind/database';
@@ -68,6 +69,7 @@ const handler = nextRouteForContract(getQuestContract, {
         // the write, so a lost race does not double-log alongside the winner.
         req.logger.error(STUCK_QUEST_RECOVERED_LOG, { questId: quest.id, via: 'v1-poll' });
         await dispatchQuestCallback(quest.id, req.logger);
+        await settleFeatureOperationFromQuest(quest.id, req.logger);
       }
     } catch (err) {
       req.logger.warn('Timeout recovery write failed; returning quest as-is', { questId: quest.id, err });

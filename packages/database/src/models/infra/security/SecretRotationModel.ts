@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { createHash } from 'node:crypto';
 import { decryptAtRest } from '@bike4mind/utils/security';
 import mongoose, { Model, model, Schema } from 'mongoose';

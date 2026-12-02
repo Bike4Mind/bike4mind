@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -84,6 +85,16 @@ describe('TutorialOffer', () => {
     expect(useTutorialPicker.getState().requestedTrack).toBe('basics');
   });
 
+  it('points to the account menu, where the tutorials entry lives', () => {
+    renderOffer();
+    act(() => vi.advanceTimersByTime(CALM_SETTLE_MS));
+    const offer = screen.getByTestId('tutorial-offer');
+    expect(offer).toHaveTextContent(
+      'A few short steps, each one skippable. Leave any time and pick it up later from the account menu, under Tutorials.'
+    );
+    expect(offer).not.toHaveTextContent('from Help');
+  });
+
   it('opens the picker from See all tutorials', () => {
     renderOffer();
     act(() => vi.advanceTimersByTime(CALM_SETTLE_MS));
@@ -100,6 +111,24 @@ describe('TutorialOffer', () => {
   it('marks the offer as waiting while it is enabled with modules', () => {
     renderOffer();
     expect(useTutorialPicker.getState().offerWaiting).toBe(true);
+  });
+
+  it('claims the first screen before passive effects of the same commit run, earlier in the tree too', () => {
+    // ModalManager sits before the offer in the tree, so its passive effect runs before the offer's.
+    const seen: boolean[] = [];
+    const EarlierInTree = () => {
+      useEffect(() => {
+        seen.push(useTutorialPicker.getState().offerWaiting);
+      }, []);
+      return null;
+    };
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <EarlierInTree />
+        <TutorialOffer />
+      </CssVarsProvider>
+    );
+    expect(seen).toEqual([true]);
   });
 
   it('answers the offer when a track is taken up', () => {

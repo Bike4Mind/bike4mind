@@ -229,6 +229,9 @@ const nextConfig = {
     '@aws-sdk/client-transcribe',
     '@aws-sdk/credential-provider-node',
     '@opensearch-project/opensearch',
+    // Pinned external so it stays a traced package that scripts/pruneServerTrace.mjs can drop from
+    // the hosted server function; a bundled copy would sit in a server chunk nothing can prune.
+    '@babel/standalone',
     // @serwist/turbopack builds the service worker with esbuild-wasm. In production that happens
     // during `next build`: the route is force-static, so it is prerendered and the handler never
     // runs in the Lambda. Under `next dev` the handler does run, on the first request for

@@ -26,6 +26,7 @@ import { dispatch as generationCallbackDispatch } from '@workers/queueHandlers/g
 import { dispatch as generationJobDispatch } from '@workers/queueHandlers/generationJob';
 import { modelDiscoveryIntervalMs, runScheduledDiscovery } from '@bike4mind/server-utils/modelDiscovery/scheduledRun';
 import { isDiscoveryDriver, startDiscoveryOnStartup } from '@bike4mind/server-utils/modelDiscovery/startupLeg';
+import { warnExpiringModels } from '@workers/modelDiscovery/warnExpiringModels';
 import { runStuckBatchSweep } from '@workers/cron/dataLakeBatchReconcile';
 import { runResearchScheduleTick } from '@workers/cron/dataLakeResearchSchedule';
 import { SelfHostWorker } from './selfHostWorker';
@@ -403,6 +404,8 @@ async function main() {
   }
 
   worker.start();
+
+  void warnExpiringModels(bootLogger);
 
   // registerScheduledTask arms an interval and does not fire on registration,
   // so without this a fresh container waits a full interval for its first run.

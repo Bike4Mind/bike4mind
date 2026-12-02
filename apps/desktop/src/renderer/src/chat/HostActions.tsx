@@ -11,7 +11,7 @@ import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostRunningWork } from '@shared/hostConnection';
 import { hostCommands, useHostCommandError } from '../host/hostCommands';
 import { hostActions, type HostAction } from '../host/hostPresentation';
-import { hostOperations, useHostOperation } from '../host/hostOperations';
+import { hostOperations, installsStartedByApp, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { HostSignInSheet } from './HostSignInSheet';
 
@@ -163,7 +163,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
   const [dialog, setDialog] = useState<Dialog>(null);
   const error = useHostCommandError(entry.hostId);
   // Consent is main's record, so a second install on this host does not ask and another host does.
-  const consented = entry.installConsent === true;
+  // A host main installs on its own needs none; an update still asks before interrupting work.
+  const consented = entry.installConsent === true || installsStartedByApp(entry);
 
   const install = useCallback(() => {
     setDialog(null);

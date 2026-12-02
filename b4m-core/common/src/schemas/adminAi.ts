@@ -106,6 +106,10 @@ export const dlqTriageEvidenceSchema = z.object({
   sentTimestamp: z.string().nullable().optional(),
   retentionSeconds: z.number().nullable().optional(),
   consumerVersion: z.string(),
+  // Optional: evidence stored before deploy commits were recorded has none of these.
+  failedCommit: z.string().optional(),
+  runningCommit: z.string().optional(),
+  commitRelation: z.enum(['same-commit', 'different-commit', 'unknown']).optional(),
   fixVerification: z.literal('unavailable'),
   entityContext: z.enum(['present-id-withheld', 'unavailable']),
   owner: z.string().nullable(),

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, type Model } from 'mongoose';
 import {
   PlatformAttemptRegistration,

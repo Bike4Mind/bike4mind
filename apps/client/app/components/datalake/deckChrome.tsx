@@ -1,9 +1,8 @@
 /**
- * deckChrome - shared visual language for the OptiHashi "command deck" surfaces
+ * deckChrome - shared visual language for the "command deck" surfaces
  *
- * Houses the animated ion-trap hero field, section headers, the active-brief card,
- * and card glow helpers used by SalesCommandDeck, OptiHub, and any future
- * deck-styled mission surface.
+ * Houses the animated hero field, section headers, the active-brief card,
+ * and card glow helpers shared by the deck-styled surfaces.
  *
  * The brand-agnostic primitives (palette, `inkFor`, generic animations, the stat
  * ticker) live in `surfaceChrome.tsx` and are re-exported here under their
@@ -39,7 +38,7 @@ export {
 } from '@client/app/components/datalake/surfaceChrome';
 export type { Hue, TickerStat } from '@client/app/components/datalake/surfaceChrome';
 
-/** Map a Q/Work job status to a telemetry dot color + pulse flag. */
+/** Map a remote job status to a telemetry dot color + pulse flag. */
 export function statusDot(status: string | undefined, isDark: boolean): { color: string; pulse: boolean } {
   switch ((status ?? '').toLowerCase()) {
     case 'completed':
@@ -60,8 +59,8 @@ export function statusDot(status: string | undefined, isDark: boolean): { color:
   }
 }
 
-/** MUI Joy soft-chip color for a Q/Work job status (neutral fallback). Shared by the
- *  scheduling Mission Log and the family Q/Work runs list so the status palette can't drift. */
+/** MUI Joy soft-chip color for a remote job status (neutral fallback). Shared by every
+ *  job list so the status palette can't drift. */
 export function statusChipColor(status: string | undefined): 'success' | 'warning' | 'danger' | 'neutral' | 'primary' {
   switch ((status ?? '').toLowerCase()) {
     case 'completed':
@@ -252,7 +251,7 @@ export function DeckSectionHeader({ label, hint }: { label: string; hint?: strin
 /* Console frame */
 
 /**
- * A framed block on the /opti surfaces: hairline box on the panel ground. Shared
+ * A framed block on the deck surfaces: hairline box on the panel ground. Shared
  * so blocks wear the same frame rather than each mixing its own.
  */
 export const consolePanelSx = (theme: Theme) => ({

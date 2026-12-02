@@ -48,12 +48,6 @@ vi.mock('./SecurityDashboard/ScanSummaryTable', () => ({
     </div>
   ),
 }));
-vi.mock('./SecurityDashboard/IssueFilingCard', () => ({
-  IssueFilingCard: () => <div data-testid="issue-filing-card-stub" />,
-}));
-vi.mock('./SecurityDashboard/RecentFilingRunsCard', () => ({
-  RecentFilingRunsCard: () => <div data-testid="recent-filing-runs-stub" />,
-}));
 
 import { useUser } from '@client/app/contexts/UserContext';
 import { fakeAdminRouter } from './__tests__/fakeAdminRouter';
@@ -102,19 +96,15 @@ describe('SecurityDashboard views', () => {
     expect(screen.queryByTestId('waf-overview-stub')).not.toBeInTheDocument();
   });
 
-  it('orders the Scans view: issue filing, scans table, recent filing runs, then the panel selector and panel', () => {
+  it('orders the Scans view: scans table, then the panel selector and panel', () => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
     renderPage();
 
     const children = Array.from(screen.getByTestId('security-scans-view').children);
-    const order = [
-      'issue-filing-card-stub',
-      'scan-summary-stub',
-      'recent-filing-runs-stub',
-      'security-scans-panel-tabs',
-      'security-scans-web-panel',
-    ].map(testId => children.indexOf(screen.getByTestId(testId)));
-    expect(order).toEqual([0, 1, 2, 3, 4]);
+    const order = ['scan-summary-stub', 'security-scans-panel-tabs', 'security-scans-web-panel'].map(testId =>
+      children.indexOf(screen.getByTestId(testId))
+    );
+    expect(order).toEqual([0, 1, 2]);
   });
 
   it('opens Admin settings on the Security section from the header', () => {

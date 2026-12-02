@@ -624,6 +624,7 @@ export async function buildAdminModelRows(input: AdminModelListInput): Promise<A
       keyPresent,
       access,
       price,
+      ...(adapter?.offPeak ? { offPeakMultiplier: adapter.offPeak.multiplier } : {}),
       lifecycle,
       ...sunset,
       lifecycleSuggestion:

@@ -23,8 +23,8 @@ test.describe(
     // Each test mints a throwaway user through /api/test/create-user, which production refuses.
     test.skip(isProductionEnv(), 'Mints test users through /api/test/create-user, which production refuses');
 
-    // The label must be unique per test: the minted username and email derive from it, and
-    // create-user rejects a repeat.
+    // The label must be unique across the suite: the minted username and email derive from it, and
+    // create-user rejects a repeat (launch-readiness-money-paths.spec.ts runs alongside this spec).
     async function openBilling(
       {
         browser,
@@ -98,7 +98,7 @@ test.describe(
 
     test('the first plan Subscribe button is reachable at 375x667', async ({ browser, baseURL, request }) => {
       test.slow();
-      const { page, close } = await openBilling({ browser, baseURL, request }, 'a61plan');
+      const { page, close } = await openBilling({ browser, baseURL, request }, 'a61subscribe');
       try {
         // Matched by name pattern so a plan rename or reorder does not break the gate.
         const subscribeBtn = page.getByRole('button', { name: /^Subscribe to / }).first();

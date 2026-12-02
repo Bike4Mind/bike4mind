@@ -25,10 +25,7 @@ vi.mock('@bike4mind/server-utils/utils/config', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   isDevelopment: () => false,
 }));
-vi.mock('@bike4mind/database', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@server/middlewares/checkBlockedIP', () => ({
   checkBlockedIP: () => (_req: unknown, _res: unknown, next: () => void) => next(),

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../../utils/mongo';
 import { IMarketingReportDocument, IMarketingReportRepository, MarketingReportStatus } from '@bike4mind/common';

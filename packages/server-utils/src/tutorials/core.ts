@@ -12,7 +12,12 @@ import type { FieldMap } from './overrides';
 import { CORE_TUTORIALS, byCoreTutorialRank, resolveCoreTutorial } from './registry';
 import type { TutorialSummary } from './routes/index';
 import { tutorialService } from './service';
-import { coreTutorialVisibleTo, filterCoreTutorialsVisibleTo } from './visibility';
+import {
+  coreTutorialAvailable,
+  coreTutorialVisibleTo,
+  filterCoreTutorialsVisibleTo,
+  type UsableModelCheck,
+} from './visibility';
 import type { TutorialModule } from './types';
 import editableFields from './editableFields.json';
 
@@ -33,10 +38,17 @@ export const isCoreAdmin = (req: TutorialRequest) => isFullAdmin(req.user);
 
 /**
  * The service over what this user may run: content that core's registry names, that is switched on there, and
- * that the user may see. Everything else is absent, so it answers exactly like an id nobody ever heard of.
+ * that the user may see, on a product surface available to them. Everything else is absent, so it answers exactly
+ * like an id nobody ever heard of. Without `usableModel`, a tutorial that requires a usable model is never available.
  */
-export async function coreServiceFor(req: TutorialRequest) {
-  const visible = new Set((await filterCoreTutorialsVisibleTo(req.user!, CORE_TUTORIALS)).map(t => t.id));
+export async function coreServiceFor(
+  req: TutorialRequest,
+  options: { usableModel?: UsableModelCheck | 'unchecked' } = {}
+) {
+  const usableModel = options.usableModel ?? (async () => false);
+  const seen = await filterCoreTutorialsVisibleTo(req.user!, CORE_TUTORIALS);
+  const available = await Promise.all(seen.map(t => coreTutorialAvailable(t.requires, { req, usableModel })));
+  const visible = new Set(seen.filter((_, i) => available[i]).map(t => t.id));
   const { modules } = await coreContent.resolve();
   return tutorialService({
     modules: [
@@ -65,6 +77,7 @@ export async function coreDraftModules(user: EntitlementUser): Promise<TutorialM
   return drafts.filter((_, i) => visible[i]).map(({ module }) => module);
 }
 
+// Reports the registry's own switch, not what a learner can run: `requires` is a separate axis, applied in coreServiceFor.
 export async function coreSummary(): Promise<TutorialSummary[]> {
   const { modules } = coreContent.effectiveTutorials(await coreContent.readOverrides());
   return CORE_TUTORIALS.map(t => ({

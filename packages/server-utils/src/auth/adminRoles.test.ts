@@ -3,7 +3,9 @@ import mongoose from 'mongoose';
 import { canAccessAdmin, hasAdminPermission, type AdminPermissionId } from '@bike4mind/common';
 
 const mockFindByIds = vi.fn();
-vi.mock('@bike4mind/database', () => ({ adminRoleRepository: { findByIds: (ids: string[]) => mockFindByIds(ids) } }));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (ids: string[]) => mockFindByIds(ids) },
+}));
 
 import { resolveRoleAdminPermissions } from './adminRoles';
 import { withholdAdminRole } from './apiKeyAdminScope';

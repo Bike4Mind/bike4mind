@@ -1,6 +1,6 @@
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
 import { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap } from '@bike4mind/utils';
 import { escapeSlackLine, escapeSlackText, toAbsoluteUrl } from '@bike4mind/common';
 import { connectDB, counterLogRepository, adminSettingsRepository } from '@bike4mind/database';
 import type { YoungAccountSpendSummary, YoungAccountSpender } from '@bike4mind/database';
@@ -14,7 +14,6 @@ import {
   type SlackAlarmMessage,
 } from '../events/alarmSlackMessage';
 import { readAlarmMention } from '../events/alarmSlackMention';
-import { recordYoungAccountSpendShadowDetections } from './youngAccountSpendShadowDetections';
 import {
   desiredYoungAccountAlarmThresholds,
   reconcileYoungAccountAlarmThresholds,
@@ -230,18 +229,6 @@ async function alertOnYoungAccountSpend(
     return { status: 'ok', totalCredits: summary.totalCredits, accountCount: summary.accountCount };
   }
 
-  const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
-  // Before the Slack step and never throws, so a delivery failure neither loses nor fails the record.
-  if (getSettingsValue('shadowDetectionRecordingEnabled', settings, true)) {
-    const recorded = await recordYoungAccountSpendShadowDetections({
-      summary,
-      thresholds,
-      window: { start, end },
-      logger,
-    });
-    // 0 with listed spenders means every claim was taken, i.e. this window was already recorded.
-    logger.log('young-account-spend-shadow-detections', { recorded, listed: summary.topSpenders.length });
-  }
   const webhookUrl = resolveAlarmWebhookUrl(Resource, 'abuse');
   const appUrl = appUrlFromEnv();
   if (!appUrl) {

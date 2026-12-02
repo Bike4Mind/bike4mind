@@ -1393,7 +1393,7 @@ export interface paths {
     };
     /**
      * List a session's quests
-     * @description Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible reply, its status and the credits it cost. Works for a session you own or one shared with you. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits approval the turn carries `pendingAction` (owner only). Deleted turns are not listed. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessionQuests'];
     put?: never;
@@ -6615,7 +6615,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6769,7 +6769,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -6929,7 +6929,7 @@ export interface components {
               requires_input_image: boolean;
             };
           } | null;
-          /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+          /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
           credits_per_1m_tokens: {
             /** @description Credits per 1M input tokens. */
             input: number;
@@ -8497,7 +8497,7 @@ export interface components {
             requires_input_image: boolean;
           };
         } | null;
-        /** @description What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
+        /** @description What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model. */
         credits_per_1m_tokens: {
           /** @description Credits per 1M input tokens. */
           input: number;
@@ -14234,6 +14234,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14272,6 +14274,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -14296,6 +14302,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14330,6 +14338,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14387,6 +14399,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email]"
@@ -14421,6 +14435,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14457,6 +14475,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14535,6 +14557,8 @@ export interface components {
      *       "session_id": "<sessionId>",
      *       "project_id": null,
      *       "visibility": "private",
+     *       "published": false,
+     *       "published_url": null,
      *       "created_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-02T09:30:00.000Z",
      *       "content": "graph TD; A[Sign up] --> B[Verify email] --> C[Done]"
@@ -14569,6 +14593,10 @@ export interface components {
       project_id: string | null;
       /** @enum {string} */
       visibility: 'private' | 'project' | 'organization' | 'public';
+      /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+      published: boolean;
+      /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+      published_url: string | null;
       /** @description ISO 8601 timestamp. */
       created_at: string;
       /** @description ISO 8601 timestamp. */
@@ -14608,6 +14636,8 @@ export interface components {
      *           "session_id": "<sessionId>",
      *           "project_id": null,
      *           "visibility": "private",
+     *           "published": false,
+     *           "published_url": null,
      *           "created_at": "2026-10-01T12:00:00.000Z",
      *           "updated_at": "2026-10-02T09:30:00.000Z",
      *           "content": null
@@ -14646,6 +14676,10 @@ export interface components {
         project_id: string | null;
         /** @enum {string} */
         visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description Whether you have a published page for this artifact. Only your own pages count, never another owner's. */
+        published: boolean;
+        /** @description The absolute URL of your published page for this artifact, or `null` when `published` is false. */
+        published_url: string | null;
         /** @description ISO 8601 timestamp. */
         created_at: string;
         /** @description ISO 8601 timestamp. */
@@ -27271,6 +27305,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description List the models a call billed to this organization can use (its model policy applies). Omitted: the organization a call with no `organization_id` bills. You must be a member. */
+        organization_id?: string;
       };
       header?: never;
       path?: never;
@@ -27301,6 +27337,29 @@ export interface operations {
           'application/json': components['schemas']['listModelsResponse200'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists, or its holder left it. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -27312,15 +27371,27 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold any of the required scopes, or the account is suspended (`errorCode: account_suspended`). */
+      /** @description The caller cannot bill the named `organization_id`, or an organization-billed API key named another one (`errorCode: "billing_organization_mismatch"`). */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
       /** @description The path does not serve this HTTP method. */
@@ -32097,6 +32168,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for. */
+        order?: 'asc' | 'desc';
       };
       header?: never;
       path: {
@@ -32106,7 +32179,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description One page of quests, oldest first. */
+      /** @description One page of quests, in the requested `order` (oldest first by default). */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -32199,7 +32272,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were given, with the same `order`. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

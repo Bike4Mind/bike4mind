@@ -8,6 +8,7 @@
  * and matched by errorFingerprint on subsequent occurrences.
  */
 
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 

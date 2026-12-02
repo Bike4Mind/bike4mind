@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, PipelineStage, Schema } from 'mongoose';
 import {
   IInviteDocument,
@@ -9,9 +10,8 @@ import {
 import { Permission } from '@bike4mind/common';
 import User from '../auth/UserModel';
 import BaseRepository from '@bike4mind/db-core';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { convertPipelineForDocumentDB } from '../../utils/documentdb-compat';
 
 export interface IInviteModel extends Model<IInviteDocument, {}>, IInviteModelAdapter {}
 
@@ -491,8 +491,7 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
     }
 
     try {
-      const convertedPipeline = convertPipelineForDocumentDB(pipeline);
-      const result = await this.model.aggregate<IInviteDocument>(convertedPipeline as unknown as PipelineStage[]);
+      const result = await this.model.aggregate<IInviteDocument>(pipeline as unknown as PipelineStage[]);
       const hydrated = result.map(r => this.inviteModel.hydrate(r).toObject());
       return hydrated;
     } catch (e) {

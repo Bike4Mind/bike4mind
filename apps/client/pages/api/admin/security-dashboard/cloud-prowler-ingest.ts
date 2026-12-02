@@ -8,7 +8,7 @@ import { computeStatusScoreAndSummary } from '@bike4mind/server-utils/security/s
 import { resolveStage } from '@bike4mind/server-utils/security/resolveStage';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { resolveCheckedAt } from '@bike4mind/server-utils/security/resolveCheckedAt';
-import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { scanFindingsQueueUrl } from '@bike4mind/server-utils/security/scanFindingsQueue';
 import { Logger } from '@bike4mind/observability';
 
 const logger = new Logger({ metadata: { service: 'cloud-prowler-ingest' } });
@@ -130,29 +130,37 @@ const handler = baseApi<Request, Response>({ auth: false }).post(async (req: Req
   const triageFindings = findings.filter(f => f.severity === 'critical' || f.severity === 'high');
   if (triageFindings.length > 0) {
     try {
-      await sqsClient.send(
-        new SendMessageCommand({
-          QueueUrl: getSourceQueueUrl('secopsTriageQueue'),
-          MessageBody: JSON.stringify({
-            stage,
-            scanSource: 'cloud' as const,
-            snapshotId: snapshot.id,
-            targetUrl: 'aws:cloud-infrastructure',
-            findings: triageFindings.map(f => ({
-              id: f.id,
-              title: f.title,
-              severity: f.severity,
-              description: f.description,
-              recommendation: f.recommendation,
-              documentationUrl: f.documentationUrl,
-              instances: [],
-            })),
-          }),
-        })
-      );
-      logger.info('SecOps Triage: published Cloud findings to SQS', { stage, findingCount: triageFindings.length });
+      const queueUrl = scanFindingsQueueUrl();
+      if (!queueUrl) {
+        logger.debug('No scan findings queue; Cloud findings not published', { stage });
+      } else {
+        await sqsClient.send(
+          new SendMessageCommand({
+            QueueUrl: queueUrl,
+            MessageBody: JSON.stringify({
+              stage,
+              scanSource: 'cloud' as const,
+              snapshotId: snapshot.id,
+              targetUrl: 'aws:cloud-infrastructure',
+              findings: triageFindings.map(f => ({
+                id: f.id,
+                title: f.title,
+                severity: f.severity,
+                description: f.description,
+                recommendation: f.recommendation,
+                documentationUrl: f.documentationUrl,
+                instances: [],
+              })),
+            }),
+          })
+        );
+        logger.info('Published Cloud findings to the scan findings queue', {
+          stage,
+          findingCount: triageFindings.length,
+        });
+      }
     } catch (err) {
-      logger.error('SecOps Triage: failed to publish Cloud findings to SQS (non-fatal)', {
+      logger.error('Failed to publish Cloud findings to the scan findings queue (non-fatal)', {
         error: err instanceof Error ? err.message : String(err),
       });
     }

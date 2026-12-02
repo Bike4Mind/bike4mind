@@ -1,5 +1,6 @@
-import type { AnnotationDto, CommentPolicy } from '@bike4mind/common';
+import type { AnnotationDto, CommentPolicy, PublishScopeTier } from '@bike4mind/common';
 import type { PublishUser } from './checkScopePermission';
+import { ownerHoldsPublication } from './publicationControl';
 
 /**
  * Publish - shared helpers for the annotation (collaboration) layer: map an
@@ -32,19 +33,19 @@ export function authorDisplayName(user: Express.User): string {
  *
  *  - none        -> nobody (read-only)
  *  - open        -> any authenticated viewer who can see the artifact
- *  - restricted  -> owner / admin only (per-user allowlist deferred)
+ *  - restricted  -> admin, or the owner while they still hold the page (per-user allowlist deferred)
  */
-export function canAnnotate(
-  artifact: { commentPolicy: CommentPolicy; ownerId: string },
+export async function canAnnotate(
+  artifact: { commentPolicy: CommentPolicy; ownerId: string; tier: PublishScopeTier; scopeId: string },
   user: PublishUser | undefined,
   passedVisibilityGate: boolean
-): boolean {
+): Promise<boolean> {
   if (!user?.id) return false;
   switch (artifact.commentPolicy) {
     case 'open':
       return passedVisibilityGate;
     case 'restricted':
-      return artifact.ownerId === String(user.id) || Boolean(user.isAdmin);
+      return Boolean(user.isAdmin) || (await ownerHoldsPublication(artifact, String(user.id)));
     case 'none':
     default:
       return false;

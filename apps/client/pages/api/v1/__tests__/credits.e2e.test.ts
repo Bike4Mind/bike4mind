@@ -27,10 +27,7 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: vi.fn().mockResolvedValue(undefined),
   logEventSafe: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('@bike4mind/database', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 import { ApiKeyScope } from '@bike4mind/common';
 import { User, agentRepository, userApiKeyRepository } from '@bike4mind/database';

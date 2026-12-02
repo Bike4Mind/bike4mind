@@ -385,12 +385,14 @@ export class McpManager {
         parameters: sanitizeSchema(tool.input_schema),
       };
 
+      const hints = client.toolHints.get(tool.name);
       bindings.push({
         serverId: record.id,
         serverName: record.name,
         remoteName: tool.name,
         definition: {
           schema,
+          ...(hints ? { mcpHints: hints } : {}),
           approval: (input): ApprovalPrompt => ({
             ...approvalFor(record, tool.name, input),
             mcp: { server: slug, tool: tool.name },

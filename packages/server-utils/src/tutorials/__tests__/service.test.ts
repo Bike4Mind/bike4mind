@@ -21,6 +21,33 @@ import {
   type TutorialQuest,
 } from '../service';
 
+const RECORDED_RESEARCH = {
+  findings: [{ text: 'A finding', source: 'https://example.com' }],
+  activities: [
+    {
+      type: 'search' as const,
+      status: 'complete' as const,
+      message: 'Searching',
+      timestamp: '2026-01-01T00:00:00Z',
+      depth: 0,
+    },
+  ],
+  sources: [
+    {
+      url: 'https://example.com',
+      title: 'Example',
+      description: 'An example source',
+      status: 'complete' as const,
+      timestamp: '2026-01-01T00:00:00Z',
+    },
+  ],
+  depth: 1,
+  completed: true,
+  nextSearchQueries: [],
+  completedSteps: 1,
+  totalExpectedSteps: 1,
+};
+
 const MODULE: TutorialModule = {
   id: 'demo',
   title: 'Demo',
@@ -37,7 +64,12 @@ const MODULE: TutorialModule = {
   transcript: [
     { prompt: 'open', reply: 'hello' },
     { prompt: 'second', reply: 'two', attachSheet: true },
-    { prompt: 'third', reply: 'three', uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }] },
+    {
+      prompt: 'third',
+      reply: 'three',
+      uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }],
+      deepResearchState: RECORDED_RESEARCH,
+    },
   ],
 };
 
@@ -324,6 +356,53 @@ describe('resumeModule', () => {
   });
 });
 
+describe('sample media', () => {
+  const PNG_BASE64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
+  const withMedia = (ctx: ReturnType<typeof makeDeps>) => {
+    const seeded: unknown[] = [];
+    ctx.deps.modules = [{ ...MODULE, media: { name: 'sample.png', mimeType: 'image/png', base64: PNG_BASE64 } }];
+    ctx.deps.ensureMedia = async (_userId, mod, options) => {
+      seeded.push({ id: mod.id, options });
+      return 'media-1';
+    };
+    return seeded;
+  };
+
+  it('seeds the media at the top of Recent when the walk starts', async () => {
+    const ctx = makeDeps();
+    const seeded = withMedia(ctx);
+    expect(await startModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
+    expect(seeded).toEqual([{ id: 'demo', options: { toTop: true } }]);
+  });
+
+  it('seeds it again on resume, without moving it, so a copy deleted mid-walk comes back', async () => {
+    const ctx = makeDeps();
+    const seeded = withMedia(ctx);
+    const first = await startModule(ctx.deps, 'u1', 'demo');
+    if (!first.ok) throw new Error('start failed');
+    await recordPosition(ctx.deps, 'u1', { moduleId: 'demo', stepId: 'finish', status: 'left' });
+    expect(await resumeModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
+    expect(seeded).toEqual([
+      { id: 'demo', options: { toTop: true } },
+      { id: 'demo', options: undefined },
+    ]);
+  });
+
+  it('refuses to start a module with media on an owner that cannot seed it, opening nothing', async () => {
+    const ctx = makeDeps();
+    withMedia(ctx);
+    ctx.deps.ensureMedia = undefined;
+    await expect(startModule(ctx.deps, 'u1', 'demo')).rejects.toThrow(/cannot seed/);
+    expect(ctx.sessions).toHaveLength(0);
+  });
+
+  it('asks nothing of an owner without media support for a module without media', async () => {
+    const ctx = makeDeps();
+    expect(ctx.deps.ensureMedia).toBeUndefined();
+    expect(await startModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
+  });
+});
+
 describe('moduleSheet', () => {
   it("names the module's sheet in the user's files, and 404s an unknown or disabled module", async () => {
     const { deps } = makeDeps();
@@ -357,6 +436,13 @@ describe('advanceModule', () => {
     await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
     expect(ctx.quests[2].uiSideEffects[0]).toEqual({ type: 'applyChange', payload: { x: 1 } });
     expect(ctx.quests[2].fabFileIds).toBeUndefined();
+  });
+
+  it('carries a recorded deepResearchState onto the quest, and only on the turn that has one', async () => {
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 1 });
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
+    expect(ctx.quests[1]).not.toHaveProperty('deepResearchState');
+    expect(ctx.quests[2].deepResearchState).toEqual(RECORDED_RESEARCH);
   });
 
   it('refuses to advance a left or finished walk and appends nothing', async () => {
@@ -582,6 +668,7 @@ describe('answerTurn', () => {
     expect((await send('m1'))?.replies).toEqual(['two']);
     expect(await send('m2')).toEqual({
       replies: ['three'],
+      deepResearchState: RECORDED_RESEARCH,
       uiSideEffects: [
         { type: 'applyChange', payload: { x: 1 } },
         { type: TUTORIAL_MARKER_TYPE, payload: { moduleId: 'demo', turn: 2 } },

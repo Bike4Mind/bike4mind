@@ -4,7 +4,7 @@ import { deleteReviewsOfOwnedCallableFunctions } from '../callableFunctions/revi
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
 import type { ErasureRegistry, ErasureStage } from '../users/completeAccountDeletion';
 import { DATA_HOLDER_REGISTRY, assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
-import type { DataHolder, DataHolderRegistry } from './types';
+import { isShadowedCollectionAlias, type DataHolder, type DataHolderRegistry } from './types';
 import { SubjectErasureExecutor } from './subjectErasureExecutor';
 import { SubjectErasurePlan, unerased } from './subjectErasurePlan';
 import { assertEveryModelClassified } from './subjectMatcher';
@@ -31,6 +31,8 @@ function registryForStage(stage: ErasureStage, registry: DataHolderRegistry = DA
   const after = stage === 'afterDelete';
   const staged: Record<string, DataHolder> = {};
   for (const [model, holder] of Object.entries(registry)) {
+    // Use the full registry because the canonical holder may have no references in this stage.
+    if (isShadowedCollectionAlias(holder, registry)) continue;
     if (holder.kind !== 'holder') {
       if (!after) staged[model] = holder;
       continue;

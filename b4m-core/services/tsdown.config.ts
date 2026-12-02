@@ -47,6 +47,13 @@ export default defineConfig({
     'src/llm/orgToolPolicy.ts',
     // Pure account-state predicates; route gates import them without the services barrel.
     'src/userService/accountState.ts',
+    // The API-key checks and counter write that baseApi's middleware runs on every route.
+    'src/userApiKeyService/validate.ts',
+    'src/userApiKeyService/trust.ts',
+    'src/countersService/incrementUserCounter.ts',
+    'src/sessionService/index.ts',
+    // /api/sessions lists notebooks through it without loading the services or utils barrel.
+    'src/sessionService/searchOwn.ts',
     'src/llm/refineText.ts',
     'src/llm/artifactGating.ts',
     'src/llm/agents/ServerAgentStore.ts',

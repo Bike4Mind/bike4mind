@@ -57,7 +57,7 @@ describe('shell approval stop codes', () => {
     ['git -c gpg.program=x commit -m x', true, true],
     ['cat .env; git commit -S -m x', true, true],
     ['cat .env; ls', true, false],
-    ['echo hi > .env', false, false],
+    ['echo hi > .env', true, true],
     ["eval '$X'", false, false],
     ['source ./x.sh', false, false],
     ['ls /etc', false, false],
@@ -114,6 +114,15 @@ describe('shell approval stop codes', () => {
     expect(prompt.askInFull).toBe(true);
     expect(prompt.reasonCodes).toEqual(['git-signing']);
     expect(prompt.stopCodes).toEqual({ auto: ['git-signing'], full: ['git-signing'] });
+  });
+
+  it('holds a delete for reaching outside only when the deleting part itself reaches there', async () => {
+    // Absolute paths: the test HOME is a temp folder, which counts as granted.
+    const outsideCopy = await promptFor('rm -rf dist && cp /outside/data.csv data/');
+    expect(outsideCopy?.reasonCodes).toBeDefined();
+    expect(outsideCopy?.reasonCodes).not.toContain('delete-outside-folders');
+    expect((await promptFor('rm -rf /outside/old'))?.reasonCodes).toContain('delete-outside-folders');
+    expect((await promptFor('cd /outside && rm -rf old'))?.reasonCodes).toContain('delete-outside-folders');
   });
 
   it('keeps a signing stop beside an .env read that stops only Approve for me', async () => {

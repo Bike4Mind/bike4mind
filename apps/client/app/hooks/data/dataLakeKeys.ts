@@ -58,6 +58,8 @@ export const dataLakeKeys = {
   ownershipOffers: ['data-lakes', 'ownership-offers'] as const,
   /** One page-set of the public-lake discovery catalog, per search term. */
   public: (search: string) => ['data-lakes', 'public', { search }] as const,
+  /** Every search's Discover catalog: what a follow or unfollow invalidates. */
+  publicRoot: ['data-lakes', 'public'] as const,
   archived: ['data-lakes', 'archived'] as const,
   deleted: ['data-lakes', 'deleted'] as const,
   /** Lakes stranded mid-lifecycle (GET /api/data-lakes/transitional) - the needs-attention list. */
