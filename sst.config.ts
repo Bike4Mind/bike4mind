@@ -279,7 +279,7 @@ export default $config({
     // valid on every stage. Activation is pure config (set the image var + token secrets) —
     // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
     const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
-    contributeOptiInfra({
+    const optiInfraContext = {
       lambdaVpc,
       allSecrets,
       contributedSecrets,
@@ -296,7 +296,8 @@ export default $config({
             },
           }
         : {}),
-    });
+    };
+    contributeOptiInfra(optiInfraContext);
 
     // Same generated-glue pattern as the overlays above: a no-op when the overlay is absent.
     // Also handed the shared resources and core wiring a package's own functions need: the bus, the
