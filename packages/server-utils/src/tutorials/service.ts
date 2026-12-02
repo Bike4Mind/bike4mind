@@ -91,6 +91,8 @@ export interface TutorialTurnDeps {
 
 export interface TutorialDeps extends TutorialTurnDeps {
   ensureSheet(userId: string, mod: TutorialModule, options?: EnsureSheetOptions): Promise<string>;
+  /** Seeds the module's sample media. Optional: only an owner whose modules declare media must provide it. */
+  ensureMedia?(userId: string, mod: TutorialModule, options?: EnsureSheetOptions): Promise<string>;
   createSession(mod: TutorialModule): Promise<{ id: string }>;
   ownsSession(sessionId: string, userId: string): Promise<boolean>;
   /** Deletes the user's session; false when it holds work of the user's own and was kept. */
@@ -235,6 +237,7 @@ export async function startModule(
 
   // In the user's files before they reach the step that has them attach it.
   if (mod.sheet) await deps.ensureSheet(userId, mod, { toTop: true });
+  await ensureModuleMedia(deps, userId, mod, { toTop: true });
   const prior = await deps.progress.read(userId, moduleId);
   const session = await deps.createSession(mod);
   const at = deps.now();
@@ -281,12 +284,26 @@ export async function resumeModule(
     }
   }
   const stepId = entry.stepId && mod.steps.some(s => s.id === entry.stepId) ? entry.stepId : mod.steps[0].id;
+  // A step may ask the learner to find the sample again, so a copy they deleted since the start comes back.
+  await ensureModuleMedia(deps, userId, mod);
   // Leaving cleared the marker. Not best effort, as in startModule; marked first so a failure changes nothing.
   await deps.setSessionMarker?.(entry.sessionId, userId, moduleId);
   if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now()))) {
     return fail(404, 'No tutorial to resume', 'NOT_STARTED');
   }
   return { ok: true, sessionId: entry.sessionId, version: mod.version, revision: mod.revision };
+}
+
+async function ensureModuleMedia(
+  deps: TutorialDeps,
+  userId: string,
+  mod: TutorialModule,
+  options?: EnsureSheetOptions
+): Promise<void> {
+  if (!mod.media) return;
+  // A module that declares media on an owner that cannot seed it would walk the learner to an empty Library.
+  if (!deps.ensureMedia) throw new Error(`Tutorial ${mod.id} declares media its owner cannot seed`);
+  await deps.ensureMedia(userId, mod, options);
 }
 
 export async function moduleSheet(
@@ -479,6 +496,7 @@ export { TUTORIAL_MARKER_TYPE };
 
 export interface TutorialServiceDeps {
   ensureSheet: TutorialDeps['ensureSheet'];
+  ensureMedia?: TutorialDeps['ensureMedia'];
   createSession: TutorialDeps['createSession'];
   ownsSession: TutorialDeps['ownsSession'];
   deleteSession: TutorialDeps['deleteSession'];
@@ -541,6 +559,7 @@ export function tutorialService({ modules, models, deps: injected }: TutorialSer
     quests: injected.quests ?? defaultQuests,
     canvas: injected.canvas,
     ensureSheet: injected.ensureSheet,
+    ensureMedia: injected.ensureMedia,
     createSession: injected.createSession,
     ownsSession: injected.ownsSession,
     deleteSession: injected.deleteSession,
