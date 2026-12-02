@@ -24,6 +24,9 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async import
   ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
   organizationRepository: { findById: mocks.org },
 }));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: mocks.settings,

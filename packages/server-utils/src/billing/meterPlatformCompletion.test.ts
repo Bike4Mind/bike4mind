@@ -48,6 +48,9 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async import
   ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
   organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
 }));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 vi.mock('@bike4mind/services/llm/shadowTier', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/shadowTier')>()),
   loadShadowTierSettings: vi.fn(async () => ({ allowlist: [], dailyTokenCap: 20000 })),
