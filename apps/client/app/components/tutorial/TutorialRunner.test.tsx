@@ -583,6 +583,7 @@ describe('jumping from the journey panel', () => {
     expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'wrap', status: 'in_progress' });
     expect(useTutorialStore.getState().pendingJump).toBeNull();
     expect(mockToast.info).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
   });
 
   it('leaves a prompt step its own turn to send', async () => {
@@ -1547,6 +1548,7 @@ describe('a module that moved under a running walk', () => {
     await waitFor(() => expect(t.position).toHaveBeenCalled());
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
     expect(mockToast.info).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
   });
 
   it('says nothing when leaving is refused', async () => {
