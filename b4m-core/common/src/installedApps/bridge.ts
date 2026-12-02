@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { AppIdSchema } from './appId';
 import { AppGrantedCapabilitySetSchema, type AppCapabilityKind } from './capabilities';
-import { APP_BRIDGE_API_VERSION, AppBridgeApiVersionSchema } from './manifest';
-import { ArtifactVersionSchema, ObjectIdStringSchema } from './primitives';
+import { APP_BRIDGE_API_VERSION, AppBridgeApiVersionSchema, AppManifestSchema } from './manifest';
+import { ArtifactVersionNumberSchema, ObjectIdStringSchema } from './primitives';
 
 /**
  * The page-facing bridge (`window.b4m`): request, response, progress and event envelopes between
@@ -12,7 +12,7 @@ import { ArtifactVersionSchema, ObjectIdStringSchema } from './primitives';
  * sending frame's origin (see appIdFromUrlParts), never from a message field.
  *
  * Adding a method: give it params and result schemas, add it to the request and success unions
- * below and to APP_BRIDGE_METHODS (the compiler checks the last against the unions). A method
+ * below and to APP_BRIDGE_METHODS (the compiler checks the last against the request union only). A method
  * that needs a capability is named `<capability kind>.<verb>` and names that kind in the registry.
  */
 
@@ -42,9 +42,9 @@ export const AppBridgeHandshakeResultSchema = z.object({
 
 export const AppBridgeAppInfoResultSchema = z.object({
   appId: AppIdSchema,
-  name: z.string().min(1),
+  name: AppManifestSchema.shape.name,
   artifactId: ObjectIdStringSchema,
-  artifactVersion: ArtifactVersionSchema,
+  artifactVersion: ArtifactVersionNumberSchema,
   /**
    * What the user GRANTED this install, with scopes; not what the manifest requested. Folder
    * labels and connector ids are visible to the page on purpose: an app shows which it can use.

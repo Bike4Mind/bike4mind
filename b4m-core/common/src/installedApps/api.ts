@@ -5,14 +5,14 @@ import { APP_BUNDLE_MAX_FILES, AppBundleDescriptorSchema } from './bundle';
 import { AppGrantedCapabilitySetSchema } from './capabilities';
 import { InstalledAppSchema } from './installRecord';
 import { AppBundlePathSchema } from './manifest';
-import { ArtifactVersionSchema, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
+import { ArtifactVersionNumberSchema, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
 
 // Request and response bodies for the installed-apps endpoints (installedApps.contract.ts).
 
 export const InstallAppRequestSchema = z.object({
   artifact_id: ObjectIdStringSchema,
   /** The version the user reviewed; the install pins it and never silently moves to a later one. */
-  artifact_version: ArtifactVersionSchema,
+  artifact_version: ArtifactVersionNumberSchema,
   /**
    * The capabilities the user approved, with the scopes they chose. Each must cover a request in
    * the pinned bundle's manifest; the server records every other request as declined.

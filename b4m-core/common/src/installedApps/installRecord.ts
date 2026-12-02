@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { AppIdSchema } from './appId';
 import { AppContentHashSchema } from './bundle';
+import { AppManifestSchema } from './manifest';
 import { AppCapabilityRequestSchema, AppGrantedCapabilitySchema } from './capabilities';
-import { ArtifactVersionSchema, hasUniqueKeys, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
+import { ArtifactVersionNumberSchema, hasUniqueKeys, IsoTimestampSchema, ObjectIdStringSchema } from './primitives';
 
 // Strict shapes: what the server writes and validates. A client reads them through
 // readInstalledAppForClient (clientRead.ts), which tolerates values a newer server adds.
@@ -89,10 +90,10 @@ export const InstalledAppSchema = z
     owner_id: ObjectIdStringSchema,
     organization_id: ObjectIdStringSchema.nullable(),
     artifact_id: ObjectIdStringSchema,
-    artifact_version: ArtifactVersionSchema,
+    artifact_version: ArtifactVersionNumberSchema,
     bundle_hash: AppContentHashSchema,
     /** The pinned manifest's name, so a list renders without fetching bundles. */
-    name: z.string().min(1).max(80),
+    name: AppManifestSchema.shape.name,
     grants: z
       .array(AppCapabilityGrantSchema)
       .refine(grants => hasUniqueKeys(grants, grant => grant.capability.kind), ONE_PER_KIND),

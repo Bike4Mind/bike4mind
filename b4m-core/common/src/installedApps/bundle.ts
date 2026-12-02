@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppBundlePathSchema, AppManifestSchema } from './manifest';
-import { ArtifactVersionSchema, ObjectIdStringSchema } from './primitives';
+import { ArtifactVersionNumberSchema, ObjectIdStringSchema } from './primitives';
 
 /**
  * A content hash as `<algorithm>:<lowercase hex digest>`. Only sha256 today; the prefix lets a
@@ -34,7 +34,7 @@ export const AppBundleDescriptorSchema = z
     format_version: z.literal(APP_BUNDLE_FORMAT_VERSION),
     hash: AppContentHashSchema,
     artifact_id: ObjectIdStringSchema,
-    artifact_version: ArtifactVersionSchema,
+    artifact_version: ArtifactVersionNumberSchema,
     manifest: AppManifestSchema,
     files: z.array(AppBundleFileSchema).min(1).max(APP_BUNDLE_MAX_FILES),
   })

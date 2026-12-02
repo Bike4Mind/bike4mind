@@ -107,6 +107,7 @@ describe('appGrantCovers and appRequestsEqual', () => {
   });
 
   it('let read_write cover read but not the reverse', () => {
+    expect(appGrantCovers(readGrant, readRequest)).toBe(true);
     expect(appGrantCovers(writeGrant, readRequest)).toBe(true);
     expect(appGrantCovers(writeGrant, writeRequest)).toBe(true);
     expect(appGrantCovers(readGrant, writeRequest)).toBe(false);
