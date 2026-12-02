@@ -1850,6 +1850,37 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(screen.getByTestId('bulk-dialog-stub-suspend')).toBeTruthy();
     });
 
+    it('grades the related unreviewed detections too when that box is ticked', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      m.bulkMutateAsync.mockResolvedValue({
+        graded: [detection({ verdict: 'confirmed_abuse' }), detection({ id: RELATED_ID, verdict: 'confirmed_abuse' })],
+        conflicts: [],
+        missing: [],
+        failed: [],
+      });
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST] }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      expect(within(dialog).getByTestId('shadow-detection-apply-related-checkbox')).toBeChecked();
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() =>
+        expect(m.bulkMutateAsync).toHaveBeenCalledWith({
+          items: [
+            { id: DETECTION_ID, expectedRevision: 4 },
+            { id: RELATED_ID, expectedRevision: 2 },
+          ],
+          verdict: 'confirmed_abuse',
+          reason: BRIEF_REASON,
+        })
+      );
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
     it('skips grading a detection already confirmed as abuse', async () => {
       const dialog = await openDialog({
         ...withBrief(abuseBrief),
@@ -1869,7 +1900,7 @@ describe('ShadowDetectionsTab case brief', () => {
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
       expect(
         await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
-          /The accounts were handled, but the verdict was not recorded: network down/
+          /The accounts were changed, but confirmed abuse was not recorded: network down/
         )
       ).toBeTruthy();
     });

@@ -18,7 +18,8 @@ import { UsersBulkActionDialog, type UsersBulkActionOutcome } from './Users/List
 export type CaseBriefAccountAction = Extract<DetectionCaseAction, { kind: 'suspend' | 'block_domain' }>;
 
 // Blocking a domain runs Contain: the bulk action that also blocks the users' email domains, so the
-// domain step shares its dry run and its undo. Contain also zeroes balances and revokes API keys.
+// domain step shares its dry run and its undo. Contain also removes a positive balance, revokes API
+// keys and cancels Stripe subscriptions.
 const BULK_ACTION_TYPE: Record<CaseBriefAccountAction['kind'], AdminUsersBulkActionType> = {
   suspend: 'suspend',
   block_domain: 'contain',

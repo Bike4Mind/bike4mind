@@ -93,6 +93,7 @@ import {
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
 import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
 import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
+import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
@@ -1149,19 +1150,25 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // Held here, outside the form, which remounts whenever the reason is re-seeded.
   const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
   // The accounts are already changed (or awaiting approval) by now; a failed grade stays on screen to retry.
-  const gradeAfterBriefAction = async (reason: string) => {
-    if (row.verdict === 'confirmed_abuse') {
+  const gradeAfterBriefAction = async ({ reason, pending: awaitingApproval }: UsersBulkActionOutcome) => {
+    if (row.verdict === 'confirmed_abuse' && !applyRelated) {
       onClose();
       return;
     }
     try {
-      if (await record(reason, 'confirmed_abuse')) onClose();
+      if (await record(reason, 'confirmed_abuse')) {
+        onClose();
+        return;
+      }
     } catch (gradeError) {
+      const done = awaitingApproval ? 'Submitted for approval' : 'The accounts were changed';
       setFailureChoice({
         rowId: row.id,
-        value: `The accounts were handled, but the verdict was not recorded: ${getErrorMessage(gradeError)}`,
+        value: `${done}, but confirmed abuse was not recorded: ${getErrorMessage(gradeError)}`,
       });
     }
+    // Re-picked so the Record button retries the grade the brief action meant to record.
+    pickVerdict('confirmed_abuse');
   };
 
   return (
@@ -1171,7 +1178,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
           action={briefAction}
           reason={caseBriefReason(brief)}
           onClose={() => setBriefActionRowId(null)}
-          onConfirmed={outcome => void gradeAfterBriefAction(outcome.reason)}
+          onConfirmed={outcome => void gradeAfterBriefAction(outcome)}
         />
       )}
       <ActionDialog
