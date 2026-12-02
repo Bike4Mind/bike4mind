@@ -146,6 +146,28 @@ const queryResult = (data: ShadowDetectionListResponse) => ({
 
 // Covered by InterventionHolds.test.tsx; its own queries would shift this file's api mocks.
 vi.mock('./InterventionHolds', () => ({ InterventionDecisionsPanel: () => null, InterventionHoldsCard: () => null }));
+// The bulk dialog has its own tests; this stand-in confirms with the seeded reason.
+vi.mock('./Users/List/UsersBulkActionDialog', () => ({
+  UsersBulkActionDialog: ({
+    type,
+    onDone,
+    onClose,
+    initialReason,
+  }: {
+    type: string;
+    onDone: (outcome: { reason: string; pending: boolean }) => void;
+    onClose: () => void;
+    initialReason?: { note: string };
+  }) => (
+    <button
+      data-testid={`bulk-dialog-stub-${type}`}
+      onClick={() => {
+        onDone({ reason: initialReason?.note ?? '', pending: false });
+        onClose();
+      }}
+    />
+  ),
+}));
 
 describe('ShadowDetectionsTab', () => {
   beforeEach(() => {
@@ -1781,6 +1803,95 @@ describe('ShadowDetectionsTab case brief', () => {
     const reopened = screen.getByTestId('shadow-detection-verdict-dialog');
     expect(within(reopened).getByTestId('shadow-detection-verdict-option-legitimate_human')).toBeChecked();
     expect(within(reopened).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+  });
+
+  describe('acting on the recommendation', () => {
+    const openDialog = async (data: ShadowDetectionListResponse) => {
+      m.useShadowDetections.mockReturnValue(queryResult(data));
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      return screen.findByTestId('shadow-detection-verdict-dialog');
+    };
+
+    it('suspends the brief accounts, then grades the detection confirmed abuse with the same reason', async () => {
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+      const dialog = await openDialog(withBrief(abuseBrief));
+      const action = within(dialog).getByTestId('detection-case-brief-action-btn');
+      expect(action.textContent).toBe('Confirm abuse and suspend 2 accounts');
+      fireEvent.click(action);
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith({
+          id: DETECTION_ID,
+          expectedRevision: 4,
+          verdict: 'confirmed_abuse',
+          reason: BRIEF_REASON,
+        })
+      );
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+    });
+
+    it('grades confirmed abuse even when the admin picked another verdict in the dialog', async () => {
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
+      // Re-query: clearing the brief's seed remounts the form.
+      fireEvent.click(screen.getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'confirmed_abuse' }))
+      );
+    });
+
+    it('keeps the bulk dialog open when the review form re-seeds its reason', async () => {
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
+      expect(screen.getByTestId('bulk-dialog-stub-suspend')).toBeTruthy();
+    });
+
+    it('skips grading a detection already confirmed as abuse', async () => {
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [detection({ verdict: 'confirmed_abuse' })],
+      });
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('keeps the dialog open with the error when grading fails after the accounts were handled', async () => {
+      m.mutateAsync.mockRejectedValue(new Error('network down'));
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          /The accounts were handled, but the verdict was not recorded: network down/
+        )
+      ).toBeTruthy();
+    });
+
+    it('offers Contain with the domain for a block-domain recommendation', async () => {
+      const dialog = await openDialog(
+        withBrief({
+          ...abuseBrief,
+          recommendedAction: { kind: 'block_domain', domain: 'throwaway.example.test', userIds: [FIRST, SECOND] },
+        })
+      );
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      expect(within(dialog).getByTestId('detection-case-brief-action-btn').textContent).toBe(
+        'Confirm abuse, block throwaway.example.test and contain 2 accounts'
+      );
+      expect(screen.getByTestId('bulk-dialog-stub-contain')).toBeTruthy();
+    });
+
+    it('offers no action when the brief recommends none', async () => {
+      const dialog = await openDialog(withBrief({ ...abuseBrief, recommendedAction: { kind: 'none' } }));
+      expect(within(dialog).queryByTestId('detection-case-brief-action-btn')).toBeNull();
+    });
   });
 
   describe('reason origin across rows and verdicts', () => {

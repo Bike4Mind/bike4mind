@@ -14,7 +14,7 @@ import {
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog } from '../../shared/ActionDialog';
-import { ADMIN_REASON_PRESETS } from '../../shared/adminReason';
+import { ADMIN_REASON_PRESETS, type AdminReasonDraft } from '../../shared/adminReason';
 import { SegmentedControl } from '../../shared/SegmentedControl';
 import { useUsersBulkResult } from './useUsersBulkResult';
 import { APPROVAL_SUBMITTED_MESSAGE, isApprovalPending } from '@client/app/hooks/data/adminApprovals';
@@ -184,6 +184,9 @@ function DryRunSummary({ preview, type }: { preview: AdminUsersBulkPreview; type
   );
 }
 
+/** What a confirmed bulk write did: `pending` when it went to a second admin for approval instead. */
+export type UsersBulkActionOutcome = { reason: string; pending: boolean };
+
 /**
  * One audited bulk write over the selected users. The dry run re-runs as the inputs change; the
  * confirmed `eligible` count travels to execute, which refuses with 409 if the cohort moved.
@@ -193,17 +196,21 @@ export function UsersBulkActionDialog({
   target,
   onClose,
   onDone,
+  initialBlockDomains = false,
+  initialReason,
 }: {
   type: AdminUsersBulkActionType;
   target: AdminUsersBulkTarget;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (outcome: UsersBulkActionOutcome) => void;
+  initialBlockDomains?: boolean;
+  initialReason?: AdminReasonDraft;
 }) {
   const copy = USERS_BULK_ACTION_COPY[type];
   const [creditMode, setCreditMode] = useState<CreditMode>('set');
   const [amount, setAmount] = useState(type === 'adjustCredits' ? '0' : '');
   const [tag, setTag] = useState('');
-  const [blockDomains, setBlockDomains] = useState(false);
+  const [blockDomains, setBlockDomains] = useState(initialBlockDomains);
   // One key per dialog: a double submit or a retried request replays instead of acting twice.
   const [idempotencyKey] = useState(() => randomUuid());
   const showBulkResult = useUsersBulkResult();
@@ -251,9 +258,10 @@ export function UsersBulkActionDialog({
         expectedCount: eligible,
         cohortHash: current.cohortHash,
       });
-      onDone();
+      const pending = isApprovalPending(result);
+      onDone({ reason, pending });
       onClose();
-      if (isApprovalPending(result)) {
+      if (pending) {
         toast.info(`${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.`);
         return;
       }
@@ -275,6 +283,7 @@ export function UsersBulkActionDialog({
       title={`${copy.label} ${current ? plural(eligible) : 'users'}`}
       description={copy.description}
       reasonPresets={copy.reasonPresets}
+      initialReason={initialReason}
       confirmLabel={copy.confirmLabel(current ? plural(eligible) : 'users')}
       onConfirm={onConfirm}
       tone={copy.tone}
