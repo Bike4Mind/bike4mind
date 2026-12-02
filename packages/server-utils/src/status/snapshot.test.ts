@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { StatusProjectionError, type DisplayState } from '@bike4mind/common/status';
+import { describe, expect, it, vi } from 'vitest';
+import { projectPublicSnapshot, StatusProjectionError, type DisplayState } from '@bike4mind/common/status';
 import { componentDoc, incidentDoc, NOW, PAGE, projectionInput, runtimeOf } from './__fixtures__/projectionInput';
 import { buildComponentRuntimes, buildSnapshot, buildStatusJson } from './snapshot';
 import { PublishValidationError, serializePublicFile } from './publish/types';
+
+vi.mock('@bike4mind/common/status', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/common/status')>();
+  return { ...actual, projectPublicSnapshot: vi.fn(actual.projectPublicSnapshot) };
+});
 
 const probe = (componentKey: string) => ({
   key: `${componentKey}.check`,
@@ -149,6 +154,27 @@ describe('buildSnapshot', () => {
     expect(built.batch.deleteKeys).toEqual(['archive/2024.json']);
     expect(built.batch.files.map(file => file.key)).toContain('archive/2026.json');
     expect(built.batch.files.map(file => file.key)).not.toContain('archive/2024.json');
+  });
+
+  it('keeps the stored archive of a year whose archive failed the strict parse', async () => {
+    const actual = await vi.importActual<typeof import('@bike4mind/common/status')>('@bike4mind/common/status');
+    vi.mocked(projectPublicSnapshot).mockImplementationOnce(input => {
+      const projected = actual.projectPublicSnapshot(input);
+      const { ['2026']: _failed, ...archives } = projected.archives;
+      return {
+        ...projected,
+        archives,
+        dropped: [...projected.dropped, { file: 'archive', ref: '2026', reason: 'schema' }],
+      };
+    });
+    const built = buildSnapshot(projectionInput({ incidents: [incidentDoc()] }), [], PAGE, {
+      kind: 'full',
+      incidentIds: new Set(),
+      archiveYears: new Set(['2026', '2024']),
+    });
+    expect(built.batch.deleteKeys).toEqual(['archive/2024.json']);
+    expect(built.batch.files.map(file => file.key)).not.toContain('archive/2026.json');
+    expect(built.warnings).toContain('dropped_archive:2026:schema');
   });
 
   it('refuses a page address that is not an http or https url', () => {

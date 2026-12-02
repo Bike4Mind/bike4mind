@@ -456,12 +456,17 @@ async function runProbePhase(args: {
   warnings.push(...maintenance.warnings);
   if (scheduled) await patchRunState({ $max: { maintenanceCheckedAt: now } });
 
+  // Guarded so a run that outlived its lease cannot move probesAsOf (and its trigger) backwards.
+  if (evaluated > 0) {
+    await StatusRunState.updateOne(
+      { _id: STATUS_RUN_STATE_ID, probesAsOf: { $not: { $gt: finishedAt } } },
+      { $set: { probesAsOf: finishedAt, lastTrigger: input.trigger } },
+      { runValidators: true }
+    );
+  }
   const kept = warnings.slice(-MAX_WARNINGS);
   await patchRunState({
-    $set: {
-      ...(evaluated > 0 ? { probesAsOf: finishedAt, lastTrigger: input.trigger } : {}),
-      probeWarnings: kept,
-    },
+    $set: { probeWarnings: kept },
     $max: { lastFinishedAt: finishedAt, ...(scheduled ? { lastScheduledFinishedAt: finishedAt } : {}) },
   });
 

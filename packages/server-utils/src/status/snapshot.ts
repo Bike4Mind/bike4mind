@@ -351,12 +351,16 @@ export function buildSnapshot(
   }
 
   const retracted = new Set(retractedIds);
+  // A year whose archive failed the strict parse keeps its stored copy rather than being deleted.
+  const droppedYears = new Set(projected.dropped.filter(drop => drop.file === 'archive').map(drop => drop.ref));
   const deleteKeys =
     scope.kind === 'summary'
       ? []
       : [
           ...[...retracted].filter(id => !(id in projected.incidentFiles)).map(incidentFileKey),
-          ...[...(scope.archiveYears ?? [])].filter(year => !hasRows(year)).map(archiveFileKey),
+          ...[...(scope.archiveYears ?? [])]
+            .filter(year => !hasRows(year) && !droppedYears.has(year))
+            .map(archiveFileKey),
         ];
   return { batch: { files, deleteKeys }, warnings, projected };
 }
@@ -468,13 +472,13 @@ export async function publishSnapshotInLease(
 
   let full = await needsFullRun({ now, since, full: options.full, summaryIncidents });
   let built = await build(full);
-  if (!full) {
-    // Only what the projection publishes can be missing: a record it drops never gets an object.
-    const missing = await incidentsWithoutFile(Object.keys(built.projected.incidentFiles));
-    if (missing.length > 0) {
-      full = true;
-      built = await build(true, missing);
-    }
+  // Only what the projection publishes can be missing: a record it drops never gets an object.
+  // A full run writes only changed incidents, so it checks too.
+  const missing = await incidentsWithoutFile(Object.keys(built.projected.incidentFiles));
+  const batchKeys = new Set(built.batch.files.map(file => file.key));
+  if (missing.some(id => !batchKeys.has(incidentFileKey(id)))) {
+    full = true;
+    built = await build(true, missing);
   }
 
   const ctx = {

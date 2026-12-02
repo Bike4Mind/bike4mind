@@ -773,6 +773,18 @@ describe('publish decision', () => {
     expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
   });
 
+  it('writes the object of an unchanged incident that has none stored on a scheduled full run', async () => {
+    await seed();
+    await StatusSnapshot.deleteOne({ key: 'incidents/abcdefghij.json' });
+    advance(10 * 60_000);
+    const { batches, publisher } = recordingPublisher();
+
+    await run({}, { publishers: [createMongoPublisher(), publisher] });
+
+    expect(keysOf(batches[0])).toEqual(expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json']));
+    expect(await storedFile('incidents/abcdefghij.json')).not.toBeNull();
+  });
+
   it('stays on the summary path while an open incident fails projection and has no object', async () => {
     await seed();
     await StatusIncident.collection.updateOne({ publicId: 'abcdefghij' }, { $set: { title: 'x'.repeat(500) } });
@@ -1178,6 +1190,21 @@ describe('stored run times', () => {
       fails: 0,
     });
     expect((await runState())?.lastFinishedAt).toEqual(newer);
+  });
+
+  it('never moves probesAsOf or its trigger back when a newer probe run already stored them', async () => {
+    await run();
+    await StatusRunState.collection.updateOne(
+      { _id: STATUS_RUN_STATE_ID as never },
+      { $set: { probesAsOf: newer, lastTrigger: 'manual' } }
+    );
+
+    advance(60_000);
+    await run();
+
+    const state = await runState();
+    expect(state?.probesAsOf).toEqual(newer);
+    expect(state?.lastTrigger).toBe('manual');
   });
 
   it('moves probesAsOf and the trigger only when a probe was evaluated', async () => {
