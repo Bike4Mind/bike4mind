@@ -71,6 +71,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
