@@ -310,11 +310,17 @@ export async function resumeModule(
     mod.steps.findIndex(s => s.id === stepId)
   );
   // Every turn up to the last one a step before this one waits for, in order: a turn lands only after the one
-  // before it, and the opening turn is no step's.
+  // before it, and the opening turn is no step's. Starts at the claimed turn, not past it: advanceModule returns
+  // a turn that landed and repairs a claim whose insert died, which the next turn would trip over.
   const lastTurn = Math.max(-1, ...before.flatMap(s => (s.turn === undefined ? [] : [s.turn])));
-  for (let turn = entry.turn + 1; turn <= lastTurn; turn++) {
+  for (let turn = Math.max(0, entry.turn); turn <= lastTurn; turn++) {
     const seeded = await advanceModule(deps, userId, { moduleId, sessionId: entry.sessionId, turn });
-    if (!seeded.ok) return seeded;
+    // Not advanceModule's own 404/409: the launcher reads those as refused and starts over in a fresh session,
+    // throwing away a walk that a retry can still pick up.
+    if (!seeded.ok) {
+      deps.warn(`tutorial: could not seed turn ${turn} of ${moduleId} on resume: ${seeded.code ?? seeded.error}`);
+      return fail(503, "Couldn't pick the tutorial up - please try again", 'SEED_FAILED');
+    }
   }
   return {
     ok: true,

@@ -357,6 +357,28 @@ describe('resumeModule', () => {
     expect(reply?.replies).toEqual(['three']);
   });
 
+  it('answers a turn it cannot seed with a retryable failure, not one the launcher reads as refused', async () => {
+    const { deps, quests, warnings } = await leftAt('finish');
+    // The learner deleted the tour's turn-0 message while progress still records it.
+    quests.splice(
+      quests.findIndex(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 0)),
+      1
+    );
+    const resumed = await resumeModule(deps, 'u1', 'demo');
+    expect(resumed).toMatchObject({ ok: false, status: 503, code: 'SEED_FAILED' });
+    expect(warnings.some(w => w.includes('could not seed turn'))).toBe(true);
+  });
+
+  it('repairs a claimed turn whose insert died before seeding the turns after it', async () => {
+    const { deps, quests, sessionId, advanceClock } = await leftAt('finish');
+    await deps.progress.claimTurn('u1', 'demo', sessionId, 0, 1, deps.now());
+    advanceClock(TURN_INSERT_GRACE_MS + 1);
+    expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: true, sessionId });
+    expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
+      1
+    );
+  });
+
   it('seeds no turn at or after the step it resumes on', async () => {
     const { deps, quests, sessionId } = await leftAt('attach-sheet');
     const before = quests.length;

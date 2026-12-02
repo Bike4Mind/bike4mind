@@ -18,6 +18,8 @@ export function promptTurnState(
   quests: readonly TutorialQuest[]
 ): PromptTurnState {
   const recorded = quests.filter(q => markedTurn(q) === step.turn);
+  // Looser than settled() on purpose: the marker only lands with the recorded reply, so a marked quest that is
+  // not still streaming holds it, whatever (or whether) its status reads.
   if (recorded.some(q => q.status !== 'running')) return 'answered';
   if (recorded.length > 0) return 'sending';
   const { prompt } = step;
