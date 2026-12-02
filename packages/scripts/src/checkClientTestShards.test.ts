@@ -172,7 +172,9 @@ describe('test-shard sets in ci.yml', () => {
       'test: --filter @bike4mind/client',
       'test: --filter @bike4mind/common --filter @bike4mind/database',
       'test: --filter @bike4mind/desktop',
+      'test: --filter @bike4mind/server-utils',
       'test:integration: --filter @bike4mind/client',
+      'test:integration: --filter @bike4mind/server-utils',
     ]);
   });
 

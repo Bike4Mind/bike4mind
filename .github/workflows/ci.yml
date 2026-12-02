@@ -454,13 +454,14 @@ jobs:
   #     packages/server-utils therefore each appear in two lanes; they are disjoint by
   #     construction (the unit lane excludes exactly the glob the integration lane
   #     includes), so nothing runs twice and nothing is dropped. The packages/server-utils
-  #     lane rides on its unit leg instead of a runner of its own, because each runner pays
-  #     ~1-3 min of fixed setup and runner slots are the queue's bottleneck.
-  #   - services, server-utils, scripts: one heavy unit suite each (services-core,
-  #     server-utils, scripts). A leg runs its packages one at a time (see the
-  #     workspace-concurrency note on the test step), each with the whole runner's pool, so
-  #     its runtime is the sum of its suites and two heavy suites never share a leg.
-  #     server-utils also carries its own integration lane.
+  #     lane rides on its unit legs instead of runners of its own, because each runner pays
+  #     ~1-3 min of fixed setup.
+  #   - services, scripts: one heavy unit suite each (services-core, scripts). A leg runs its
+  #     packages one at a time (see the workspace-concurrency note on the test step), each
+  #     with the whole runner's pool, so its runtime is the sum of its suites and two heavy
+  #     suites never share a leg.
+  #   - server-utils 1/2, 2/2: packages/server-utils, its unit lane and its integration lane
+  #     each split by `--shard=i/2` across the same two legs.
   #   - workers-integration: the apps/workers integration lane. It rode on the scripts leg,
   #     which then ran both in series and set the matrix's floor; misc has no room either,
   #     since its own unit run is uncached on exactly the core changes that select this lane.
@@ -580,11 +581,21 @@ jobs:
             tier: medium
             filter: '--filter @bike4mind/services-core'
             workers: ''
-          - name: server-utils
+          # Both of its lanes ran in series on one leg, 8-10 min. Each leg now runs half of each.
+          - name: server-utils 1/2
             tier: medium
             filter: '--filter @bike4mind/server-utils'
             workers: ''
+            args: '--shard=1/2'
             integration-filter: '--filter @bike4mind/server-utils'
+            integration-args: '--shard=1/2'
+          - name: server-utils 2/2
+            tier: medium
+            filter: '--filter @bike4mind/server-utils'
+            workers: ''
+            args: '--shard=2/2'
+            integration-filter: '--filter @bike4mind/server-utils'
+            integration-args: '--shard=2/2'
           - name: scripts
             tier: medium
             filter: '--filter @bike4mind/scripts'
