@@ -873,7 +873,7 @@ async function planPass(input: PassInput): Promise<PassPlan> {
   const recoveries = await findAbsenceRecoveries(
     storedInForce,
     {
-      sighted: providerSightings(contributions),
+      sighted: providerSightings(signals.contributions),
       sunsets: sunsetsReported(signals, effectiveAt.toISOString().slice(0, 10)),
     },
     db.catalog,
