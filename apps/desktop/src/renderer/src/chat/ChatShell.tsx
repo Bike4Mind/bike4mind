@@ -1339,6 +1339,67 @@ export function ChatShell({
   const statsRailOn = useReplyStatsPrefs().rail;
   const bindingErrorHidden =
     !!panelProject && !!conversation.project.error && (!panelShown || panelPrefs.collapsed.has('environment'));
+  const showSessionChips =
+    conversation.session?.mode === 'code' && !initialCodeSetup && (!conversation.session.project || bindingErrorHidden);
+
+  // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
+  // back; Esc in an empty composer or a session switch tucks it again at the current request count.
+  // Anything in the composer region that waits on the user keeps it shown, since nothing on the stage signals
+  // it: a held relay, a decision, a pending spawn suggestion, an error or notice. Must match what the region renders.
+  const composerRegionDecisions = agentDecisionsInScene
+    ? taskDecisions.filter(entry => entry.sessionId === persistedId)
+    : taskDecisions;
+  const composerRegionAsks =
+    heldRelays.held.length > 0 ||
+    decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
+    (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
+    !!conversation.sendError ||
+    !!conversation.notice ||
+    !!conversation.commandProgress ||
+    showSessionChips ||
+    !!addFolderAlerts[activeId ?? NO_CHAT] ||
+    !!(defaultsReadError && defaultsSessionId) ||
+    !!codeError ||
+    sideChatError?.sessionId === activeId;
+  const [composerTuck, setComposerTuck] = useState({ sessionId: activeId, at: composerFocus });
+  if (composerTuck.sessionId !== activeId) setComposerTuck({ sessionId: activeId, at: composerFocus });
+  const composerTucked =
+    orchestrating &&
+    orchestratorPrefs.hideComposer &&
+    !composerRegionAsks &&
+    (composerTuck.sessionId !== activeId || composerFocus === composerTuck.at);
+  const tuckComposer = useCallback(
+    () => setComposerTuck({ sessionId: activeId, at: composerFocus }),
+    [activeId, composerFocus]
+  );
+  const revealComposer = useCallback(() => setComposerFocus(request => request + 1), []);
+  const setHideComposer = orchestratorPrefs.setHideComposer;
+  const stageComposer = useMemo(
+    () => ({
+      hide: orchestratorPrefs.hideComposer,
+      onToggleHide: (on: boolean) => {
+        setHideComposer(on);
+        tuckComposer();
+      },
+      tucked: composerTucked,
+      onReveal: revealComposer,
+    }),
+    [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer]
+  );
+  useEffect(() => {
+    if (!composerTucked) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented || !isPrintableKey(event)) return;
+      if (isEditable(event.target) || inSceneDialogue(event.target)) return;
+      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="dialog"]'))
+        return;
+      event.preventDefault();
+      revealComposer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerTucked, revealComposer]);
+
   const { toggleOpen: togglePanelOpen } = panelPrefs;
   const togglePanel = useCallback(() => {
     if (panelDocked) togglePanelOpen();
@@ -2464,6 +2525,7 @@ export function ChatShell({
                     desk={innkeeperDesk}
                     ambient={stageAmbient}
                     focus={stageFocus}
+                    composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
                     paneSessions={paneSessions}
@@ -2597,7 +2659,14 @@ export function ChatShell({
             {/* Hidden, never unmounted, while the Tavern is quiet or fills the window: the composer keeps its draft. */}
             <Box
               data-testid="chat-composer-region"
-              sx={{ display: ambient.settled || fillWindow.on ? 'none' : 'contents' }}
+              sx={{ display: ambient.settled || fillWindow.on || composerTucked ? 'none' : 'contents' }}
+              onKeyDown={event => {
+                if (!orchestrating || !orchestratorPrefs.hideComposer) return;
+                if (event.key !== 'Escape' || event.defaultPrevented) return;
+                if (!(event.target instanceof HTMLTextAreaElement) || event.target.value !== '') return;
+                if (draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) return;
+                tuckComposer();
+              }}
             >
               {!panelShown && <TodoPanel todos={plan} turnOpen={turnOpen} />}
 
@@ -2707,11 +2776,7 @@ export function ChatShell({
 
                   <TaskDecisionCards
                     sessionId={persistedId}
-                    decisions={
-                      agentDecisionsInScene
-                        ? taskDecisions.filter(entry => entry.sessionId === persistedId)
-                        : taskDecisions
-                    }
+                    decisions={composerRegionDecisions}
                     onOpenSession={selectSession}
                   />
 
@@ -2723,32 +2788,33 @@ export function ChatShell({
                     location={spawnLocation}
                   />
 
-                  <ChildrenStrip
-                    sessions={sessions}
-                    statuses={statuses}
-                    parentId={persistedId}
-                    reportedIds={reportedChildIds}
-                    onOpenSession={selectSession}
-                  />
+                  {/* Agent View's stage already shows every agent, its state and branch (on hover). */}
+                  {!orchestrating && (
+                    <ChildrenStrip
+                      sessions={sessions}
+                      statuses={statuses}
+                      parentId={persistedId}
+                      reportedIds={reportedChildIds}
+                      onOpenSession={selectSession}
+                    />
+                  )}
                 </>
               )}
 
               {/* After first use, an unbound session or a hidden panel error still needs these controls
             above the composer. Empty Code sessions render them in the transcript instead. */}
-              {conversation.session?.mode === 'code' &&
-                !initialCodeSetup &&
-                (!conversation.session.project || bindingErrorHidden) && (
-                  <SessionChips
-                    project={conversation.session.project ?? null}
-                    {...(conversation.session.grantedDirectories
-                      ? { grantedDirectories: conversation.session.grantedDirectories }
-                      : {})}
-                    binding={conversation.project}
-                    settledTurns={conversation.settledTurns}
-                    inUse={conversation.messages.length > 0 || groundingLocked}
-                    preparing={conversation.preparing !== null}
-                  />
-                )}
+              {showSessionChips && conversation.session && (
+                <SessionChips
+                  project={conversation.session.project ?? null}
+                  {...(conversation.session.grantedDirectories
+                    ? { grantedDirectories: conversation.session.grantedDirectories }
+                    : {})}
+                  binding={conversation.project}
+                  settledTurns={conversation.settledTurns}
+                  inUse={conversation.messages.length > 0 || groundingLocked}
+                  preparing={conversation.preparing !== null}
+                />
+              )}
               {conversation.session && conversation.session.mode !== 'code' && (
                 <GrantedFolderChips
                   directories={conversation.session.grantedDirectories ?? []}

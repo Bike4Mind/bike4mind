@@ -168,6 +168,66 @@ describe('OrchestratorStage', () => {
     });
   });
 
+  describe('header', () => {
+    it('lists archived agents beside the counts while agents run, one click from each', async () => {
+      await renderStage(FIXTURE, { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(toggle.textContent).toBe('1 archived');
+      expect(query('orchestrator-archived-agents')).toBeNull();
+      act(() => toggle.click());
+      const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      expect(item?.textContent).toBe('Write the docs');
+      act(() => item?.click());
+      expect(actions.open).toHaveBeenCalledWith('a1');
+    });
+
+    it('shows only the archived count while presenting', async () => {
+      await renderStage(FIXTURE, {
+        archivedAgents: [{ id: 'a1', title: 'Secret task' }],
+        presenter: { on: true, onToggle: vi.fn() },
+      });
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
+      expect(document.body.textContent).not.toContain('Secret task');
+    });
+
+    it('leaves the archived menu out when nothing was archived', async () => {
+      await renderStage(FIXTURE);
+      expect(query('orchestrator-header-archived-agents')).toBeNull();
+    });
+  });
+
+  describe('hidden composer', () => {
+    const composer = (extra: Partial<NonNullable<OrchestratorStageProps['composer']>> = {}) => ({
+      hide: true,
+      onToggleHide: vi.fn(),
+      tucked: true,
+      onReveal: vi.fn(),
+      ...extra,
+    });
+
+    it('offers a Message button that brings the composer back', async () => {
+      const value = composer();
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-show-composer-btn').click());
+      expect(value.onReveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no Message button while the composer is out', async () => {
+      await renderStage(FIXTURE, { composer: composer({ tucked: false }) });
+      expect(query('orchestrator-show-composer-btn')).toBeNull();
+    });
+
+    it('toggles the preference from the view menu', async () => {
+      const value = composer({ hide: false, tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-view-menu-btn').click());
+      const toggle = el('orchestrator-hide-composer-toggle');
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      act(() => toggle.click());
+      expect(value.onToggleHide).toHaveBeenCalledWith(true);
+    });
+  });
+
   it('summarises the roster, with ~ when a cost is unknown', async () => {
     await renderStage(FIXTURE);
     expect(query('orchestrator-summary-strip')?.textContent).toBe(
