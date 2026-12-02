@@ -679,6 +679,106 @@
         "types": "./dist/fabFileService/delete.d.cts",
         "default": "./dist/fabFileService/delete.cjs"
       }
+    },
+    "./creditService/addCredits": {
+      "import": {
+        "types": "./dist/creditService/addCredits.d.mts",
+        "default": "./dist/creditService/addCredits.mjs"
+      },
+      "require": {
+        "types": "./dist/creditService/addCredits.d.cts",
+        "default": "./dist/creditService/addCredits.cjs"
+      }
+    },
+    "./creditService/subtractCredits": {
+      "import": {
+        "types": "./dist/creditService/subtractCredits.d.mts",
+        "default": "./dist/creditService/subtractCredits.mjs"
+      },
+      "require": {
+        "types": "./dist/creditService/subtractCredits.d.cts",
+        "default": "./dist/creditService/subtractCredits.cjs"
+      }
+    },
+    "./creditService/payCreditReward": {
+      "import": {
+        "types": "./dist/creditService/payCreditReward.d.mts",
+        "default": "./dist/creditService/payCreditReward.mjs"
+      },
+      "require": {
+        "types": "./dist/creditService/payCreditReward.d.cts",
+        "default": "./dist/creditService/payCreditReward.cjs"
+      }
+    },
+    "./fabFileService/search": {
+      "import": {
+        "types": "./dist/fabFileService/search.d.mts",
+        "default": "./dist/fabFileService/search.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/search.d.cts",
+        "default": "./dist/fabFileService/search.cjs"
+      }
+    },
+    "./fabFileService/deleteStoredObjects": {
+      "import": {
+        "types": "./dist/fabFileService/deleteStoredObjects.d.mts",
+        "default": "./dist/fabFileService/deleteStoredObjects.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/deleteStoredObjects.d.cts",
+        "default": "./dist/fabFileService/deleteStoredObjects.cjs"
+      }
+    },
+    "./fabFileService/cleanUpDeletedFileReferences": {
+      "import": {
+        "types": "./dist/fabFileService/cleanUpDeletedFileReferences.d.mts",
+        "default": "./dist/fabFileService/cleanUpDeletedFileReferences.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/cleanUpDeletedFileReferences.d.cts",
+        "default": "./dist/fabFileService/cleanUpDeletedFileReferences.cjs"
+      }
+    },
+    "./organizationService/search": {
+      "import": {
+        "types": "./dist/organizationService/search.d.mts",
+        "default": "./dist/organizationService/search.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/search.d.cts",
+        "default": "./dist/organizationService/search.cjs"
+      }
+    },
+    "./friendshipService/list": {
+      "import": {
+        "types": "./dist/friendshipService/list.d.mts",
+        "default": "./dist/friendshipService/list.mjs"
+      },
+      "require": {
+        "types": "./dist/friendshipService/list.d.cts",
+        "default": "./dist/friendshipService/list.cjs"
+      }
+    },
+    "./cacheService/getCachedData": {
+      "import": {
+        "types": "./dist/cacheService/getCachedData.d.mts",
+        "default": "./dist/cacheService/getCachedData.mjs"
+      },
+      "require": {
+        "types": "./dist/cacheService/getCachedData.d.cts",
+        "default": "./dist/cacheService/getCachedData.cjs"
+      }
+    },
+    "./audienceVariants": {
+      "import": {
+        "types": "./dist/audienceVariants/index.d.mts",
+        "default": "./dist/audienceVariants/index.mjs"
+      },
+      "require": {
+        "types": "./dist/audienceVariants/index.d.cts",
+        "default": "./dist/audienceVariants/index.cjs"
+      }
     }
   },
   "files": [
