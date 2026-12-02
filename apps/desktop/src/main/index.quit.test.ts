@@ -63,7 +63,7 @@ vi.mock('./attention', () => ({
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
 vi.mock('./fleet', () => ({
-  registerFleet: () => ({ setDirectoryResolver: vi.fn(), setModelResolver: vi.fn() }),
+  registerFleet: () => ({ dispose: vi.fn() }),
 }));
 vi.mock('./models', () => ({ registerModels: () => harness.models }));
 vi.mock('./terminal', () => ({ registerTerminals: () => harness.terminals }));
@@ -89,8 +89,6 @@ vi.mock('./windows', () => ({ appWindows: () => harness.windows }));
 // resetModules re-evaluates the real watch's import graph before every test, about 100ms each.
 vi.mock('./watch', () => ({
   registerWatch: () => ({
-    observeStream: vi.fn(),
-    observeStatus: vi.fn(),
     closeMini: vi.fn(),
     start: async () => undefined,
     scopeChanged: vi.fn(),
@@ -114,6 +112,7 @@ vi.mock('./orchestrateMini', () => ({
   }),
 }));
 vi.mock('./host/registerHostConnections', () => ({ registerHostConnections: vi.fn() }));
+vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose: vi.fn() }, usage: {} }) }));
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({

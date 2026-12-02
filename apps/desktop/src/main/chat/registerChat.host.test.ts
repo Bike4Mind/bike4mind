@@ -80,7 +80,6 @@ describe('registerChat composes the local host', () => {
       {
         sessionClosed: () => undefined,
         releaseSessionTerminals: async () => () => undefined,
-        observeStream: () => undefined,
       }
     );
 
@@ -111,6 +110,7 @@ describe('registerChat composes the local host', () => {
       'local',
       'mcp',
       'media',
+      'modelServerNames',
       'modelSettings',
       'models',
       'permissions',
@@ -122,7 +122,7 @@ describe('registerChat composes the local host', () => {
       'spawnLocation',
       'videoJobs',
     ]);
-    expect(keys(options.hooks)).toEqual(['observeStream', 'releaseSessionTerminals', 'sessionClosed']);
+    expect(keys(options.hooks)).toEqual(['releaseSessionTerminals', 'sessionClosed']);
     expect(options.environment.appName).toBe('Bike4Mind Test');
 
     const connection = chat.host.server.connect(() => undefined);

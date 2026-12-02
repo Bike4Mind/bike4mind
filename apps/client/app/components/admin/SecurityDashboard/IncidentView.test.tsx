@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   refetchSignals: vi.fn(),
   refetchState: vi.fn(),
   anomaly: vi.fn(),
+  user: { current: { isAdmin: true } as Record<string, unknown> },
 }));
 
 vi.mock('@tanstack/react-router', async () => (await import('../__tests__/fakeAdminRouter')).fakeRouterModule);
@@ -25,6 +26,7 @@ vi.mock('@client/app/hooks/data/admin', () => ({
   useSignupAnomaly: mocks.anomaly,
 }));
 vi.mock('../Signups/useSignupTimeseries', () => ({ useSignupTimeseries: mocks.timeseries }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: mocks.user.current }) }));
 vi.mock('../Signups/SignupChart', () => ({ SignupChart: () => <div data-testid="signup-chart-stub" /> }));
 
 import { fakeAdminRouter } from '../__tests__/fakeAdminRouter';
@@ -116,6 +118,7 @@ describe('IncidentView', () => {
     mocks.state.mockReturnValue(query(stateData(), { refetch: mocks.refetchState }));
     mocks.timeseries.mockReturnValue(query(timeseries));
     mocks.anomaly.mockReturnValue({ data: undefined, isError: false });
+    mocks.user.current = { isAdmin: true };
   });
 
   it('renders the five tile values and the defense chips', () => {
@@ -225,6 +228,72 @@ describe('IncidentView', () => {
     fireEvent.click(screen.getByTestId(`security-incident-queue-${queue}-btn`));
     expect(fakeAdminRouter.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: '/admin', search }));
     expect(fakeAdminRouter.search).toEqual(search);
+  });
+
+  describe('links into tabs the admin may not open', () => {
+    const SUPPORT_READER = { isAdmin: false, adminPermissions: ['support:read'] };
+    const CREDITS_ADJUSTER = { isAdmin: false, adminPermissions: ['support:read', 'credits:adjust'] };
+    const spike = {
+      since: '2026-11-02T11:00:00.000Z',
+      until: '2026-11-02T12:00:00.000Z',
+      signupCount: 212,
+      apiKeyCount: 3,
+      signupSpike: true,
+      apiKeySpike: false,
+      truncated: false,
+      topDomain: 'example.test',
+    };
+    const usersCluster = { tab: 'users', signedUp: 'hour', groupBy: 'emailDomain' };
+
+    it('disables held grants Open for a support:read delegate and names the permission Invite Center needs', async () => {
+      mocks.user.current = SUPPORT_READER;
+      renderView();
+      expect(screen.getByTestId('security-incident-queue-held-grants-btn')).toBeDisabled();
+      const blocked = screen.getByTestId('security-incident-queue-held-grants-blocked-action');
+      fireEvent.click(blocked);
+      expect(fakeAdminRouter.navigate).not.toHaveBeenCalled();
+      fireEvent.mouseOver(blocked);
+      const tooltip = await screen.findByRole('tooltip');
+      expect(tooltip).toHaveTextContent('Missing permission: credits:adjust');
+      expect(tooltip).not.toHaveTextContent(/full administrators/);
+    });
+
+    it('keeps the risk review and domain holds links open for a support:read delegate', () => {
+      mocks.user.current = SUPPORT_READER;
+      renderView();
+      expect(screen.getByTestId('security-incident-queue-risk-review-btn')).toBeEnabled();
+      expect(screen.getByTestId('security-incident-queue-domain-holds-btn')).toBeEnabled();
+      expect(screen.queryByTestId('security-incident-queue-risk-review-blocked-action')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('security-incident-queue-domain-holds-blocked-action')).not.toBeInTheDocument();
+    });
+
+    it('lets a credits:adjust delegate open held grants in Invite Center', () => {
+      mocks.user.current = CREDITS_ADJUSTER;
+      renderView();
+      expect(screen.queryByTestId('security-incident-queue-held-grants-blocked-action')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('security-incident-queue-held-grants-btn'));
+      expect(fakeAdminRouter.search).toEqual({ tab: 'waitlist', inviteSection: 'pending', heldGrants: 'open' });
+    });
+
+    it('disables Review cluster for a support:read delegate, since Users is for full administrators only', async () => {
+      mocks.user.current = SUPPORT_READER;
+      mocks.anomaly.mockReturnValue({ data: spike, isError: false });
+      renderView();
+      expect(screen.getByTestId('users-review-cluster-btn')).toBeDisabled();
+      const blocked = screen.getByTestId('security-incident-review-cluster-blocked-action');
+      fireEvent.click(blocked);
+      expect(fakeAdminRouter.navigate).not.toHaveBeenCalled();
+      fireEvent.mouseOver(blocked);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Only full administrators can open this page');
+    });
+
+    it('lets a full admin follow Review cluster to the signup cluster in Users', () => {
+      mocks.anomaly.mockReturnValue({ data: spike, isError: false });
+      renderView();
+      expect(screen.queryByTestId('security-incident-review-cluster-blocked-action')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('users-review-cluster-btn'));
+      expect(fakeAdminRouter.search).toMatchObject(usersCluster);
+    });
   });
 
   it('passes the selected range to the signals hook and maps 1h onto the daily signup chart', () => {

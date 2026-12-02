@@ -83,6 +83,24 @@ describe('ConnectionManager: client capabilities', () => {
     }
   });
 
+  it("lists none on main's own windowless client, so no client request is routed to it", async () => {
+    const { local, manager } = setUp();
+    await settle();
+    const appClient: HostClientEndpoint = { ...windowEndpoint(-1), offersClientRequests: false };
+    const response = manager.request(appClient, LOCAL_HOST_ID, 'session/list', {});
+    await settle();
+    expect(await response).toMatchObject({ ok: true });
+    manager.windowFocused(-1);
+    await settle();
+
+    const [, appConnection] = local.connections;
+    if (!appConnection) throw new Error("expected main's own connection");
+    expect(initializeParams(appConnection)).toEqual([
+      expect.not.objectContaining({ clientCapabilities: expect.anything() }),
+    ]);
+    expect(focusReports(local)).toEqual([]);
+  });
+
   it('serves a client request from the local host and refuses one from a remote host', async () => {
     const { local, remote, capture, openWindow } = setUp();
     await openWindow(1, LOCAL_HOST_ID);
