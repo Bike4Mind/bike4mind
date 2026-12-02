@@ -39,11 +39,21 @@ function callLine(call: ChatToolCall): string {
   return SHELL_TOOLS.has(call.name) && argument ? `$ ${argument}` : toolRowLabel(call);
 }
 
+let saving: Promise<unknown> = Promise.resolve();
+
 /**
  * Adds `rules` to the user's ask list. `setRules` replaces a scope's lists whole, so the current
- * ones are read first; an ask rule outranks any allow, so the call asks from now on.
+ * ones are read first, and saves run one at a time so two quick clicks cannot overwrite each
+ * other. An ask rule outranks any allow, so the call asks from now on. Edits this device's rule
+ * store, which is why the menu is shown only for chats on this device.
  */
-export async function saveAskRules(rules: readonly string[]): Promise<PermissionMutationResult> {
+export function saveAskRules(rules: readonly string[]): Promise<PermissionMutationResult> {
+  const result = saving.then(() => writeAskRules(rules));
+  saving = result.catch(() => undefined);
+  return result;
+}
+
+async function writeAskRules(rules: readonly string[]): Promise<PermissionMutationResult> {
   const state = await window.b4m.permissions.getState();
   const lists = ruleListsOf(state.user);
   for (const rule of rules) if (!lists.ask.includes(rule)) lists.ask.push(rule);

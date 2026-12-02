@@ -2418,7 +2418,9 @@ export function ChatShell({
                     },
                   }}
                 >
-                  {conversation.session && <ApprovedForYouMenu messages={conversation.messages} />}
+                  {conversation.session && activeHost === LOCAL_HOST_ID && (
+                    <ApprovedForYouMenu messages={conversation.messages} />
+                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <Box
                       role="status"
