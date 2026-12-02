@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
   return { get, overview, topAccounts, funnel, acquisition, download: vi.fn(), toastError: vi.fn() };
 });
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: mocks.get } }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { isAdmin: true } }) }));
 vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('./analyticsExport', () => ({ downloadAnalyticsExport: mocks.download }));
