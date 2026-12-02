@@ -219,4 +219,28 @@ describe('cleanupExpiredTemporarySessions', () => {
     expect(await Quest.collection.countDocuments({ sessionId: id })).toBe(1);
     expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: null });
   });
+
+  it('keeps the whole session when one of its attachments is held', async () => {
+    const id = await notebook(expired, 'temporary');
+    const fileId = await attachment(id);
+    await FabFile.collection.updateOne({ _id: fileId }, { $set: { legalHold: true } });
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: null });
+    expect(effects.files).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole session when one of its generated files is held', async () => {
+    const id = await notebook(expired, 'temporary');
+    const fileId = await generatedFile(id);
+    await FabFile.collection.updateOne({ _id: fileId }, { $set: { legalHold: true } });
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+
+    expect(await Session.collection.countDocuments({ _id: new mongoose.Types.ObjectId(id) })).toBe(1);
+    expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: null });
+    expect(effects.media).not.toHaveBeenCalled();
+  });
 });
