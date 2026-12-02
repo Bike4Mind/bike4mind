@@ -2577,8 +2577,10 @@ describe('continuation', () => {
       });
       expect(importedHistoryNeedsCompaction(session([big('cc-1')]))).toBe(false);
       expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')]))).toBe(true);
-      // Not an import, or already compacted past the imported part: nothing to do.
-      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(false);
+      // A local copy of an import has no origin but still carries the unmeasured imported text.
+      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(true);
+      // Not imported, or already compacted past the imported part: nothing to do.
+      expect(importedHistoryNeedsCompaction(session([big('own-1'), big('own-2')], false))).toBe(false);
       const boundary: ChatMessage = {
         id: 'own',
         role: 'user',

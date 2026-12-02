@@ -311,6 +311,24 @@ export class AttachmentStore {
   }
 
   /**
+   * Give another conversation its own copy of these files, for a send that moves to a new
+   * conversation (a synced web chat's local copy). An id whose file is already gone is skipped:
+   * the send that follows drops it the same way.
+   */
+  async copyToSession(fromSessionId: string, toSessionId: string, attachmentIds: readonly string[]): Promise<void> {
+    if (attachmentIds.length > MAX_ATTACHMENTS_PER_TURN) throw new Error('Too many attachments.');
+    if (attachmentIds.length === 0) return;
+    await mkdir(this.sessionDirectory(toSessionId), { recursive: true });
+    for (const id of attachmentIds) {
+      try {
+        await copyFile(this.filePath(fromSessionId, id), this.filePath(toSessionId, id));
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      }
+    }
+  }
+
+  /**
    * Drop every stored file for this session that no message references.
    *
    * Run when a turn is sent, which is the moment the set of attachments a conversation owns

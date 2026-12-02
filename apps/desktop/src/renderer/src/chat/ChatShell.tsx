@@ -1,4 +1,4 @@
-import { isLinkedChatBusy, isLinkedWebSession } from '@shared/webLinkedChat';
+import { isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -38,6 +38,8 @@ import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sess
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
+import { LocalCopyDialog } from './LocalCopyDialog';
+import { useOnline } from './useOnline';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { useHostEntries } from '../host/hostRegistry';
@@ -480,6 +482,9 @@ export function ChatShell({
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
   const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  // History stays readable offline; only sending waits for the connection (or a local copy).
+  const online = useOnline();
+  const linkedOffline = linkedWebChat && !online;
   const pickerCatalog = useMemo(() => {
     const base = linkedWebChat ? webChatCatalog : catalog;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
@@ -865,13 +870,17 @@ export function ChatShell({
       : null
   );
   const hostBlock = useHostSendBlock(activeHost);
-  const blockedReason = block.reason ?? hostBlock.reason;
+  const blockedReason = block.reason ?? hostBlock.reason ?? (linkedOffline ? LINKED_OFFLINE_REASON : null);
+  const offerLocalCopy = conversation.offerLocalCopy;
   const blockedAction =
     block.action === 'open-models'
       ? { label: 'Open Models', onClick: () => setScreen('models') }
       : block.reason
         ? null
-        : hostBlock.action;
+        : (hostBlock.action ??
+          (linkedOffline && !hostBlock.reason
+            ? { label: 'Continue as local copy', onClick: () => offerLocalCopy('offline') }
+            : null));
   const reloadCatalog = catalog.reload;
   const blockedNotice =
     noLocal?.fix === 'start-ollama' ? (
@@ -1418,6 +1427,27 @@ export function ChatShell({
     },
     [activeId, setQuote]
   );
+
+  const continueAsLocalCopy = conversation.continueAsLocalCopy;
+  const keepConversationSynced = conversation.keepSynced;
+  const restoreAttachments = draft.restore;
+  const keepSynced = useCallback(
+    () => restoreAttachments(keepConversationSynced()),
+    [keepConversationSynced, restoreAttachments]
+  );
+  // Resolves to why the copy could not be made, which the dialog shows; null once it is open.
+  const openLocalCopy = useCallback(async (): Promise<string | null> => {
+    const origin = activeId;
+    const copy = await continueAsLocalCopy();
+    if (!copy.ok) return copy.error;
+    // Reread before opening it: the shell reselects away from an open session the list lacks.
+    await reload();
+    if (activeIdRef.current !== origin) return null;
+    setScreen('conversation');
+    setActiveId(copy.session.id);
+    setComposerFocus(request => request + 1);
+    return null;
+  }, [activeId, continueAsLocalCopy, reload]);
 
   const onSideChatFromSelection = useCallback(
     async (text: string) => {
@@ -2011,6 +2041,14 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
+        <LocalCopyDialog
+          key={conversation.localCopy.sessionId}
+          reason={conversation.localCopy.reason}
+          onCancel={keepSynced}
+          onContinue={openLocalCopy}
+        />
+      )}
       {deleteSessionId && (
         <DeleteSessionDialog
           key={deleteSessionId}
@@ -2750,9 +2788,11 @@ export function ChatShell({
                     ? 'Sign in'
                     : unbound
                       ? 'No folder'
-                      : conversation.session && isLinkedChatBusy(conversation.session, turnOpen)
-                        ? 'Replying'
-                        : null
+                      : linkedOffline
+                        ? 'Offline'
+                        : conversation.session && isLinkedChatBusy(conversation.session, turnOpen)
+                          ? 'Replying'
+                          : null
                 }
                 usage={composerUsage}
                 contextStatus={
