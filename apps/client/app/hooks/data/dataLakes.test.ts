@@ -113,6 +113,8 @@ import {
   useRefreshLakePickerReads,
   useGetDataLakeArticles,
   useDataLakeSlugPreview,
+  useFollowDataLake,
+  useUnfollowDataLake,
 } from './dataLakes';
 import { dataLakeKeys } from './dataLakeKeys';
 
@@ -521,6 +523,49 @@ describe('useBrowsePublicDataLakes', () => {
     // than on result.current.data.
     await waitFor(() => expect(apiGet).toHaveBeenCalledTimes(3));
     expect(requestedUrls()[2]).toBe('/api/data-lakes/public?q=sales&limit=24&offset=0');
+  });
+});
+
+describe('useFollowDataLake / useUnfollowDataLake', () => {
+  const setup = () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    const keys = () => invalidate.mock.calls.map(call => JSON.stringify(call[0]?.queryKey));
+    return { wrapper, keys };
+  };
+
+  it('follow POSTs and refreshes the lake list and every Discover search', async () => {
+    const { wrapper, keys } = setup();
+    apiPost.mockResolvedValueOnce({ data: { data: { followed: true } } });
+
+    const { result } = renderHook(() => useFollowDataLake(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lk1', name: 'Atlas' });
+    });
+
+    expect(apiPost).toHaveBeenCalledWith('/api/data-lakes/lk1/follow');
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.list));
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.publicRoot));
+  });
+
+  it('unfollow DELETEs and refreshes the same queries', async () => {
+    const { wrapper, keys } = setup();
+    apiDelete.mockResolvedValueOnce({ data: { data: { followed: false } } });
+
+    const { result } = renderHook(() => useUnfollowDataLake(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lk1', name: 'Atlas' });
+    });
+
+    expect(apiDelete).toHaveBeenCalledWith('/api/data-lakes/lk1/follow');
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.list));
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.publicRoot));
+  });
+
+  it('publicRoot is a prefix of every per-search Discover key', () => {
+    expect(dataLakeKeys.public('sales').slice(0, dataLakeKeys.publicRoot.length)).toEqual([...dataLakeKeys.publicRoot]);
   });
 });
 

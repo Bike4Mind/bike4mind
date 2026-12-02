@@ -58,6 +58,7 @@ import {
   OpenAIEmbeddingModel,
   ImageModerationIncident,
   ILakeAccessEventRepository,
+  ILakeFollowRepository,
   IScopedSettingsRepository,
   ILakeMembershipRemovalRepository,
   ILakeConfigChangeEventRepository,
@@ -103,7 +104,8 @@ import {
   warnIfManyLakeMemberships,
 } from '../dataLakeService/getDynamicDataLakeTags';
 import {
-  narrowLakeAccessToSession,
+  dropUnfollowedPublic,
+  scopeLakeAccessToSession,
   sessionExcludesLibraryFiles,
   hasLakeArms as accessHasLakeArms,
   sessionGroundsOnNoLake,
@@ -365,6 +367,8 @@ interface DatabaseAdapters {
    * a host hasn't wired it in rather than blocking forced retrieval.
    */
   lakeAccessEvents?: Pick<ILakeAccessEventRepository, 'record'>;
+  /** The caller's lake follows (resolveFollowedLakeIds). Absent, unscoped retrieval filters no public lake. */
+  lakeFollows?: Pick<ILakeFollowRepository, 'listLakeIdsForUser'>;
   /**
    * Scoped-settings overlay for org/owner setting rungs (epic #1658 seam). Optional -
    * `resolveSearchBudgets` falls back to the byte-identical platform path when this is absent.
@@ -653,6 +657,7 @@ export type ChatCompletionContext = Pick<
   | 'logger'
   | 'entitlementKeys'
   | 'resolveEntitlementKeys'
+  | 'resolveFollowedLakeIds'
   | 'personalCorpusOnly'
   | 'embeddingBinding'
   | 'priorUserPrompts'
@@ -972,12 +977,13 @@ export class LakeMemoryFeature implements ChatCompletionFeature {
       // spans exactly the lakes this user may read - the offer and the read can't disagree.
       const { keys: entitlementKeys, resolved: entitlementKeysResolved } =
         await this.chatCompletion.resolveEntitlementKeys();
-      const { dataLakeTags: entitledTags } = await getDynamicDataLakeAccess({
+      const entitledAccess = await getDynamicDataLakeAccess({
         db: this.chatCompletion.db,
         user: this.user,
         entitlementKeys,
         entitlementKeysResolved,
       });
+      const entitledTags = entitledAccess.dataLakeTags;
       // SCOPE to the session's selected lakes. Without this the card would inject EVERY entitled
       // lake's beliefs into every turn regardless of which lake the session is about - the always-on
       // injection #1108 removed for lake prompts. An empty selection still widens to the full
@@ -987,6 +993,9 @@ export class LakeMemoryFeature implements ChatCompletionFeature {
         entitledTags,
         retrievalTags: this.retrievalTags,
         lakeScopeExplicit: this.lakeScopeExplicit,
+        // The no-scope branch widens to every entitled lake except unfollowed public ones.
+        unscopedTags: dropUnfollowedPublic(entitledAccess, await this.chatCompletion.resolveFollowedLakeIds())
+          .dataLakeTags,
       });
       attemptedDataLakeTags = dataLakeTags;
       if (dataLakeTags.length === 0) {
@@ -2819,7 +2828,11 @@ export class KnowledgeRetrievalFeature implements ChatCompletionFeature {
       // not depend on that superset relation continuing to hold.
       const resolvedAccess = await this.resolveDataLakeAccess();
       const lakeScoped = sessionNamesALake(resolvedAccess, this.retrievalTags);
-      const access = narrowLakeAccessToSession(resolvedAccess, this.retrievalTags);
+      const access = scopeLakeAccessToSession(
+        resolvedAccess,
+        this.retrievalTags,
+        await this.chatCompletion.resolveFollowedLakeIds()
+      );
       const { dataLakeTags, dataLakeTagPrefixes, lakes } = access;
       const lakeMemberships = lakeMembershipsFrom(lakes);
       warnIfManyLakeMemberships(lakeMemberships, this.logger, 'forced-retrieval');

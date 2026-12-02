@@ -240,6 +240,7 @@ const useLakeConvergencePlan = vi.fn(() => ({
 const isFeatureEnabled = vi.fn();
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled }),
+  useFeatureFlags: (features: string[]) => Object.fromEntries(features.map(f => [f, false])),
 }));
 
 // The right-pane reader and the settings editor have their own suites - stub them so this

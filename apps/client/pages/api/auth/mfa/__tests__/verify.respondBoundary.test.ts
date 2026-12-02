@@ -28,6 +28,15 @@ vi.mock('@bike4mind/database', () => ({
   },
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findByIdWithMfaSecrets: (...a: unknown[]) => mockFindWithSecrets(...a),
+    atomicRecordMfaFailedAttempt: (...a: unknown[]) => mockRecordFailed(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
+}));
 vi.mock('@bike4mind/services', async () => {
   const { isMfaAttemptRejectedError, recordFailedMfaAttempt } =
     await vi.importActual<typeof import('@bike4mind/auth/mfaService')>('@bike4mind/auth/mfaService');

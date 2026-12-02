@@ -47,6 +47,7 @@ export const generateTools = (
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     governingOrgModelPolicy,
     authOrigin,
@@ -74,6 +75,7 @@ export const generateTools = (
     /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
     sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
     sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+    followedLakeIds?: ToolContext['followedLakeIds'];
     organizationId?: ToolContext['organizationId'];
     governingOrgModelPolicy?: ToolContext['governingOrgModelPolicy'];
     authOrigin: ToolContext['authOrigin'];
@@ -142,6 +144,7 @@ export const generateTools = (
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     governingOrgModelPolicy,
     authOrigin,

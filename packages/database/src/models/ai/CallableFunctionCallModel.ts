@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   CALLABLE_FUNCTION_CALL_OPS,
   CALLABLE_FUNCTION_CALL_ROW_OUTCOMES,

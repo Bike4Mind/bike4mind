@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema, model } from 'mongoose';
 import { ADMIN_AI_FEATURES, ADMIN_AI_MODES, type AdminAiAttempt, type AdminAiClassEvidence } from '@bike4mind/common';
 

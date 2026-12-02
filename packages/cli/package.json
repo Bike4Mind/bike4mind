@@ -86,7 +86,7 @@
     "undici": "^7.29.0",
     "web-tree-sitter": "0.25.10",
     "wrap-ansi": "^9.0.2",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "^2.9.1",
     "yargs": "^18.1.0",

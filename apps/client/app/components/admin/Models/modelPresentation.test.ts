@@ -48,6 +48,13 @@ describe('priceSummary', () => {
     expect(priceSummary(price, 'text')).toBe('$2.50 / $10.00');
   });
 
+  it('marks the price of a model billed by time of day as its peak rate', () => {
+    const flat = { '0': { input: 3e-7, output: 1.2e-6 } };
+    const tiered = { '200000': { input: 3e-7, output: 1.2e-6 }, '1000000': { input: 6e-7, output: 2.4e-6 } };
+    expect(priceSummary({ source: 'build', pricing: flat }, 'text', true)).toBe('$0.30 / $1.20 (peak)');
+    expect(priceSummary({ source: 'build', pricing: tiered }, 'text', true)).toBe('$0.30 / $1.20 (tiered, peak)');
+  });
+
   it.each([
     [3.75e-8, 7.5e-8, '$0.0375 / $0.075'],
     [5e-7, 1.23456e-6, '$0.50 / $1.23'],

@@ -516,7 +516,6 @@ declare module "sst" {
       "quest-export": string
       "qwork-run-completion": string
       "research-engine": string
-      "secops-triage": string
       "slack-export": string
       "sre-fix": string
       "sre-job": string
@@ -717,14 +716,6 @@ declare module "sst" {
       "type": "sst.aws.Queue"
       "url": string
     }
-    "secopsTriageQueue": {
-      "type": "sst.aws.Queue"
-      "url": string
-    }
-    "secopsTriageQueueDLQ": {
-      "type": "sst.aws.Queue"
-      "url": string
-    }
     "slackExportBucket": {
       "name": string
       "type": "sst.aws.Bucket"
@@ -761,7 +752,6 @@ declare module "sst" {
       "questExportQueue": string
       "qworkRunCompletionQueue": string
       "researchEngineQueue": string
-      "secopsTriageQueue": string
       "slackExportQueue": string
       "sreFixQueue": string
       "sreJobQueue": string

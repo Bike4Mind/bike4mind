@@ -10,6 +10,7 @@ import {
   resolveRetrievalLakeScope,
   type RetrievalLakeScope,
 } from '@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope';
+import { resolveCallerFollowedLakeIds } from './resolveCallerFollowedLakeIds';
 
 /**
  * The scope GET /api/data-lakes labels `retrievable` against: the caller's chat retrieval scope
@@ -20,17 +21,24 @@ import {
  * (lakeIdsForTags over retrievalTags), so for a selected lake the two agree, and narrowing would
  * only mark every unselected lake unsearchable. A missing, malformed or foreign session id is
  * indistinguishable from no session in the response.
+ *
+ * Unless the session names a lake, unfollowed public lakes are dropped (dropUnfollowedPublic), so
+ * the list never calls a lake searchable that unscoped chat would skip.
  */
 export async function resolveLakeListRetrievalScope(
   req: Parameters<typeof resolveRetrievalLakeScope>[0],
   rawSessionId: unknown
 ): Promise<RetrievalLakeScope> {
   const userId = req.user!.id;
-  const [scope, session] = await Promise.all([
+  const [scope, session, followedLakeIds] = await Promise.all([
     resolveRetrievalLakeScope(req, { staticRegistryBypass: false }),
     findOwnSession(rawSessionId, userId),
+    resolveCallerFollowedLakeIds(userId, req.logger),
   ]);
-  return session ? admitSessionLakes(scope, session, userId) : scope;
+  const admitted = session ? await admitSessionLakes(scope, session, userId) : scope;
+  return dataLakeService.sessionNamesALake(admitted, session?.retrievalTags)
+    ? admitted
+    : dataLakeService.dropUnfollowedPublic(admitted, followedLakeIds);
 }
 
 type ListSession = NonNullable<Awaited<ReturnType<typeof sessionRepository.findByIdAndUserId>>>;

@@ -7,7 +7,7 @@ import { Modal, ModalDialog } from '@mui/joy';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 
 const mockSetOptimistic = vi.hoisted(() => vi.fn());
-const mockToast = vi.hoisted(() => vi.fn());
+const mockToast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const mockInput = vi.hoisted(() => ({
   chatInputValue: '',
   setDraft: vi.fn(),
@@ -155,9 +155,11 @@ beforeEach(() => {
   useTutorialStore.getState().clearJump();
   mockSetOptimistic.mockReset();
   mockToast.mockReset();
+  mockToast.info.mockReset();
   mockInput.chatInputValue = '';
   mockInput.setDraft.mockReset();
   mockInput.setChatInputValue.mockReset();
+  mockInput.clearDraft.mockReset();
   mockInput.requestFocus.mockReset();
   mockFiles.current = [];
   Object.assign(mockAgent, { feature: true, toggle: false, default: 'off' });
@@ -374,7 +376,28 @@ describe('TutorialRunner', () => {
       expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'ask', status: 'left' })
     );
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenLastCalledWith(PAUSED_NOTICE);
+    expect(mockToast.info).toHaveBeenLastCalledWith(PAUSED_NOTICE, { position: 'bottom-left' });
+  });
+
+  it('clears the prompt the tutorial pasted when the user leaves, and the draft with it', async () => {
+    renderRunner(transport());
+    begin('ask');
+    mockInput.chatInputValue = 'What next?';
+    fireEvent.click(screen.getByTestId('tutorial-coach-leave'));
+    await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
+    expect(mockInput.setChatInputValue).toHaveBeenLastCalledWith('');
+    expect(mockInput.clearDraft).toHaveBeenCalledWith('s1');
+  });
+
+  it('leaves text the user typed or edited in the box when they leave', async () => {
+    renderRunner(transport());
+    begin('ask');
+    mockInput.setChatInputValue.mockClear();
+    mockInput.chatInputValue = 'What next? And why?';
+    fireEvent.click(screen.getByTestId('tutorial-coach-leave'));
+    await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
+    expect(mockInput.setChatInputValue).not.toHaveBeenCalled();
+    expect(mockInput.clearDraft).not.toHaveBeenCalled();
   });
 
   it("steps aside once the chat answers a message of the user's own, not while it runs or for its placeholder", () => {
@@ -390,7 +413,7 @@ describe('TutorialRunner', () => {
     rerenderWith([{ id: 'live', status: 'done', uiSideEffects: [] }, marked('q0')]);
     expect(t.position).toHaveBeenCalledWith({ moduleId: 'demo', stepId: 'intro', status: 'left' });
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenCalledWith(LEFT_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
   });
 
   it('ends without recording a position when the saved step no longer exists', () => {
@@ -398,7 +421,7 @@ describe('TutorialRunner', () => {
     renderRunner(t);
     begin('removed-step');
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenCalledWith(CHANGED_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(CHANGED_NOTICE, { position: 'bottom-left' });
     expect(t.position).not.toHaveBeenCalled();
   });
 
@@ -836,7 +859,7 @@ describe('the bridge step', () => {
     expect(screen.queryByTestId('tutorial-coach-pill')).toBeNull();
     expect(t.position).toHaveBeenCalledWith({ moduleId: 'demo', stepId: 'bridge', status: 'finished' });
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).not.toHaveBeenCalledWith(PAUSED_NOTICE);
+    expect(mockToast.info).not.toHaveBeenCalledWith(PAUSED_NOTICE, expect.anything());
   });
 
   it('opens a panel step over the page on a scrim, as a modal dialog', () => {

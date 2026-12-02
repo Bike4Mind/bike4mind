@@ -193,6 +193,7 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
   const isVoice = modelId !== null && voiceIds.has(modelId);
   const draftError = draftProblem(tiers, isVoice);
   const blockedReason = !modelId ? 'Choose a model.' : draftError;
+  const peakShare = modelRow?.offPeakMultiplier;
 
   const submit = async (reason: string) => {
     const isCurrent = captureRequest();
@@ -262,6 +263,12 @@ export function AddPriceDialog({ onClose, presetModelId, onAdded }: AddPriceDial
           The price in force bills each range at the next tier up, because its tiers were keyed as lower bounds. The
           tiers below are read that way; saving corrects it.
         </Alert>
+      )}
+      {peakShare !== undefined && (
+        <Typography level="body-sm" color="warning" data-testid="add-price-peak-help">
+          Enter the peak rate. This model bills {Math.round((1 - peakShare) * 100)}% less outside its peak hours, so an
+          off-peak rate entered here would be discounted twice.
+        </Typography>
       )}
       <Stack gap={2}>
         {tiers.map((tier, index) => (

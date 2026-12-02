@@ -36,7 +36,7 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
 
 const lake = {
   id: 'opti-knowledge',
-  name: 'OptiHashi Knowledge',
+  name: 'Premium Knowledge',
   groundingMode: 'retrieve' as const,
   preferredSystemPromptId: '',
   systemPrompt: '',

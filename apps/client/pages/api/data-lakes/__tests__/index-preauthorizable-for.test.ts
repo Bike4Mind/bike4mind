@@ -42,13 +42,23 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  isFeatureEnabled: vi.fn(async () => false),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
   assertDataLakeWriteScope: vi.fn(),
 }));
+vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({
+  resolveCallerFollowedLakeIds: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/services', () => ({
-  dataLakeService: { listAllDataLakes: mockListAll, listDataLakes: mockList, createDataLake: vi.fn() },
+  dataLakeService: {
+    listAllDataLakes: mockListAll,
+    listDataLakes: mockList,
+    createDataLake: vi.fn(),
+    resolveEnforceReadGrantsResult: vi.fn(async () => ({ enforced: false, readSucceeded: true })),
+    grantedLakeReachFor: vi.fn(async () => ({ grantedLakeIds: [], orgGrantedLakes: {} })),
+  },
 }));
 vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: REPO,

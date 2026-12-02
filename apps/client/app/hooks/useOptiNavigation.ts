@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 /**
  * Zustand pub/sub store for opti family navigation.
- * NavigationButtons dispatches `requestFamily()`, OptiHashiPage consumes via `pendingFamily`.
+ * NavigationButtons dispatches `requestFamily()`, the host page consumes via `pendingFamily`.
  * Supports optional sub-tab deep-linking via `pendingSubTab`.
  */
 interface OptiNavigationState {
@@ -26,8 +26,8 @@ interface OptiNavigationState {
   pendingUserInitiated: boolean;
   /**
    * Prompt to send to the docked chat, dispatched by deck components
-   * (FamilyConsole, PatternLearnTab, SchedulerTab). OptiHashiPage consumes it
-   * via handleAskAbout, which creates the OptiHashi session first when none
+   * (FamilyConsole, PatternLearnTab, SchedulerTab). The host page consumes it
+   * via handleAskAbout, which creates the workspace session first when none
    * is active - writing useChatInput.programmaticSubmit directly would be
    * silently dropped in that state (its consumers gate on a live session).
    */
@@ -47,11 +47,11 @@ interface OptiNavigationState {
   setHostHandlesFamilyInPlace: (handles: boolean) => void;
   /** Request navigation to a specific opti family, optionally with a sub-tab */
   requestFamily: (familyId: string, subTab?: string, opts?: { userInitiated?: boolean }) => void;
-  /** Ask OptiHashiPage to send a prompt to the chat, creating a session if needed */
+  /** Ask the host page to send a prompt to the chat, creating a session if needed */
   requestChatPrompt: (prompt: string) => void;
-  /** Clear pending family and sub-tab after OptiHashiPage consumes them */
+  /** Clear pending family and sub-tab after the host page consumes them */
   clearPending: () => void;
-  /** Clear the pending chat prompt after OptiHashiPage consumes it */
+  /** Clear the pending chat prompt after the host page consumes it */
   clearPendingPrompt: () => void;
 }
 

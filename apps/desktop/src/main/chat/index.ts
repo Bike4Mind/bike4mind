@@ -1067,8 +1067,15 @@ export function registerChat(
     pickFolder: sender => pickDirectory(sender),
   });
 
-  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, () => artifactLibrary.list());
+  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
+  ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, () => artifactLibrary.counts());
   ipcMain.handle(IPC_CHANNELS.chatReadArtifact, (_event, artifactId: string) => artifactLibrary.read(artifactId));
+  ipcMain.handle(IPC_CHANNELS.chatListArtifactVersions, (_event, artifactId: string) =>
+    artifactLibrary.listVersions(artifactId)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
+    artifactLibrary.readVersion(artifactId, version)
+  );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
   );
@@ -1301,6 +1308,11 @@ export function registerChat(
       return scope ? sessionScopeKey(scope) : null;
     },
     pickModel: () => service.modelForNewSession().catch(() => undefined),
+    webChatModels: async () => {
+      const catalog = await service.listWebChatModels().catch(() => null);
+      if (!catalog || catalog.error) return null;
+      return catalog.models.filter(model => !model.unavailable).map(model => model.id);
+    },
     listSessions: () => store.list(),
     deleteImported: async (sessionId, scopeKey) => {
       const outcome = await service.deleteImportedSession(sessionId, scopeKey);

@@ -7,9 +7,15 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import Draggable from 'react-draggable';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
+import { COOKIE_BANNER_HEIGHT_VAR } from '@client/app/utils/cookieBannerSpace';
 
 const EDGE_GAP = 20;
 const DRAG_THRESHOLD = 5;
+
+const readCookieBannerHeight = () => {
+  const height = parseFloat(document.documentElement.style.getPropertyValue(COOKIE_BANNER_HEIGHT_VAR));
+  return Number.isFinite(height) ? Math.max(0, height) : 0;
+};
 
 export default function FloatingChatPill({ onExpand }: { onExpand: () => void }) {
   const nodeRef = useRef<HTMLButtonElement>(null);
@@ -25,7 +31,7 @@ export default function FloatingChatPill({ onExpand }: { onExpand: () => void })
 
     const updateBounds = () => {
       const right = Math.max(0, window.innerWidth - node.offsetWidth);
-      const bottom = Math.max(0, window.innerHeight - node.offsetHeight);
+      const bottom = Math.max(0, window.innerHeight - readCookieBannerHeight() - node.offsetHeight);
       const current = useSessionLayout.getState().floatingChatPillPosition ?? {
         x: right - EDGE_GAP,
         y: bottom - EDGE_GAP,
@@ -45,9 +51,13 @@ export default function FloatingChatPill({ onExpand }: { onExpand: () => void })
     window.addEventListener('resize', updateBounds);
     const observer = new ResizeObserver(updateBounds);
     observer.observe(node);
+    // The cookie bar writes its height onto the root element's style while it shows and clears it after.
+    const rootObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(updateBounds);
+    rootObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     return () => {
       window.removeEventListener('resize', updateBounds);
       observer.disconnect();
+      rootObserver?.disconnect();
     };
   }, [savedPosition]);
 

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model, Types } from 'mongoose';
 import {
   hearthEventKindSchema,

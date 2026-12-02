@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { ITransformBatch, ITransformBatchRepository } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
