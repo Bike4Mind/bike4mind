@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostConnectionState } from '@shared/hostConnection';
+import type { HostConnectionState, HostInstallResult } from '@shared/hostConnection';
 import { act } from 'react';
 import { chatBackedHostBridge, fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
 import {
@@ -62,10 +62,10 @@ const differentBuild: HostConnectionState = {
   ...current,
   info: { ...current.info, hostVersion: DIFFERENT_BUILD },
 };
-const BUSY = {
+const BUSY: HostInstallResult = {
   status: 'confirmationRequired',
   work: { kind: 'sessions', sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }] },
-} as const;
+};
 
 const LOCAL = 'local';
 const localRow = () => allByTestId('connections-host').find(row => row.dataset.hostId === LOCAL) ?? null;

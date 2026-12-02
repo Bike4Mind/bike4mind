@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const SOURCE = join(__dirname, '..');
+const SOURCE = join(__dirname, '..', '..');
 
 /** Host code: main's host connections and installs, the host program itself, and the renderer's host UI. */
 const HOST_DIRECTORIES = ['main/host', 'host', 'renderer/src/host'];
