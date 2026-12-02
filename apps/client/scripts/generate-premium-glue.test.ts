@@ -248,6 +248,16 @@ describe('generate-premium-glue.mjs', () => {
       expect(result.stderr).toContain('contractLevel');
     });
 
+    it('records level 1 for a package that declares only infra', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { infra: './src/infra' } }],
+      });
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).toContain('"@fixture/fx": 1');
+    });
+
     it('emits an empty map when no package contributes', () => {
       const root = makeTree({ premiumDir: true });
       run(root);

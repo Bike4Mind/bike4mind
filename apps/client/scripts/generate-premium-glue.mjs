@@ -2491,7 +2491,12 @@ function generateInfraResources(packages) {
   const merged = { secrets: [], rotations: [], queues: [] };
   const contractLevels = {};
   for (const pkg of packages) {
-    if (pkg.contributions.infraResources === undefined && pkg.contributions.contractLevel === undefined) continue;
+    if (
+      pkg.contributions.infra === undefined &&
+      pkg.contributions.infraResources === undefined &&
+      pkg.contributions.contractLevel === undefined
+    )
+      continue;
     contractLevels[pkg.name] = readContractLevel(pkg);
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);

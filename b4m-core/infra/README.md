@@ -109,6 +109,10 @@ Core refuses to evaluate the stage when a package's level is below `REQUIRED_CON
 contract change fails at deploy time instead of silently mis-wiring. Packages receive their
 registered secrets by name in the `contributedSecrets` context entry.
 
+Contributed secrets are delivered to ChatCompletion as SSM task secrets in the Standard tier (4 KB);
+the Advanced tier is not offered for them. A blank `env: true` secret reaches ECS as the placeholder
+`not-configured` because SSM rejects an empty value, while the Lambda path passes the raw value.
+
 ## DLQ registries
 
 `createDlqRegistry` accepts `DlqDescriptor` entries with a non-null source queue.

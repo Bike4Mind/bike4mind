@@ -226,7 +226,8 @@ export const secrets = {
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
 };
 
-assertContractLevels(contributedContractLevels);
+// Optional in the generated file: a copy written before the field existed must say to re-run codegen, not throw a TypeError.
+assertContractLevels(contributedContractLevels ?? {});
 
 // Without core names, nothing stops a contribution from shadowing a core resource or env var.
 if ((coreResourceNames === null || coreEnvNames === null) && contributedInfraResources.secrets.length > 0) {

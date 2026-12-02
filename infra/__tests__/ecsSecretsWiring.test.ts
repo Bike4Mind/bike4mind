@@ -188,6 +188,13 @@ describe('ChatCompletion contributed ECS secrets', () => {
     expect(chatCompletion).not.toMatch(/contributedSecretRouting\.env\.map\(n => \[n, contributedSecrets/);
   });
 
+  it('never hands the env-routed names to ecsResourceSecrets under any spelling', () => {
+    const resourceCall = cut(chatCompletion, "ecsResourceSecrets(\n        'ChatCompletion'", '{ advanced:');
+    expect(resourceCall.match(/contributedSecrets/g)).toHaveLength(1);
+    expect(resourceCall).not.toContain('contributedSecretRouting.env');
+    expect(resourceCall).not.toMatch(/Object\.(values|entries)\(contributedSecrets\)/);
+  });
+
   it('drops the env-routed names from plain environment outside sst dev', () => {
     expect(env).toContain('...contributedSecretEnvironment({ except: $dev ? [] : contributedSecretRouting.env }),');
   });
