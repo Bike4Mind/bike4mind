@@ -79,4 +79,11 @@ describe('DELETE /api/data-lakes/[id]/follow', () => {
     expect(h.unfollow).toHaveBeenCalledWith('user-a', LAKE_ID);
     expect(res.json).toHaveBeenCalledWith({ data: { followed: false } });
   });
+
+  it('answers a malformed id with the same 404 as follow and skips the repository', async () => {
+    const err = await h.del!(makeReq('not-an-object-id'), makeRes()).catch((e: unknown) => e);
+    expect((err as { statusCode: number }).statusCode).toBe(404);
+    expect((err as Error).message).toBe('Data lake not found');
+    expect(h.unfollow).not.toHaveBeenCalled();
+  });
 });

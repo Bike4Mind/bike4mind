@@ -102,6 +102,21 @@ Server code narrows its names with `contributedDlqLabel()` and
 passing them to `getDlqUrl` or `getSourceQueueUrl`; both throw for a dropped or
 undeclared name.
 
+## Contract level
+
+A package may set an integer `contractLevel` (>= 1, default 1) beside `infraResources`.
+Core refuses to evaluate the stage when a package's level is below `REQUIRED_CONTRACT_LEVEL`, so a
+contract change fails at deploy time instead of silently mis-wiring. The generated file records only
+the levels, in ascending order, never package names. Packages receive their
+registered secrets by name in the `contributedSecrets` context entry.
+
+Contributed secrets are delivered to ChatCompletion as SSM task secrets in the Standard tier (4 KB);
+the Advanced tier is not offered for them. A blank `env: true` secret reaches ECS as the placeholder
+`not-configured` because SSM rejects an empty value, while the Lambda path passes the raw value.
+Outside `sst dev`, a contributed secret is not linked into ChatCompletion, so it has no
+`SST_RESOURCE_<NAME>` entry there; read it from the environment. Other services keep their existing
+link and environment wiring. Only packages that contribute infra are tracked for a level.
+
 ## DLQ registries
 
 `createDlqRegistry` accepts `DlqDescriptor` entries with a non-null source queue.

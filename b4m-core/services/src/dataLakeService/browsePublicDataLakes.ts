@@ -23,6 +23,8 @@ interface BrowsePublicDataLakesOptions {
   search?: string;
   limit?: number;
   offset?: number;
+  /** Keyset position in the catalog's (name, id) order; the public API pages by it instead of `offset`. */
+  after?: { name: string; id: string };
 }
 
 /**
@@ -114,6 +116,7 @@ export const browsePublicDataLakes = async (
     search: opts.search,
     limit: opts.limit,
     offset: opts.offset,
+    after: opts.after,
     grantedLakeIds,
     orgGrantedLakes,
     supersededOwnLakeIds,

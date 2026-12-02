@@ -22,10 +22,11 @@ export function isSettingEnabled(rawValue: unknown): boolean {
  * For a check that cannot be route-wide middleware (one method of a multi-method route, a Slack
  * handler); a read error propagates, so callers fail closed.
  */
-export async function isFeatureEnabled(featureName: SettingKey): Promise<boolean> {
+export async function isFeatureEnabled(featureName: SettingKey, options?: { skipCache?: boolean }): Promise<boolean> {
   // Cached read (short TTL) rather than a per-request findOne. Every gated route
   // pays this on each call, so the uncached round-trip added up once flags went wide.
-  const settingValue = await getSettingByName(featureName, { adminSettings: adminSettingsRepository });
+  // skipCache is for a read that must show an admin write made on another instance (see getSettingByName).
+  const settingValue = await getSettingByName(featureName, { adminSettings: adminSettingsRepository }, options);
   return isSettingEnabled(settingValue ?? resolveSettingDefinition(featureName)?.defaultValue);
 }
 

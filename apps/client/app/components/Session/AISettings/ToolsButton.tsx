@@ -9,6 +9,7 @@ import ActiveDot from '../../common/ActiveDot';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
 import { useAdvancedAISettings } from './useAdvancedAISettingsStore';
+import { coachCover } from '@client/app/components/tutorial/coachCover';
 
 const fixedHeight = {
   height: '32px !important',
@@ -129,7 +130,12 @@ const ToolsButton: FC<ToolsButtonProps> = ({
   // Phones have no button in the row: the plus menu opens this panel (AttachFileButton).
   if (isMobile) {
     return (
-      <Modal open={mobileOpen} onClose={() => !isDeepResearchModalOpen && setMobileOpen(false)}>
+      // Marked so a tutorial's coach card steps aside while the panel is open, rather than sitting over its rows.
+      <Modal
+        open={mobileOpen}
+        onClose={() => !isDeepResearchModalOpen && setMobileOpen(false)}
+        {...coachCover(mobileOpen)}
+      >
         <ModalDialog
           sx={{
             p: 0,

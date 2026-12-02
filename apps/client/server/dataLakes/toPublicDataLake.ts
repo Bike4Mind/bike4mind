@@ -1,4 +1,4 @@
-import type { DataLakeConfig, DataLakeResource, IFabFileRepository } from '@bike4mind/common';
+import type { DataLakeConfig, DataLakeResource, IFabFileRepository, LakeAccessReason } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
 import type { Logger } from '@bike4mind/observability';
 
@@ -27,6 +27,9 @@ export type PublicDataLakeSource = Pick<ReaderDataLake, 'id' | 'name' | 'slug' |
 
 export type LakeStats = { fileCount: number; totalSizeBytes: number };
 
+/** Why the caller can see the lake; `isFollowed` is set only while EnableLakeFollow is on. */
+export type PublicLakeAccess = { reason: LakeAccessReason; isFollowed?: boolean };
+
 const toIso = (value: Date | string | undefined | null): string | null => {
   if (value === undefined || value === null) return null;
   const date = value instanceof Date ? value : new Date(value);
@@ -42,7 +45,8 @@ const toIso = (value: Date | string | undefined | null): string | null => {
 export function toPublicDataLake(
   lake: PublicDataLakeSource,
   liveStats: LakeStats | undefined,
-  canManage: boolean
+  canManage: boolean,
+  access: PublicLakeAccess
 ): DataLakeResource {
   const builtIn = dataLakeService.isFallbackLake(lake);
   return {
@@ -61,6 +65,8 @@ export function toPublicDataLake(
     last_sync_at: toIso(lake.lastSyncAt),
     created_at: builtIn ? null : toIso(lake.createdAt),
     updated_at: builtIn ? null : toIso(lake.updatedAt),
+    access_reason: access.reason,
+    ...(access.isFollowed === undefined ? {} : { is_followed: access.isFollowed }),
   };
 }
 

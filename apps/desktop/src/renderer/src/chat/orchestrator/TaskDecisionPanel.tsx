@@ -6,7 +6,7 @@ import Button from '@mui/joy/Button';
 import Textarea from '@mui/joy/Textarea';
 import Select from '@mui/joy/Select';
 import Option from '@mui/joy/Option';
-import type { TaskAction } from '@shared/orchestration';
+import type { UserTaskAction } from '@shared/orchestration';
 import type { ChatModelOption } from '@shared/chat';
 import { hostChat } from '../../host/hostChat';
 import type { AgentView } from './roster';
@@ -62,11 +62,11 @@ export function TaskDecisionPanel({ agent, compact = false }: { agent: AgentView
       current = false;
     };
   }, [agent.id]);
-  async function decide(action: TaskAction) {
+  async function decide(action: UserTaskAction) {
     setBusy(true);
     setError(null);
     try {
-      const updated = await window.b4m.chat.taskAction(agent.id, action);
+      const updated = await hostChat.taskAction(agent.id, action);
       setTask(updated.workerTask);
     } catch (failure) {
       setError(String(failure));

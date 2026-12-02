@@ -51,6 +51,7 @@ const draft: AttachmentDraft = {
   attachFilePath: async () => {},
   remove: () => {},
   clear: () => {},
+  restore: () => {},
 };
 
 const usage: ComposerUsage = {

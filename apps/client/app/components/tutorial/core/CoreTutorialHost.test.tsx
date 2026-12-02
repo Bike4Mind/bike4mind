@@ -129,6 +129,14 @@ describe('CoreTutorialHost', () => {
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('a');
   });
 
+  it('carries the quests the last resume settled into the walk it picks up', () => {
+    enabled.current = true;
+    runData.modules = [firstSteps];
+    runData.progress = { 'first-steps': { ...inProgressOnS1, settledQuestIds: ['refused'] } };
+    renderHost();
+    expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.settledQuestIds).toEqual(['refused']);
+  });
+
   it('does not restart a walk the user just left on the same notebook', () => {
     enabled.current = true;
     runData.modules = [firstSteps];

@@ -12,7 +12,7 @@ const described = (alias: string): SshAliasDescription => ({
 function setup(aliases: string[], overrides: { describe?: (alias: string) => Promise<SshAliasDescription> } = {}) {
   const clock = { now: 0 };
   const describe = vi.fn(overrides.describe ?? (async (alias: string) => described(alias)));
-  const run = createAliasDescriber({
+  const { describeAll: run, describeOne } = createAliasDescriber({
     aliases: async () => aliases,
     describe,
     log: () => undefined,
@@ -20,10 +20,18 @@ function setup(aliases: string[], overrides: { describe?: (alias: string) => Pro
     concurrency: 2,
     now: () => clock.now,
   });
-  return { run, describe, clock, aliases };
+  return { run, describeOne, describe, clock, aliases };
 }
 
 describe('alias describer', () => {
+  it('describes one destination through the same cache', async () => {
+    const { run, describeOne, describe } = setup(['a', 'b']);
+    await run();
+    expect(await describeOne('a')).toEqual(described('a'));
+    expect(await describeOne('dev@example-host')).toEqual(described('dev@example-host'));
+    expect(describe.mock.calls.map(([alias]) => alias)).toEqual(['a', 'b', 'dev@example-host']);
+  });
+
   it('describes every alias in file order, once per cache lifetime', async () => {
     const { run, describe, clock } = setup(['a', 'b', 'c']);
     expect((await run()).map(entry => entry.alias)).toEqual(['a', 'b', 'c']);

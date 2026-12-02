@@ -1226,8 +1226,16 @@ renderer drop both workarounds above and cut roughly a megabyte.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
 (writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
-permission rules retain precedence. Commands run as the user without an OS sandbox, so these checks
-are not filesystem confinement.
+permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
+without an OS sandbox, so these checks are not filesystem confinement.
+
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
+command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
+With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
+cannot read. A command that needs the network runs outside the sandbox under the rules above. The
+model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
+whatever allow rules match, and is never remembered.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent

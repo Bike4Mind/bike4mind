@@ -929,6 +929,12 @@ describe('shell commands that reach a protected location', () => {
       ['find . -type f -delete', 'P'],
       ['find . -name "*.tmp" -o -name x -delete', 'P'],
       ['find . -iname "SETTINGS*" -delete', 'P'],
+      ['find . -iname "Settings.JSON" -delete', 'P'],
+      ['find . -not -name "*.ts" -delete', 'P'],
+      ['find . ! -path "./src/*" -delete', 'P'],
+      ['find . -name "*.json" -not -path "./node_modules/*" -delete', 'P'],
+      ['find . -name "*.orig" -not -path "./node_modules/*" -o -name x -delete', 'P'],
+      ['find . -name "*.orig" ! \\( -path a -o -path b \\) -delete', 'P'],
     ] as const)('asks in every mode before %s', async (command, scenario) => {
       expect(await judge(command, scenario)).toEqual(refusedEverywhere);
     });
@@ -940,6 +946,9 @@ describe('shell commands that reach a protected location', () => {
       'find build -name "*.o" -delete',
       'find . -name "*.tmp" -delete',
       'find . -name "*.tmp" -type f -delete',
+      'find . -name "*.orig" -not -path "./node_modules/*" -delete',
+      'find . -name "*.orig" ! -path "*/node_modules/*" -type f -delete',
+      'find . -name "*.orig" -not -name keep.orig -exec rm {} +',
     ])('leaves %s to the mode', async command => {
       expect(await judge(command, 'P')).toMatchObject({ full: true, allowed: true });
     });

@@ -70,6 +70,14 @@ describe('isFeatureEnabled', () => {
     await expect(isFeatureEnabled('ContributedDefaultOn' as SettingKeyArg)).resolves.toBe(true);
   });
 
+  it('reads through the cache by default and bypasses it when skipCache is set', async () => {
+    getSettingByNameMock.mockResolvedValue(true);
+    await isFeatureEnabled('EnableMementos');
+    expect(getSettingByNameMock).toHaveBeenLastCalledWith('EnableMementos', expect.anything(), undefined);
+    await isFeatureEnabled('EnableMementos', { skipCache: true });
+    expect(getSettingByNameMock).toHaveBeenLastCalledWith('EnableMementos', expect.anything(), { skipCache: true });
+  });
+
   // `Once`: under vitest 4.1 a persistent rejected mock after a beforeEach reset is reported as a
   // test error even when the code under test catches it.
   it('propagates a read error so callers fail closed', async () => {

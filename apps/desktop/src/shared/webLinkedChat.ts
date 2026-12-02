@@ -56,14 +56,75 @@ export interface LinkedSendRequest {
 }
 
 /**
+ * What a synced chat cannot do on the server and so needs a local copy for: a send the server
+ * turn cannot run, a rewind of its history, or a Desktop-only capability switched on.
+ */
+export const LOCAL_COPY_REASONS = [
+  'attachment',
+  'skill',
+  'notes',
+  'edit',
+  'regenerate',
+  'local-model',
+  'automated',
+  'folder',
+  'orchestrate',
+  'context',
+  'offline',
+] as const;
+export type LocalCopyReason = (typeof LOCAL_COPY_REASONS)[number];
+
+/**
+ * Why this send cannot be a turn of the web session, or null when it can. Only meaningful for a
+ * session that isLinkedWebSession accepts: anything else is not synced to begin with.
+ */
+export function linkedSendBlocker(
+  session: Pick<LinkedSessionFields, 'model'>,
+  request: LinkedSendRequest
+): LocalCopyReason | null {
+  if (request.automated) return 'automated';
+  if (request.replaces) return 'edit';
+  if (request.skill) return 'skill';
+  if (request.attachments > 0) return 'attachment';
+  if (request.notes) return 'notes';
+  if (!session.model || isLocalModel(session.model)) return 'local-model';
+  return null;
+}
+
+/**
  * Whether this send goes to the web session. Anything a server turn cannot do (local files,
- * local tools, skills, rewinding history, a model on this machine or none at all) keeps the
- * local path, which continues the chat here and stops it syncing.
+ * local tools, skills, rewinding history, a model on this machine or none at all) needs a local
+ * copy instead; see ChatService.continueAsLocalCopy.
  */
 export function isLinkedWebSend(session: LinkedSessionFields, request: LinkedSendRequest): boolean {
-  if (!isLinkedWebSession(session)) return false;
-  if (!session.model || isLocalModel(session.model)) return false;
-  return request.attachments === 0 && !request.replaces && !request.skill && !request.notes && !request.automated;
+  return isLinkedWebSession(session) && linkedSendBlocker(session, request) === null;
+}
+
+const LOCAL_COPY_WHY: Record<LocalCopyReason, string> = {
+  attachment: "Attachments only work on this computer, so this message can't go to the web chat.",
+  skill: "Skills run on this computer, so this message can't go to the web chat.",
+  notes: "Notes only work on this computer, so this message can't go to the web chat.",
+  edit: 'Editing a sent message rewrites the history, which the web chat keeps as it is.',
+  regenerate: 'Regenerating a reply rewrites the history, which the web chat keeps as it is.',
+  'local-model': "The model you picked runs on this computer, so it can't reply in the web chat.",
+  automated: 'Only messages you type here can go to the web chat.',
+  folder: "Shared folders only work on this computer, so the web chat can't use them.",
+  orchestrate: "Orchestration runs on this computer, so the web chat can't use it.",
+  context: 'Clearing or compacting the context rewrites the history, which the web chat keeps as it is.',
+  offline: "You're offline, so nothing can go to the web chat until you reconnect.",
+};
+
+/** The composer's note while a synced web chat cannot reach the web; Send waits for the connection. */
+export const LINKED_OFFLINE_REASON = "You're offline. Reconnect to send to the web chat.";
+
+/** The local copy dialog's explanation: why, then what a copy does and leaves alone. */
+export function localCopyExplanation(reason: LocalCopyReason): string {
+  return `${LOCAL_COPY_WHY[reason]} A local copy takes the history with it. The web chat stays as it is and keeps syncing.`;
+}
+
+/** The title a local copy of a synced chat starts with, so the two rows tell apart in the sidebar. */
+export function localCopyTitle(title: string): string {
+  return `${title} (local copy)`;
 }
 
 /** A linked chat takes no new message while a reply in its notebook is being written, here or on the web. */

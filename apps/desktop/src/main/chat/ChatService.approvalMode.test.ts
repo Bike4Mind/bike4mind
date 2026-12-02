@@ -235,6 +235,31 @@ describe('ChatService approval modes', () => {
       ).toEqual(['c1', 'c2']);
     });
 
+    /** Sends the same call in three model rounds, one after the other, each after the last one settled. */
+    const repeatAcrossRounds = async (command: string): Promise<void> => {
+      await startTurn('auto');
+      for (const [round, id] of ['c1', 'c2', 'c3'].entries()) {
+        await vi.waitUntil(() => streams.length === round + 1, { timeout: 5000, interval: 5 });
+        streams[round].write(toolTurn(id, 'bash_execute', { command, cwd: root }));
+        streams[round].write(frame('[DONE]'));
+        if (round < 2) await vi.waitUntil(() => calls('done').length === round + 1, { timeout: 5000, interval: 10 });
+      }
+    };
+
+    it('runs an effectful call again unasked while its last run succeeded', async () => {
+      await repeatAcrossRounds('touch again.txt');
+
+      await vi.waitUntil(() => calls('done').length === 3, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it('still asks about an effectful call repeated after its last run failed', async () => {
+      await repeatAcrossRounds('touch again.txt && exit 3');
+
+      const asked = await awaitStatus('awaiting-approval');
+      expect(asked.id).toBe('c3');
+    });
+
     it('lets an "always" answered on a looping call cover the repeats waiting behind it', async () => {
       await startTurn('auto');
       for (const id of ['c1', 'c2', 'c3', 'c4']) {

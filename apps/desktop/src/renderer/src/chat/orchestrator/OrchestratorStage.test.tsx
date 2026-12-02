@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ambientHeld } from './ambient';
 import { OrchestratorStage, type OrchestratorStageProps, type OrchestratorViewProps } from './OrchestratorStage';
 import { singlePaneLayout } from './orchestratorLayout';
+import { isMac } from '../platform';
 import type { AgentView } from './roster';
 import { sceneView } from './scene/SceneStage';
 import { TAVERN_SCENE } from './tavern/tavernScene';
@@ -165,6 +166,157 @@ describe('OrchestratorStage', () => {
       expect(el('orchestrator-empty-state').textContent).toContain(
         'No tasks yet. Describe the work and the Manager will split it across the team.'
       );
+    });
+  });
+
+  describe('header', () => {
+    it('lists archived agents beside the counts while agents run, one click from each', async () => {
+      await renderStage(FIXTURE, { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(toggle.textContent).toBe('1 archived');
+      expect(query('orchestrator-archived-agents')).toBeNull();
+      act(() => toggle.click());
+      const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      expect(item?.textContent).toBe('Write the docs');
+      act(() => item?.click());
+      expect(actions.open).toHaveBeenCalledWith('a1');
+    });
+
+    it('shows only the archived count while presenting', async () => {
+      await renderStage(FIXTURE, {
+        archivedAgents: [{ id: 'a1', title: 'Secret task' }],
+        presenter: { on: true, onToggle: vi.fn() },
+      });
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
+      expect(document.body.textContent).not.toContain('Secret task');
+    });
+
+    it('leaves the archived menu out when nothing was archived', async () => {
+      await renderStage(FIXTURE);
+      expect(query('orchestrator-header-archived-agents')).toBeNull();
+    });
+  });
+
+  describe('hidden composer', () => {
+    const composer = (extra: Partial<NonNullable<OrchestratorStageProps['composer']>> = {}) => ({
+      hide: true,
+      onToggleHide: vi.fn(),
+      tucked: true,
+      onReveal: vi.fn(),
+      onToggleShown: vi.fn(),
+      canTuck: true,
+      ...extra,
+    });
+    const pressComposerToggle = (init: KeyboardEventInit = {}) =>
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            code: 'KeyM',
+            key: 'M',
+            shiftKey: true,
+            metaKey: isMac,
+            ctrlKey: !isMac,
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          })
+        );
+      });
+
+    it('offers a Message button that brings the composer back', async () => {
+      const value = composer();
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-show-composer-btn').click());
+      expect(value.onReveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no Message button while the composer is out', async () => {
+      await renderStage(FIXTURE, { composer: composer({ tucked: false }) });
+      expect(query('orchestrator-show-composer-btn')).toBeNull();
+    });
+
+    it('offers a header toggle that names what a click does', async () => {
+      const shown = composer({ hide: false, tucked: false });
+      await renderStage(FIXTURE, { composer: shown });
+      const button = el('orchestrator-composer-toggle-btn');
+      expect(button.getAttribute('aria-label')).toBe('Hide composer');
+      act(() => button.click());
+      expect(shown.onToggleShown).toHaveBeenCalledTimes(1);
+    });
+
+    it('labels the header toggle Show while the composer is tucked', async () => {
+      await renderStage(FIXTURE, { composer: composer() });
+      const button = el('orchestrator-composer-toggle-btn');
+      expect(button.getAttribute('aria-label')).toBe('Show composer');
+      expect(button.dataset.composer).toBe('hidden');
+    });
+
+    it('toggles the composer with Mod+Shift+M, ignoring auto-repeat and bare Shift+M', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      pressComposerToggle();
+      expect(value.onToggleShown).toHaveBeenCalledTimes(1);
+      pressComposerToggle({ repeat: true });
+      pressComposerToggle({ metaKey: false, ctrlKey: false });
+      expect(value.onToggleShown).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the toggle and its shortcut out while the stage fills the window', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, { composer: value, fillWindow: { on: true, setOn: vi.fn() } });
+      expect(query('orchestrator-composer-toggle-btn')).toBeNull();
+      pressComposerToggle();
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('leaves the toggle and its shortcut out while the stage is quiet', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, {
+        composer: value,
+        ambient: { settled: true, wake: vi.fn(), on: true, onToggle: vi.fn() },
+      });
+      expect(query('orchestrator-composer-toggle-btn')).toBeNull();
+      pressComposerToggle();
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('disables the toggle and ignores its shortcut while the composer cannot be tucked', async () => {
+      const value = composer({ tucked: false, canTuck: false });
+      await renderStage(FIXTURE, { composer: value });
+      const button = el('orchestrator-composer-toggle-btn');
+      expect(button).toHaveProperty('disabled', true);
+      expect(button.parentElement?.title).toBe('The composer stays shown while it has something to show');
+      pressComposerToggle();
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('ignores the shortcut when another handler already took it', async () => {
+      const value = composer({ tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      const takeIt = (event: KeyboardEvent) => event.preventDefault();
+      window.addEventListener('keydown', takeIt, { capture: true });
+      try {
+        pressComposerToggle();
+      } finally {
+        window.removeEventListener('keydown', takeIt, { capture: true });
+      }
+      expect(value.onToggleShown).not.toHaveBeenCalled();
+    });
+
+    it('shows the shortcut on the view menu item', async () => {
+      await renderStage(FIXTURE, { composer: composer({ hide: false, tucked: false }) });
+      act(() => el('orchestrator-view-menu-btn').click());
+      expect(el('orchestrator-hide-composer-toggle').textContent).toContain(isMac ? '\u2318\u21E7M' : 'Ctrl+Shift+M');
+    });
+
+    it('toggles the preference from the view menu', async () => {
+      const value = composer({ hide: false, tucked: false });
+      await renderStage(FIXTURE, { composer: value });
+      act(() => el('orchestrator-view-menu-btn').click());
+      const toggle = el('orchestrator-hide-composer-toggle');
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      act(() => toggle.click());
+      expect(value.onToggleHide).toHaveBeenCalledWith(true);
     });
   });
 

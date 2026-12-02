@@ -27,7 +27,9 @@ export function settingsRoute({ api, settingName, isAdmin }: SettingsRouteOption
   return api()
     .get(async (req, res) => {
       await requireAdmin(req);
-      return res.json({ enabled: await isFeatureEnabled(settingName) });
+      // Uncached: the PUT only invalidates the cache on the instance that served it, so a cached read on
+      // another warm instance would show the admin the previous value until the TTL expires.
+      return res.json({ enabled: await isFeatureEnabled(settingName, { skipCache: true }) });
     })
     .put(async (req, res) => {
       await requireAdmin(req);

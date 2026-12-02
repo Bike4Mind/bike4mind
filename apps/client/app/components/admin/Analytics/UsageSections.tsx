@@ -14,6 +14,8 @@ import {
   YAxis,
 } from 'recharts';
 import { ANALYTICS_OTHER_FEATURE, type AnalyticsOverview, type UsageDay } from '@client/app/utils/analyticsOverview';
+import { AdminTabAction } from '../Models/AdminTabAction';
+import { AdminTab } from '../adminSidebarConfig';
 import { DataTable, InlineBar, type DataColumn } from '../shared';
 import { AnalyticsSection } from './AnalyticsSection';
 import { featureLabel, formatCount, formatDayLabel, formatShare, modelAxisLabel } from './analyticsFormat';
@@ -347,9 +349,19 @@ export function CreditsSection({
       title="Credits consumed"
       caption={caption}
       action={
-        <Button size="sm" variant="plain" onClick={onOpenCredits} data-testid="analytics-credits-open-btn">
-          Open in Credits
-        </Button>
+        <AdminTabAction tab={AdminTab.CreditAnalytics} testId="analytics-credits-open-blocked-action">
+          {disabled => (
+            <Button
+              size="sm"
+              variant="plain"
+              disabled={disabled}
+              onClick={onOpenCredits}
+              data-testid="analytics-credits-open-btn"
+            >
+              Open in Credits
+            </Button>
+          )}
+        </AdminTabAction>
       }
       loading={loading}
       error={error}
