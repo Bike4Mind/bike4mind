@@ -6,10 +6,11 @@ import ProjectCard from '@client/app/components/Project/Card';
 import { Grid } from '@mui/joy';
 import { useGetFriendshipByUserId, useSendFriendRequest, useUnfriend } from '@client/app/hooks/data/friends';
 import { useGetUser } from '@client/app/hooks/data/user';
-import { Box, Button, LinearProgress } from '@mui/joy';
+import { Box, Button, LinearProgress, Typography } from '@mui/joy';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import { useParams } from '@tanstack/react-router';
+import { isAxiosError } from 'axios';
 import { useTranslation } from 'react-i18next';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { ProfileEvents } from '@bike4mind/common';
@@ -59,6 +60,24 @@ const ProfilePage = () => {
   // Early return if no id yet (during initial routing)
   if (!id) {
     return <LinearProgress />;
+  }
+
+  // ProfileDetailSection reads this same query. Mounting it on a failed query with no data refetches it,
+  // which puts this page back on its loading bar and unmounts the section again: an endless request loop.
+  if (user.isError && !user.data) {
+    const notFound = isAxiosError(user.error) && user.error.response?.status === 404;
+    return (
+      <Box sx={{ padding: '30px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+        <Typography level="title-md" data-testid={notFound ? 'profile-not-found' : 'profile-load-error'}>
+          {notFound ? "We couldn't find that profile." : "We couldn't load that profile."}
+        </Typography>
+        {!notFound && (
+          <Button size="sm" variant="outlined" onClick={() => user.refetch()} data-testid="profile-retry-btn">
+            Try again
+          </Button>
+        )}
+      </Box>
+    );
   }
 
   return (
