@@ -3,6 +3,7 @@ import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { PublishServiceError } from '@server/services/publish/publishServiceError';
 import { createShareLink, listShareLinks, newestShareLink, revokeShareLink } from '@server/services/publish/shareLinks';
 import type { Request, Response } from 'express';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 export { MAX_LIVE_SHARE_LINKS, MAX_SHARE_TOKEN_ENTRIES } from '@server/services/publish/shareLinks';
 
@@ -73,7 +74,7 @@ const handler = baseApi()
     const input = actor(req, res);
     if (!input) return;
     try {
-      const created = await createShareLink({ ...input, body: req.body ?? {} });
+      const created = await createShareLink({ ...input, body: req.body ?? {}, credential: publicationCredential(req) });
       return res.status(200).json({
         id: created.id,
         shareToken: created.shareToken,

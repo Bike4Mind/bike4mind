@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { PUBLISH_LIMITS } from '@bike4mind/common';
+import {
+  BadRequestError,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  ForbiddenError,
+  PUBLISH_LIMITS,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 
 const m = vi.hoisted(() => ({
   findOne: vi.fn(),
@@ -9,6 +16,8 @@ const m = vi.hoisted(() => ({
   scope: vi.fn(),
   quota: vi.fn(),
   refund: vi.fn(),
+  policy: vi.fn(),
+  liveTokens: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
@@ -23,9 +32,11 @@ vi.mock('@bike4mind/database', () => ({
     findOne: () => ({ select: () => ({ lean: () => Promise.resolve(m.findOne()) }) }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
-  liveShareTokens: () => [],
+  liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
 }));
-vi.mock('@server/services/publish/organizationPolicy', () => ({ assertPublicationPublicLink: async () => undefined }));
+vi.mock('@server/services/publish/organizationPolicy', () => ({
+  assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
+}));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return { ...actual, checkPublishQuota: (...a: unknown[]) => m.quota(...a) };
@@ -75,7 +86,11 @@ beforeEach(() => {
   m.upload.mockReset().mockResolvedValue(undefined);
   m.scope.mockReset().mockResolvedValue({ ok: true });
   m.quota.mockReset().mockResolvedValue({ ok: true });
+  m.policy.mockReset().mockResolvedValue(undefined);
+  m.liveTokens.mockReset().mockReturnValue([]);
 });
+
+const credential = { billingOrganizationId: 'key-org' };
 
 describe('createBundleUpload', () => {
   it('writes the draft manifest and returns the draft id with one target per file', async () => {
@@ -144,6 +159,20 @@ describe('createBundleUpload', () => {
     });
   });
 
+  it('checks a key publish against the owner and the credential, and writes no draft when refused', async () => {
+    m.policy.mockRejectedValueOnce(new Error('blocked'));
+    await expect(createBundleUpload({ ...baseUpload, visibility: 'public', credential })).rejects.toThrow('blocked');
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ tier: 'user', ownerId: 'owner1', credential }));
+    expect(m.policy.mock.calls[0][0]).not.toHaveProperty('user');
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
+  it("checks an admin key republishing another user's slug against that page owner", async () => {
+    m.findOne.mockReturnValue({ ownerId: 'page-owner' });
+    await createBundleUpload({ ...baseUpload, user: { ...user, isAdmin: true }, visibility: 'public', credential });
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
   it('refunds the publish action when the draft cannot be written', async () => {
     m.upload.mockRejectedValue(new Error('s3 down'));
     await expect(createBundleUpload(baseUpload)).rejects.toThrow('s3 down');
@@ -189,6 +218,59 @@ describe('finalizeBundle', () => {
     });
     expect(m.upload.mock.calls.some(c => String(c[1]) === 'user/owner1/art/index.html')).toBe(true);
     expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['user-bound', { tier: 'user', scopeId: 'owner1' }],
+    ['tier-bound', { tier: 'organization', scopeId: 'org1' }],
+    ['source-bound', { tier: 'user', scopeId: 'owner1', source: { kind: 'bundle', artifactId: 'art1' } }],
+  ])('checks a %s key publish against the owner and the credential', async (_, binding) => {
+    setDraft(manifest({ visibility: 'public', ...binding }));
+    await run({ credential });
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ...binding, ownerId: 'owner1', credential }));
+  });
+
+  it("checks an admin key finalizing onto another user's page against that page owner", async () => {
+    setDraft(manifest({ visibility: 'public' }));
+    m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
+    await run({ user: { ...user, isAdmin: true }, credential });
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  describe('a page with live share links', () => {
+    const shared = { publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {}, shareTokens: [{}] };
+    beforeEach(() => {
+      setDraft(manifest({ visibility: 'private' }));
+      m.findOne.mockReturnValue(shared);
+      m.liveTokens.mockReturnValue([{}]);
+    });
+
+    it('checks new content against the page owner and the credential', async () => {
+      await run({ user: { ...user, isAdmin: true }, credential });
+      expect(m.liveTokens).toHaveBeenCalledWith(shared);
+      expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+    });
+
+    it('promotes nothing when the policy refuses', async () => {
+      m.policy.mockRejectedValueOnce(new Error('blocked'));
+      await expect(run({ user: { ...user, isAdmin: true }, credential })).rejects.toThrow('blocked');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  it('passes no credential for a session finalize', async () => {
+    setDraft(manifest({ visibility: 'public' }));
+    await run();
+    expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  it('promotes nothing when the policy refuses a key publish', async () => {
+    setDraft(manifest({ visibility: 'public' }));
+    m.policy.mockRejectedValueOnce(new Error('blocked'));
+    await expect(run({ credential })).rejects.toThrow('blocked');
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects a malformed draft id (400)', async () => {
@@ -269,5 +351,13 @@ describe('finalizeBundle', () => {
 
   it('does not map foreign errors', () => {
     expect(toLegacyPublishErrorResponse(new Error('boom'))).toBeNull();
+  });
+
+  it.each([
+    new ForbiddenError('blocked', { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE }),
+    new ForbiddenError('blocked', { errorCode: EXTERNAL_SHARING_BLOCKED_ERROR_CODE }),
+    new BadRequestError('re-mint', { errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE }),
+  ])('leaves the policy refusal $additionalInfo.errorCode to the shared handler, which keeps it', refusal => {
+    expect(toLegacyPublishErrorResponse(refusal)).toBeNull();
   });
 });

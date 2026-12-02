@@ -6,6 +6,7 @@ const mockFindOneAndUpdate = vi.fn();
 const mockUpdateOne = vi.fn();
 const mockRefund = vi.fn(async () => undefined);
 const mockConsume = vi.fn(async (_actor: unknown) => ({ refund: mockRefund }));
+const mockPolicy = vi.fn(async (_context: unknown) => undefined);
 
 vi.mock('@bike4mind/database', () => ({
   liveShareTokenMatch: () => ({ revokedAt: null }),
@@ -22,7 +23,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@server/services/publish', () => ({ generateShareToken: () => 'TESTTOKEN' }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: (actor: unknown) => mockConsume(actor) }));
-vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: async () => undefined }));
+vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: (context: unknown) => mockPolicy(context) }));
 
 import {
   absoluteShareLinkUrl,
@@ -94,6 +95,31 @@ describe('createShareLink', () => {
     expect(created.shareLinks).toHaveLength(1);
     expect(mockConsume).toHaveBeenCalledWith(base.user);
     expect(mockRefund).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['user-bound', { tier: 'user', scopeId: 'owner1' }],
+    ['tier-bound', { tier: 'project', scopeId: 'project1' }],
+    ['source-bound', { tier: 'user', scopeId: 'owner1', source: { sessionId: 'session1' } }],
+  ])('checks a %s page against the owner and the credential on a key mint', async (_, binding) => {
+    mockLoad.mockResolvedValue(artifact([], binding));
+    mockFindOneAndUpdate.mockResolvedValue(artifact([entry('a', 'TESTTOKEN')]));
+    const credential = { billingOrganizationId: 'key-org' };
+    await createShareLink({ ...base, credential });
+    expect(mockPolicy).toHaveBeenCalledWith({
+      tier: binding.tier,
+      scopeId: binding.scopeId,
+      source: (binding as { source?: unknown }).source,
+      ownerId: 'owner1',
+      credential,
+    });
+  });
+
+  it('mints nothing when the policy refuses', async () => {
+    mockPolicy.mockRejectedValueOnce(new Error('blocked'));
+    await expect(createShareLink({ ...base, credential: { billingOrganizationId: null } })).rejects.toThrow('blocked');
+    expect(mockConsume).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('hands the allowance back when the write throws', async () => {

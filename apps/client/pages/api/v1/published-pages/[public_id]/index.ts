@@ -18,6 +18,7 @@ import {
 import { toPublishedPageResource } from '@server/publish/publishedPageResource';
 import { declaredStatuses, withStatusMap } from '@server/publish/v1PublishedPageRoute';
 import { loadManagedPage } from '@server/publish/publishedPageSubresources';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 const getRoute = nextRouteForContract(getPublishedPageContract, {
   exemptReadsFromDailyRateLimit: true,
@@ -55,7 +56,15 @@ const patchRoute = nextRouteForContract(updatePublishedPageContract, {
   // is already proven managed, so a service 403 other than a plain ownership refusal is the trust refusal and stays 403, not "not found".
   const toDeclared = declaredStatuses([404, 422]);
   const updated = await withStatusMap(
-    () => updatePublishedPage({ user: req.user, logger: req.logger, publicId: public_id, patch, request: req }),
+    () =>
+      updatePublishedPage({
+        user: req.user,
+        logger: req.logger,
+        publicId: public_id,
+        patch,
+        request: req,
+        credential: publicationCredential(req),
+      }),
     error =>
       error.statusCode === 403 && error.additionalInfo?.errorCode !== 'forbidden' ? undefined : toDeclared(error)
   );

@@ -9,6 +9,7 @@ import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { createBundleUpload } from '@server/services/publish/publishBundle';
 import { toBundlePublisher, withStatusMap, declaredStatuses } from '@server/publish/v1PublishedPageRoute';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 export default nextRouteForContract(createPublishedPageUploadContract, {
   rateLimit: perUserRateLimit('POST /api/v1/published-pages/uploads'),
@@ -21,6 +22,7 @@ export default nextRouteForContract(createPublishedPageUploadContract, {
       createBundleUpload({
         user: toBundlePublisher(req.user),
         logger: req.logger,
+        credential: publicationCredential(req),
         tier: body.tier,
         scopeId: body.scope_id,
         slug: body.slug,

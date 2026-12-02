@@ -30,6 +30,9 @@ export const BRIEF_DECISION_CLOSED_ERROR_CODE = 'decision_closed';
 export const END_USER_ID_NOT_ALLOWED_ERROR_CODE = 'end_user_id_not_allowed';
 export const INVALID_END_USER_ID_ERROR_CODE = 'invalid_end_user_id';
 export const FUNCTION_REVIEW_REQUIRED_ERROR_CODE = 'review_required';
+export const PUBLIC_SHARING_BLOCKED_ERROR_CODE = 'public_sharing_blocked';
+export const EXTERNAL_SHARING_BLOCKED_ERROR_CODE = 'external_sharing_blocked';
+export const BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE = 'billing_organization_unavailable';
 
 /**
  * The one enumerated vocabulary for the `errorCode` field on a public error body
@@ -234,6 +237,15 @@ export const API_ERROR_CODES = [
   'slack_channel_restricted',
   /** A 403 on a function call: the function was shared with the caller, who has not allowed it (or withdrew it). */
   FUNCTION_REVIEW_REQUIRED_ERROR_CODE,
+  /**
+   * A 403 on publishing: an organization the page is bound to, one its owner belongs to, or the API key's
+   * billing organization blocks public links.
+   */
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  /** A 403 on publishing: such an organization only allows sharing with members and approved email domains. */
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  /** A 400: the organization an org-billed API key bills no longer exists; remediation is re-minting the key. */
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

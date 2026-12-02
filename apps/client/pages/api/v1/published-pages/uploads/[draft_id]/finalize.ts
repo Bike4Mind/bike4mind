@@ -11,6 +11,7 @@ import { finalizeBundle } from '@server/services/publish/publishBundle';
 import { getPublishedPage } from '@server/services/publish/managePublishedPages';
 import { toBundlePublisher, withStatusMap, declaredStatuses } from '@server/publish/v1PublishedPageRoute';
 import { toPublishedPageResource } from '@server/publish/publishedPageResource';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 export default nextRouteForContract(finalizePublishedPageContract, {
   rateLimit: perUserRateLimit('POST /api/v1/published-pages/uploads/[draft_id]/finalize'),
@@ -23,6 +24,7 @@ export default nextRouteForContract(finalizePublishedPageContract, {
         user: toBundlePublisher(req.user),
         logger: req.logger,
         draftId: req.validatedParams.draft_id,
+        credential: publicationCredential(req),
       });
       return getPublishedPage({ user: req.user, publicId: published.publicId });
     },

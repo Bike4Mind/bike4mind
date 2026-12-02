@@ -8,7 +8,11 @@ import { requireEnv } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import * as z from 'zod';
 import { generateShareToken } from '@server/services/publish';
-import { assertPublicationPublicLink, type PublicationPolicyContext } from './organizationPolicy';
+import {
+  assertPublicationPublicLink,
+  type PublicationCredential,
+  type PublicationPolicyContext,
+} from './organizationPolicy';
 import { PublishServiceError } from './publishServiceError';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
 
@@ -277,6 +281,7 @@ export interface CreateShareLinkInput {
   expiresAt?: unknown;
   /** An unparsed request body; parsed after the owner and policy checks, so a bad body never preempts them. */
   body?: unknown;
+  credential?: PublicationCredential;
 }
 
 /**
@@ -285,9 +290,10 @@ export interface CreateShareLinkInput {
  * CONFLICTING_MINT_MODE, SHARE_LINK_LIMIT), 409 (SHARE_LINK_RACED), 403 and 404.
  */
 export async function createShareLink(input: CreateShareLinkInput): Promise<CreateShareLinkResult> {
-  const { user, logger, publicId } = input;
+  const { user, logger, publicId, credential } = input;
   const artifact = await loadOwnedArtifact(user, publicId);
-  await assertPublicationPublicLink(artifact);
+  const { tier, scopeId, source, ownerId } = artifact;
+  await assertPublicationPublicLink({ tier, scopeId, source, ownerId, credential });
 
   const opts = input.body === undefined ? input : { ...input, ...shareLinkBodySchema.parse(input.body) };
   const regenerate = opts.regenerate === true;

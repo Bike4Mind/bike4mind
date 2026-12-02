@@ -14991,7 +14991,34 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode: 'storage_limit_exceeded';
+      errorCode: 'storage_limit_exceeded' | 'billing_organization_unavailable';
+    };
+    publishArtifactResponse403: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'public_sharing_blocked' | 'external_sharing_blocked';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
     };
     publishArtifactResponse422: {
       error: string;
@@ -15083,7 +15110,34 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode: 'storage_limit_exceeded';
+      errorCode: 'storage_limit_exceeded' | 'billing_organization_unavailable';
+    };
+    republishArtifactResponse403: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'public_sharing_blocked' | 'external_sharing_blocked';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
     };
     republishArtifactResponse422: {
       error: string;
@@ -15129,6 +15183,17 @@ export interface components {
         };
       }[];
     };
+    createPublishedPageUploadResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode: 'billing_organization_unavailable';
+    };
     createPublishedPageUploadResponse403: {
       error: string;
       request_id?: string;
@@ -15138,7 +15203,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15250,6 +15316,17 @@ export interface components {
       published_at: string;
       updated_at: string;
     };
+    finalizePublishedPageResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode: 'billing_organization_unavailable';
+    };
     finalizePublishedPageResponse403: {
       error: string;
       request_id?: string;
@@ -15259,7 +15336,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15451,6 +15529,17 @@ export interface components {
       published_at: string;
       updated_at: string;
     };
+    updatePublishedPageResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode: 'billing_organization_unavailable';
+    };
     updatePublishedPageResponse403: {
       error: string;
       request_id?: string;
@@ -15460,7 +15549,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15548,6 +15638,17 @@ export interface components {
       share_url: string;
       expires_at: string | null;
     };
+    createPublishedPageShareLinkResponse400: {
+      error: string;
+      request_id?: string;
+      /**
+       * @deprecated
+       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
+       */
+      name?: string;
+      /** @enum {string} */
+      errorCode: 'billing_organization_unavailable';
+    };
     createPublishedPageShareLinkResponse403: {
       error: string;
       request_id?: string;
@@ -15557,7 +15658,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15651,7 +15753,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15751,7 +15854,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15822,7 +15926,8 @@ export interface components {
        */
       name?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'account_trust_required';
+      errorCode?:
+        'account_suspended' | 'account_trust_required' | 'public_sharing_blocked' | 'external_sharing_blocked';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -43606,7 +43711,7 @@ export interface operations {
           'application/json': components['schemas']['publishArtifactResponse201'];
         };
       };
-      /** @description Your storage quota would be exceeded by this page. */
+      /** @description Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; re-mint the key). */
       400: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43640,7 +43745,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The API key lacks `artifacts:publish`. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43660,7 +43765,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['publishArtifactResponse403'];
         };
       };
       /** @description No artifact with that id is yours to publish. Only the owner can publish, so one shared with you, a public one, a deleted one and one that does not exist are all reported as 404. */
@@ -44000,7 +44105,7 @@ export interface operations {
           'application/json': components['schemas']['republishArtifactResponse200'];
         };
       };
-      /** @description Your storage quota would be exceeded by this page. */
+      /** @description Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; re-mint the key). */
       400: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44034,7 +44139,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish`. */
+      /** @description The API key lacks `artifacts:publish`. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44054,7 +44159,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['republishArtifactResponse403'];
         };
       };
       /** @description No artifact with that id is yours to publish. Only the owner can publish, so one shared with you, a public one, a deleted one and one that does not exist are all reported as 404. Also returned when the artifact has no published page to refresh. */
@@ -44223,6 +44328,29 @@ export interface operations {
           'application/json': components['schemas']['createPublishedPageUploadResponse201'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createPublishedPageUploadResponse400'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -44234,7 +44362,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44399,6 +44527,29 @@ export interface operations {
           'application/json': components['schemas']['finalizePublishedPageResponse200'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['finalizePublishedPageResponse400'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -44410,7 +44561,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45108,6 +45259,29 @@ export interface operations {
           'application/json': components['schemas']['updatePublishedPageResponse200'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updatePublishedPageResponse400'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -45119,7 +45293,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. Making a page more visible can also be refused by an organization sharing policy, such as blocked public links. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45467,6 +45641,29 @@ export interface operations {
           'application/json': components['schemas']['createPublishedPageShareLinkResponse201'];
         };
       };
+      /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
+      400: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createPublishedPageShareLinkResponse400'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -45478,7 +45675,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. */
+      /** @description The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: `errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an administrator restriction. Making a page public, or reachable through a share link, can also be refused by an organization sharing policy: `errorCode: public_sharing_blocked` (the organization blocks public links) or `external_sharing_blocked` (it only allows sharing with members and approved email domains). With an API key, every organization the page owner belongs to and the key's billing organization are checked. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
