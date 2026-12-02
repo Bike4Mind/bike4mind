@@ -1113,7 +1113,7 @@ export class ChatService {
    */
   private readonly livePlans = new Map<string, PlanProgress | null>();
 
-  /** Sessions already told their client tools are off, so a session that never has an app window says so once. */
+  /** Sessions already told their client tools are off, so a session says so once per loss of the capability (it resets when a window offers it again). */
   private readonly clientToolsNoticed = new Set<string>();
 
   private noteClientTools(sessionId: string, notice: string | null): void {

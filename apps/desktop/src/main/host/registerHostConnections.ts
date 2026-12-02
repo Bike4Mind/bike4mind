@@ -89,7 +89,10 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
   });
   manager.onStateChanged(broadcast);
   // Registered before any connection opens: a connection lists what is registered then.
-  manager.clientRequests.register('screenCapture', screenCaptureHandlers(desktopScreen()));
+  manager.clientRequests.register(
+    'screenCapture',
+    screenCaptureHandlers(desktopScreen(), undefined, message => logger.warn(message))
+  );
   manager.register(
     LOCAL_HOST_ID,
     options.localConnector ?? {

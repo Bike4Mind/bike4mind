@@ -144,6 +144,7 @@ describe('composeHost with headless dependencies', () => {
     const options = lastRuntimeOptions();
     // Only the screen, which is reached through a connected app window.
     expect(keys(options.machine)).toEqual(['clientTools', 'screen']);
+    expect(options.machine?.clientTools).toBe(host.server.clientRequests);
     expect(keys(options.collaborators)).toEqual([
       'attachments',
       'models',

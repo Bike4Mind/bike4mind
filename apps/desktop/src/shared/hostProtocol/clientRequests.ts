@@ -79,6 +79,7 @@ export const clientRequestMethods = {
   // Part of `screenCapture` with client/screen.capture: a client that lists the capability serves
   // both. The access state and, only while access is granted, the windows and screens open now. It
   // never raises the OS permission prompt: a capture request while access is not-determined does.
+  // Added to 1.6 without a minor bump: it is served only by a client that offers `screenCapture`.
   'client/screen.list': {
     capability: 'screenCapture',
     params: z.strictObject({}),

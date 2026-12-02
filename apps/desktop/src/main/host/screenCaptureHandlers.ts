@@ -21,12 +21,13 @@ const refuse = (code: number, message: string): HostRequestError => new HostRequ
  * prompt, and names only what is open while access is granted; a capture asked for before the OS
  * has been asked raises it, so the user is prompted when they approved a capture, not before.
  * A capture is taken at TOOL_IMAGE_MAX_EDGE and, when its reply would be over the payload cap,
- * scaled down to 3/4 of its size, up to 8 times, so a large display answers with a smaller image
+ * scaled down by SCALE_FACTOR, up to SCALE_STEPS times, so a large display answers with a smaller image
  * rather than an error.
  */
 export function screenCaptureHandlers(
   screen: DesktopScreen,
-  maxPayloadBytes: number = CLIENT_REQUEST_MAX_PAYLOAD_BYTES
+  maxPayloadBytes: number = CLIENT_REQUEST_MAX_PAYLOAD_BYTES,
+  log?: (message: string) => void
 ): ClientCapabilityHandlers<'screenCapture'> {
   const reply = (png: Buffer) => ({ mediaType: 'image/png', base64: png.toString('base64') });
 
@@ -46,7 +47,8 @@ export function screenCaptureHandlers(
       const access = screen.access();
       if (access !== 'granted') {
         // Listing is what makes macOS ask; the answer applies only after the app relaunches.
-        if (access === 'not-determined') await screen.list().catch(() => undefined);
+        if (access === 'not-determined')
+          await screen.list().catch(error => log?.(`Could not raise the screen recording prompt: ${String(error)}`));
         throw refuse(HOST_ERROR_CODES.capabilityUnavailable, `Screen capture is not allowed here (${access})`);
       }
       const id = display ?? (await screen.focusedScreenId());
