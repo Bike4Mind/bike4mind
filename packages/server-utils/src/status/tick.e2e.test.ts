@@ -757,10 +757,34 @@ describe('publish decision', () => {
     expect(await decide(new Date(T0.getTime() + 10_000))).toBe(true);
   });
 
-  it('upgrades when an incident the summary shows has no stored object', async () => {
+  it('writes the object again when an incident the summary shows has none stored', async () => {
     await seed();
     await StatusSnapshot.deleteOne({ key: 'incidents/abcdefghij.json' });
-    expect(await decide(new Date(T0.getTime() - 3_600_000))).toBe(true);
+    advance(60_000);
+    const { batches, publisher } = recordingPublisher();
+
+    await run({}, { publishers: [createMongoPublisher(), publisher] });
+
+    expect(keysOf(batches[0])).toEqual(expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json']));
+    expect(await storedFile('incidents/abcdefghij.json')).not.toBeNull();
+
+    advance(60_000);
+    await run({}, { publishers: [createMongoPublisher(), publisher] });
+    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
+  });
+
+  it('stays on the summary path while an open incident fails projection and has no object', async () => {
+    await seed();
+    await StatusIncident.collection.updateOne({ publicId: 'abcdefghij' }, { $set: { title: 'x'.repeat(500) } });
+    await StatusSnapshot.deleteOne({ key: 'incidents/abcdefghij.json' });
+    advance(60_000);
+    const { batches, publisher } = recordingPublisher();
+
+    await run({}, { publishers: [publisher] });
+
+    expect(keysOf(batches[0])).toEqual(['summary.json', 'status.json']);
+    const warnings = (await runState())?.publishWarnings ?? [];
+    expect(warnings).toContain('dropped_incident:abcdefghij:text_policy');
   });
 
   it('writes the object and the index row in the same publish as the summary that shows the change', async () => {

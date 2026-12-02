@@ -193,6 +193,8 @@ export interface LoadScope {
   full: boolean;
   /** The generation time of the previous full run, or the epoch when there was none. */
   since: Date;
+  /** Incidents a full run rewrites as if they had changed. */
+  rewriteIds?: readonly string[];
 }
 
 export async function loadSnapshotInputs(args: {
@@ -213,7 +215,11 @@ export async function loadSnapshotInputs(args: {
   const runtimes = buildComponentRuntimes({ components, probes, states, overrides, now });
 
   const byId = new Map<string, StatusIncidentDoc>();
-  const changed = scope.full ? await loadIncidents({ updatedAt: changedAfter(scope.since) }) : [];
+  const sinceLastRun = { updatedAt: changedAfter(scope.since) };
+  const changedFilter = scope.rewriteIds?.length
+    ? { $or: [sinceLastRun, { publicId: { $in: scope.rewriteIds } }] }
+    : sinceLastRun;
+  const changed = scope.full ? await loadIncidents(changedFilter) : [];
   const changedIds = new Set(changed.map(doc => doc.publicId));
   const years = new Set([
     ...changed.map(doc => doc.startedAt.getUTCFullYear()),
@@ -387,12 +393,18 @@ export async function needsFullRun(args: {
   if (now.getTime() - since.getTime() >= FULL_PUBLISH_INTERVAL_MS - DUE_TOLERANCE_MS) return true;
   const floor = since.getTime() - CHANGE_OVERLAP_MS;
   if (summaryIncidents.some(doc => doc.updatedAt.getTime() > floor)) return true;
-  if (summaryIncidents.length > 0) {
-    const keys = summaryIncidents.map(doc => incidentFileKey(doc.publicId));
-    if ((await StatusSnapshot.countDocuments({ key: { $in: keys } })) < keys.length) return true;
-  }
   const recent = { $gte: new Date(now.getTime() - LOOKBACK_MS) };
   return (await StatusIncident.exists({ published: true, startedAt: recent, updatedAt: changedAfter(since) })) !== null;
+}
+
+/** The ids among these with no stored per-incident object. */
+async function incidentsWithoutFile(ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const stored = await StatusSnapshot.find({ key: { $in: ids.map(incidentFileKey) } })
+    .select('key')
+    .lean<{ key: string }[]>();
+  const keys = new Set(stored.map(doc => doc.key));
+  return ids.filter(id => !keys.has(incidentFileKey(id)));
 }
 
 /**
@@ -417,39 +429,53 @@ export async function publishSnapshotInLease(
     .lean<{ generatedAt: Date }>();
   const since = stored?.generatedAt ?? null;
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
-  const full = await needsFullRun({ now, since, full: options.full, summaryIncidents });
-  const inputs = await loadSnapshotInputs({
-    now,
-    probes: runtime.probes,
-    scope: { full, since: since ?? new Date(0) },
-    summaryIncidents,
-  });
   const probesAsOf = runState.probesAsOf ?? new Date(0);
   const trigger: ProbesTrigger | null = runState.lastTrigger ?? null;
-  const built = buildSnapshot(
-    {
+  const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
+    const inputs = await loadSnapshotInputs({
       now,
-      seq: runState.seq,
-      probesAsOf,
-      probesTrigger: trigger,
-      breakglassAppliedSeq: runState.breakglassAppliedSeq,
-      externalIgnoredUntil: runState.externalIgnoredUntil ?? null,
-      page: {
-        title: runtime.page.title,
-        appUrl: runtime.page.appUrl,
-        linkHosts: runtime.page.linkHosts,
-        supportEmail: runtime.page.supportEmail,
+      probes: runtime.probes,
+      scope: { full: fullRun, since: since ?? new Date(0), rewriteIds },
+      summaryIncidents,
+    });
+    return buildSnapshot(
+      {
+        now,
+        seq: runState.seq,
+        probesAsOf,
+        probesTrigger: trigger,
+        breakglassAppliedSeq: runState.breakglassAppliedSeq,
+        externalIgnoredUntil: runState.externalIgnoredUntil ?? null,
+        page: {
+          title: runtime.page.title,
+          appUrl: runtime.page.appUrl,
+          linkHosts: runtime.page.linkHosts,
+          supportEmail: runtime.page.supportEmail,
+        },
+        notice: inputs.notice,
+        groups: CORE_GROUPS,
+        components: inputs.components,
+        incidents: inputs.incidents,
+        uptime: inputs.uptime,
       },
-      notice: inputs.notice,
-      groups: CORE_GROUPS,
-      components: inputs.components,
-      incidents: inputs.incidents,
-      uptime: inputs.uptime,
-    },
-    inputs.retractedIds,
-    runtime.page,
-    full ? { kind: 'full', incidentIds: inputs.changedIds, archiveYears: inputs.changedYears } : { kind: 'summary' }
-  );
+      inputs.retractedIds,
+      runtime.page,
+      fullRun
+        ? { kind: 'full', incidentIds: inputs.changedIds, archiveYears: inputs.changedYears }
+        : { kind: 'summary' }
+    );
+  };
+
+  let full = await needsFullRun({ now, since, full: options.full, summaryIncidents });
+  let built = await build(full);
+  if (!full) {
+    // Only what the projection publishes can be missing: a record it drops never gets an object.
+    const missing = await incidentsWithoutFile(Object.keys(built.projected.incidentFiles));
+    if (missing.length > 0) {
+      full = true;
+      built = await build(true, missing);
+    }
+  }
 
   const ctx = {
     seq: runState.seq,
