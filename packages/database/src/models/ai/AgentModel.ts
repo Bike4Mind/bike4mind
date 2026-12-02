@@ -595,6 +595,7 @@ export const AgentSchema = new Schema<IAgent, IAgentModel, IAgentMethods>(
         id: { type: String, required: true },
         fromAgentId: { type: String, required: true },
         fromAgentName: { type: String, required: true },
+        // Must stay in sync with the pendingMessages text limit in apps/client/pages/api/agents/[id]/index.ts.
         text: { type: String, required: true, maxlength: 2000 },
         threadId: { type: String, required: true },
         exchangeNumber: { type: Number, required: true },

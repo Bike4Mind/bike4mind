@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Agent } from './AgentModel';
 
-// Must stay in sync with the pendingMessages text limit in apps/client/pages/api/agents/[id]/index.ts.
 const pendingMessageTextError = (length: number) =>
   new Agent({
     pendingMessages: [

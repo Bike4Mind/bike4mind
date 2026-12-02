@@ -203,6 +203,7 @@ const updateBodySchema = z.object({
         id: z.string(),
         fromAgentId: z.string(),
         fromAgentName: z.string(),
+        // Must stay in sync with pendingMessages text maxlength in packages/database/src/models/ai/AgentModel.ts.
         text: z.string().max(2000),
         threadId: z.string(),
         exchangeNumber: z.number(),
