@@ -34,6 +34,16 @@
         "default": "./dist/ssrf.cjs"
       }
     },
+    "./ssrfProtection": {
+      "import": {
+        "types": "./dist/ssrfProtection.d.mts",
+        "default": "./dist/ssrfProtection.mjs"
+      },
+      "require": {
+        "types": "./dist/ssrfProtection.d.cts",
+        "default": "./dist/ssrfProtection.cjs"
+      }
+    },
     "./atlasSearchIndex": {
       "import": {
         "types": "./dist/dataLake/atlasSearchIndex.d.mts",
