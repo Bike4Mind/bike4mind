@@ -80,7 +80,8 @@ data class TrackedGeneration(
 
 /**
  * Follows every generation started from Studio until it settles, by polling on a backoff. Polling stops at a
- * terminal phase or after [POLL_WINDOW_MILLIS], so a job the server lost cannot poll forever. Twin of apps/ios
+ * terminal phase, or after [POLL_WINDOW_MILLIS] by settling as [GenerationFailure.TimedOut], so a job the server lost
+ * cannot poll or spin forever and its tile can be dismissed. Twin of apps/ios
  * B4MKit/Studio/GenerationTracker.swift, without its realtime `generation_job_updated` listener: the Android socket
  * carries chat frames only, so a tile can lag a finished job by up to one poll delay.
  */
@@ -181,8 +182,12 @@ class GenerationTracker(
             while (true) {
                 sleep(POLL_DELAYS_MILLIS[minOf(attempt, POLL_DELAYS_MILLIS.lastIndex)])
                 attempt++
-                if (now() - handle.startedAt >= POLL_WINDOW_MILLIS) return@launch
                 if (!pollOnce(handle)) return@launch
+                // Polled at least once first, so a job resumed after the window still gets its outcome.
+                if (now() - handle.startedAt >= POLL_WINDOW_MILLIS) {
+                    apply(handle.id, GenerationStatus(GenerationPhase.Failed(GenerationFailure.TimedOut)))
+                    return@launch
+                }
             }
         }
         synchronized(this) { polls.put(handle.id, job) }?.cancel()

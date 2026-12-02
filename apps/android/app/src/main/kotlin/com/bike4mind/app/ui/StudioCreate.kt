@@ -152,12 +152,20 @@ internal fun StudioCreateBar(
             state.error?.let {
                 Text(submitErrorMessage(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("studio-create-error"))
             }
+            // Trimmed, as canSubmit counts it.
+            val promptLength = state.prompt.trim().length
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 OutlinedTextField(
                     value = state.prompt,
                     onValueChange = onPrompt,
                     placeholder = { Text(promptPlaceholder(state.kind)) },
                     maxLines = PROMPT_MAX_LINES,
+                    isError = promptLength > StudioCreateState.MAXIMUM_PROMPT_LENGTH,
+                    supportingText = if (promptLength >= PROMPT_COUNTER_FROM) {
+                        { Text(stringResource(R.string.studio_prompt_length, promptLength, StudioCreateState.MAXIMUM_PROMPT_LENGTH)) }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.weight(1f).testTag("studio-create-prompt"),
                 )
                 Button(onClick = onSubmit, enabled = state.canSubmit, modifier = Modifier.testTag("studio-create-generate")) {
@@ -489,7 +497,7 @@ internal fun paramTitle(key: ParamKey): String = stringResource(
 /** A short label for a value, as in the summary chip and on a choice. */
 @Composable
 private fun valueLabel(key: ParamKey, value: ParamValue): String = when {
-    key == ParamKey.SIZE && value is ParamValue.Text -> value.text.replace('x', '×')
+    key == ParamKey.SIZE && value is ParamValue.Text -> value.text.replace('x', '\u00D7')
     key == ParamKey.QUALITY && value is ParamValue.Text -> value.text.replaceFirstChar { it.uppercase() }
     key == ParamKey.DURATION && value is ParamValue.Number -> stringResource(R.string.studio_value_seconds, format(value.number))
     key == ParamKey.COUNT && value is ParamValue.Number -> value.number.toInt().let { pluralStringResource(R.plurals.studio_value_images, it, it) }
@@ -534,6 +542,7 @@ internal fun failureMessage(failure: GenerationFailure): String = stringResource
         GenerationFailure.SpendCapExceeded -> R.string.studio_failure_spend_cap
         GenerationFailure.Blocked -> R.string.studio_failure_blocked
         GenerationFailure.ModelUnavailable -> R.string.studio_failure_model
+        GenerationFailure.TimedOut -> R.string.studio_failure_timed_out
         is GenerationFailure.Other -> R.string.studio_failure_other
     },
 )
@@ -548,6 +557,9 @@ private fun submitErrorMessage(error: StudioSubmitError): String = when (error) 
 private val BAR_ELEVATION = Spacing.xs / 2
 private val TILE_SIZE = Spacing.xxl * 2
 private const val PROMPT_MAX_LINES = 5
+
+/** The length counter shows from here, so a long prompt sees the limit coming. */
+private const val PROMPT_COUNTER_FROM = 3600
 
 private val PREVIEW_VIDEO = GenerationModel(
     "veo-4",

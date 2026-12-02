@@ -73,6 +73,9 @@ sealed interface GenerationFailure {
     /** Refused by moderation or the provider's safety filter. */
     data object Blocked : GenerationFailure
     data object ModelUnavailable : GenerationFailure
+
+    /** Still not finished when the app stopped polling; the result may yet land in the gallery. */
+    data object TimedOut : GenerationFailure
     data class Other(val code: String?) : GenerationFailure
 
     companion object {

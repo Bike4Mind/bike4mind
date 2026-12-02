@@ -62,15 +62,34 @@ class GenerationTrackerTest {
     }
 
     @Test
-    fun pollingStopsAfterTheWindow() = runTest {
+    fun aGenerationStillRunningAfterTheWindowTimesOutAndCanBeDismissed() = runTest {
         val tracker = tracker()
         tracker.track(handle())
         advanceTimeBy(GenerationTracker.POLL_WINDOW_MILLIS + 60_000)
         val calls = api.statusCalls.size
 
         advanceTimeBy(10 * 60_000)
-        assertEquals(calls, api.statusCalls.size)
-        assertEquals(GenerationPhase.Running(null), tracker.generations.value.single().phase)
+        assertEquals(calls, api.statusCalls.size, "polling stops after the window")
+        assertEquals(GenerationPhase.Failed(GenerationFailure.TimedOut), tracker.generations.value.single().phase)
+        runCurrent()
+        assertEquals(emptyList(), store.handles, "a timed-out generation does not come back on relaunch")
+        tracker.dismiss("j1")
+        assertEquals(emptyList(), tracker.generations.value)
+    }
+
+    @Test
+    fun aResumedGenerationOlderThanTheWindowIsPolledOnceForItsOutcome() = runTest {
+        advanceTimeBy(GenerationTracker.POLL_WINDOW_MILLIS + 10 * 60_000)
+        store.handles = listOf(handle(startedAt = 0))
+        api.statuses["j1"] = mutableListOf(GenerationStatus(GenerationPhase.Succeeded, "https://cdn.example.test/v.mp4", "f1"))
+        val tracker = tracker()
+
+        tracker.resume()
+        advanceTimeBy(2_001)
+
+        assertEquals(1, api.statusCalls.size)
+        assertEquals(GenerationPhase.Succeeded, tracker.generations.value.single().phase)
+        assertEquals(1, tracker.succeededCount.value)
     }
 
     @Test
