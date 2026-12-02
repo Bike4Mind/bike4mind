@@ -8,6 +8,8 @@ const REGISTRATION_IMPORT =
 const repoRoot = join(__dirname, '..', '..', '..', '..', '..');
 const GATE_USE = /\b(classifyToolPermission\(|getToolSideEffects\(|new ServerSubagentOrchestrator\()/;
 
+const GATE_DEFINITION = 'b4m-core/common/src/schemas/toolSideEffects.ts';
+
 function trackedSources(dir: string): string[] {
   return execFileSync('git', ['ls-files', '-z', dir], { cwd: repoRoot, encoding: 'utf8' })
     .split('\0')
@@ -35,8 +37,9 @@ describe('contributed tool side-effects registration', () => {
   });
 
   it('knows every file that runs the permission gate or builds the subagent gate', () => {
-    const found = ['apps', 'packages', 'b4m-core/services/src']
+    const found = ['apps', 'packages', 'b4m-core']
       .flatMap(trackedSources)
+      .filter(f => f !== GATE_DEFINITION)
       .filter(f => GATE_USE.test(readFileSync(join(repoRoot, f), 'utf8')))
       .sort();
     expect(found).toEqual(KNOWN_GATE_FILES);
