@@ -13,6 +13,7 @@ import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSession
 import ChatPanelControls from './ChatPanelControls';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
 import FloatingChatPill from './FloatingChatPill';
+import PopupsAboveModalLayer from './PopupsAboveModalLayer';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
 
 // react-draggable v4.7 types DraggableProps to cover nodeRef/handle/position/
@@ -347,152 +348,155 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
   }
 
   return (
-    <DraggableComponent
-      nodeRef={nodeRef}
-      handle=".floating-chat-drag-handle"
-      position={localPosition}
-      onDrag={handleDrag}
-      onStop={handleDragStop}
-      bounds={bounds}
-    >
-      <Box
-        ref={nodeRef}
-        data-testid="floating-chat-window"
-        // App-wide chrome: the admin skin stops here (adminSkin.ts).
-        {...adminSurfaceExcludeProps}
-        sx={theme => ({
-          position: 'fixed',
-          width: localSize.width,
-          height: localSize.height,
-          zIndex: 1300,
-          display: 'flex',
-          flexDirection: 'column',
-          borderRadius: '12px',
-          backgroundColor: theme.palette.background.surface,
-          border: '1px solid',
-          borderColor: theme.palette.divider,
-          boxShadow: theme.shadow.xl,
-          overflow: 'hidden',
-          animation: `${expandAnimation} 0.2s ease-out`,
-          // Prevent pointer events on resize handles from triggering drag
-          touchAction: isResizing ? 'none' : 'auto',
-        })}
+    // The window sits at the modal layer, so popups opened inside it must be lifted above it.
+    <PopupsAboveModalLayer>
+      <DraggableComponent
+        nodeRef={nodeRef}
+        handle=".floating-chat-drag-handle"
+        position={localPosition}
+        onDrag={handleDrag}
+        onStop={handleDragStop}
+        bounds={bounds}
       >
-        {/* Title bar / Drag handle */}
         <Box
-          className="floating-chat-drag-handle"
+          ref={nodeRef}
+          data-testid="floating-chat-window"
+          // App-wide chrome: the admin skin stops here (adminSkin.ts).
+          {...adminSurfaceExcludeProps}
           sx={theme => ({
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            backgroundColor: theme.palette.background.level1,
-            borderBottom: '1px solid',
-            borderColor: theme.palette.divider,
-            cursor: 'grab',
-            '&:active': {
-              cursor: 'grabbing',
-            },
-            userSelect: 'none',
-          })}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.tertiary' }} />
-            <Box
-              sx={theme => ({
-                display: 'flex',
-                '--Icon-color': theme.palette.sidenav?.navItemIcon,
-                color: theme.palette.sidenav?.navItemIcon,
-                opacity: theme.palette.mode === 'dark' ? 0.75 : 0.5,
-              })}
-            >
-              <SmartToyIcon sx={{ fontSize: 18 }} />
-            </Box>
-            {title ? (
-              // The title bar is the drag handle; stop pointer events so clicking an interactive
-              // title (e.g. the Data Lakes toggle) doesn't start a window drag.
-              <Box
-                sx={{ display: 'flex', alignItems: 'center' }}
-                onMouseDown={e => e.stopPropagation()}
-                onTouchStart={e => e.stopPropagation()}
-                onPointerDown={e => e.stopPropagation()}
-              >
-                {title}
-              </Box>
-            ) : (
-              <Typography level="body-sm" fontWeight="md">
-                AI Chat
-              </Typography>
-            )}
-          </Box>
-
-          {/* Stop all event propagation so react-draggable doesn't swallow taps on mobile */}
-          <Box
-            sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
-            onTouchStart={e => e.stopPropagation()}
-            onMouseDown={e => e.stopPropagation()}
-            onPointerDown={e => e.stopPropagation()}
-          >
-            {headerActions}
-            <ChatPanelControls testIdPrefix="floating-chat" dockable={dockable} getCopyMarkdown={getCopyMarkdown} />
-            <Tooltip title="Minimize" disableInteractive>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={handleMinimize}
-                onTouchEnd={e => {
-                  e.preventDefault();
-                  handleMinimize();
-                }}
-                data-testid="floating-chat-minimize"
-                sx={{ '--IconButton-size': '36px', minWidth: '36px', minHeight: '36px' }}
-              >
-                <MinimizeIcon sx={{ fontSize: 18 }} />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Close floating chat" disableInteractive>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={handleClose}
-                onTouchEnd={e => {
-                  e.preventDefault();
-                  handleClose();
-                }}
-                data-testid="floating-chat-close"
-                sx={{ '--IconButton-size': '36px', minWidth: '36px', minHeight: '36px' }}
-              >
-                <CloseIcon sx={{ fontSize: 18 }} />
-              </IconButton>
-            </Tooltip>
-          </Box>
-        </Box>
-
-        {/* Chat content */}
-        <Box
-          sx={{
-            flex: 1,
-            overflow: 'hidden',
+            position: 'fixed',
+            width: localSize.width,
+            height: localSize.height,
+            zIndex: theme.zIndex.modal,
             display: 'flex',
             flexDirection: 'column',
-          }}
+            borderRadius: '12px',
+            backgroundColor: theme.palette.background.surface,
+            border: '1px solid',
+            borderColor: theme.palette.divider,
+            boxShadow: theme.shadow.xl,
+            overflow: 'hidden',
+            animation: `${expandAnimation} 0.2s ease-out`,
+            // Prevent pointer events on resize handles from triggering drag
+            touchAction: isResizing ? 'none' : 'auto',
+          })}
         >
-          {children}
-        </Box>
+          {/* Title bar / Drag handle */}
+          <Box
+            className="floating-chat-drag-handle"
+            sx={theme => ({
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              backgroundColor: theme.palette.background.level1,
+              borderBottom: '1px solid',
+              borderColor: theme.palette.divider,
+              cursor: 'grab',
+              '&:active': {
+                cursor: 'grabbing',
+              },
+              userSelect: 'none',
+            })}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <DragIndicatorIcon sx={{ fontSize: 18, color: 'text.tertiary' }} />
+              <Box
+                sx={theme => ({
+                  display: 'flex',
+                  '--Icon-color': theme.palette.sidenav?.navItemIcon,
+                  color: theme.palette.sidenav?.navItemIcon,
+                  opacity: theme.palette.mode === 'dark' ? 0.75 : 0.5,
+                })}
+              >
+                <SmartToyIcon sx={{ fontSize: 18 }} />
+              </Box>
+              {title ? (
+                // The title bar is the drag handle; stop pointer events so clicking an interactive
+                // title (e.g. the Data Lakes toggle) doesn't start a window drag.
+                <Box
+                  sx={{ display: 'flex', alignItems: 'center' }}
+                  onMouseDown={e => e.stopPropagation()}
+                  onTouchStart={e => e.stopPropagation()}
+                  onPointerDown={e => e.stopPropagation()}
+                >
+                  {title}
+                </Box>
+              ) : (
+                <Typography level="body-sm" fontWeight="md">
+                  AI Chat
+                </Typography>
+              )}
+            </Box>
 
-        {/* Resize handles */}
-        {['top', 'right', 'bottom', 'left', 'top-left', 'top-right', 'bottom-left', 'bottom-right'].map(handlePos => (
-          <ResizeHandle
-            key={handlePos}
-            position={handlePos}
-            onPointerDown={e => handleResizeStart(e, handlePos)}
-            data-testid={`resize-handle-${handlePos}`}
-          />
-        ))}
-      </Box>
-    </DraggableComponent>
+            {/* Stop all event propagation so react-draggable doesn't swallow taps on mobile */}
+            <Box
+              sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
+              onTouchStart={e => e.stopPropagation()}
+              onMouseDown={e => e.stopPropagation()}
+              onPointerDown={e => e.stopPropagation()}
+            >
+              {headerActions}
+              <ChatPanelControls testIdPrefix="floating-chat" dockable={dockable} getCopyMarkdown={getCopyMarkdown} />
+              <Tooltip title="Minimize" disableInteractive>
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  onClick={handleMinimize}
+                  onTouchEnd={e => {
+                    e.preventDefault();
+                    handleMinimize();
+                  }}
+                  data-testid="floating-chat-minimize"
+                  sx={{ '--IconButton-size': '36px', minWidth: '36px', minHeight: '36px' }}
+                >
+                  <MinimizeIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Close floating chat" disableInteractive>
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  onClick={handleClose}
+                  onTouchEnd={e => {
+                    e.preventDefault();
+                    handleClose();
+                  }}
+                  data-testid="floating-chat-close"
+                  sx={{ '--IconButton-size': '36px', minWidth: '36px', minHeight: '36px' }}
+                >
+                  <CloseIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          </Box>
+
+          {/* Chat content */}
+          <Box
+            sx={{
+              flex: 1,
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {children}
+          </Box>
+
+          {/* Resize handles */}
+          {['top', 'right', 'bottom', 'left', 'top-left', 'top-right', 'bottom-left', 'bottom-right'].map(handlePos => (
+            <ResizeHandle
+              key={handlePos}
+              position={handlePos}
+              onPointerDown={e => handleResizeStart(e, handlePos)}
+              data-testid={`resize-handle-${handlePos}`}
+            />
+          ))}
+        </Box>
+      </DraggableComponent>
+    </PopupsAboveModalLayer>
   );
 };
 
