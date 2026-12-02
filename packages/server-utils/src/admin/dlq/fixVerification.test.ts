@@ -70,6 +70,19 @@ describe('checkFixPr', () => {
     );
     expect((await checkFixPr(pr, running, fetchImpl)).status).toBe('error');
   });
+  it('reports an unreadable 200 body as a GitHub error', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new Error('aborted');
+          },
+        }) as unknown as Response
+    );
+    expect(await checkFixPr(pr, running, fetchImpl)).toEqual({ status: 'error', reason: 'body' });
+  });
   it('keeps a 404 as unverified', async () => {
     const fetchImpl = vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }) as Response);
     expect((await checkFixPr(pr, running, fetchImpl)).status).toBe('unverified');
@@ -113,6 +126,20 @@ describe('verifyFixLink', () => {
     };
     const fetchImpl = vi.fn(async () => ({ ok: false, status, json: async () => ({}) }) as Response);
     expect(await verifyFixLink(verified, 'c'.repeat(40), { now, fetchImpl })).toBe('error');
+    expect(h.recordCheck).not.toHaveBeenCalled();
+  });
+  it('returns error and stores nothing when a 200 body cannot be read', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new Error('aborted');
+          },
+        }) as unknown as Response
+    );
+    expect(await verifyFixLink(link, running, { now, fetchImpl })).toBe('error');
     expect(h.recordCheck).not.toHaveBeenCalled();
   });
   it('rechecks an unverified result only after the backoff', async () => {

@@ -22,6 +22,9 @@ export const fixPrUrl = (pr: FixPr) => `https://github.com/${pr.repository}/pull
 
 class GitHubUnavailableError extends Error {
   name = 'GitHubUnavailableError';
+  constructor(readonly reason: number | 'transport' | 'body') {
+    super(`GitHub unavailable: ${reason}`);
+  }
 }
 
 // 403 and 429 are the rate limit and 5xx an outage: neither says anything about the PR. A 404 does.
@@ -36,10 +39,15 @@ async function github(path: string, fetchImpl: typeof fetch): Promise<unknown> {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
-    throw new GitHubUnavailableError();
+    throw new GitHubUnavailableError('transport');
   }
-  if (UNAVAILABLE_STATUS(response.status)) throw new GitHubUnavailableError();
-  return response.ok ? response.json() : null;
+  if (UNAVAILABLE_STATUS(response.status)) throw new GitHubUnavailableError(response.status);
+  if (!response.ok) return null;
+  try {
+    return await response.json();
+  } catch {
+    throw new GitHubUnavailableError('body');
+  }
 }
 
 /**
@@ -50,7 +58,9 @@ export async function checkFixPr(
   pr: FixPr,
   runningCommit: string,
   fetchImpl: typeof fetch = fetch
-): Promise<{ status: FixCheckStatus; mergeCommit?: string }> {
+): Promise<
+  { status: Exclude<FixCheckStatus, 'error'>; mergeCommit?: string } | { status: 'error'; reason: number | string }
+> {
   try {
     const pull = await github(`${pr.repository}/pulls/${pr.pullNumber}`, fetchImpl);
     if (!pull || typeof pull !== 'object' || !('merged' in pull) || pull.merged !== true)
@@ -66,7 +76,9 @@ export async function checkFixPr(
     // `ahead`: the running commit contains the merge commit. `behind` and `diverged` do not.
     return { status: status === 'ahead' || status === 'identical' ? 'verified' : 'unverified', mergeCommit };
   } catch (error) {
-    return { status: error instanceof GitHubUnavailableError ? 'error' : 'unverified' };
+    return error instanceof GitHubUnavailableError
+      ? { status: 'error', reason: error.reason }
+      : { status: 'unverified' };
   }
 }
 
@@ -90,7 +102,14 @@ export async function verifyFixLink(
   )
     return previous.status;
   const result = await checkFixPr(link, running, options.fetchImpl);
-  if (result.status === 'error') return 'error';
+  if (result.status === 'error') {
+    Logger.warn('[DLQ Triage] GitHub unavailable for fix verification', {
+      repository: link.repository,
+      pullNumber: link.pullNumber,
+      reason: result.reason,
+    });
+    return 'error';
+  }
   const check = { ...result, status: result.status };
   await dlqFixLinkRepository
     .recordCheck(link, { runningCommit: running, ...check, checkedAt: new Date(now) })
