@@ -464,13 +464,6 @@ function partAsk(entry: ShellScan['commands'][number]): ApprovalPart['ask'] {
   };
 }
 
-/**
- * The prompt for a shell command, shared by bash_execute and bash_background.
- *
- * The script is parsed here rather than at decision time so the card can say what "always" will
- * cover, and so one reading of the command serves both. A `cwd` outside every granted root is asked
- * about even where commands otherwise run unasked; a script that does not parse is decided by `unreadApproval`.
- */
 // Programs that may follow a push without changing which branch it sends: they only filter or print its output.
 const OUTPUT_FILTERS = new Set(['tail', 'head', 'cat', 'grep', 'wc', 'echo', 'printf', 'true']);
 
@@ -492,6 +485,13 @@ async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCo
   return branch ? { entry, branch } : null;
 }
 
+/**
+ * The prompt for a shell command, shared by bash_execute and bash_background.
+ *
+ * The script is parsed here rather than at decision time so the card can say what "always" will
+ * cover, and so one reading of the command serves both. A `cwd` outside every granted root is asked
+ * about even where commands otherwise run unasked; a script that does not parse is decided by `unreadApproval`.
+ */
 export async function shellApproval(
   tool: 'bash_execute' | 'bash_background',
   input: Record<string, unknown>,

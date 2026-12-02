@@ -2098,10 +2098,10 @@ function treeOperands(
 /** Names a `find -name` pattern must not match for a delete to leave the session's settings alone. */
 const SETTINGS_NAMES = ['.claude', 'settings.json', 'settings.local.json'];
 
-/** Whether a `find -name` pattern may match a settings name; one with an escape is not read. */
 /** find tests taking one value that a `-not`/`!` may negate without widening a `-name` narrowing. */
 const FIND_NEGATED_TESTS: ReadonlySet<string> = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type']);
 
+/** Whether a `find -name` pattern may match a settings name; one with an escape is not read. */
 const mayNameSettings = (pattern: string): boolean =>
   pattern.includes('\\') ||
   SETTINGS_NAMES.some(name =>
