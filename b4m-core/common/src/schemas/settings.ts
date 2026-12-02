@@ -5557,6 +5557,7 @@ export const settingsMap = {
   }),
   abuseAssessmentEnabled: makeBooleanSetting({
     key: 'abuseAssessmentEnabled',
+    abuseControl: 'traffic',
     name: 'Advisory Abuse Assessment',
     defaultValue: false,
     description:

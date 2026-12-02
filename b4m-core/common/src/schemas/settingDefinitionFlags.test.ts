@@ -178,6 +178,7 @@ describe('abuseControl', () => {
       'threeDSecureNewAccountDays',
     ],
     traffic: [
+      'abuseAssessmentEnabled',
       'apiKeyAccountAgeTrustsKeys',
       'apiKeyMinAccountAgeDays',
       'apiKeyTrustGateEnabled',
@@ -227,6 +228,16 @@ describe('abuseControl', () => {
     const all = abuseControlSettingKeys();
     expect(new Set(all).size).toBe(all.length);
     expect(all.length).toBe(Object.values(pinned).flat().length);
+  });
+
+  // The abuse controls view hides a child while its parent is off, so an untagged parent
+  // leaves the child unreachable from that view.
+  it('tags the parent of every tagged child', () => {
+    const untaggedParents = abuseControlSettingKeys()
+      .map(key => settingsMap[key as keyof typeof settingsMap]?.dependsOn)
+      .filter((parent): parent is string => !!parent)
+      .filter(parent => !settingsMap[parent as keyof typeof settingsMap]?.abuseControl);
+    expect(untaggedParents).toEqual([]);
   });
 
   it('is carried by a contributed definition', () => {
