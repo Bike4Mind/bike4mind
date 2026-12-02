@@ -198,7 +198,7 @@ export const judgeFailed = (failure: JudgeFailure, model: string | null, ms: num
  * text, when `signal` aborts.
  */
 export type JudgeCompletion = (
-  request: { model: string; messages: CompletionMessage[]; maxTokens: number },
+  request: { model: string; messages: CompletionMessage[]; maxTokens: number; reasoningEffort: 'none' },
   signal: AbortSignal
 ) => Promise<string>;
 
@@ -227,7 +227,9 @@ export async function runJudge(options: {
   const aborted = (): JudgeFailure => (controller.signal.reason === 'stopped' ? 'stopped' : 'timeout');
   try {
     const reply = await complete(
-      { model, messages: judgeRequestMessages(input), maxTokens: JUDGE_MAX_TOKENS },
+      // Models that think by default would otherwise spend JUDGE_MAX_TOKENS on hidden reasoning and
+      // return no verdict; the server maps 'none' to thinking off.
+      { model, messages: judgeRequestMessages(input), maxTokens: JUDGE_MAX_TOKENS, reasoningEffort: 'none' },
       controller.signal
     );
     const ms = now() - started;
