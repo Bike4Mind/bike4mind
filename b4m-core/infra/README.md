@@ -112,6 +112,9 @@ registered secrets by name in the `contributedSecrets` context entry.
 Contributed secrets are delivered to ChatCompletion as SSM task secrets in the Standard tier (4 KB);
 the Advanced tier is not offered for them. A blank `env: true` secret reaches ECS as the placeholder
 `not-configured` because SSM rejects an empty value, while the Lambda path passes the raw value.
+Outside `sst dev`, a contributed secret is not linked into ChatCompletion, so it has no
+`SST_RESOURCE_<NAME>` entry there; read it from the environment. Other services keep their existing
+link and environment wiring. Only packages that contribute infra are tracked for a level.
 
 ## DLQ registries
 

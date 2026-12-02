@@ -316,7 +316,7 @@ export function partitionContributedQueues(
 /** Lowest contract level core accepts from a contributing package; raise it when the contract changes shape. */
 export const REQUIRED_CONTRACT_LEVEL = 1;
 
-/** Throws before any resource is created when a package was written against an older contract. */
+/** Throws during stage evaluation when a package was written against an older contract. */
 export function assertContractLevels(
   levels: Readonly<Record<string, number>> | undefined,
   required = REQUIRED_CONTRACT_LEVEL

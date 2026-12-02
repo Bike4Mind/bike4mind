@@ -206,6 +206,13 @@ describe('ChatCompletion contributed ECS secrets', () => {
     );
   });
 
+  it('checks contract levels before contributed secrets are registered', () => {
+    const secretsSrc = readFileSync(path.join(REPO_ROOT, 'infra', 'secrets.ts'), 'utf8');
+    const gate = secretsSrc.indexOf('assertContractLevels(contributedContractLevels);');
+    expect(gate).toBeGreaterThanOrEqual(0);
+    expect(gate).toBeLessThan(secretsSrc.indexOf('contributedSecrets', gate + 1));
+  });
+
   it('feeds every group, contributed ones included, into the version fingerprint', () => {
     expect(service).toContain(
       '...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),'
