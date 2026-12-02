@@ -36,7 +36,7 @@ import { archiveFromSidebar, type ArchiveDecision, type SessionArchiveResult } f
 import { SessionActivity } from '../main/chat/SessionActivity';
 import { BackgroundJobsFeed } from '../main/chat/backgroundJobsFeed';
 import { BACKGROUND_EXIT_HOLD_MS } from '../main/chat/backgroundWake';
-import { sessionScopeForChat } from '../main/chat/sessionScope';
+import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope';
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
@@ -47,6 +47,7 @@ import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
 import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandRegistry';
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
+import { LocalUsageService } from '../main/usage/LocalUsageService';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
 import { startupSweep } from './recovery/startupSweep';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
@@ -145,10 +146,12 @@ export class HostRuntime {
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
   readonly uploads: AttachmentUploads | null;
+  /** Self-hosted model usage from the stored conversations; one scan per scope serves every client. */
+  readonly localUsage: LocalUsageService;
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
-    const { pullRequests, ...passedThrough } = collaborators;
+    const { pullRequests, modelServerNames, ...passedThrough } = collaborators;
     const dataDirectory = environment.dataDirectory;
     this.pullRequests = pullRequests;
     this.spareWorktrees = passedThrough.spareWorktrees;
@@ -203,6 +206,16 @@ export class HostRuntime {
       async scope => this.agentsRecovered((await startupSweep(scope, { logger })).blockedTasks)
     );
     keepSessionWritesIn(this.store);
+    this.localUsage = new LocalUsageService({
+      logger,
+      scan: force => this.store.localUsage(force),
+      scopeKey: () => {
+        const scope = sessionScopeForChat(auth.getState());
+        return scope ? sessionScopeKey(scope) : null;
+      },
+      // A host with no saved model servers names each server by its runtime id.
+      serverNames: modelServerNames ?? (async () => new Map()),
+    });
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
     const approvalJudge = new ApprovalJudgePreference(
@@ -303,14 +316,7 @@ export class HostRuntime {
       eventLog: this.eventLog,
       isDeviceLocal: () => sessionScopeForChat(auth.getState())?.local === true,
       getEnvironmentUrl: () => auth.getState().environment.url,
-      emit: event => {
-        events.streamEvent(event);
-        try {
-          hooks.observeStream?.(event);
-        } catch {
-          logger.warn('FLEET: activity observer failed');
-        }
-      },
+      emit: event => events.streamEvent(event),
       summaryChanged: summary => events.sessionSummary(summary),
       taskDecisionsChanged: decisions => events.taskDecisions(decisions),
       loopChanged: (sessionId, state) => events.loopChanged(sessionId, state),
@@ -546,6 +552,11 @@ export class HostRuntime {
 
   async draftDefaults() {
     return this.store.defaultsForNewSession(await this.service.modelForNewSession());
+  }
+
+  /** Where the session's running turn starts in its event log; see session/turnCursor. */
+  turnCursor(sessionId: string): EventCursor | null {
+    return this.eventLog.turnCursor(sessionId, this.activity.turnInProgress(sessionId));
   }
 
   listModels(force: boolean | 'local') {

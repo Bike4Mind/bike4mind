@@ -49,6 +49,10 @@ export const KNOWN_HOST_CAPABILITIES = [
   // Since 1.6: the host sends client/* requests to a client that lists clientCapabilities, and
   // serves client/focus.
   'clientRequests',
+  // Since 1.6, gated by the capability alone (a 1.6 host without it never serves the method):
+  // usage/local and session/turnCursor.
+  'localUsage',
+  'turnCursor',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

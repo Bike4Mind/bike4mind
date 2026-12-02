@@ -41,6 +41,8 @@ export type HostServerRuntime = Pick<
   HostRuntime,
   | 'listSessions'
   | 'listSessionPage'
+  | 'localUsage'
+  | 'turnCursor'
   | 'getSession'
   | 'contextNotices'
   | 'createSession'
@@ -237,6 +239,8 @@ export class HostServer {
         connection.peer.focus();
         return {};
       },
+      'session/turnCursor': ({ sessionId }) => ({ turnStart: runtime.turnCursor(sessionId) }),
+      'usage/local': ({ window, force }) => runtime.localUsage.usage(window, force === true),
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {

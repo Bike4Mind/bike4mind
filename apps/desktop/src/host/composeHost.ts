@@ -39,6 +39,7 @@ export type AppCollaborators = Pick<
   | 'artifacts'
   | 'spareWorktrees'
   | 'pullRequests'
+  | 'modelServerNames'
 >;
 
 /** The machine tools that need a desktop session; the simulator goes through `optional`. */

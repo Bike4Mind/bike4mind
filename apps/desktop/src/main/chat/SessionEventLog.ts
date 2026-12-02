@@ -18,6 +18,8 @@ type SessionLog = {
   lastSeq: number;
   events: Array<{ event: SequencedEvent; bytes: number }>;
   bytes: number;
+  /** The latest reply's `start` while it has not ended; see turnStart. */
+  open: { seq: number; messageId: string } | null;
 };
 
 const DEFAULT_MAX_EVENTS = 2000;
@@ -51,6 +53,9 @@ export class SessionEventLog {
     if (event.type === 'start') {
       log.events = [];
       log.bytes = 0;
+      log.open = { seq: stamped.seq, messageId: event.messageId };
+    } else if ((event.type === 'done' || event.type === 'error') && log.open?.messageId === event.messageId) {
+      log.open = null;
     }
     // An estimate of retained memory, not an exact count: JSON length is close enough to bound a
     // runaway turn and costs one serialisation per event.
@@ -67,6 +72,19 @@ export class SessionEventLog {
   }
 
   /**
+   * Where a subscriber joining mid-turn replays from to see the turn from its beginning: just
+   * before the open reply's `start`, or, for a turn still being set up (`inProgress` with no
+   * reply open yet), the current cursor, since its `start` is still to come. Null when no turn is
+   * running. Its events may since have been trimmed (see evict); replaying then answers
+   * snapshot-required. See session/turnCursor.
+   */
+  turnCursor(sessionId: string, inProgress: boolean): EventCursor | null {
+    const log = this.sessions.get(sessionId);
+    if (log?.open) return { epoch: log.epoch, seq: log.open.seq - 1 };
+    return inProgress ? this.cursor(sessionId) : null;
+  }
+
+  /**
    * Starts a new epoch for one session whose stored transcript was rewritten (an edit or a
    * regenerate dropped its end). Events only ever add to a transcript, so a client holding the
    * old one cannot be brought up to date by replay: its cursor stops resolving here, and the next
@@ -78,6 +96,7 @@ export class SessionEventLog {
     log.epoch = randomUUID();
     log.events = [];
     log.bytes = 0;
+    log.open = null;
   }
 
   since(sessionId: string, after: EventCursor): EventsSinceResult {
@@ -102,7 +121,7 @@ export class SessionEventLog {
   private sessionLog(sessionId: string): SessionLog {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
-    const created: SessionLog = { epoch: this.epoch, lastSeq: 0, events: [], bytes: 0 };
+    const created: SessionLog = { epoch: this.epoch, lastSeq: 0, events: [], bytes: 0, open: null };
     this.sessions.set(sessionId, created);
     return created;
   }

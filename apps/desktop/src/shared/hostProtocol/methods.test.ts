@@ -137,6 +137,16 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', messageId: 'm1', text: '' },
     result: turnResult,
   },
+  'session/turnCursor': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: 's1', extra: 1 },
+    result: { turnStart: { epoch: 'e1', seq: 4 } },
+  },
+  'usage/local': {
+    params: { window: 'last-30-days', force: true },
+    badParams: { window: 'last-year' },
+    result: { ok: false, error: 'Could not read local model usage.' },
+  },
   'turn/regenerate': { params: { sessionId: 's1' }, badParams: { messageId: 'm1' }, result: turnResult },
   'attachment/uploadBegin': {
     params: { sessionId: 'draft-1', name: 'a.png', mediaType: 'image/png', byteSize: 10 },

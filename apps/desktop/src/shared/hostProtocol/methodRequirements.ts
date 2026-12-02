@@ -25,6 +25,8 @@ export const hostMethodRequirements = {
   'turn/edit': { capability: 'turnRevision', sinceMinor: 4 },
   'turn/regenerate': { capability: 'turnRevision', sinceMinor: 4 },
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
+  'session/turnCursor': { capability: 'turnCursor', sinceMinor: 6 },
+  'usage/local': { capability: 'localUsage', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 
 export type GatedHostMethod = keyof typeof hostMethodRequirements;

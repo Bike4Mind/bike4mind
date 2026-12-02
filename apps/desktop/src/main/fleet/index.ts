@@ -2,11 +2,12 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { app, ipcMain } from 'electron';
-import type { ChatStreamEvent } from '@shared/chat';
+import type { ChatSessionSummary } from '@shared/chat';
 import type { FleetState } from '@shared/fleet';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { currentVersion } from '../appVersion';
 import type { VaultFile } from '../auth/tokenVault';
+import type { LocalSessions } from '../localHost/localSessions';
 import { createMainLogger } from '../logger';
 import { appWindows } from '../windows';
 import { ActivityQueue } from './ActivityQueue';
@@ -47,17 +48,23 @@ function tilde(path: string): string {
 
 export interface RegisteredFleet {
   service: FleetService;
-  /** Feed every chat stream event here; it is a no-op while sharing is off. */
-  observe(event: ChatStreamEvent): void;
-  /** Late-bound because chat is built after this; resolves a conversation's working directory. */
-  setDirectoryResolver(resolve: (sessionId: string) => Promise<string | null>): void;
-  /** Late-bound like the directory resolver; resolves the model a conversation is on. */
-  setModelResolver(resolve: (sessionId: string) => Promise<string | null>): void;
   dispose(): void;
 }
 
-/** Build the Fleet integration and expose it over IPC. Call after `whenReady`. */
-export function registerFleet(): RegisteredFleet {
+type FleetSessions = Pick<LocalSessions, 'onStream' | 'onTurnJoinedLate' | 'cachedSummary' | 'listSessions'>;
+
+/** The listed summary, or the list read again for a session first seen after the last listing. */
+async function summaryOf(sessions: FleetSessions, sessionId: string): Promise<ChatSessionSummary | null> {
+  const cached = sessions.cachedSummary(sessionId);
+  if (cached) return cached;
+  return (await sessions.listSessions()).find(summary => summary.id === sessionId) ?? null;
+}
+
+/**
+ * Build the Fleet integration and expose it over IPC. Call after `whenReady`. Activity comes from
+ * every session's stream events on this computer's host; recording is a no-op while sharing is off.
+ */
+export function registerFleet(sessions: FleetSessions): RegisteredFleet {
   const logger = createMainLogger(process.env.B4M_DESKTOP_VERBOSE === '1');
   const userData = app.getPath('userData');
   const path = configPath();
@@ -76,8 +83,12 @@ export function registerFleet(): RegisteredFleet {
     onState: send,
   });
 
-  let directoryFor: (sessionId: string) => Promise<string | null> = async () => null;
-  let modelOf: (sessionId: string) => Promise<string | null> = async () => null;
+  const directoryFor = async (sessionId: string): Promise<string | null> => {
+    const summary = await summaryOf(sessions, sessionId);
+    return summary?.project?.workingDirectory ?? summary?.grantedDirectories?.[0] ?? null;
+  };
+  const modelOf = async (sessionId: string): Promise<string | null> =>
+    (await summaryOf(sessions, sessionId))?.model ?? null;
   const repositoryAt = createRepositoryResolver();
   const recorder = new ActivityRecorder({
     enabled: () => service.recording(),
@@ -98,16 +109,18 @@ export function registerFleet(): RegisteredFleet {
   const refresher = setInterval(() => void service.refresh(), CONFIG_REFRESH_MS);
   refresher.unref?.();
 
+  const stopObserving = sessions.onStream(event => recorder.observe(event));
+  // Its tool events still count; the reply itself has no `start` to time or price it from, so it
+  // is left out rather than recorded with made-up figures.
+  const stopLate = sessions.onTurnJoinedLate(sessionId =>
+    logger.warn(`FLEET: followed a turn of ${sessionId} from part-way through; its reply is not recorded`)
+  );
+
   return {
     service,
-    observe: event => recorder.observe(event),
-    setDirectoryResolver: resolve => {
-      directoryFor = resolve;
-    },
-    setModelResolver: resolve => {
-      modelOf = resolve;
-    },
     dispose: () => {
+      stopObserving();
+      stopLate();
       clearInterval(refresher);
       service.dispose();
     },

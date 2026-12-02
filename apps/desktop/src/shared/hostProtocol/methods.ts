@@ -5,6 +5,8 @@ import { eventCursorSchema } from './cursor';
 import { attachmentMethods } from './attachments';
 import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
   backgroundProcessPayloadSchema,
@@ -254,6 +256,8 @@ export const hostMethods = {
   ...sessionSettingsMethods,
   ...clientFocusMethods,
   ...turnRevisionMethods,
+  ...turnCursorMethods,
+  ...usageMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */

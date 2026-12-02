@@ -11,6 +11,7 @@ import {
   type HostResult,
 } from '@shared/hostProtocol';
 import { SessionEventLog } from '../../main/chat/SessionEventLog';
+import { LocalUsageService, type LocalUsageServiceDeps } from '../../main/usage/LocalUsageService';
 import { HostEventRelay } from './HostEventRelay';
 import { HostServer, pendingHostMethods, type HostServerRuntime } from './HostServer';
 
@@ -26,6 +27,7 @@ const token = (sessionId: string, text: string): ChatStreamEvent => ({
 function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
   const runtime = {
     listSessions: vi.fn(async () => [summary('s1'), summary('s2')]),
+    turnCursor: vi.fn((sessionId: string) => eventLog.turnCursor(sessionId, false)),
     listSessionPage: vi.fn(async () => ({ sessions: [summary('s1')], related: [], nextCursor: 'c1', total: 2 })),
     getSession: vi.fn(async (sessionId: string) =>
       sessionId === 'missing'
@@ -184,6 +186,8 @@ describe('HostServer', () => {
     ['turn/edit', { sessionId: 's1', messageId: 'm1' }],
     ['turn/regenerate', { sessionId: 's1', messageId: 3 }],
     ['client/focus', { extra: 1 }],
+    ['session/turnCursor', { sessionId: '' }],
+    ['usage/local', { window: 'last-year' }],
     ['attachment/uploadBegin', { sessionId: 's1', name: 'a.txt' }],
     ['attachment/uploadBeginTruncated', { sessionId: 's1', name: 'a.txt', byteSize: 1 }],
     ['attachment/uploadChunk', { uploadId: 'u1', index: -1, data: 'aGk=' }],
@@ -630,5 +634,89 @@ describe('HostServer', () => {
     server.dispose();
     sink.sessionSummary(summary('s1'));
     expect(received).toEqual([]);
+  });
+});
+
+describe('HostServer session/turnCursor', () => {
+  it("answers where the session's open reply starts, and null once it ended", async () => {
+    const eventLog = new SessionEventLog({ epoch: 'epoch-1' });
+    const { client } = serve(fakeRuntime(eventLog));
+    const { call } = client();
+    eventLog.append({
+      type: 'background-output',
+      sessionId: 's1',
+      processId: 'p1',
+      stream: 'stdout',
+      text: 'x',
+    } as ChatStreamEvent);
+    eventLog.append({ type: 'start', sessionId: 's1', messageId: 'm1' });
+    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({
+      turnStart: { epoch: 'epoch-1', seq: 1 },
+    });
+    eventLog.append({ type: 'done', sessionId: 's1', messageId: 'm1', content: 'ok' } as ChatStreamEvent);
+    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({ turnStart: null });
+  });
+});
+
+describe('HostServer usage/local', () => {
+  function withLocalUsage(scan: LocalUsageServiceDeps['scan']) {
+    const runtime = Object.assign(fakeRuntime(), {
+      localUsage: new LocalUsageService({
+        logger: { warn: vi.fn() },
+        scan,
+        scopeKey: () => 'scope-1',
+        serverNames: async () => new Map(),
+        now: () => Date.parse('2026-12-01T10:00:00.000Z'),
+      }),
+    });
+    return serve(runtime);
+  }
+
+  it('answers every client from one scan of the stored conversations', async () => {
+    let finish: (value: Awaited<ReturnType<LocalUsageServiceDeps['scan']>>) => void = () => undefined;
+    const scan = vi.fn(() => new Promise<Awaited<ReturnType<LocalUsageServiceDeps['scan']>>>(r => (finish = r)));
+    const { client } = withLocalUsage(scan);
+    const [first, second] = [client(), client()];
+    const answers = Promise.all([
+      first.call('usage/local', { window: 'last-24-hours' }),
+      second.call('usage/local', { window: 'last-30-days' }),
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    finish({ scope: 'device', buckets: [] });
+    const [day, month] = (await answers).map(resultOf);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(day).toMatchObject({ ok: true, usage: { window: 'last-24-hours', scope: 'device' } });
+    expect(month).toMatchObject({ ok: true, usage: { window: 'last-30-days', scope: 'device' } });
+  });
+
+  it('reads again when a client forces it', async () => {
+    const scan = vi.fn(async () => ({ scope: 'device' as const, buckets: [] }));
+    const { client } = withLocalUsage(scan);
+    const connection = client();
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours' }));
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours' }));
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours', force: true }));
+    expect(scan.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('answers a failed read as a result the screen shows, not a protocol error', async () => {
+    const { client } = withLocalUsage(async () => {
+      throw new Error('disk gone');
+    });
+    expect(resultOf(await client().call('usage/local', { window: 'last-24-hours' }))).toEqual({
+      ok: false,
+      error: 'Could not read local model usage: disk gone',
+    });
+  });
+
+  it.each([
+    [{ window: 'last-year' }],
+    [{ window: 'last-24-hours', force: 'yes' }],
+    [{ window: 'last-24-hours', scope: 'device' }],
+  ])('refuses %j before it scans', async params => {
+    const scan = vi.fn(async () => ({ scope: 'device' as const, buckets: [] }));
+    const response = await withLocalUsage(scan).client().call('usage/local', params);
+    expect(errorOf(response).code).toBe(HOST_ERROR_CODES.invalidParams);
+    expect(scan).not.toHaveBeenCalled();
   });
 });

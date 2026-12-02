@@ -10,4 +10,6 @@ export * from './methods';
 export * from './payloads';
 export * from './sessionSettings';
 export * from './transport';
+export * from './turnCursor';
+export * from './usage';
 export * from './version';

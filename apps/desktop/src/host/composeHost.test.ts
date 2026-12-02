@@ -219,7 +219,7 @@ describe('composeHost wiring', () => {
     const changed = vi.fn();
     const machine = { browser: {}, screen: {} } as unknown as ComposeHostOptions['machine'];
     const collaborators = { media: {}, mcp: {} } as unknown as ComposeHostOptions['collaborators'];
-    const hooks = { sessionClosed: vi.fn(), observeStream: vi.fn() };
+    const hooks = { sessionClosed: vi.fn() };
     const { host } = await compose({
       shrinkImage,
       models: { local: { models: async () => [] }, changed },

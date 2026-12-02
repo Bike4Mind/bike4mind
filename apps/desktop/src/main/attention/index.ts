@@ -1,8 +1,9 @@
 import { Notification, app, ipcMain } from 'electron';
 import { parseAttentionNotice, parseNotifyScope, type AttentionOpenEvent, type NotifyScope } from '@shared/attention';
 import { IPC_CHANNELS } from '@shared/ipc';
+import type { LocalSessions } from '../localHost/localSessions';
 import { appWindows } from '../windows';
-import { NeedsYouMonitor, type NeedsYouMonitorDeps } from './needsYouMonitor';
+import { NeedsYouMonitor } from './needsYouMonitor';
 import { NotifyScopeStore } from './NotifyScopeStore';
 
 /**
@@ -14,8 +15,11 @@ const CLAIM_WINDOW_MS = 2000;
 export type Attention = {
   /** Raise the app window on a session, as clicking its notice does; reopens it if every window is closed. */
   openSession(open: AttentionOpenEvent): void;
-  /** Starts main's own needs-you watch, for when no window is open to run the renderer's. */
-  watchNeedsYou(sources: Pick<NeedsYouMonitorDeps, 'listSessions' | 'sessionMessages'>): NeedsYouMonitor;
+  /**
+   * Starts main's own needs-you watch, for when no window is open to run the renderer's. It follows
+   * this computer's sessions through the local host connection.
+   */
+  watchNeedsYou(sessions: LocalSessions): NeedsYouMonitor;
 };
 
 /**
@@ -146,10 +150,12 @@ export function registerAttention({
 
   return {
     openSession,
-    watchNeedsYou: sources => {
+    watchNeedsYou: sessions => {
       if (monitor) return monitor;
-      monitor = new NeedsYouMonitor({
-        ...sources,
+      const created = new NeedsYouMonitor({
+        listSessions: () => sessions.listSessions(),
+        sessionMessages: sessionId => sessions.sessionMessages(sessionId),
+        sessionStatuses: () => sessions.sessionStatuses(),
         hasWindow: () => appWindows().some(window => !window.isDestroyed()),
         notifyScope: () => notifyScope.current(),
         claim,
@@ -157,7 +163,11 @@ export function registerAttention({
         setBadge,
         warn: message => console.warn(message),
       });
-      return monitor;
+      sessions.onStatus(event => created.observe(event));
+      sessions.onAvailability(available => (available ? created.hostAvailable() : created.hostUnavailable()));
+      if (sessions.available()) created.hostAvailable();
+      monitor = created;
+      return created;
     },
   };
 }
