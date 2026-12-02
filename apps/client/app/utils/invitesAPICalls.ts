@@ -28,24 +28,13 @@ export interface IInvitesResponse {
   };
 }
 
-/**
- * The caller's pending invites. The server keeps a short-lived copy of this list that no invite
- * write clears, so `fresh` asks it to read past that copy: for a re-read made because the list
- * is known or suspected to have changed.
- */
-export const fetchUserInvites = async (
-  userId: string,
-  { fresh = false }: { fresh?: boolean } = {}
-): Promise<IInviteDocumentWithDetails[]> => {
+export const fetchUserInvites = async (userId: string): Promise<IInviteDocumentWithDetails[]> => {
   const MAX_RETRIES = 2;
   let retries = 0;
 
   const attemptFetch = async (): Promise<IInviteDocumentWithDetails[]> => {
     try {
-      const response = await api.get(
-        `/api/users/${userId}/userInvites`,
-        fresh ? { params: { fresh: '1' } } : undefined
-      );
+      const response = await api.get(`/api/users/${userId}/userInvites`);
 
       if (response.status === 200) {
         return response.data.data;

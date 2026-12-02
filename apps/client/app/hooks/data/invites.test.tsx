@@ -3,7 +3,7 @@ import React from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { InviteType, IInviteDocumentWithDetails } from '@bike4mind/common';
-import { acceptDocument, fetchUserInvites } from '@client/app/utils/invitesAPICalls';
+import { acceptDocument } from '@client/app/utils/invitesAPICalls';
 import { useAcceptDocument, useGetUserInvites, useRespondToInvites } from './invites';
 
 const { mockPost, mockToast } = vi.hoisted(() => ({
@@ -32,26 +32,6 @@ describe('useGetUserInvites', () => {
     const { result } = renderHook(() => useGetUserInvites(''), { wrapper });
 
     await waitFor(() => expect(result.current.data?.map(i => i.id)).toEqual(['future', 'none']));
-  });
-});
-
-describe('useGetUserInvites re-reads', () => {
-  it('takes the first list as served and asks for a fresh one on every read after it', async () => {
-    const fetchInvites = vi.mocked(fetchUserInvites);
-    fetchInvites.mockReset();
-    fetchInvites.mockResolvedValueOnce([]).mockResolvedValueOnce([invite('new')]);
-    const queryClient = new QueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-
-    const { result } = renderHook(() => useGetUserInvites('me'), { wrapper });
-    await waitFor(() => expect(result.current.data).toEqual([]));
-    expect(fetchInvites).toHaveBeenLastCalledWith('me', { fresh: false });
-
-    await queryClient.invalidateQueries({ queryKey: ['invites', 'inbox'] });
-    await waitFor(() => expect(result.current.data?.map(i => i.id)).toEqual(['new']));
-    expect(fetchInvites).toHaveBeenLastCalledWith('me', { fresh: true });
   });
 });
 

@@ -119,7 +119,7 @@ export async function createDocumentInvite(
   const user = req.user!;
   const { expiresAt, ...restBody } = body;
   const budget = await reserveInviteSendBudget(user.id, restBody.recipients, {
-    chargeTypedAddresses: type === InviteType.Organization || type === InviteType.Space || type === InviteType.Session,
+    chargeTypedAddresses: type === InviteType.Organization || type === InviteType.Space,
     typedAddressBucket,
   });
   const created = await withTransaction(async () => {

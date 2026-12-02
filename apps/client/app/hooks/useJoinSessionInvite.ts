@@ -1,10 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useAcceptDocument } from '@client/app/hooks/data/invites';
 import { getOrFetchSession } from '@client/app/hooks/data/sessions';
 import { useSessionRouter } from '@client/app/hooks/useSessionRouter';
 import { useSessionHomeHref } from '@client/app/hooks/useWorkspaceTargets';
-import { markSessionJoined } from '@client/app/utils/joinedSession';
 
 const NOTEBOOK_ROUTE = '/notebooks/';
 
@@ -27,24 +25,4 @@ export function useOpenSessionHome(): (sessionId: string) => Promise<void> {
       await navigate({ to: '/notebooks/$id', params: { id: sessionId } });
     }
   };
-}
-
-/** Accepts an invite to a shared notebook and goes straight into it. */
-export function useJoinSessionInvite(): { join: (inviteId: string) => Promise<void>; isPending: boolean } {
-  const queryClient = useQueryClient();
-  const openSessionHome = useOpenSessionHome();
-  const accept = useAcceptDocument({ onSettled: () => undefined });
-  const join = async (inviteId: string) => {
-    let joined: Awaited<ReturnType<typeof accept.mutateAsync>>;
-    try {
-      joined = await accept.mutateAsync(inviteId);
-    } catch {
-      // useAcceptDocument has already said why.
-      return;
-    }
-    if (!joined?.documentId) return;
-    markSessionJoined(joined.documentId);
-    await openSessionHome(joined.documentId);
-  };
-  return { join, isPending: accept.isPending };
 }

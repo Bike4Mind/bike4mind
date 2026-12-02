@@ -11,7 +11,6 @@ import { createMocks } from 'node-mocks-http';
 // node-mocks-http chain adds no coverage value (matches the repo's handler-test convention).
 const mockRefs = vi.hoisted(() => ({
   cacheKeyArgs: undefined as unknown[] | undefined,
-  cacheOptions: undefined as { recache?: boolean } | undefined,
   getHandler: null as null | ((req: any, res: any) => unknown),
 }));
 
@@ -34,12 +33,7 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
 vi.mock('@bike4mind/services', () => ({
   sharingService: { listOwnPendingInvites },
   // Cache is a pass-through in tests: run the factory directly.
-  cacheService: {
-    getCachedData: (_key: string, factory: () => unknown, options: { recache?: boolean }) => {
-      mockRefs.cacheOptions = options;
-      return factory();
-    },
-  },
+  cacheService: { getCachedData: (_key: string, factory: () => unknown) => factory() },
 }));
 // inviteRepository/cacheRepository for the handler + FabFile.. for inviteManager's load.
 vi.mock('@bike4mind/database', () => ({
@@ -144,29 +138,6 @@ describe('GET /api/users/[id]/userInvites - cache key identity', () => {
     await mockRefs.getHandler!(req, res);
 
     expect(mockRefs.cacheKeyArgs?.[0]).toBe('me');
-  });
-});
-
-describe('GET /api/users/[id]/userInvites - a re-read after a change', () => {
-  const read = async (query: Record<string, string>) => {
-    const { req, res } = createMocks({ method: 'GET', query: { id: 'me', ...query } });
-    Object.assign(req, { user: { id: 'me', email: 'me@x.com', isAdmin: false } });
-    await mockRefs.getHandler!(req, res);
-  };
-
-  beforeEach(() => {
-    mockRefs.cacheOptions = undefined;
-    listOwnPendingInvites.mockResolvedValue({ data: [], total: 0 });
-  });
-
-  it('serves a first read from the cache', async () => {
-    await read({});
-    expect(mockRefs.cacheOptions?.recache).toBe(false);
-  });
-
-  it('reads past the cache, and refreshes it, when asked for a fresh list', async () => {
-    await read({ fresh: '1' });
-    expect(mockRefs.cacheOptions?.recache).toBe(true);
   });
 });
 
