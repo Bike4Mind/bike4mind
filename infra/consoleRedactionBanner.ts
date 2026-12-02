@@ -28,8 +28,9 @@ export function consoleRedactionBanner(root: string): string {
 
 /**
  * `banner` with `mark` in front of it as a comment. A deploy that sets FUNCTION_BUNDLE_MARK gives
- * every function bundle new bytes, so each function is uploaded again even when its code is
- * unchanged since the last deploy.
+ * every function SST bundles from source new bytes, so each is uploaded again even when its code
+ * is unchanged since the last deploy. Prebuilt bundles (the Next.js site in infra/web.ts) and
+ * container image functions (infra/callableFunctionRuntime.ts) never get the banner, so no mark.
  */
 export function withBundleMark(banner: string, mark = process.env.FUNCTION_BUNDLE_MARK): string {
   const safe = (mark ?? '').replace(/[^A-Za-z0-9._-]/g, '');
