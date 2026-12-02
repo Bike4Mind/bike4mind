@@ -75,6 +75,7 @@ const AdminSettingInputField = ({
   subSettings,
   lockedNote,
   valueHelper,
+  hideAbuseBadge,
 }: {
   setting: (typeof settingsMap)[keyof typeof settingsMap];
   // null is a clearDeletesRow setting whose platform row is absent: unset, not the declared default.
@@ -84,6 +85,8 @@ const AdminSettingInputField = ({
   /** Locks the setting: its control and Save are disabled and this replaces the description. */
   lockedNote?: string;
   valueHelper?: ReactNode;
+  /** For a page that already groups settings by abuse control, where the badge would repeat the heading. */
+  hideAbuseBadge?: boolean;
 }) => {
   const updateSettings = useUpdateSettings();
   const draft = useRequiredSettingsDraft<string | number | boolean | null>(
@@ -157,6 +160,15 @@ const AdminSettingInputField = ({
                     tone="warn"
                     label="Changes customer price"
                     data-testid={`admin-setting-${setting.key}-money-badge`}
+                  />
+                </Box>
+              )}
+              {setting.abuseControl && !hideAbuseBadge && (
+                <Box component="span" sx={{ ml: 1 }}>
+                  <StatusChip
+                    tone="neutral"
+                    label="Abuse control"
+                    data-testid={`admin-setting-${setting.key}-abuse-badge`}
                   />
                 </Box>
               )}

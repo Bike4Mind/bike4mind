@@ -17,6 +17,7 @@ import {
 } from '@client/app/hooks/data/admin';
 import { WafTrafficOverview } from './SecurityDashboard/WafTrafficOverview';
 import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
+import { AbuseControlsView } from './SecurityDashboard/AbuseControlsView';
 import { IncidentView } from './SecurityDashboard/IncidentView';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
 import { ProwlerScanRequestProvider, useProwlerScanRequest } from './SecurityDashboard/ProwlerScanRequest';
@@ -1010,6 +1011,7 @@ const VIEW_TABS: readonly ViewTab[] = [
   { id: 'incident', label: 'Incident' },
   { id: 'firewall', label: 'Firewall' },
   { id: 'scans', label: 'Scans' },
+  { id: 'abuse-controls', label: 'Abuse controls' },
 ];
 
 const isSecurityView = (id: string): id is SecurityView => SECURITY_VIEWS.some(view => view === id);
@@ -1031,7 +1033,7 @@ const SecurityDashboardContent: React.FC = () => {
     <Stack gap={ADMIN_REGION_GAP} sx={{ minWidth: 0 }} data-testid="security-dashboard-root">
       <AdminPageHeader
         title="Security"
-        description="Live incident signals, firewall traffic and scan results."
+        description="Live incident signals, firewall traffic, scan results and every abuse control."
         actions={
           <>
             {/* Same permission as the Settings tab it opens (adminTabPermissions). */}
@@ -1068,6 +1070,7 @@ const SecurityDashboardContent: React.FC = () => {
         </Box>
       )}
       {view === 'scans' && <ScansView scan={scan} onSelectScan={setScan} />}
+      {view === 'abuse-controls' && <AbuseControlsView />}
     </Stack>
   );
 };

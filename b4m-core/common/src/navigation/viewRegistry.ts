@@ -510,7 +510,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Security Dashboard',
     description:
-      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests) and Scans (scheduled security scan results)',
+      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests), Scans (scheduled security scan results) and Abuse controls (every abuse-limiting setting by group)',
     navigationType: 'tab',
     target: '26', // AdminTab.SecurityDashboard
     keywords: ['security', 'threats', 'firewall', 'waf', 'security scans'],
