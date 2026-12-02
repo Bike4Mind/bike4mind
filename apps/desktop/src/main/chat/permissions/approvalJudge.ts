@@ -8,6 +8,7 @@ import type { BuildChannel } from '../../buildChannel';
 import type { CompletionMessage } from '../completions';
 import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
+import type { JudgeEpoch } from './judgeBreaker';
 
 /**
  * The approval judge: a small model that rates one tool call "Approve for me" would otherwise ask
@@ -136,6 +137,9 @@ export const JUDGE_INSTRUCTION: string = [
  * of the JSON still decodes to the same text.
  */
 const asData = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+
+/** False when the judge would see only the head of the arguments, so an allow could cover text it never read. */
+export const judgeSeesWholeCall = (input: Record<string, unknown>): boolean => asData(input).length <= CALL_CHARS;
 
 export function judgeRequestMessages(input: JudgeInput): CompletionMessage[] {
   const argumentsText = asData(input.call.input);
@@ -314,21 +318,21 @@ export async function runJudge(options: {
  * never kept (the user answers those), and nothing is shared across chats.
  */
 export class JudgeCache {
-  private readonly chats = new Map<string, { epoch: number; allowed: Map<string, JudgeRecord> }>();
+  private readonly chats = new Map<string, { epoch: JudgeEpoch; allowed: Map<string, JudgeRecord> }>();
 
   static key(call: { name: string; input: Record<string, unknown> }, workingDirectory: string | null): string {
     return `${call.name}\x00${workingDirectory ?? ''}\x00${JSON.stringify(call.input)}`;
   }
 
-  /** `epoch` is the chat's count of user messages. */
-  get(sessionId: string, epoch: number, key: string): JudgeRecord | null {
+  /** `epoch` names the chat's current turn (its latest user message). */
+  get(sessionId: string, epoch: JudgeEpoch, key: string): JudgeRecord | null {
     const chat = this.chats.get(sessionId);
     if (!chat || chat.epoch !== epoch) return null;
     const hit = chat.allowed.get(key);
     return hit ? { ...hit, ms: 0, cached: true } : null;
   }
 
-  remember(sessionId: string, epoch: number, key: string, record: JudgeRecord): void {
+  remember(sessionId: string, epoch: JudgeEpoch, key: string, record: JudgeRecord): void {
     if (record.decision !== 'allow' || record.cached) return;
     let chat = this.chats.get(sessionId);
     if (!chat || chat.epoch !== epoch) {

@@ -28,6 +28,14 @@ describe('JudgeBreaker', () => {
     expect(breaker.tripped('s1', 1)).toBe(true);
   });
 
+  it('gives back a slot reserved for a call that was not allowed', () => {
+    const breaker = new JudgeBreaker();
+    for (let index = 0; index < JUDGE_BREAKER_ALLOWS + 1; index += 1) breaker.recordAllow('s1', 1);
+    expect(breaker.tripped('s1', 1)).toBe(true);
+    breaker.releaseAllow('s1', 1);
+    expect(breaker.tripped('s1', 1)).toBe(false);
+  });
+
   it('resets on the next user message', () => {
     const breaker = new JudgeBreaker();
     breaker.recordDenial('s1', 1);

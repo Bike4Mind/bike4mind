@@ -331,7 +331,7 @@ describe('ChatService approval record', () => {
     const asked = await awaitCall('c1', 'awaiting-approval');
     approvals.resolve(asked.approvalId!, { decision: 'deny', batch: 'b1' });
     await awaitCall('c1', 'denied');
-    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, 1, 'b1');
+    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(String), 'b1');
   });
 
   it('records a stop as closing the card, not as the user declining', async () => {

@@ -360,13 +360,14 @@ import {
   JudgeCache,
   buildJudgeInput,
   judgeFailed,
+  judgeSeesWholeCall,
   onlyTheAppMayAnswer,
   pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
-import { JudgeBreaker } from './permissions/judgeBreaker';
+import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -9327,16 +9328,19 @@ export class ChatService {
     let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     if (judgeMode === 'on') {
       const epoch = await this.judgeEpoch(sessionId);
-      if (epoch !== null && this.judgeBreaker.tripped(sessionId, epoch)) {
+      if (epoch === null || !judgeSeesWholeCall(call.input)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
         approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
       } else {
+        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
+        this.judgeBreaker.recordAllow(sessionId, epoch);
         judge = await this.judgeCall(sessionId, call, context, prompt, signal);
         // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
         const decidedBy = judge
           ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
           : null;
         if (judge && decidedBy && !signal.aborted) {
-          if (epoch !== null) this.judgeBreaker.recordAllow(sessionId, epoch);
           return {
             input: applyOption(call.input, runnable[0]),
             approval: approvalRecord('allowed', decidedBy),
@@ -9346,6 +9350,7 @@ export class ChatService {
             judge,
           };
         }
+        this.judgeBreaker.releaseAllow(sessionId, epoch);
         approvalWhy =
           judge && !judge.failure
             ? { by: 'judge', reason: judge.reason }
@@ -10064,10 +10069,10 @@ export class ChatService {
     }
   }
 
-  /** The chat's count of user messages: a new one starts a new judge epoch (JudgeCache, JudgeBreaker). */
-  private async judgeEpoch(sessionId: string): Promise<number | null> {
+  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
+  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
     const session = await this.deps.store.get(sessionId).catch(() => null);
-    return session ? userMessageCount(session) : null;
+    return session ? latestUserMessageId(session) : null;
   }
 
   /**
@@ -10087,7 +10092,8 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = userMessageCount(session);
+      const epoch = latestUserMessageId(session);
+      if (epoch === null) return undefined;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
@@ -11579,8 +11585,8 @@ function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprov
   };
 }
 
-function userMessageCount(session: ChatSession): number {
-  return session.messages.filter(message => message.role === 'user' && !message.system).length;
+function latestUserMessageId(session: ChatSession): string | null {
+  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {

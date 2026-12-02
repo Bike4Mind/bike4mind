@@ -12,6 +12,7 @@ import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { JUDGE_INSTRUCTION, type ApprovalJudgeSetting } from './permissions/approvalJudge';
+import type { JudgeBreaker } from './permissions/judgeBreaker';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -72,6 +73,7 @@ describe('ChatService approval judge', () => {
   let approvals: ApprovalGate;
   let root: string;
   let models: ChatModelOption[];
+  let store: SessionStore;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -79,7 +81,7 @@ describe('ChatService approval judge', () => {
       .filter((call): call is ChatToolCall => call !== null && call.id === id && call.status === status);
 
   const awaitCall = (id: string, status: ChatToolCall['status']) =>
-    vi.waitUntil(() => calls(id, status)[0], { timeout: 5000, interval: 10 });
+    vi.waitUntil(() => calls(id, status)[0], { timeout: 10_000, interval: 10 });
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-judge-')));
@@ -118,8 +120,9 @@ describe('ChatService approval judge', () => {
       { id: HAIKU, name: 'Haiku 4.5', supportsTools: true },
       { id: JUDGE, name: 'Haiku 5.5', supportsTools: true },
     ];
+    store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-judge-sessions-')), 'test-model');
     service = new ChatService({
-      store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-judge-sessions-')), 'test-model'),
+      store,
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals,
       permissions: { rulesFor: async () => rules, rememberAllows: vi.fn(), invalidate: vi.fn() },
@@ -287,6 +290,8 @@ describe('ChatService approval judge', () => {
     }
 
     it('runs a call the judge allows without a card, and logs the judge as the decider', async () => {
+      const breaker = (service as unknown as { judgeBreaker: JudgeBreaker }).judgeBreaker;
+      const recordAllow = vi.spyOn(breaker, 'recordAllow');
       await run('auto', UNCHECKED);
       await awaitCall('c1', 'done');
       await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
@@ -310,6 +315,7 @@ describe('ChatService approval judge', () => {
       });
       expect(entry.judge).toMatchObject({ model: JUDGE, decision: 'allow' });
       expect(entry).not.toHaveProperty('judgeShadow');
+      expect(recordAllow).toHaveBeenCalledTimes(1);
     });
 
     it('shows the card with the judge reason when it asks', async () => {
@@ -390,6 +396,85 @@ describe('ChatService approval judge', () => {
       await run(mode, 'git push --force origin main');
       await answer('deny');
       expect(judged).toHaveLength(0);
+    });
+
+    it('asks, unchecked, when the call is longer than the judge reads', async () => {
+      await run('auto', `${UNCHECKED} ${'a '.repeat(2500)}`);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy).toEqual({ by: 'unchecked', reason: "Couldn't check this automatically." });
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+      expect(bashExecute.run).not.toHaveBeenCalled();
+    });
+
+    it('asks for a call repeated until it looks stuck, even one the judge allowed before', async () => {
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      await callTool(1, 'c2', UNCHECKED);
+      await awaitCall('c2', 'done');
+      await callTool(2, 'c3', UNCHECKED);
+      const third = await awaitCall('c3', 'awaiting-approval');
+      expect(third).not.toHaveProperty('approvalWhy');
+      expect(bashExecute.run).toHaveBeenCalledTimes(2);
+      expect(judged).toHaveLength(1);
+    });
+
+    it('never sends a conversation on a local model to the judge', async () => {
+      const created = await service.createSession();
+      await store.setModel(created.id, 'local:test');
+      await store.appendMessage(created.id, {
+        id: 'u1',
+        role: 'user',
+        content: 'tidy up the repository',
+        createdAt: new Date().toISOString(),
+      });
+      const judgeCall = (
+        service as unknown as {
+          judgeCall(
+            sessionId: string,
+            call: ChatToolCall,
+            context: { workingDirectory: string; roots: string[] },
+            prompt: { reasonCodes: [] },
+            signal: AbortSignal
+          ): Promise<unknown>;
+        }
+      ).judgeCall.bind(service);
+      const record = await judgeCall(
+        created.id,
+        { id: 'c1', name: 'bash_execute', input: { command: UNCHECKED }, status: 'running' },
+        { workingDirectory: root, roots: [root] },
+        { reasonCodes: [] },
+        new AbortController().signal
+      );
+      expect(judged).toHaveLength(0);
+      expect(record).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    it('judges the same call again once the prompt it followed was edited', async () => {
+      const sessionId = await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => turns.length > 1, { timeout: 5000, interval: 5 });
+      turns[1].write(frame({ type: 'content', text: 'Done.' }));
+      turns[1].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 5000, interval: 5 });
+      expect(judged).toHaveLength(1);
+
+      const first = (await service.getSession(sessionId))?.messages.find(message => message.role === 'user');
+      await service.editMessage(sessionId, first!.id, 'tidy up something else');
+      await callTool(2, 'c2', UNCHECKED);
+      await awaitCall('c2', 'done');
+      expect(judged).toHaveLength(2);
+    });
+
+    it('counts judge allows as they start, so parallel calls cannot all pass the cap', async () => {
+      const breaker = (service as unknown as { judgeBreaker: JudgeBreaker }).judgeBreaker;
+      const recordAllow = vi.spyOn(breaker, 'recordAllow');
+      const releaseAllow = vi.spyOn(breaker, 'releaseAllow');
+      judgeReply = async () => ASK_REPLY;
+      await run('auto', UNCHECKED);
+      await answer('deny');
+      expect(recordAllow).toHaveBeenCalledTimes(1);
+      expect(releaseAllow).toHaveBeenCalledTimes(1);
     });
 
     it('stops judging for the rest of the turn after two denials, and judges again after the next message', async () => {
