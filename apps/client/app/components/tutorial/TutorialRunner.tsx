@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -38,6 +38,18 @@ export const PAUSED_NOTICE = 'Tutorial paused. Pick it up from the Tutorials pan
 export const JUMP_FAILED_NOTICE = "Couldn't move to that step - please try again.";
 export const SKIP_FAILED_NOTICE = "Couldn't skip that step - please try again.";
 export const OFF_NOTICE = 'This tutorial was switched off for now. Your conversation carries on.';
+
+// Bottom-left keeps a notice off the composer's Send button; LANDED_EARLIER_TOAST moves the one notice raised as the
+// card docks. The info variant renders with a fixed light palette in both modes because the app's Toaster has no
+// theme prop.
+const notify = (
+  notice: string,
+  opts?: {
+    testId?: string;
+    action?: { label: ReactNode; onClick: () => void };
+    position?: (typeof LANDED_EARLIER_TOAST)['position'];
+  },
+) => toast.info(notice, { position: 'bottom-left', ...opts });
 
 /** How the server said the module moved under a running walk: changed, or switched off. Undefined for anything else. */
 export function moduleChangeOf(error: unknown): 'changed' | 'off' | undefined {
@@ -174,7 +186,7 @@ export function TutorialRunner({
       store.getState().end();
       onChanged?.();
       const moduleId = script.id;
-      toast(change === 'off' ? OFF_NOTICE : CHANGED_NOTICE, {
+      notify(change === 'off' ? OFF_NOTICE : CHANGED_NOTICE, {
         testId: 'tutorial-updated-notice',
         ...(change === 'changed' &&
           onStartModule && {
@@ -222,9 +234,7 @@ export function TutorialRunner({
       if (status === 'left')
         clearPastedPrompt(script.steps.find(s => s.id === current.stepId)?.prompt, current.sessionId);
       store.getState().end();
-      // The info variant takes the app's theme colours; the default one is light on a dark page. It sits
-      // bottom-left so it stays off the composer's Send button.
-      if (notice) toast.info(notice, { position: 'bottom-left' });
+      if (notice) notify(notice);
     },
     [store, report, script.id]
   );
@@ -309,12 +319,12 @@ export function TutorialRunner({
         if (landing !== current.stepId) clearStalePrompt(script, sessionId);
         store.getState().goTo(landing);
         report(landing, 'in_progress');
-        if (landing !== jump.stepId) toast(LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST);
+        if (landing !== jump.stepId) notify(LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST);
       } catch (error) {
         if (!isCurrent()) return;
         const change = moduleChangeOf(error);
         if (change) endChanged(change);
-        else toast(JUMP_FAILED_NOTICE);
+        else notify(JUMP_FAILED_NOTICE);
       }
     })().catch(error => console.warn('Tutorial jump callback failed', error));
     jumpInFlight.current = pending;
@@ -365,7 +375,7 @@ export function TutorialRunner({
     } catch (error) {
       const change = moduleChangeOf(error);
       if (change) endChanged(change);
-      else toast(SKIP_FAILED_NOTICE);
+      else notify(SKIP_FAILED_NOTICE);
     } finally {
       skipping.current = false;
     }

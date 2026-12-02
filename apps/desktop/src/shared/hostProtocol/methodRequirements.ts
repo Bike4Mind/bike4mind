@@ -24,6 +24,10 @@ export const hostMethodRequirements = {
   'turn/continue': { capability: 'turnRevision', sinceMinor: 4 },
   'turn/edit': { capability: 'turnRevision', sinceMinor: 4 },
   'turn/regenerate': { capability: 'turnRevision', sinceMinor: 4 },
+  'session/clearContext': { capability: 'sessionActions', sinceMinor: 6 },
+  'session/compact': { capability: 'sessionActions', sinceMinor: 6 },
+  'session/setPinned': { capability: 'sessionActions', sinceMinor: 6 },
+  'task/action': { capability: 'sessionActions', sinceMinor: 6 },
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 

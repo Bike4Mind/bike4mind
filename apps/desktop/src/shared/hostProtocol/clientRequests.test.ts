@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   CLIENT_REQUEST_MAX_PAYLOAD_BYTES,
+  MAX_SCREEN_SOURCES,
+  MAX_SCREEN_SOURCE_NAME_LENGTH,
   clientRequestMethods,
   isClientRequestMethod,
   payloadBytes,
@@ -49,6 +51,10 @@ describe('client requests in the protocol', () => {
       'client/browser.invoke': { params: { sessionId: 's1', action: 'click', args: {} }, result: { result: 1 } },
       'client/browser.closeSession': { params: { sessionId: 's1' }, result: {} },
       'client/screen.capture': { params: {}, result: { mediaType: 'image/png', base64: 'AA==' } },
+      'client/screen.list': {
+        params: {},
+        result: { access: { state: 'granted' }, sources: [{ id: 'window:1:0', kind: 'window', name: 'Notes' }] },
+      },
       'client/model.capture': {
         params: { sessionId: 's1', request: {} },
         result: { mediaType: 'image/png', base64: 'AA==' },
@@ -76,5 +82,27 @@ describe('client requests in the protocol', () => {
     // Nine characters, one of them two bytes in UTF-8.
     expect(payloadBytes({ a: '\u00e9' })).toBe(10);
     expect(payloadBytes(undefined)).toBe(0);
+  });
+
+  it('bounds the window list by count and title length, with a closed kind and access state', () => {
+    const { result } = clientRequestMethods['client/screen.list'];
+    const source = { id: 'window:1:0', kind: 'window', name: 'n' };
+    const answer = { access: { state: 'granted' }, sources: [source] };
+    expect(result.safeParse(answer).success).toBe(true);
+    expect(result.safeParse({ ...answer, sources: Array(MAX_SCREEN_SOURCES + 1).fill(source) }).success).toBe(false);
+    expect(
+      result.safeParse({ ...answer, sources: [{ ...source, name: 'x'.repeat(MAX_SCREEN_SOURCE_NAME_LENGTH + 1) }] })
+        .success
+    ).toBe(false);
+    expect(result.safeParse({ ...answer, sources: [{ ...source, kind: 'tab' }] }).success).toBe(false);
+    expect(result.safeParse({ ...answer, access: { state: 'denied', message: 'x' } }).success).toBe(false);
+    expect(result.safeParse({ ...answer, access: { state: 'maybe' } }).success).toBe(false);
+  });
+
+  it('leaves client/screen.capture as 1.6 shipped it', () => {
+    const { params } = clientRequestMethods['client/screen.capture'];
+    expect(params.safeParse({ display: 'window:1:0' }).success).toBe(true);
+    expect(params.safeParse({ display: '' }).success).toBe(false);
+    expect(params.safeParse({ display: 'x'.repeat(65) }).success).toBe(false);
   });
 });
