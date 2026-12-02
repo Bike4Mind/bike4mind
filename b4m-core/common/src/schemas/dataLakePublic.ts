@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { DATA_LAKE_STATUSES } from '../types/entities/DataLakeTypes';
-import { MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
-import { paginatedResponseSchema } from './pagination';
+import { LAKE_ACCESS_REASONS, MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
+import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
 
 /**
  * Wire schemas for the public `/api/v1/data-lakes/*` contracts
@@ -38,11 +38,71 @@ export const DataLakeResourceSchema = z.object({
   last_sync_at: z.string().nullable(),
   created_at: z.string().nullable(),
   updated_at: z.string().nullable(),
+  access_reason: z
+    .enum(LAKE_ACCESS_REASONS)
+    .describe(
+      'Why the caller can reach this lake, the first that applies in this order: `owner`, `manager`, `organization` (through their organization), `shared` (an access grant), `tag` (they hold its access tag or entitlement), `followed` (a public lake they follow), `public` (a public lake they do not follow). `followed` appears only on deployments where following is enabled.'
+    ),
+  is_followed: z
+    .boolean()
+    .optional()
+    .describe('Whether the caller follows this lake. Present only on deployments where following is enabled.'),
 });
 export type DataLakeResource = z.infer<typeof DataLakeResourceSchema>;
 
 export const ListDataLakesResponseSchema = paginatedResponseSchema(DataLakeResourceSchema);
 export type ListDataLakesResponse = z.infer<typeof ListDataLakesResponseSchema>;
+
+/** The caller's follow state for one lake after a follow or unfollow. */
+export const DataLakeFollowResponseSchema = z.object({
+  lake_id: z.string(),
+  followed: z.boolean(),
+});
+export type DataLakeFollowResponse = z.infer<typeof DataLakeFollowResponseSchema>;
+
+/**
+ * One public lake in the discovery catalog. The owner is a display name only, never an email: the
+ * catalog is readable across organizations.
+ */
+export const PublicDataLakeCardSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  description: z.string().nullable(),
+  owner_display_name: z.string().nullable(),
+  file_count: z.number().int().nonnegative(),
+  total_size_bytes: z.number().nonnegative(),
+  is_own: z.boolean(),
+  can_manage: z.boolean(),
+  last_updated_at: z.string().nullable(),
+  trusted_sites: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Up to 3 Always use sites from the lake's research configs. Present only on deployments where following is enabled."
+    ),
+  follower_count: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('How many users follow the lake. Present only on deployments where following is enabled.'),
+  is_followed: z
+    .boolean()
+    .optional()
+    .describe('Whether the caller follows the lake. Present only on deployments where following is enabled.'),
+});
+export type PublicDataLakeCard = z.infer<typeof PublicDataLakeCardSchema>;
+
+/** The catalog pages at most 50 lakes at a time, below the shared 100 cap. */
+export const ListPublicDataLakesQuerySchema = PaginationQuerySchema.extend({
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+  search: z.string().min(1).max(200).optional().describe('Matches lake names and descriptions, ignoring case.'),
+});
+export type ListPublicDataLakesQuery = z.infer<typeof ListPublicDataLakesQuerySchema>;
+
+export const ListPublicDataLakesResponseSchema = paginatedResponseSchema(PublicDataLakeCardSchema);
+export type ListPublicDataLakesResponse = z.infer<typeof ListPublicDataLakesResponseSchema>;
 
 /** `id` is a lake id or its slug; an unknown value of either shape is a 404, never a 422. */
 export const DataLakeIdParamSchema = z.object({

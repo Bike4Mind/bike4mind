@@ -5,6 +5,7 @@ import {
   DATA_LAKE_WRITE_API_KEY_SCOPES,
 } from '../../constants/dataLakeApiKeyScopes';
 import {
+  DataLakeFollowResponseSchema,
   DataLakeFileMembershipResponseSchema,
   DataLakeFileParamSchema,
   DataLakeFileResponseSchema,
@@ -13,6 +14,8 @@ import {
   DataLakeSearchRequestSchema,
   DataLakeSearchResponseSchema,
   ListDataLakesResponseSchema,
+  ListPublicDataLakesQuerySchema,
+  ListPublicDataLakesResponseSchema,
 } from '../../schemas/dataLakePublic';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
@@ -48,7 +51,8 @@ export const listDataLakesContract = defineEndpoint({
   description:
     'Lists the data lakes the caller can reach as a member: lakes they own, lakes shared with them ' +
     'through an organization or an access grant, public lakes, and the built-in lakes their plan ' +
-    'entitles them to. Platform-administrator reach is deliberately NOT applied here, so an admin key ' +
+    'entitles them to. Each lake carries `access_reason`, which says why it is listed. Following does not ' +
+    'change which lakes are listed here. Platform-administrator reach is deliberately NOT applied here, so an admin key ' +
     "lists its owner's own lakes rather than every lake on the platform. Only `draft` and `active` " +
     'lakes are listed. Cursor-paginated (see the pagination convention): pass `next_cursor` back as ' +
     '`cursor` until it is `null`.',
@@ -267,4 +271,99 @@ export const searchDataLakeContract = defineEndpoint({
     streaming: false,
     body: { query: 'What is our refund policy for annual plans?', top_k: 5 },
   },
+});
+
+const FOLLOW_SETTING_NOTE =
+  'Following is recorded whether or not this deployment has following enabled; where it is not, a follow ' +
+  'changes nothing a caller can observe until it is.';
+
+export const followDataLakeContract = defineEndpoint({
+  method: 'post',
+  path: '/api/v1/data-lakes/{id}/follow',
+  operationId: 'followDataLake',
+  summary: 'Follow a public data lake',
+  description:
+    'Follows a public, active lake the caller can read, so it appears in their lake list and the assistant ' +
+    'can use it without being pointed at it. Takes no body. Idempotent: following a lake already followed ' +
+    "succeeds and changes nothing. Takes the lake id, not its slug. Following is the caller's own choice " +
+    `and is not recorded in the lake's History. ${FOLLOW_SETTING_NOTE}`,
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_WRITE_API_KEY_SCOPES,
+  pathParams: DataLakeIdParamSchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'The caller follows the lake.', schema: DataLakeFollowResponseSchema },
+    403: {
+      description: `The API key lacks \`datalake:write\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    404: {
+      description:
+        'No public, active lake with that id is visible to the caller. A private lake, a draft or archived ' +
+        'lake, a lake the caller cannot read, an unknown id and a malformed id all get this same 404.',
+      schema: ApiErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
+
+export const unfollowDataLakeContract = defineEndpoint({
+  method: 'delete',
+  path: '/api/v1/data-lakes/{id}/follow',
+  operationId: 'unfollowDataLake',
+  summary: 'Unfollow a data lake',
+  description:
+    'Stops following a lake. Always succeeds, including for a lake the caller does not follow or cannot ' +
+    'see, and checks no lake access, so it reveals nothing about the id. Takes the lake id, not its slug. ' +
+    'Unfollowing never removes a lake the caller reaches some other way, such as their own lake or one shared with them.',
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_WRITE_API_KEY_SCOPES,
+  pathParams: DataLakeIdParamSchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'The caller does not follow the lake.', schema: DataLakeFollowResponseSchema },
+    403: {
+      description: `The API key lacks \`datalake:write\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
+
+export const listPublicDataLakesContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/public-data-lakes',
+  operationId: 'listPublicDataLakes',
+  summary: 'Discover public data lakes',
+  description:
+    'Lists the public, active lakes the caller can find, ordered by name, to choose one to follow. A public ' +
+    'lake restricted to an access tag or entitlement is listed only to callers who hold it. The owner is ' +
+    'shown by display name, never by email. `search` narrows to lakes whose name or description contains ' +
+    'it. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` with the ' +
+    'same `search` until it is `null`. `follower_count`, `is_followed` and `trusted_sites` are present only ' +
+    'on deployments where following is enabled.',
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_READ_API_KEY_SCOPES,
+  queryParams: ListPublicDataLakesQuerySchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'One page of public lakes, ordered by name.', schema: ListPublicDataLakesResponseSchema },
+    403: {
+      description: `The API key holds none of \`datalake:read\`, \`datalake:write\` or \`datalake:query\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    422: {
+      description:
+        '`limit` is out of range, `search` is empty or too long, or `cursor` is malformed or was issued by a ' +
+        'different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given.',
+      schema: ApiErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
 });
