@@ -7,8 +7,8 @@ import type {
   FeedbackDeliverySkipReason,
   FeedbackChannelDelivery,
 } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { buildEmailMirrorMessage, type EmailMirrorPayload } from './emailMirror';
 import { buildFeedbackSlackMessage, type FeedbackPromptMetaInput } from './feedbackMessage';
 import type { FeedbackDeepLinks } from '../../utils/feedbackDeepLinks';

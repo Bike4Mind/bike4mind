@@ -64,6 +64,7 @@ import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { providerFederation } from './providerFederation';
 import { mailStatusEnvironment } from './mailTransport';
 import {
@@ -137,8 +138,6 @@ import {
   sreJobQueue,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueue,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
   agentContinuationQueue,
@@ -181,7 +180,6 @@ import {
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
@@ -264,7 +262,6 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
       'sre-job': sreJobQueueDLQ.url,
-      'secops-triage': secopsTriageQueueDLQ.url,
       'overwatch-analytics': overwatchAnalyticsQueueDLQ.url,
       'agent-continuation': agentContinuationQueueDLQ.url,
       'optihashi-run-completion': optihashiRunCompletionQueueDLQ.url,
@@ -334,6 +331,8 @@ const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
     // Admin "Send test email" asks the worker that delivers mail to run the test
     // (packages/server-utils/src/utils/mailer/testEmail.ts).
     emailSend: emailSendSubscription.nodes.function.apply(fn => fn.name),
+    // Publish-time React transpilation (server-utils services/publish/reactBundleRunner.ts).
+    reactArtifactTranspiler: reactArtifactTranspiler.name,
   },
 });
 
@@ -366,7 +365,6 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     deepAgentWakeQueue: deepAgentWakeQueue.url,
     sreFixQueue: sreFixQueue.url,
     sreJobQueue: sreJobQueue.url,
-    secopsTriageQueue: secopsTriageQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
     optihashiRunCompletionQueue: optihashiRunCompletionQueue.url,
@@ -507,9 +505,10 @@ export const web = new sst.aws.Nextjs(
       },
       {
         // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, and the admin test email. The other functions this
-        // Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
-        // linked above and carry their own invoke grant.
+        // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+        // remoteMcpHandler, the two import-complete functions) are linked above and carry their
+        // own invoke grant.
         actions: ['lambda:InvokeFunction'],
         resources: [
           attackSimulationFunction.arn,
@@ -517,6 +516,7 @@ export const web = new sst.aws.Nextjs(
           cloudSecurityScanFunction.arn,
           agentExecutor.arn,
           emailSendSubscription.nodes.function.apply(fn => fn.arn),
+          reactArtifactTranspiler.arn,
         ],
       },
       {
@@ -828,7 +828,6 @@ export const dlqConsumerFunctionArns = [
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,

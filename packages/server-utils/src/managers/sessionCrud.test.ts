@@ -85,6 +85,8 @@ vi.mock('@bike4mind/database', () => ({
   agentRepository: {},
   cacheRepository: {},
   userRepository: { update: userRepoUpdate, findById: userRepoFindById },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (ids: string[]) => findAdminRoles(ids) },
 }));
 

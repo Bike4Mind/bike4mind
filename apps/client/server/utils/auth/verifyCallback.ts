@@ -111,7 +111,7 @@ const authenticateUser = async (
   // unique within one IdP but nothing stops two IdPs minting the same one, and for SAML
   // `id` above IS the nameID. Without this discriminator any registered IdP can assert a
   // nameID belonging to another IdP's tenant and match that tenant's user on stage 1 -
-  // the domain bind in server/auth/auth.ts guards the asserted *email*, which a stage-1
+  // the domain bind in server/auth/passportProviders.ts guards the asserted *email*, which a stage-1
   // hit never consults. Mirrors the oktaIdentityProviderId comparison in
   // pages/api/auth/okta/callback.ts; null for strategies that have no per-IdP notion
   // (Google, GitHub), where it adds no constraint.

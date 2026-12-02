@@ -56,8 +56,8 @@ vi.mock('@bike4mind/services', () => ({
     updateApiKeyRateLimit,
     API_KEY_RATE_LIMIT_DEFAULTS: { requestsPerMinute: 60, requestsPerDay: 1000 },
   },
-  counterService: { incrementUserCounter },
 }));
+vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: vi.fn().mockResolvedValue({ id: 'owner-1' }) },
   mongoose: {},

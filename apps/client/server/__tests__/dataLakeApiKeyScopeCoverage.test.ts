@@ -70,6 +70,7 @@ const JWT_ONLY_ROUTES = new Set([
   '[id]/config-history/[eventId]/undo.ts',
   '[id]/proposals/host-counts.ts',
   '[id]/research/configs/[configId]/sites.ts',
+  '[id]/follow.ts',
 ]);
 
 /**

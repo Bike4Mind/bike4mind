@@ -262,6 +262,15 @@ export function HourglassIcon({ size }: { size?: number } = {}) {
   );
 }
 
+export function ClockIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
 export function CheckIcon() {
   return (
     <Glyph>
@@ -947,6 +956,16 @@ export function RailStudioIcon() {
     <Glyph size={RAIL_GLYPH}>
       <path d="M8 2.5c.4 2.6 1.9 4.1 4.5 4.5-2.6.4-4.1 1.9-4.5 4.5-.4-2.6-1.9-4.1-4.5-4.5 2.6-.4 4.1-1.9 4.5-4.5z" />
       <path d="M12.5 11v2.5M11.25 12.25h2.5" />
+    </Glyph>
+  );
+}
+
+/** A window over a grid of tiles: the things replies made, kept. */
+export function RailArtifactsIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 6h11M6.5 6v7.5M6.5 9.75h7" />
     </Glyph>
   );
 }

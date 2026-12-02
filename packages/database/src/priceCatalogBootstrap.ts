@@ -3,8 +3,8 @@ import {
   setModelCatalogProvider,
   setModelListRevisionProvider,
   setModelPriceRowsProvider,
-} from '@bike4mind/llm-adapters';
-import { modelPriceRepository } from './models/billing/ModelPriceModel';
+} from '@bike4mind/llm-adapters/modelDataProviders';
+import { ModelPrice, modelPriceRepository } from './models/billing/ModelPriceModel';
 import { ModelCatalog, modelCatalogRepository } from './models/ai/ModelCatalogModel';
 import { ModelDiscoveryState } from './models/ai/ModelDiscoveryStateModel';
 import { DataLakeModel } from './models/ai/DataLakeModel';
@@ -13,9 +13,16 @@ import { seedModelCatalog } from './seeds/seedModelCatalog';
 import { seedModelPrices } from './seeds/seedModelPrices';
 import { Logger } from '@bike4mind/observability';
 import { loadKeyringInBackground } from './security/loadKeyringFromResource';
+import { assertUniqueIndexes, type IndexKeys } from './utils/uniqueIndexes';
 
 let catalogWired = false;
 let catalogSeedSettled: Promise<boolean> | null = null;
+// Set when the last attempt skipped a seed for a missing unique index; a later connect tries again, at most
+// once per SEED_RETRY_INTERVAL_MS, so an index that never builds does not cost every connect a recheck.
+let seedRetryPending = false;
+let lastSeedStartedAt = 0;
+const SEED_RETRY_INTERVAL_MS = 60_000;
+const warnedMissing = new Set<string>();
 
 /**
  * Resolves once the boot-time catalog seed has settled, to whether the CATALOG
@@ -23,40 +30,32 @@ let catalogSeedSettled: Promise<boolean> | null = null;
  * their first run: on a fresh database the startup leg otherwise races
  * seedCatalogs() and plans against a half-inserted catalog - observed live as
  * aggregators joining 23 targets instead of 113. A failed seed resolves false,
- * because the same half-seeded catalog is what the run would then plan against.
+ * because the same half-seeded catalog is what the run would then plan against,
+ * as does a seed skipped for a missing unique index until a later connect seeds it.
  * Resolves immediately to true when no bootstrap is in flight, so callers on an
  * already-seeded deployment pay nothing.
  */
 export const whenCatalogSeeded = (): Promise<boolean> => catalogSeedSettled ?? Promise.resolve(true);
 
 /**
- * Await one collection's index build, warning instead of throwing.
- *
- * mongo.ts sets autoIndex, but Mongoose fires createIndexes without anything
- * awaiting it, so on a fresh database the first writers can beat their own
- * unique index into the collection: the duplicates land, createIndexes then
- * fails on them, and the index is never created again. ModelCatalog and
- * ModelDiscoveryState are both new collections, so every deployment gets exactly
- * that cold start. ModelPrice is deliberately absent - its collection and index
- * predate this.
- *
- * DataLakeModel is here for a different reason: its new
- * { createdByUserId, fileTagPrefix } unique index lands on an EXISTING,
- * populated collection, so a stage with legacy same-creator-prefix duplicates
- * fails this build on every boot, not just the first - awaiting it turns that
- * into a warning any deployer watching boot logs sees, instead of a Node
- * unhandled-rejection with no attribution. The pre-deploy check script
- * (packages/scripts/migrate/check-datalake-prefix-dupes.ts) is what actually
- * finds and resolves the duplicates; this only makes a failed build loud.
- *
- * A failed build must not skip the seeding it precedes: an already-duplicated
- * collection would then never receive its rows.
+ * Whether `model` holds its unique index on `keys`, warning once per process while it does not. Where autoIndex is on
+ * this awaits mongoose's build; where the DatabaseMigrator builds indexes, a worker that boots before it has built a
+ * new one sees the index missing.
  */
-async function ensureUniqueIndex(label: string, model: { init(): Promise<unknown> }): Promise<void> {
+async function uniqueIndexReady(
+  label: string,
+  model: Parameters<typeof assertUniqueIndexes>[0],
+  keys: IndexKeys,
+  consequence: string
+) {
   try {
-    await model.init();
+    await assertUniqueIndexes(model, [keys]);
+    warnedMissing.delete(label);
+    return true;
   } catch (error) {
-    Logger.warn(`[${label}] unique index build failed; concurrent writers may duplicate rows`, { error });
+    if (!warnedMissing.has(label)) Logger.warn(`[${label}] unique index is missing; ${consequence}`, { error });
+    warnedMissing.add(label);
+    return false;
   }
 }
 
@@ -72,34 +71,79 @@ async function ensureUniqueIndex(label: string, model: { init(): Promise<unknown
  * Returns whether the catalog seed succeeded; see whenCatalogSeeded.
  */
 async function seedCatalogs(): Promise<boolean> {
-  // Before any write: seedModelCatalog resolves the concurrent-seeder race only
-  // by catching E11000, which needs the {modelId, effectiveFrom} unique index to
-  // already exist. The discovery drivers gate on whenCatalogSeeded, so awaiting
-  // ModelDiscoveryState's index here also puts it ahead of the first
-  // recordSighting upsert.
-  await Promise.all([
-    ensureUniqueIndex('modelCatalog', ModelCatalog),
-    ensureUniqueIndex('modelDiscoveryState', ModelDiscoveryState),
-    ensureUniqueIndex('dataLake', DataLakeModel),
+  // Before any write: both seeds resolve the concurrent-seeder race only by
+  // catching E11000, which needs their unique index to already exist, and the
+  // duplicates concurrent seeders would leave without it then block the build. The
+  // discovery drivers gate on whenCatalogSeeded, so checking ModelDiscoveryState's
+  // index here also puts it ahead of the first recordSighting upsert. DataLakeModel
+  // is checked only to make a failed build loud: legacy same-creator-prefix
+  // duplicates fail it (packages/scripts/migrate/check-datalake-prefix-dupes.ts).
+  const [catalogIndexed, , , pricesIndexed] = await Promise.all([
+    uniqueIndexReady('modelCatalog', ModelCatalog, { modelId: 1, effectiveFrom: -1 }, 'skipping the catalog seed'),
+    uniqueIndexReady(
+      'modelDiscoveryState',
+      ModelDiscoveryState,
+      { modelId: 1 },
+      'concurrent discovery runs may duplicate rows'
+    ),
+    uniqueIndexReady(
+      'dataLake',
+      DataLakeModel,
+      { createdByUserId: 1, fileTagPrefix: 1 },
+      'concurrent lake creates may duplicate a file tag prefix'
+    ),
+    uniqueIndexReady(
+      'modelPriceCatalog',
+      ModelPrice,
+      { modelId: 1, unit: 1, effectiveFrom: -1 },
+      'skipping the price seed'
+    ),
   ]);
 
-  let catalogSeeded = true;
-  try {
-    const catalog = await seedModelCatalog(modelCatalogRepository);
-    if (catalog.inserted > 0) Logger.info('[modelCatalog] seeded catalog rows', { inserted: catalog.inserted });
-  } catch (error) {
-    catalogSeeded = false;
-    Logger.warn('[modelCatalog] catalog seeding failed; adapter tables remain the fallback', { error });
+  let catalogSeeded = catalogIndexed;
+  if (catalogIndexed) {
+    try {
+      const catalog = await seedModelCatalog(modelCatalogRepository);
+      if (catalog.inserted > 0) Logger.info('[modelCatalog] seeded catalog rows', { inserted: catalog.inserted });
+    } catch (error) {
+      catalogSeeded = false;
+      Logger.warn('[modelCatalog] catalog seeding failed; adapter tables remain the fallback', { error });
+    }
   }
 
-  try {
-    const prices = await seedModelPrices(modelPriceRepository);
-    if (prices.inserted > 0) Logger.info('[modelPriceCatalog] seeded price rows', { inserted: prices.inserted });
-  } catch (error) {
-    Logger.warn('[modelPriceCatalog] price seeding failed; adapter literals remain the fallback', { error });
+  if (pricesIndexed) {
+    try {
+      const prices = await seedModelPrices(modelPriceRepository);
+      if (prices.inserted > 0) Logger.info('[modelPriceCatalog] seeded price rows', { inserted: prices.inserted });
+    } catch (error) {
+      Logger.warn('[modelPriceCatalog] price seeding failed; adapter literals remain the fallback', { error });
+    }
   }
 
+  seedRetryPending = !catalogIndexed || !pricesIndexed;
   return catalogSeeded;
+}
+
+function startSeed(): Promise<boolean> {
+  seedRetryPending = false;
+  lastSeedStartedAt = Date.now();
+  // seedCatalogs catches per collection; this catch only keeps the
+  // fire-and-forget promise from ever rejecting, which whenCatalogSeeded's
+  // callers rely on.
+  catalogSeedSettled = seedCatalogs().catch((error: unknown) => {
+    Logger.warn('[modelCatalog] seeding failed unexpectedly; adapter tables remain the fallback', { error });
+    return false;
+  });
+  return catalogSeedSettled;
+}
+
+/**
+ * Runs both seeds now, after any attempt in flight, and resolves like whenCatalogSeeded. The DatabaseMigrator calls it
+ * once it has built the indexes, so a fresh stage gets its rows without waiting for a request.
+ */
+export async function seedModelCatalogs(): Promise<boolean> {
+  await catalogSeedSettled;
+  return startSeed();
 }
 
 /**
@@ -117,13 +161,14 @@ async function seedCatalogs(): Promise<boolean> {
  * Known limitation, unchanged from the price-only version: the latch is set
  * before the async seed resolves, so a failed seed is never retried in-process.
  * Acceptable for the same reason - the next process boot retries and the
- * fallback tier is correct meanwhile.
+ * fallback tier is correct meanwhile. A seed skipped for a missing unique index
+ * is the exception: a connect at least a minute after that attempt started tries again.
  *
  * Tests use the unwrapped connectDB via packages/database/src/utils/mongo so
  * in-memory suites are not seeded and no global provider leaks across tests.
  */
-export const connectDB: typeof baseConnectDB = async (url, logger) => {
-  const result = await baseConnectDB(url, logger);
+export const connectDB: typeof baseConnectDB = async (url, logger, overrides) => {
+  const result = await baseConnectDB(url, logger, overrides);
   // Every call: a no-op once loaded, and it retries a failed KMS unwrap. The static keys are set
   // synchronously before the provider is touched, so the connection does not wait on KMS; a failure
   // is logged, not thrown (v1/v2 reads keep working), and retried on the next connect.
@@ -133,13 +178,9 @@ export const connectDB: typeof baseConnectDB = async (url, logger) => {
     setModelCatalogProvider(() => modelCatalogRepository.rowsInForce());
     setModelPriceRowsProvider(() => modelPriceRepository.rowsInForce());
     setModelListRevisionProvider(readModelListRevision);
-    // seedCatalogs catches per collection; this catch only keeps the
-    // fire-and-forget promise from ever rejecting, which whenCatalogSeeded's
-    // callers rely on.
-    catalogSeedSettled = seedCatalogs().catch((error: unknown) => {
-      Logger.warn('[modelCatalog] seeding failed unexpectedly; adapter tables remain the fallback', { error });
-      return false;
-    });
+    startSeed();
+  } else if (seedRetryPending && Date.now() - lastSeedStartedAt >= SEED_RETRY_INTERVAL_MS) {
+    startSeed();
   }
   return result;
 };

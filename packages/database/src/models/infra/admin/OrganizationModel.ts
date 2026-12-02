@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   ACCOUNT_SEGMENTS,
   type AccountSegment,

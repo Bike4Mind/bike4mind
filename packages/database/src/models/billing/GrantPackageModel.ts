@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Types } from 'mongoose';
 import {
   grantPackageDay,

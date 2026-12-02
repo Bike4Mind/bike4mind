@@ -7,6 +7,7 @@ import {
   failureTitle,
   formatLastSeen,
   hostActions,
+  type HostAction,
   hostBadgeText,
   hostNewerNote,
   hostVersionRelation,
@@ -55,6 +56,17 @@ describe('hostActions', () => {
 
   it('offers nothing for the local host', () => {
     expect(hostActions({ ...remote(connected()), kind: 'local' }, '2.0.0')).toEqual([]);
+  });
+
+  it.each<[string, HostConnectionState, HostAction[]]>([
+    ['connected to an older daemon', connected('1.0.0'), ['update']],
+    ['connected to a newer daemon', connected('3.0.0'), []],
+    ['not installed', { status: 'needsInstall' }, ['install']],
+    ['update required', { status: 'needsUpdate', required: true }, ['update']],
+    ['reconnecting', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW }, []],
+    ['failed', { status: 'failed', failure }, []],
+  ])('offers the local daemon only its install or update when %s', (_name, state, expected) => {
+    expect(hostActions({ ...remote(state), kind: 'local' }, '2.0.0')).toEqual(expected);
   });
 });
 
@@ -150,6 +162,32 @@ describe('failure text', () => {
   it('titles installer failures too', () => {
     expect(failureTitle({ kind: 'installFailed', detail: '', stderrTail: '' })).toMatch(/Installing/);
     expect(failureTitle({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toMatch(/too old/);
+    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' })).toMatch(/no Node runtime/);
+    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' })).toMatch(/did not match/);
+    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
+  });
+
+  it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
+    const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
+    expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
+    expect(failureTitle(nodeMissing, 'remote')).toBe('Node.js is not installed on this machine');
+    expect(failureMessage(nodeMissing)).toBe('spawn failed');
+
+    expect(failureTitle(nodeMissing, 'local')).toMatch(/ships with this app is missing/);
+    expect(failureTitle(nodeMissing, 'local')).not.toMatch(/Node\.js is not installed/);
+    const localMessage = failureMessage(nodeMissing, 'local');
+    expect(localMessage).toMatch(/Reinstalling or updating Bike4Mind fixes it/);
+    expect(localMessage).not.toMatch(/install Node/i);
+    expect(localMessage).toMatch(/spawn failed$/);
+
+    const failed: HostConnectionState = { status: 'failed', failure: nodeMissing };
+    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('Node.js is not installed on this machine');
+    expect(hostStatusView(failed, '2.0.0', NOW, 'local').detail).toMatch(/ships with this app is missing/);
+  });
+
+  it('keeps every other local failure on the shared text', () => {
+    expect(failureTitle(failure, 'local')).toBe(failureTitle(failure));
+    expect(failureMessage(failure, 'local')).toBe(failureMessage(failure));
   });
 
   it('builds the command to reproduce it', () => {

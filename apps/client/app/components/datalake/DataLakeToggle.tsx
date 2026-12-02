@@ -9,7 +9,7 @@ import useSetDataLakeMode from '@client/app/hooks/useSetDataLakeMode';
  * Header pill that turns Data Lake mode ON for the current chat, grounding it in the user's
  * Data Lakes. Delegates store + session persistence to useSetDataLakeMode. Once mode is on the
  * pill is hidden - the in-tree close (X) button becomes the off-switch - so this only ever
- * enables. Rendered in both the main app (SessionTop) and the OptiHashi overlay header.
+ * enables. Rendered in both the main app (SessionTop) and the premium workspace overlay header.
  */
 export default function DataLakeToggle() {
   const { isFeatureEnabled } = useAdminSettingsCache();

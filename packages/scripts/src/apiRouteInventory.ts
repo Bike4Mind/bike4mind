@@ -670,6 +670,9 @@ export function isFallbackRoute(route: string): boolean {
   return segments.length === 2 || (segments.length === 3 && /^v\d+$/.test(segments[1]));
 }
 
+/** A call to an overlay route (`/api/premium-<name>/...`), served by gitignored stubs that the inventory leaves out. */
+export const isOverlayCallerPath = (caller: CallerPath) => caller[1]?.startsWith('premium-') === true;
+
 /** `['api', 'sessions', null]` -> `/api/sessions/:param`. */
 export const formatCallerPath = (caller: CallerPath) =>
   `/${caller.map(segment => (segment === null ? ':param' : segment)).join('/')}`;

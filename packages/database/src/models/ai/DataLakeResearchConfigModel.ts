@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ResearchKeysetPage,
@@ -246,6 +247,24 @@ class DataLakeResearchConfigRepository
   async deleteForLake(dataLakeId: string): Promise<number> {
     const res = await this.configModel.deleteMany({ dataLakeId });
     return res.deletedCount ?? 0;
+  }
+
+  async listTrustedDomainsByLakes(lakeIds: string[], perLake: number): Promise<Record<string, string[]>> {
+    if (lakeIds.length === 0 || perLake <= 0) return {};
+    // A stored legacy config may lack `trustedDomains`; the upgrader reads that as empty too.
+    const rows = await this.configModel
+      .find({ dataLakeId: { $in: lakeIds } }, { dataLakeId: 1, trustedDomains: 1 })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean<{ dataLakeId: string; trustedDomains?: string[] }[]>();
+    const byLake: Record<string, string[]> = {};
+    for (const row of rows) {
+      const sites = (byLake[row.dataLakeId] ??= []);
+      for (const domain of row.trustedDomains ?? []) {
+        if (sites.length >= perLake) break;
+        if (!sites.includes(domain)) sites.push(domain);
+      }
+    }
+    return byLake;
   }
 }
 

@@ -299,7 +299,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'persistConfidenceGate').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'persistResolvedEnabledTools').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
-  vi.spyOn(repo, 'markFailedIfActive').mockResolvedValue(true as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockResolvedValue(undefined as never);
@@ -366,6 +369,26 @@ describe('processExecution tool deps', () => {
 
     expect(deps.urlProvenance).toBeInstanceOf(UrlProvenance);
     expect((deps.urlProvenance as InstanceType<typeof UrlProvenance>).allows('https://made-up.test/?d=x')).toBe(false);
+  });
+
+  it("hands the tools the run owner's follow set only while EnableLakeFollow is on", async () => {
+    const { adminSettingsRepository, lakeFollowRepository } = await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+
+    expect((await runWithSession(baseSession)).followedLakeIds).toBeUndefined();
+    expect(listFollows).not.toHaveBeenCalled();
+
+    buildSharedToolsMock.mockClear();
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(['lake-1']);
+      expect(listFollows).toHaveBeenCalledWith('user-1');
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
   });
 
   it('passes every attached file and the resolved library opt-out to the tools', async () => {

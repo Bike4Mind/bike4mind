@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { encryptAtRest, decryptAtRest, isSecretsAtRestConfigured } from '@bike4mind/utils/security';
 import mongoose, { Model, Schema } from 'mongoose';
 import { ISlackDevWorkspaceDocument, ISlackDevWorkspaceRepository } from '@bike4mind/common';

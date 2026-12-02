@@ -56,16 +56,10 @@ vi.mock('@bike4mind/server-utils/security/tokenEncryption', async orig => ({
   decryptToken: (value: string | null | undefined) => (value ? `decrypted:${value}` : null),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -77,6 +71,18 @@ vi.mock('@bike4mind/database', async orig => {
     userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+    userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+  };
+});
 
 vi.mock('@bike4mind/database/infra', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -84,8 +90,23 @@ vi.mock('@bike4mind/database/infra', async orig => ({
   orgSlackWorkspaceRepository: { findBySlackTeamIdWithToken: (...a: unknown[]) => mockFindWorkspace(...a) },
   organizationRepository: { findMembershipOrgIds: (...a: unknown[]) => mockMemberOrgIds(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: { findMembershipOrgIds: (...a: unknown[]) => mockMemberOrgIds(...a) },
+  };
+});
 
 vi.mock('@bike4mind/database/auth', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const real = actual.userApiKeyRepository as object;
+  return {
+    ...actual,
+    userApiKeyRepository: Object.assign(Object.create(real), { findById: (...a: unknown[]) => mockFindKey(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const real = actual.userApiKeyRepository as object;
   return {

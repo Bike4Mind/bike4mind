@@ -1,4 +1,4 @@
-import { isPrivateIP } from '@bike4mind/fab-pipeline';
+import { isPrivateIP } from '@bike4mind/fab-pipeline/ssrf';
 import {
   type CloudFrontViewerNetwork,
   getCloudFrontViewerIp,

@@ -14,7 +14,6 @@ import {
 import { FeedbackModel } from './FeedbackModel';
 import { buildFeedbackWindowFilter } from './FeedbackRollupQueries';
 import { userRepository } from '../auth/UserModel';
-import { convertPipelineForDocumentDB, executeFacetCompatible } from '../../utils/documentdb-compat';
 
 /** Bucket key standing in for a row whose grouped field was never set. */
 const UNSPECIFIED = 'unspecified';
@@ -24,7 +23,7 @@ const UNSPECIFIED = 'unspecified';
 const BY_TAG_FETCH_LIMIT = ORG_FEEDBACK_BY_TAG_LIMIT + 1;
 
 // any: a $group _id is either a field path or an aggregation expression, and Mongoose's typed
-// PipelineStage union does not admit both here. See documentdb-compat's module header.
+// PipelineStage union does not admit both here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const keyedFacet = (expr: any) => [
   { $group: { _id: expr, count: { $sum: 1 } } },
@@ -111,8 +110,6 @@ export async function orgFeedbackReport(params: {
     },
   ];
 
-  // `$dateToString`, not `$dateTrunc` - DocumentDB has neither `$dateTrunc` nor the pipeline form
-  // of `$lookup`, which is also why member display names are resolved via a separate query above.
   const facetStages: Record<string, unknown[]> = {
     totals: [{ $group: { _id: null, count: { $sum: 1 } } }, { $project: { _id: 0, count: 1 } }],
     byDay: [
@@ -151,18 +148,10 @@ export async function orgFeedbackReport(params: {
     ],
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const converted: Record<string, any[]> = {};
-  Object.entries(facetStages).forEach(([key, stages]) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    converted[key] = convertPipelineForDocumentDB(stages as any[]);
-  });
-
-  const [result] = await executeFacetCompatible(
-    FeedbackModel,
-    convertPipelineForDocumentDB(basePipeline as any[]),
-    converted
-  );
+  const [result] = await FeedbackModel.aggregate([
+    ...basePipeline,
+    { $facet: facetStages },
+  ] as unknown as mongoose.PipelineStage[]);
 
   const byMemberRows: { userId: string; count: number }[] = result?.byMember ?? [];
   const byTagRows = buckets(result?.byTag);

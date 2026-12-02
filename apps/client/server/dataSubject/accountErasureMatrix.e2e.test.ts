@@ -506,6 +506,13 @@ describe.each([
     await expectSeededOutcomes(subject, seeded);
     expect(seeded.some(row => row.model === 'OAuthClientSignIn' && row.outcome === 'deleted')).toBe(true);
     expect(await raw('OAuthClientSignIn').countDocuments({ userId: subject.userId })).toBe(0);
+    expect(seeded.some(row => row.model === 'OAuthClientRoleAssignment' && row.outcome === 'deleted')).toBe(true);
+    expect(await raw('OAuthClientRoleAssignment').countDocuments({ userId: subject.userId })).toBe(0);
+    expect(
+      seeded.some(
+        row => row.model === 'AdminAuditLog' && row.ref?.path === 'details.removedUserIds' && row.outcome === 'retained'
+      )
+    ).toBe(true);
     expect(await raw('User').countDocuments({ _id: new ObjectId(subject.userId) })).toBe(0);
 
     const records = await raw('ErasureRecord')

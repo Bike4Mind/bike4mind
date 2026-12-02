@@ -88,9 +88,11 @@ const h = vi.hoisted(() => ({
   timeline: [] as string[],
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
+}));
 vi.mock('@bike4mind/database', () => ({
   memoryLedgerRepository: { markSourceShredded: vi.fn().mockResolvedValue(0) },
-  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
   organizationRepository: {
     findById: (id: string) => h.orgFindById(id),
     incrementCurrentStorage: h.incrementCurrentStorage,

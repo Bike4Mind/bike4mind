@@ -1,10 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Modal, ModalDialog } from '@mui/joy';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 
 const mockSetOptimistic = vi.hoisted(() => vi.fn());
-const mockToast = vi.hoisted(() => vi.fn());
+const mockToast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const mockInput = vi.hoisted(() => ({
   chatInputValue: '',
   setDraft: vi.fn(),
@@ -57,6 +60,7 @@ import type {
 } from './types';
 import { TutorialHostProvider } from './TutorialHostContext';
 import { tutorialStoreFor } from './useTutorialStore';
+import { getThemeConfig } from '@client/app/utils/themes';
 
 const BASE = '/api/test-tutorials';
 const useTutorialStore = { getState: () => tutorialStoreFor(BASE).getState() };
@@ -151,9 +155,11 @@ beforeEach(() => {
   useTutorialStore.getState().clearJump();
   mockSetOptimistic.mockReset();
   mockToast.mockReset();
+  mockToast.info.mockReset();
   mockInput.chatInputValue = '';
   mockInput.setDraft.mockReset();
   mockInput.setChatInputValue.mockReset();
+  mockInput.clearDraft.mockReset();
   mockInput.requestFocus.mockReset();
   mockFiles.current = [];
   Object.assign(mockAgent, { feature: true, toggle: false, default: 'off' });
@@ -370,7 +376,28 @@ describe('TutorialRunner', () => {
       expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'ask', status: 'left' })
     );
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenLastCalledWith(PAUSED_NOTICE);
+    expect(mockToast.info).toHaveBeenLastCalledWith(PAUSED_NOTICE, { position: 'bottom-left' });
+  });
+
+  it('clears the prompt the tutorial pasted when the user leaves, and the draft with it', async () => {
+    renderRunner(transport());
+    begin('ask');
+    mockInput.chatInputValue = 'What next?';
+    fireEvent.click(screen.getByTestId('tutorial-coach-leave'));
+    await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
+    expect(mockInput.setChatInputValue).toHaveBeenLastCalledWith('');
+    expect(mockInput.clearDraft).toHaveBeenCalledWith('s1');
+  });
+
+  it('leaves text the user typed or edited in the box when they leave', async () => {
+    renderRunner(transport());
+    begin('ask');
+    mockInput.setChatInputValue.mockClear();
+    mockInput.chatInputValue = 'What next? And why?';
+    fireEvent.click(screen.getByTestId('tutorial-coach-leave'));
+    await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
+    expect(mockInput.setChatInputValue).not.toHaveBeenCalled();
+    expect(mockInput.clearDraft).not.toHaveBeenCalled();
   });
 
   it("steps aside once the chat answers a message of the user's own, not while it runs or for its placeholder", () => {
@@ -386,7 +413,7 @@ describe('TutorialRunner', () => {
     rerenderWith([{ id: 'live', status: 'done', uiSideEffects: [] }, marked('q0')]);
     expect(t.position).toHaveBeenCalledWith({ moduleId: 'demo', stepId: 'intro', status: 'left' });
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenCalledWith(LEFT_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
   });
 
   it('ends without recording a position when the saved step no longer exists', () => {
@@ -394,7 +421,7 @@ describe('TutorialRunner', () => {
     renderRunner(t);
     begin('removed-step');
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).toHaveBeenCalledWith(CHANGED_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(CHANGED_NOTICE, { position: 'bottom-left' });
     expect(t.position).not.toHaveBeenCalled();
   });
 
@@ -761,7 +788,7 @@ describe('the bridge step', () => {
     expect(screen.queryByTestId('tutorial-coach-pill')).toBeNull();
     expect(t.position).toHaveBeenCalledWith({ moduleId: 'demo', stepId: 'bridge', status: 'finished' });
     expect(useTutorialStore.getState().active).toBeNull();
-    expect(mockToast).not.toHaveBeenCalledWith(PAUSED_NOTICE);
+    expect(mockToast.info).not.toHaveBeenCalledWith(PAUSED_NOTICE, expect.anything());
   });
 
   it('opens a panel step over the page on a scrim, as a modal dialog', () => {
@@ -1520,5 +1547,231 @@ describe('bridgeHeading', () => {
 
   it('drops the count when the module has no steps but the bridge', () => {
     expect(bridgeHeading(withSteps(['bridge']))).toBe('All done');
+  });
+});
+
+// The Projects tour's dialog steps: one opens the dialog, the next works in it, the one after needs it closed.
+const dialogScript: TutorialScript = {
+  id: 'demo',
+  steps: [
+    { id: 'create', type: 'point', anchor: 'new-project-btn', placement: 'below', body: 'Press New Project.' },
+    {
+      id: 'name',
+      type: 'point',
+      placement: 'left',
+      avoid: '[data-testid="create-project-submit-btn"]',
+      body: 'Name it and press Create Project.',
+    },
+    { id: 'files', type: 'point', anchor: 'project-tab-files', placement: 'below', body: 'Open Project Files.' },
+    { id: 'done', type: 'bridge', body: 'Make it yours.', action: 'Done' },
+  ],
+};
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+
+/** The projects list with its create dialog; creating swaps the list for the new project's page. */
+function ProjectsPage() {
+  const [open, setOpen] = React.useState(false);
+  const [created, setCreated] = React.useState(false);
+  return (
+    <>
+      {created ? (
+        <button data-testid="project-tab-files">Project files</button>
+      ) : (
+        <button data-testid="new-project-btn" onClick={() => setOpen(true)}>
+          New project
+        </button>
+      )}
+      <Modal open={open} onClose={() => setOpen(false)}>
+        <ModalDialog data-testid="create-project-modal-dialog">
+          <input data-testid="create-project-name-input" aria-label="Name" />
+          <button data-testid="create-project-cancel-btn" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+          <button
+            data-testid="create-project-submit-btn"
+            onClick={() => {
+              setOpen(false);
+              setCreated(true);
+            }}
+          >
+            Create project
+          </button>
+        </ModalDialog>
+      </Modal>
+    </>
+  );
+}
+
+function renderOverDialog(t = transport()) {
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <HostedClient client={new QueryClient()}>
+        <ProjectsPage />
+        <TutorialRunner script={dialogScript} steps={GENERIC_TUTORIAL_STEPS} transport={t} skippable />
+      </HostedClient>
+    </CssVarsProvider>
+  );
+  return t;
+}
+
+/** Opens the create dialog from the first step and moves to the step shown over it. */
+async function openDialogAndMoveOn() {
+  begin('create');
+  fireEvent.click(screen.getByTestId('new-project-btn'));
+  await screen.findByTestId('create-project-modal-dialog');
+  fireEvent.click(screen.getByTestId('tutorial-step-next'));
+  expect(useTutorialStore.getState().active?.stepId).toBe('name');
+}
+
+// Long enough for the dialog's focus trap to run its 50 ms check for focus that left it.
+const trapTick = () => act(() => new Promise(resolve => setTimeout(resolve, 120)));
+
+describe.each([
+  ['desktop', 1440],
+  ['phone', 390],
+])('TutorialRunner over an open dialog (%s)', (_label, width) => {
+  const realWidth = window.innerWidth;
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    return () => Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
+  });
+
+  it('lets Next through to a step that works in the dialog', async () => {
+    renderOverDialog();
+    begin('create');
+    fireEvent.click(screen.getByTestId('new-project-btn'));
+    await screen.findByTestId('create-project-modal-dialog');
+    expect(screen.getByTestId('tutorial-step-next')).not.toBeDisabled();
+    expect(screen.queryByTestId('tutorial-step-next-blocked')).toBeNull();
+  });
+
+  it('holds Next while the dialog is open and the next step needs it closed, then moves on once it closes', async () => {
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
+    expect(screen.getByTestId('tutorial-step-next-blocked')).toHaveTextContent('Finish or close the dialog first.');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(useTutorialStore.getState().active?.stepId).toBe('name');
+
+    fireEvent.click(screen.getByTestId('create-project-submit-btn'));
+    await waitFor(() => expect(screen.getByTestId('tutorial-step-next')).not.toBeDisabled());
+    expect(screen.queryByTestId('tutorial-step-next-blocked')).toBeNull();
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(useTutorialStore.getState().active?.stepId).toBe('files');
+  });
+
+  it('frees Next when the dialog is cancelled too', async () => {
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    fireEvent.click(screen.getByTestId('create-project-cancel-btn'));
+    await waitFor(() => expect(screen.getByTestId('tutorial-step-next')).not.toBeDisabled());
+  });
+
+  it('leaves Next alone on the same step with no dialog open', () => {
+    renderOverDialog();
+    begin('name');
+    expect(screen.getByTestId('tutorial-step-next')).not.toBeDisabled();
+    expect(screen.queryByTestId('tutorial-step-next-blocked')).toBeNull();
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(useTutorialStore.getState().active?.stepId).toBe('files');
+  });
+
+  it('does not take focus from the dialog when the step over it starts', async () => {
+    renderOverDialog();
+    begin('create');
+    fireEvent.click(screen.getByTestId('new-project-btn'));
+    await screen.findByTestId('create-project-modal-dialog');
+    const input = screen.getByTestId('create-project-name-input');
+    act(() => input.focus());
+    act(() => useTutorialStore.getState().goTo('name'));
+    await trapTick();
+    expect(input).toHaveFocus();
+  });
+
+  it('puts the card in the dialog Tab cycle, after its last control and before its first', async () => {
+    const user = userEvent.setup();
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    const card = screen.getByTestId('tutorial-coach-card');
+    const hideBtn = screen.getByTestId('tutorial-coach-hide');
+    const skip = screen.getByTestId('tutorial-coach-skip');
+    const leave = screen.getByTestId('tutorial-coach-leave');
+
+    act(() => screen.getByTestId('create-project-submit-btn').focus());
+    await user.tab();
+    expect(hideBtn).toHaveFocus();
+    await trapTick();
+    expect(hideBtn).toHaveFocus();
+    await user.tab();
+    expect(skip).toHaveFocus();
+    await user.tab();
+    expect(leave).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('create-project-name-input')).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(leave).toHaveFocus();
+    expect(card).toContainElement(document.activeElement as HTMLElement);
+    act(() => hideBtn.focus());
+    await user.tab({ shift: true });
+    expect(screen.getByTestId('create-project-submit-btn')).toHaveFocus();
+  });
+
+  it('keeps focus on a card control instead of pulling it back into the dialog', async () => {
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    const skip = screen.getByTestId('tutorial-coach-skip');
+    act(() => skip.focus());
+    await trapTick();
+    expect(skip).toHaveFocus();
+  });
+
+  it('skips the step by keyboard while the dialog is open', async () => {
+    const user = userEvent.setup();
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    act(() => screen.getByTestId('create-project-submit-btn').focus());
+    await user.tab();
+    await user.tab();
+    expect(screen.getByTestId('tutorial-coach-skip')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('files'));
+  });
+
+  it('leaves the tutorial by keyboard while the dialog is open', async () => {
+    const user = userEvent.setup();
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    act(() => screen.getByTestId('create-project-name-input').focus());
+    await user.tab({ shift: true });
+    expect(screen.getByTestId('tutorial-coach-leave')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(useTutorialStore.getState().active).toBeNull();
+  });
+
+  it('hands focus to Next when the dialog closes and its opener is gone', async () => {
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    act(() => screen.getByTestId('create-project-submit-btn').focus());
+    fireEvent.click(screen.getByTestId('create-project-submit-btn'));
+    await waitFor(() => expect(screen.getByTestId('tutorial-step-next')).toHaveFocus());
+  });
+
+  it('keeps the tucked-away pill reachable from the dialog', async () => {
+    const user = userEvent.setup();
+    renderOverDialog();
+    await openDialogAndMoveOn();
+    act(() => screen.getByTestId('create-project-submit-btn').focus());
+    await user.tab();
+    await user.keyboard('{Escape}');
+    const pill = await screen.findByTestId('tutorial-coach-pill');
+    await trapTick();
+    expect(pill).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('create-project-name-input')).toHaveFocus();
+    act(() => screen.getByTestId('create-project-submit-btn').focus());
+    await user.tab();
+    expect(pill).toHaveFocus();
   });
 });

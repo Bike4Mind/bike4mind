@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -104,8 +105,7 @@ export class IntegrationRequestRepository extends BaseRepository<IIntegrationReq
   /**
    * Admin demand view: per integration id, most requested first. Covers every id with a row,
    * including ids that have since left the roadmap. Two $group stages count distinct
-   * organizations without building per-id arrays; no $facet or $lookup, so it runs unchanged on
-   * DocumentDB (b4m-core/db-core/src/utils/documentdb-compat.ts).
+   * organizations without building per-id arrays.
    */
   async demandSummary(): Promise<IntegrationDemandSummaryRow[]> {
     const rows = await this.model.aggregate<{

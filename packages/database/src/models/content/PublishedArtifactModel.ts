@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
 import type { PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -450,6 +451,19 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
 
   async findByPublicId(publicId: string) {
     return this.findOne({ publicId, deletedAt: null });
+  }
+
+  /**
+   * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
+   * to `toUserId`. Returns how many moved.
+   */
+  async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
+    const result = await this.model.updateMany(
+      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId },
+      { $set: { ownerId: toUserId } },
+      { runValidators: true }
+    );
+    return result.modifiedCount;
   }
 
   /**

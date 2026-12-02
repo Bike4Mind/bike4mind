@@ -288,6 +288,8 @@ describe('dispatchFunctionCall refusals, in order', () => {
 
 describe('dispatchFunctionCall outcomes', () => {
   it('runs the pinned code with the surface output cap and returns the outputs with a stamp', async () => {
+    // The run limit is the time limit minus the clock time the dispatch took, so a millisecond tick would read 29999.
+    vi.useFakeTimers();
     h.fn = record({ state: 'live' });
     const runner = runnerOf(ok());
     const result = await dispatchFunctionCall(call({ surface: 'chat' }), { runner });

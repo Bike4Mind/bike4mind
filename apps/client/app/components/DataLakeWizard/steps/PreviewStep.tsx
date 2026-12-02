@@ -10,6 +10,7 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import type { FolderTreeNode } from '@client/app/utils/folderTreeParser';
 import { formatBytes, getFileTypeBreakdown } from '@client/app/utils/folderTreeParser';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 // Folder Tree Node Component
 
@@ -243,7 +244,7 @@ export default function PreviewStep() {
                     variant="plain"
                     color="danger"
                     onClick={() => handleRemovePattern(pattern)}
-                    sx={{ minWidth: 16, minHeight: 16, p: 0, '--IconButton-size': '16px' }}
+                    sx={{ ...CHIP_DECORATOR_BUTTON_SX, minWidth: 16, minHeight: 16, p: 0, '--IconButton-size': '16px' }}
                   >
                     <CloseIcon sx={{ fontSize: 12 }} />
                   </IconButton>

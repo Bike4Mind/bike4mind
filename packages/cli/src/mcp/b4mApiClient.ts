@@ -840,6 +840,24 @@ export class B4mApiClient {
     return this.client.post<unknown>(SOLVER_ROUTE, body);
   }
 
+  /** GET the tools the server advertises for this caller (overlay routes the CLI has no code for). */
+  async getToolManifest(): Promise<unknown> {
+    return this.client.get<unknown>('/api/mcp/tools', { timeout: SOLVER_CATALOG_TIMEOUT_MS });
+  }
+
+  /** Call a route named by a manifest entry. `query` and `body` are already split by the caller. */
+  async callManifestRoute(
+    method: 'GET' | 'POST' | 'PATCH',
+    path: string,
+    parts: { query?: Record<string, unknown>; body?: Record<string, unknown> }
+  ): Promise<unknown> {
+    if (method === 'GET') return this.client.get<unknown>(path, { params: parts.query });
+    if (method === 'POST') return this.client.post<unknown>(path, parts.body, { params: parts.query });
+    // ApiClient has no patch(); the raw axios instance keeps the same auth and refresh interceptors.
+    const response = await this.client.getAxiosInstance().patch<unknown>(path, parts.body, { params: parts.query });
+    return response.data;
+  }
+
   /** POST bob-run: start one site read under a caller-minted run id. Throws Bob's words on a refusal. */
   async startBobRun(args: { url: string; runId: string; organizationId?: BobOrganizationId }): Promise<void> {
     const body = { url: args.url, runId: args.runId, ...bobOrganizationField(args.organizationId) };

@@ -121,8 +121,11 @@ const handler = baseApi({
       sha256Index?: string;
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
     } | null>();
-  if (existing && !mayRepublishSlug(existing.ownerId, publishUser)) {
-    return res.status(403).json({ error: 'Only the owner can republish this slug', code: SLUG_OWNED_BY_OTHER });
+  if (
+    existing &&
+    !(await mayRepublishSlug({ ownerId: existing.ownerId, tier: body.tier, scopeId: body.scopeId }, publishUser))
+  ) {
+    return res.status(403).json({ error: "You don't have permission to manage this page", code: SLUG_OWNED_BY_OTHER });
   }
 
   // -- Cumulative per-owner storage quota (bytes only; there is no page-count cap) --

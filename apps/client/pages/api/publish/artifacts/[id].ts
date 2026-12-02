@@ -11,6 +11,7 @@ import {
   PublishTagsSchema,
   normalizePublishTags,
   ApiKeyScope,
+  type PublishScopeTier,
 } from '@bike4mind/common';
 import {
   loadLiveOwner,
@@ -22,6 +23,7 @@ import {
 } from '@server/services/publish';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
+import { mayManagePublication, type ControlledPublication } from '@server/services/publish/publicationControl';
 
 /**
  * /api/publish/artifacts/[id] - manage one published artifact by its publicId.
@@ -75,8 +77,8 @@ const PatchSchema = z.object({
   embedOrigins: z.array(z.string()).max(EMBED_ORIGINS_MAX).optional(),
 });
 
-function canManage(artifact: { ownerId: string }, user: { id: string; isAdmin?: boolean }): boolean {
-  return artifact.ownerId === String(user.id) || !!user.isAdmin;
+function canManage(artifact: ControlledPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
+  return mayManagePublication(artifact, user);
 }
 
 // Public viewers (anyone hitting a `visibility: 'public'` artifact) get only these
@@ -123,11 +125,14 @@ const handler = baseApi({
     // Content snapshots are served through the viewer path, not the management metadata read.
     const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
       .select('-shareTokens.token -thumbnail -accessGate.passphraseHash -citables -renderedBody')
-      .lean<(Record<string, unknown> & { ownerId: string; visibility: string }) | null>();
+      .lean<
+        | (Record<string, unknown> & { ownerId: string; tier: PublishScopeTier; scopeId: string; visibility: string })
+        | null
+      >();
     if (!artifact) {
       return res.status(404).json({ error: 'Artifact not found' });
     }
-    const isManager = !!req.user && canManage(artifact, req.user);
+    const isManager = !!req.user && (await canManage(artifact, req.user));
     // Non-public artifacts require an owner/admin viewer on this management route.
     if (artifact.visibility !== 'public') {
       if (!req.user) return res.status(401).json({ error: 'Authentication required' });
@@ -168,7 +173,7 @@ const handler = baseApi({
     }
     const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
     if (!artifact) return res.status(404).json({ error: 'Artifact not found' });
-    if (!canManage(artifact, req.user)) {
+    if (!(await canManage(artifact, req.user))) {
       return res.status(403).json({ error: 'Not authorized to update this artifact' });
     }
     // Both are rendered into the cached share page (header, <title>, link-preview card, markdown export).
@@ -356,7 +361,7 @@ const handler = baseApi({
     const publicId = String(req.query.id);
     const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
     if (!artifact) return res.status(404).json({ error: 'Artifact not found' });
-    if (!canManage(artifact, req.user)) {
+    if (!(await canManage(artifact, req.user))) {
       return res.status(403).json({ error: 'Not authorized to delete this artifact' });
     }
     const wasPublic = artifact.visibility === 'public';

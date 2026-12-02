@@ -1,7 +1,7 @@
 import { accountSuspendedError } from '@bike4mind/common';
-import { User } from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { userApiKeyService } from '@bike4mind/services';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { findOwnerOfDisabledUserApiKey } from '@bike4mind/services/userApiKeyService/validate';
 
 /**
  * Suspension disables every key the account holds, so a suspended owner's key no longer validates.
@@ -14,7 +14,7 @@ import { userApiKeyService } from '@bike4mind/services';
 export async function refuseIfSuspendedOwner(apiKey: string, logger?: { warn(msg: string, meta?: unknown): void }) {
   let owner: { isBanned?: boolean; suspensionReasonCategory?: string | null } | null = null;
   try {
-    const ownerId = await userApiKeyService.findOwnerOfDisabledUserApiKey(apiKey, {
+    const ownerId = await findOwnerOfDisabledUserApiKey(apiKey, {
       db: { userApiKeys: userApiKeyRepository },
     });
     if (!ownerId) return;
