@@ -3,8 +3,6 @@ package com.bike4mind.app
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import com.bike4mind.app.calendar.BusyBlockSyncWorker
 import com.bike4mind.app.ui.AppRoot
 import com.bike4mind.app.ui.B4MTheme
+import com.bike4mind.app.ui.browserPackage
 import com.bike4mind.kit.links.IncomingUri
 import com.bike4mind.kit.links.PendingRoute
 import com.bike4mind.kit.links.Route
@@ -126,32 +125,6 @@ class MainActivity : ComponentActivity() {
             // The browser went away between the lookup and the launch.
         }
     }
-
-    /** The default browser, else any installed one; never this app. Visible through the manifest's <queries>. */
-    private fun browserPackage(): String? {
-        // A URL no app claims, so only browsers answer it.
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
-        val default = resolveActivityCompat(probe)?.activityInfo?.packageName
-        // "android" is the system chooser, answering when no default browser is set.
-        if (default != null && default != "android" && default != packageName) return default
-        return queryActivitiesCompat(probe).map { it.activityInfo.packageName }.firstOrNull { it != packageName }
-    }
-
-    private fun resolveActivityCompat(intent: Intent): ResolveInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        }
-
-    private fun queryActivitiesCompat(intent: Intent): List<ResolveInfo> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(intent, 0)
-        }
 
     private fun serverBaseUrl(): String? = (application as B4MApplication).graph.value?.environment?.baseUrl
 

@@ -1,5 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -31,6 +32,7 @@ import {
   fallbackLakeSettingsRepository,
   latticeModelRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
@@ -48,6 +50,7 @@ import type { ToolDefinition } from '@bike4mind/services/llm/tools';
 import { withLatticeTools } from '@bike4mind/server-utils/queueHandlers/latticeChatTools';
 import { adminAssistantToolDefinitions } from '@server/adminAssistant';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { premiumWorkspaceDeniedTools } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceDeniedTools.generated';
@@ -183,6 +186,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -397,6 +401,7 @@ export async function processQuest(
         ...(frozen ? { errorCode: SPEND_FROZEN_ERROR_CODE } : {}),
       });
       await liveActivity.end('failed');
+      await settleFeatureOperationFromQuest(params.questId, logger);
       return;
     }
 
@@ -481,7 +486,7 @@ export async function processQuest(
       body: requestBody,
       logger,
       externalTools,
-      contributedToolNames: new Set(Object.keys(premiumLlmTools)),
+      contributedToolNames: premiumLlmToolNames,
       videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id),
       musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id),
       imageJobsResolver: getImageJobsResolver(params.apiKeyId),
@@ -493,6 +498,7 @@ export async function processQuest(
     throw error;
   }
   await liveActivity.end();
+  await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({
     user,

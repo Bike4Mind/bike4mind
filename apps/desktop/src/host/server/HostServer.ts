@@ -1,5 +1,6 @@
 import type { ChatStreamEvent } from '@shared/chat';
 import {
+  CLIENT_REQUESTS_SINCE_MINOR,
   HOST_ERROR_CODES,
   hostFailure,
   hostMethods,
@@ -18,7 +19,9 @@ import {
 } from '@shared/hostProtocol';
 import { taskDecisionReplySchema } from '@shared/orchestration';
 import { sessionForRenderer } from '../../main/chat/ChatService';
+import { isValidSessionId } from '../../main/chat/SessionStore';
 import type { HostRuntime } from '../HostRuntime';
+import { ClientRequestRouter, type ClientPeer } from './ClientRequestRouter';
 import type { HostEventSink } from '../ports';
 import type { HostEventSource } from './HostEventRelay';
 import type { HostControl } from './hostControl';
@@ -57,11 +60,24 @@ export type HostServerRuntime = Pick<
   | 'sessionStatuses'
   | 'draftDefaults'
   | 'listModels'
+  | 'listWebChatModels'
   | 'queuedMessages'
   | 'cancelQueued'
   | 'sendQueuedNow'
   | 'forgetRecentFolder'
   | 'inspectProject'
+  | 'continueReply'
+  | 'editMessage'
+  | 'regenerateReply'
+  | 'configureSession'
+  | 'readAttachment'
+  | 'discardAttachment'
+  | 'copyDraftAttachments'
+  | 'discardDraftAttachments'
+  | 'attachStoredImage'
+  | 'attachFilePath'
+  | 'attachments'
+  | 'uploads'
 > & {
   service: Pick<HostRuntime['service'], 'eventsSince'>;
   eventLog: Pick<HostRuntime['eventLog'], 'cursor'>;
@@ -69,16 +85,28 @@ export type HostServerRuntime = Pick<
 
 export type HostServerLogger = { warn(message: string): void };
 
-/** One client's side of the server: what it is subscribed to and where its notifications go. */
+/**
+ * One client's side of the server: what it is subscribed to, where its notifications go, and
+ * its place among the clients this host may send a client request.
+ */
 type Connection = {
   readonly subscriptions: Set<string>;
   notify(notification: HostNotification): void;
+  readonly peer: ClientPeer;
 };
+
+/** What the server sends a client: notifications, and since 1.6 the requests of ClientRequestRouter. */
+export type HostServerOutgoing = HostNotification | HostRequest;
 
 export type HostServerConnection = {
   /** Never rejects: every failure, a handler's included, comes back as a JSON-RPC error response. */
   handle(request: HostRequest): Promise<HostResponse>;
-  /** Drops the connection's subscriptions; nothing more is sent to it. */
+  /** A client's response to a request the host sent it; false when it answers none. */
+  receive(response: HostResponse): boolean;
+  /**
+   * Drops the connection's subscriptions and fails every client request still waiting on it;
+   * nothing more is sent to it.
+   */
   close(): void;
 };
 
@@ -91,6 +119,15 @@ type Handlers = { [M in ServedHostMethod]: Handler<M> };
 const pendingMethods: ReadonlySet<string> = new Set(pendingHostMethods);
 
 const isServed = (method: HostMethod): method is ServedHostMethod => !pendingMethods.has(method);
+
+/**
+ * Session, draft and attachment ids become path components on the host, so each must have the
+ * store's id shape (isValidSessionId) before anything reaches the store.
+ */
+function requireIds(...ids: string[]): void {
+  const invalid = ids.find(id => !isValidSessionId(id));
+  if (invalid !== undefined) throw new HostMethodError(HOST_ERROR_CODES.invalidParams, `Invalid id: ${invalid}`);
+}
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -105,6 +142,8 @@ function notification<N extends HostNotificationName>(name: N, params: HostNotif
  * it, while list-level changes go to all of them.
  */
 export class HostServer {
+  /** Where the host's tools send the requests only a client app can serve. */
+  readonly clientRequests = new ClientRequestRouter();
   private readonly connections = new Set<Connection>();
   private readonly handlers: Handlers;
   private readonly unsubscribe: () => void;
@@ -124,14 +163,21 @@ export class HostServer {
       : () => undefined;
   }
 
-  connect(notify: (notification: HostNotification) => void): HostServerConnection {
-    const connection: Connection = { subscriptions: new Set(), notify };
+  connect(send: (message: HostServerOutgoing) => void): HostServerConnection {
+    const connection: Connection = {
+      subscriptions: new Set(),
+      notify: send,
+      peer: this.clientRequests.attach(send),
+    };
     this.connections.add(connection);
     return {
       handle: request => this.handle(request, connection),
+      receive: response => connection.peer.receive(response),
       close: () => {
         connection.subscriptions.clear();
         this.connections.delete(connection);
+        connection.peer.detach();
+        void this.runtime.uploads?.abortOwner(connection);
       },
     };
   }
@@ -140,6 +186,7 @@ export class HostServer {
   dispose(): void {
     this.unsubscribe();
     this.unwatchAccount();
+    for (const connection of this.connections) connection.peer.detach();
     this.connections.clear();
   }
 
@@ -176,8 +223,20 @@ export class HostServer {
 
   private createHandlers(): Handlers {
     const runtime = this.runtime;
+    const control = hostControlHandlers(this.control);
     return {
-      ...hostControlHandlers(this.control),
+      ...control,
+      // A client below 1.6 lists nothing, and one that agreed to a lower minor gets nothing sent.
+      'host/initialize': async (params, connection) => {
+        const info = await control['host/initialize'](params);
+        const offered = info.protocol.minor >= CLIENT_REQUESTS_SINCE_MINOR ? (params.clientCapabilities ?? []) : [];
+        connection.peer.declare(offered);
+        return info;
+      },
+      'client/focus': (_params, connection) => {
+        connection.peer.focus();
+        return {};
+      },
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {
@@ -263,9 +322,93 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
-      'model/list': async ({ force }) => ({ models: await runtime.listModels(force ?? false) }),
+      'model/list': async ({ force, scope }) => ({
+        models:
+          scope === 'webChat'
+            ? await runtime.listWebChatModels(force === true)
+            : await runtime.listModels(force ?? false),
+      }),
       'draft/defaults': async () => ({ defaults: await runtime.draftDefaults() }),
       'taskDecision/list': async () => ({ decisions: await runtime.listTaskDecisions() }),
+      'session/configure': async ({ sessionId, patch }) => {
+        requireIds(sessionId);
+        const summary = await runtime.configureSession(sessionId, patch);
+        if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
+        return { summary };
+      },
+      'turn/continue': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.continueReply(sessionId);
+      },
+      'turn/edit': ({ sessionId, messageId, text }) => {
+        requireIds(sessionId);
+        return runtime.editMessage(sessionId, messageId, text);
+      },
+      'turn/regenerate': ({ sessionId, messageId }) => {
+        requireIds(sessionId);
+        return runtime.regenerateReply(sessionId, messageId);
+      },
+      ...this.attachmentHandlers(),
+    };
+  }
+
+  private attachmentHandlers(): Pick<Handlers, Extract<ServedHostMethod, `attachment/${string}`>> {
+    const runtime = this.runtime;
+    const uploads = () => {
+      if (!runtime.uploads) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'This host keeps no attachments');
+      }
+      return runtime.uploads;
+    };
+    const withStore = <T>(run: () => Promise<T>): Promise<T> => {
+      uploads();
+      return run();
+    };
+    return {
+      'attachment/uploadBegin': (request, connection) => uploads().begin(connection, request),
+      'attachment/uploadBeginTruncated': (request, connection) => uploads().begin(connection, request),
+      'attachment/uploadChunk': ({ uploadId, index, data }, connection) =>
+        uploads().chunk(connection, uploadId, index, data),
+      'attachment/uploadCommit': ({ uploadId, sha256 }, connection) => uploads().commit(connection, uploadId, sha256),
+      'attachment/uploadAbort': async ({ uploadId }, connection) => {
+        await uploads().abort(connection, uploadId);
+        return {};
+      },
+      'attachment/read': ({ sessionId, attachmentId }) =>
+        withStore(async () => {
+          requireIds(sessionId, attachmentId);
+          const read = await runtime.readAttachment(sessionId, attachmentId);
+          if (!read.ok) {
+            throw new HostMethodError(
+              HOST_ERROR_CODES.attachmentRefused,
+              'That attachment cannot be read as text or an image',
+              {
+                reason: read.reason,
+              } satisfies HostErrorData<'attachmentRefused'>
+            );
+          }
+          return { content: read.content };
+        }),
+      'attachment/discard': ({ sessionId, attachmentId }) =>
+        withStore(async () => {
+          requireIds(sessionId, attachmentId);
+          await runtime.discardAttachment(sessionId, attachmentId);
+          return {};
+        }),
+      'attachment/copyDraft': ({ draftId, sessionId, attachmentIds }) =>
+        withStore(async () => {
+          requireIds(draftId, sessionId, ...attachmentIds);
+          await runtime.copyDraftAttachments(draftId, sessionId, attachmentIds);
+          return {};
+        }),
+      'attachment/discardDraft': ({ draftId }) =>
+        withStore(async () => {
+          requireIds(draftId);
+          await runtime.discardDraftAttachments(draftId);
+          return {};
+        }),
+      'attachment/fromMedia': ({ sessionId, ref }) => withStore(() => runtime.attachStoredImage(sessionId, ref)),
+      'attachment/fromPath': ({ sessionId, path }) => withStore(() => runtime.attachFilePath(sessionId, path)),
     };
   }
 

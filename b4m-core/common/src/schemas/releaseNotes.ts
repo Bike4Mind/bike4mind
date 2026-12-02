@@ -70,7 +70,7 @@ export type ReleaseNotesJobPayload = z.infer<typeof ReleaseNotesJobPayloadSchema
 
 export const ReleaseNotesConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  modelId: z.string().default('gpt-4o-mini'),
+  modelId: z.string().default('gpt-6-luna'),
   embargoHours: z.number().min(0).max(168).default(12),
   // Case-insensitive terms that must never reach customer-facing copy.
   denylist: z.array(z.string()).default([]),

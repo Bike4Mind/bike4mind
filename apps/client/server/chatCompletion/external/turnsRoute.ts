@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
+  setFreeTierDailyCreditHeaders,
   createSessionTurnContract,
   formatSSEError,
   formatZodError,
@@ -53,6 +54,7 @@ import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premi
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { checkClientVersion } from '@bike4mind/server-utils/middlewares/clientVersionGate';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
 import { createMethodGuard } from '@bike4mind/server-utils/utils/allowedMethods';
 import {
   getDefaultChatCompletionOptions,
@@ -256,7 +258,13 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       await assertSpendNotFrozen(spendFreezeSubjectForRequest(caller, billingOrganizationId ?? null), {
         db: { spendFreezes: spendFreezeRepository },
       });
-      await checkFreeTierDailySpendCap({ user, billingOrganizationId, usageEventRepository, logger });
+      const dailyAllowance = await checkFreeTierDailySpendCap({
+        user,
+        billingOrganizationId,
+        usageEventRepository,
+        logger,
+      });
+      setFreeTierDailyCreditHeaders(res, dailyAllowance);
       // Held until the quest settles: this request runs the work, unlike the queued web send.
       quota = await admitRequestCompletion(caller, { holdSlot: true });
       const fileInputsAllowed = fileInputsAllowedFor(caller);

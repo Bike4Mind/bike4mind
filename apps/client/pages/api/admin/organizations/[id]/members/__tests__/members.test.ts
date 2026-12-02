@@ -57,6 +57,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   userApiKeyRepository: {},
   groupRepository: {},
+  inviteRepository: {},
   dataLakeRepository: {},
   dataLakeAccessGrantRepository: {},
   withTransaction: async (fn: () => Promise<unknown>) => {
@@ -126,6 +127,7 @@ beforeEach(() => {
   mocks.revokeAccess.mockImplementation(async () => ({
     organization: buildOrg({ users: [] }),
     revokedOrgBilledApiKeyIds: ['key-1'],
+    transferredPageCount: 2,
   }));
   mocks.audit.mockResolvedValue({});
   mocks.keptShares.mockResolvedValue(0);
@@ -287,7 +289,7 @@ describe('DELETE /api/admin/organizations/[id]/members/[userId]', () => {
         target: expect.objectContaining({ kind: 'user', id: USER }),
         organizationId: ORG,
         reason: 'Left the team',
-        details: { organizationName: 'Acme', role: 'manager', revokedOrgBilledKeys: 1 },
+        details: { organizationName: 'Acme', role: 'manager', revokedOrgBilledKeys: 1, transferredPages: 2 },
       })
     );
     expect(mocks.keptShares).toHaveBeenCalledWith(USER, expect.objectContaining({ id: ORG }), expect.anything());

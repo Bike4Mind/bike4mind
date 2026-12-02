@@ -1,4 +1,5 @@
 import {
+  answerHostRequest,
   HOST_ERROR_CODES,
   HostConnectError,
   HostRequestError,
@@ -8,8 +9,10 @@ import {
   isHostResponse,
   parseHostMessage,
   type HostMessage,
+  type HostRequest,
   type HostCloseReason,
   type HostNotification,
+  type HostRequestHandler,
   type HostTransport,
 } from '@shared/hostProtocol';
 import type { HostServer } from './HostServer';
@@ -31,18 +34,29 @@ const closedError = (method: string) =>
 
 /**
  * A transport to a HostServer in the same process. Every message is serialised and parsed as
- * a wire message would be, both ways.
+ * a wire message would be, both ways, the host's own requests and the answers to them included.
  */
 export function createInProcessTransport(server: Pick<HostServer, 'connect'>, reportError: (error: unknown) => void) {
   const listeners = new Set<(notification: HostNotification) => void>();
   const closeListeners = new Set<(reason: HostCloseReason) => void>();
+  let requestHandler: HostRequestHandler | null = null;
   let nextId = 1;
   let closed = false;
+
+  const answer = async (request: HostRequest) => {
+    const response = overTheWire(await answerHostRequest(requestHandler, request));
+    if (closed || !isHostResponse(response)) return;
+    connection.receive(response);
+  };
 
   const connection = server.connect(outgoing => {
     try {
       const message = overTheWire(outgoing);
-      if (!isHostNotification(message)) throw new Error('The host sent a non-notification message unprompted');
+      if (isHostRequest(message)) {
+        void answer(message).catch(reportError);
+        return;
+      }
+      if (!isHostNotification(message)) throw new Error('The host sent a response no request waits for');
       for (const listener of listeners) listener(message);
     } catch (error) {
       reportError(error);
@@ -69,6 +83,12 @@ export function createInProcessTransport(server: Pick<HostServer, 'connect'>, re
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    onRequest(handler) {
+      requestHandler = handler;
+      return () => {
+        if (requestHandler === handler) requestHandler = null;
+      };
+    },
     onClose(listener) {
       closeListeners.add(listener);
       return () => closeListeners.delete(listener);
@@ -77,6 +97,7 @@ export function createInProcessTransport(server: Pick<HostServer, 'connect'>, re
       if (closed) return;
       closed = true;
       listeners.clear();
+      requestHandler = null;
       connection.close();
       const notify = [...closeListeners];
       closeListeners.clear();

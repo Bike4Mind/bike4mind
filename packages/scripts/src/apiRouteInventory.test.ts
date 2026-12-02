@@ -7,6 +7,7 @@ import {
   formatCallerPath,
   isFallbackRoute,
   isInsideRepo,
+  isOverlayCallerPath,
   matchCallerPath,
   reexportedDefault,
   renderInventoryMarkdown,
@@ -274,6 +275,15 @@ describe('matchCallerPath', () => {
 
   it('does not let a parameter stand in for a static segment', () => {
     expect(match(`\`/api/\${kind}\``)).toEqual(['/api/[...unmatched]']);
+  });
+
+  it('recognises a call to an overlay route by its premium- prefix', () => {
+    const overlay = (text: string) => isOverlayCallerPath(extractApiPaths('c.ts', text)[0]);
+    expect(overlay(`'/api/premium-example/status'`)).toBe(true);
+    expect(overlay(`\`/api/premium-example/\${id}\``)).toBe(true);
+    expect(overlay(`'/api/premium'`)).toBe(false);
+    expect(overlay(`'/api/admin/premium-example'`)).toBe(false);
+    expect(overlay(`\`/api/\${kind}/status\``)).toBe(false);
   });
 });
 

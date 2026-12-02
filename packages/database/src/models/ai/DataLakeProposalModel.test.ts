@@ -44,6 +44,44 @@ describe('DataLakeProposalRepository', () => {
     await DataLakeProposalModel.ensureIndexes();
   });
 
+  describe('countDecisionsByHost', () => {
+    const rule = async (
+      url: string,
+      status: 'approved' | 'declined',
+      overrides: Partial<CreateDataLakeProposalInput> = {}
+    ) => {
+      const row = await create({ sourceUrl: url, canonicalSourceKey: url, ...overrides });
+      await repo.claimForReview(row.id, review({ status }));
+    };
+
+    it('counts approved and declined research proposals per host, merging www and case', async () => {
+      await rule('https://medium.com/a', 'declined');
+      await rule('https://www.Medium.com/b', 'declined');
+      await rule('https://user:pw@medium.com:8443/c?x=1', 'approved');
+      await rule('https://other.org/a', 'approved');
+
+      expect(await repo.countDecisionsByHost('lake-1')).toEqual({
+        'medium.com': { approved: 1, declined: 2 },
+        'other.org': { approved: 1, declined: 0 },
+      });
+    });
+
+    it('ignores pending rows, other lakes, other producers and rule-admitted rows', async () => {
+      await create({ sourceUrl: 'https://pending.com/a', canonicalSourceKey: 'https://pending.com/a' });
+      await rule('https://elsewhere.com/a', 'declined', { dataLakeId: 'lake-2' });
+      await rule('https://manual.com/a', 'declined', {
+        provenance: { producer: 'manual', retrievedAt: new Date('2026-08-01T00:00:00Z') },
+      });
+      await rule('https://auto.com/a', 'approved', {});
+      await DataLakeProposalModel.updateOne(
+        { sourceUrl: 'https://auto.com/a' },
+        { $set: { autoAdmission: { configId: 'config-1', trustedDomain: 'auto.com' } } }
+      );
+
+      expect(await repo.countDecisionsByHost('lake-1')).toEqual({});
+    });
+  });
+
   it('creates every proposal pending, whatever a caller hoped for', async () => {
     const created = await create();
 

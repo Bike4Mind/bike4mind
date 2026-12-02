@@ -2,7 +2,12 @@ import { useMemo, useState } from 'react';
 import { Button, Dropdown, Menu, MenuButton, MenuItem, Stack, Typography } from '@mui/joy';
 import AddIcon from '@mui/icons-material/Add';
 import { useQuery } from '@tanstack/react-query';
-import { PREDEFINED_USER_TAGS, hasAdminPermission } from '@bike4mind/common';
+import {
+  CREDITS_PAGE_READ,
+  PREDEFINED_USER_TAGS,
+  hasAdminPermission,
+  meetsAdminPermissionRequirement,
+} from '@bike4mind/common';
 import { useGetUserTags } from '@client/app/hooks/data/user';
 import { useGetAllOrganizations } from '@client/app/utils/organizationAPICalls';
 import { OAUTH_CLIENTS_QUERY_KEY, fetchOAuthClients } from '@client/app/utils/oauthClientAPICalls';
@@ -166,9 +171,15 @@ export function UsersToolbar({
     return { key: 'signupClient', label: 'Signed up via', options };
   }, [oauthClients.data, oauthClients.isLoading, params.signupClient]);
 
+  // The server refuses the Plan filter without the subscription read; a plan from a link stays removable.
+  const offersPlan = meetsAdminPermissionRequirement(currentUser, CREDITS_PAGE_READ) || params.plan !== undefined;
   const singleFilters = useMemo<SingleFilter[]>(
-    () => [...SINGLE_FILTERS, ...(roleFilter ? [roleFilter] : []), ...(signupClientFilter ? [signupClientFilter] : [])],
-    [roleFilter, signupClientFilter]
+    () => [
+      ...SINGLE_FILTERS.filter(filter => filter.key !== 'plan' || offersPlan),
+      ...(roleFilter ? [roleFilter] : []),
+      ...(signupClientFilter ? [signupClientFilter] : []),
+    ],
+    [offersPlan, roleFilter, signupClientFilter]
   );
 
   const organizationOptions = useMemo<FilterChipOption[]>(

@@ -1,16 +1,5 @@
 import { Logger } from '@bike4mind/observability';
 import mongoose, { ConnectOptions } from 'mongoose';
-import {
-  getDocumentDBCertificate,
-  isDocumentDBConnection,
-  addCertificateToUri,
-} from '../certs/documentdb-cert-manager';
-import { USE_DOCUMENTDB } from './documentdb-compat';
-
-export const DOCUMENTDB_DEPRECATION_WARNING =
-  'AWS DocumentDB support is deprecated and will be removed in a future release. ' +
-  'Migrate to MongoDB Atlas or MongoDB Community 7 or later.';
-let documentDBDeprecationWarned = false;
 
 /**
  * Sleep utility for retry delays
@@ -161,37 +150,21 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     return true;
   }
 
-  if (!documentDBDeprecationWarned && (isDocumentDBConnection(url) || USE_DOCUMENTDB())) {
-    documentDBDeprecationWarned = true;
-    logger.warn(DOCUMENTDB_DEPRECATION_WARNING);
-  }
-
-  // Check if this is a DocumentDB connection and handle certificate
-  let connectionUrl = url;
-  if (isDocumentDBConnection(url)) {
-    logger.info('Detected DocumentDB connection, setting up TLS certificate');
-    const { certPath, certExists } = getDocumentDBCertificate();
-    if (!certExists) {
-      logger.info(`Created DocumentDB certificate at ${certPath}`);
-    }
-    connectionUrl = addCertificateToUri(url, certPath);
-  }
-
   // Allow pool size to be configured via environment variable for better local dev performance
   const maxPoolSize = process.env.MONGODB_MAX_POOL_SIZE ? parseInt(process.env.MONGODB_MAX_POOL_SIZE, 10) : 2;
 
   const options: ConnectOptions = {
-    // Causes indexes to be built automatically. This is the default, but
-    // here we make it explicit:
-    autoIndex: true,
+    // sst.config.ts sets the flag on stages whose deploy runs the DatabaseMigrator, which builds every
+    // collection and index (apps/workers/src/database/manageDatabase.ts), so connecting skips them.
+    ...(process.env.MONGODB_MIGRATOR_BUILDS_INDEXES === 'true'
+      ? { autoIndex: false, autoCreate: false }
+      : { autoIndex: true }),
     minPoolSize: isServerlessRuntime() ? 0 : 1,
     // One connection per request is likely enough; 2 may be more than needed.
     maxPoolSize,
     // Expire stale sockets for every serverless deployment, including Atlas.
     // Long-running processes retain the driver default; an explicit 0 disables expiry.
-    ...((isServerlessRuntime() ||
-      isDocumentDBConnection(url) ||
-      process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
+    ...((isServerlessRuntime() || process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
       maxIdleTimeMS: parseInt(process.env.MONGODB_MAX_IDLE_TIME_MS || String(SERVERLESS_IDLE_TIME_MS), 10),
     }),
     // Connection timeout settings to handle Lambda cold starts and network issues
@@ -199,8 +172,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     connectTimeoutMS: 30000, // 30s to establish initial connection
     socketTimeoutMS: 45000, // 45s for socket operations
     // Retry settings for transient failures
-    // DocumentDB doesn't support retryable writes, so disable for DocumentDB connections
-    retryWrites: !isDocumentDBConnection(url),
+    retryWrites: true,
     retryReads: true,
     ...overrides,
   };
@@ -217,7 +189,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
         await sleep(delay);
       }
 
-      await mongoose.connect(connectionUrl, options);
+      await mongoose.connect(url, options);
       if (attempt > 0) {
         logger.info(`MongoDB connection succeeded on retry ${attempt}`);
       }

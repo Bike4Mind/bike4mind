@@ -203,10 +203,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   }),
   getSettingsByNames: vi.fn().mockResolvedValue({}),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 vi.mock('../apiKeyService', () => ({
   getEffectiveApiKey: vi.fn(),
   getEffectiveLLMApiKeys: vi.fn(),
   sharedAdminKeyProviders: vi.fn(),
+  userKeyProviders: vi.fn(() => new Set()),
   // Consumed by resolveToolAvailability (toolAvailability.ts), threaded through
   // ChatCompletionProcess into ToolBuilder.buildTools - default to "not configured" so
   // resolveToolAvailability computes real (all-false) values instead of hitting its
@@ -230,6 +232,16 @@ const mockedUsdToCredits = vi.mocked(usdToCredits);
 const mockedUsdToCreditsStochastic = vi.mocked(usdToCreditsStochastic);
 const mockedGetSettingsValue = vi.mocked(getSettingsValue);
 const mockedGetSettingsMap = vi.mocked(getSettingsMap);
+// Sets string admin settings read through getSettingsValue, keeping other keys' wiring; restored after the test.
+const setAdminSettingValues = (values: Record<string, string>) => {
+  const prev = mockedGetSettingsValue.getMockImplementation();
+  mockedGetSettingsValue.mockImplementation(((key: string, settings: Record<string, string>) =>
+    key in values ? values[key] : prev?.(key as never, settings)) as typeof getSettingsValue);
+  onTestFinished(() => {
+    if (prev) mockedGetSettingsValue.mockImplementation(prev);
+    else mockedGetSettingsValue.mockReset();
+  });
+};
 // Turns on boolean admin flags that ChatCompletionProcess reads through getSettingsValue, keeping
 // whatever the test already wired for other keys; restored when the test finishes.
 const enableAdminFlags = (...keys: string[]) => {
@@ -1616,6 +1628,36 @@ describe('ChatCompletionProcess', () => {
           executedModel: 'cheap-model',
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
+      });
+
+      const offPeakStart = { startedAt: Date.parse('2026-12-05T12:00:00Z') };
+      // listUsd: 50 output tokens and the larger of the reported input and the 80-token estimate, at the list rate.
+      it.each([
+        ['at the off-peak instants its reported turn ran', 100, offPeakStart, 0.0025, 0.5],
+        ['at the list rate when its reported turn is untimed', 100, {}, 0.0025, 1],
+        ['off-peak when it reports no more input than the estimate', 40, offPeakStart, 0.0023, 0.5],
+      ])('prices an aborted turn %s', async (_label, reportedInput, timing, listUsd, multiplier) => {
+        const { body, usageEventsRecord } = await arrange(false);
+        const [requested] = (await mockedGetAvailableModels()) as unknown as ModelInfo[];
+        const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+        mockedGetAvailableModels.mockResolvedValue([{ ...requested, offPeak }] as never);
+        mockedGetLlmByModel.mockReturnValue({
+          complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+            const turnUsage = [{ inputTokens: reportedInput, outputTokens: 50, ...timing }];
+            await cb(['Hi!'], { inputTokens: reportedInput, outputTokens: 50, turnUsage });
+            const abort = new Error('The operation was aborted');
+            abort.name = 'AbortError';
+            throw abort;
+          }),
+          getModelInfo: vi.fn(),
+          currentModel: '',
+        } as never);
+
+        await service.process({ body, logger: mockLogger });
+
+        expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+        expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(listUsd * multiplier, 9);
+        expect(usageEventsRecord.mock.calls[0][0].rates).toMatchObject({ offPeakMultiplier: multiplier });
       });
 
       it('holds credits at the same amount an unrestricted caller of the requested model is held', async () => {
@@ -10366,6 +10408,10 @@ describe('ChatCompletionProcess', () => {
       // Lakes the draft-inclusive ATTACHMENT scope reaches. Unset leaves that memo unseeded, so it
       // resolves no lake beyond the retrieval scope and the offer gate never re-reads.
       attachmentLakes?: unknown[];
+      // Resolved lake entries for the access memo (empty by default).
+      lakes?: unknown[];
+      // Seeds the per-turn follow memo; unset leaves the resolver to run against mockDb.
+      followedLakeIds?: string[];
     }) => {
       mockSession.knowledgeIds = opts.knowledgeIds ?? [];
       mockSession.retrievalTags = opts.retrievalTags ?? [];
@@ -10397,7 +10443,7 @@ describe('ChatCompletionProcess', () => {
         dataLakeTags: opts.dataLakeTags ?? [],
         dataLakeTagPrefixes: [],
         scopedTagPrefixes: [],
-        lakes: [],
+        lakes: opts.lakes ?? [],
         admittedPreauthorizedTags: new Set(opts.admittedPreauthorizedTags ?? []),
         ...(opts.excludedByAccessCount !== undefined ? { excludedByAccessCount: opts.excludedByAccessCount } : {}),
       };
@@ -10410,6 +10456,8 @@ describe('ChatCompletionProcess', () => {
           admittedPreauthorizedTags: new Set(),
         };
       }
+      (service as unknown as { followedLakeIdsPromise?: Promise<string[] | undefined> }).followedLakeIdsPromise =
+        'followedLakeIds' in opts ? Promise.resolve(opts.followedLakeIds) : undefined;
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
 
       if (opts.fabPromptMessages || opts.fabFileNotices) {
@@ -10496,6 +10544,9 @@ describe('ChatCompletionProcess', () => {
       const attachedFileIds =
         (buildToolsSpy.mock.instances[0] as unknown as { deps: { attachedFileIds?: string[] } })?.deps
           .attachedFileIds ?? [];
+      const followedLakeIdsDep = (
+        buildToolsSpy.mock.instances[0] as unknown as { deps?: { followedLakeIds?: string[] } } | undefined
+      )?.deps?.followedLakeIds;
       const savedQuest = vi.mocked(mockDb.quests.update).mock.calls.at(-1)?.[0] as {
         promptMeta?: { retrieval?: unknown; offeredTools?: string[] };
       };
@@ -10505,6 +10556,7 @@ describe('ChatCompletionProcess', () => {
 
       return {
         attachedFileIds,
+        followedLakeIdsDep,
         enabledToolsArg,
         getAccessibleFiles,
         contextAndSystemMessages,
@@ -10934,6 +10986,52 @@ describe('ChatCompletionProcess', () => {
             retrievalTags: ['datalake:not-mine'],
           });
           expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: [] });
+        });
+
+        describe('unfollowed public lakes', () => {
+          const lakeEntry = (id: string, publicOnlyReach?: true) => ({
+            id,
+            name: id,
+            slug: id,
+            datalakeTag: `datalake:${id}`,
+            fileTagPrefix: `${id}:`,
+            membership: { kind: 'owned', datalakeTag: `datalake:${id}`, fileTagPrefix: `${id}:`, creatorUserId: 'x' },
+            source: 'dynamic',
+            ...(publicOnlyReach ? { publicOnlyReach } : {}),
+          });
+          const access = {
+            dataLakeTags: ['datalake:mine', 'datalake:pub'],
+            lakes: [lakeEntry('mine'), lakeEntry('pub', true)],
+          };
+
+          it('leaves an unfollowed public lake out of the seed when the session names no lake', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine'] });
+            expect(followedLakeIdsDep).toEqual([]);
+          });
+
+          it('keeps an unfollowed public lake the session names', async () => {
+            const { retrieval } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: ['datalake:pub'],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:pub'] });
+          });
+
+          it('records every lake and hands the tools no follow set when the gate is off', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: undefined,
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine', 'datalake:pub'] });
+            expect(followedLakeIdsDep).toBeUndefined();
+          });
         });
 
         // #3055: excludedLakes travels with the same seed as lakeScope. These pin the presence
@@ -16118,6 +16216,7 @@ describe('prompt moderation', () => {
     mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
     vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'federated' });
     enableAdminFlags('ModerationEnabled');
 
     await service.process({ body: startParams, logger: mockLogger });
@@ -16130,12 +16229,45 @@ describe('prompt moderation', () => {
     expect(federatedSharedKeyProviders(chatKeys!)).toEqual({ openai: true, anthropic: false });
   });
 
+  it('keeps chat on the static key while openaiCredentialMode is static, even with the capability deployed', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const effectiveKeys = { openai: 'demo-key' };
+    mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
+    vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'static' });
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    const chatKeys = mockedGetLlmByModel.mock.calls.at(-1)?.[0];
+    expect(chatKeys).toEqual(effectiveKeys);
+    expect(federatedSharedKeyProviders(chatKeys!)).toEqual({ openai: false, anthropic: false });
+  });
+
+  it.each([
+    ['federated', { openai: false, anthropic: true }],
+    ['static', { openai: false, anthropic: false }],
+  ] as const)('wires anthropicCredentialMode=%s to the anthropic key only', async (mode, expected) => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const effectiveKeys = { openai: 'demo-key', anthropic: 'demo-anthropic-key' };
+    mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
+    vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: true });
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ anthropicCredentialMode: mode, openaiCredentialMode: 'static' });
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    const chatKeys = mockedGetLlmByModel.mock.calls.at(-1)?.[0];
+    expect(federatedSharedKeyProviders(chatKeys!)).toEqual(expected);
+  });
+
   it('retains the primary chat federation provenance when attempting a fallback', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
     const effectiveKeys = { openai: 'demo-key' };
     mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
     vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'federated' });
     mockedShouldTriggerFallback.mockReturnValue(true);
     mockedIsOverloadedError.mockReturnValue(false);
     const backend = mockedGetLlmByModel.getMockImplementation()?.(effectiveKeys, { logger: mockLogger });

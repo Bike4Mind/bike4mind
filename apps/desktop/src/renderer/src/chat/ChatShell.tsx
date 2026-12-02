@@ -1,4 +1,4 @@
-import { isLinkedChatBusy } from '@shared/webLinkedChat';
+import { isLinkedChatBusy, isLinkedWebSession } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -12,7 +12,14 @@ import { useTheme } from '@mui/joy/styles';
 import type { AttentionOpenEvent } from '@shared/attention';
 import type { AuthState } from '@shared/auth';
 import { DEFAULT_PROMPT_CACHE_TTL, type PromptCacheTtl } from '@bike4mind/common';
-import type { ChatArtifact, ChatModelOption, ChatSessionMode, ChatSessionSummary } from '@shared/chat';
+import type {
+  ChatArtifact,
+  ChatArtifactSummary,
+  ChatArtifactView,
+  ChatModelOption,
+  ChatSessionMode,
+  ChatSessionSummary,
+} from '@shared/chat';
 import type { StudioMediaKind } from '@shared/studio';
 import { promptHistory } from '@shared/threadRewind';
 import type { SkillMarketListingRef } from '@shared/skillMarket';
@@ -30,6 +37,8 @@ import { hostChat } from '../host/hostChat';
 import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sessionCapabilities';
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
+import { useHostSendBlock } from '../host/useHostSendBlock';
+import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
@@ -39,7 +48,9 @@ import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
 import { alertableSessions, needsYouBadgeCount } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
-import { ArtifactLibraryPanel } from './ArtifactLibraryPanel';
+import { artifactAttachment } from './artifactLibrary';
+import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
+import { useArtifactCounts } from './rail/useArtifactsFeed';
 import { MissionControl } from './missionControl/MissionControl';
 import { useMissionControlActions } from './missionControl/useMissionControlActions';
 import { BlankChat, BlankChatGreeting } from './BlankChat';
@@ -158,6 +169,7 @@ import { useVideoJobs, VideoJobsContext } from './useVideoJobs';
 import { ArtifactBrowserContext, openArtifactInSessionBrowser } from './ArtifactCard';
 import { WebLinkContext } from './WebResults';
 import { useConversation, useModelCatalog, useSessionStatusFeed, useSessions, type SessionPlacement } from './useChat';
+import { useWebChatModelCatalog } from './useWebChatModelCatalog';
 import { useSidebarSections } from './useSidebarSections';
 import { usePromptSuggestion } from './usePromptSuggestion';
 import { useFileDrop } from './useFileDrop';
@@ -195,6 +207,7 @@ import { useNeedsYouAlerts } from './orchestrator/useNeedsYouAlerts';
 import { SidebarSyncHints } from './SyncHints';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
+import { ipcErrorDetail } from './ipcErrorDetail';
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -256,7 +269,7 @@ function SessionHeader({ title, onRename }: { title: string; onRename: (title: s
  * What the main pane is showing. One value rather than a flag per screen, so the screens
  * cannot both be up and nothing has to remember to shut the other one.
  */
-type ChatScreen = 'conversation' | 'artifacts' | 'mission-control' | 'customize' | 'skill-market' | 'models';
+type ChatScreen = 'conversation' | 'mission-control' | 'customize' | 'skill-market' | 'models';
 
 /**
  * The rail's account slot, given the turn dot and the screens this shell owns.
@@ -289,8 +302,7 @@ interface AddFolderAlert {
 
 /** A danger alert: `lead`, plus the main-side reason with Electron's IPC wrapper stripped, when there is one. */
 function failure(lead: string, error: unknown): AddFolderAlert {
-  const reason = error instanceof Error ? error.message : String(error);
-  const detail = reason.replace(/^Error invoking remote method '[^']*': (?:Error(?:: |$))?/, '');
+  const detail = ipcErrorDetail(error);
   return { text: detail ? `${lead}: ${detail}` : lead, color: 'danger' };
 }
 
@@ -332,6 +344,7 @@ export function ChatShell({
     clearCodeError,
     remove,
     togglePin,
+    setOrchestratorLabel,
     toggleArchived,
     rename,
     renameError,
@@ -462,6 +475,15 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const noLocal = localMode ? noLocalModels(catalog) : null;
+  // A remote host is signed in to this environment (HostLink checks it), so it offers the same
+  // hosted models; this machine's local engine is not one it can run.
+  // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
+  const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
+  const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  const pickerCatalog = useMemo(() => {
+    const base = linkedWebChat ? webChatCatalog : catalog;
+    return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
+  }, [capabilities.models, catalog, linkedWebChat, webChatCatalog]);
   const modelServers = useModelServers();
   const savedServers = useMemo(() => modelServers?.filter(server => !server.local), [modelServers]);
   const {
@@ -507,6 +529,10 @@ export function ChatShell({
   const inSessionPlace = isSessionPlace(place);
   const inLibrary = place === 'library';
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const inArtifacts = place === 'artifacts';
+  const [artifactsFilter, setArtifactsFilter] = useState<ArtifactsFilter>({ origin: 'all', type: null });
+  // Bumped by the place's refresh button: the grid and the sidebar counts re-read together.
+  const [artifactsReload, setArtifactsReload] = useState(0);
   const [studioRegion, studioWidth] = useElementWidth();
   const studioContainer = useRef<HTMLDivElement | null>(null);
   const setStudioRegion = useCallback(
@@ -517,6 +543,12 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const artifactCounts = useArtifactCounts(
+    studioAccountKey,
+    artifactsReload,
+    inArtifacts && auth?.status === 'signed-in',
+    window.b4m.chat
+  );
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -534,7 +566,9 @@ export function ChatShell({
   const [terminalSessions, setTerminalSessions] = useState(readTerminalOpenSessions);
   // Which conversation last asked for the keyboard to go to its terminal; see TerminalPanel.
   const [terminalFocus, setTerminalFocus] = useState<{ sessionId: string; seq: number } | null>(null);
-  const draft = useAttachmentDraft(capabilities.desktopChat ? activeId : null);
+  // Keyed on the session alone: a host that blips to reconnecting drops the capability for a
+  // moment, and that must not clear what is staged or in flight. The controls are gated instead.
+  const draft = useAttachmentDraft(activeId, activeHost);
   const nextPrompt = usePromptSuggestion(ipcSessionId);
   const blankChatId =
     screen === 'conversation' &&
@@ -737,7 +771,7 @@ export function ChatShell({
     },
     [draft]
   );
-  const drop = useFileDrop(onFilesDropped, !!activeId && capabilities.desktopChat);
+  const drop = useFileDrop(onFilesDropped, !!activeId && capabilities.attachments);
 
   /**
    * Whether the conversation's model is known NOT to read images.
@@ -830,9 +864,14 @@ export function ChatShell({
       ? `${modelOption.name} cannot read images. Pick a model that can, or remove the image before sending.`
       : null
   );
-  const blockedReason = block.reason;
+  const hostBlock = useHostSendBlock(activeHost);
+  const blockedReason = block.reason ?? hostBlock.reason;
   const blockedAction =
-    block.action === 'open-models' ? { label: 'Open Models', onClick: () => setScreen('models') } : null;
+    block.action === 'open-models'
+      ? { label: 'Open Models', onClick: () => setScreen('models') }
+      : block.reason
+        ? null
+        : hostBlock.action;
   const reloadCatalog = catalog.reload;
   const blockedNotice =
     noLocal?.fix === 'start-ollama' ? (
@@ -976,7 +1015,6 @@ export function ChatShell({
     session: orchestrationSession,
     hasAgents,
     hasArchivedAgents,
-    orchestrateCapable,
   });
   const orchestrating = orchestratorPrefs.surface === 'orchestrate' && agentsSurfaceAvailable;
   // Presenter mode redacts the stage (orchestrator/presenter.ts). Around it, the header names the root as
@@ -1136,14 +1174,17 @@ export function ChatShell({
       const closeup =
         edit.closeup && readsImages
           ? (
-              await window.b4m.chat.addAttachments(modelSessionId, [
-                { source: 'bytes', name: edit.closeup.name, mediaType: 'image/png', data: edit.closeup.bytes },
-              ])
+              await window.b4m.chat.addAttachments(
+                activeHost,
+                modelSessionId,
+                [{ source: 'bytes', name: edit.closeup.name, mediaType: 'image/png', data: edit.closeup.bytes }],
+                crypto.randomUUID()
+              )
             ).attachments
           : [];
       return sendToConversation(edit.text, closeup, [edit.note(closeup.length > 0)]);
     },
-    [sendToConversation, modelSessionId, conversationId, modelOption]
+    [sendToConversation, modelSessionId, conversationId, modelOption, activeHost]
   );
   const dockVisible = orchestratorPrefs.dockOpen && !ambient.settled && !fillWindow.on;
   useEffect(() => {
@@ -1615,6 +1656,42 @@ export function ChatShell({
     },
     [sessionDraft.start, sessionDraft.patch, markSessionStart]
   );
+  /**
+   * "Open in chat" from the Artifacts place. A desktop artifact made in a session this app still
+   * lists reopens that session. Anything else (a web artifact, or a session since deleted) starts
+   * a new Chat with the artifact's body attached to the composer as a text file, ready to ask about.
+   * The attachment waits in `pendingArtifactAttachment` until the new draft is the active session,
+   * because the attachment draft is bound to whichever session is active when `add` runs.
+   */
+  const [pendingArtifactAttachment, setPendingArtifactAttachment] = useState<{
+    sessionId: string;
+    artifact: ChatArtifactView;
+  } | null>(null);
+  const openArtifactInChat = useCallback(
+    (artifact: ChatArtifactView, summary: ChatArtifactSummary) => {
+      const origin = summary.desktopSessionId
+        ? sessions.find(session => session.id === summary.desktopSessionId && !session.archived)
+        : undefined;
+      if (origin) {
+        selectSession(origin.id);
+        return;
+      }
+      markSessionStart('new');
+      const created = sessionDraft.start('chat');
+      setMode('chat');
+      setActiveId(created);
+      setScreen('conversation');
+      setPendingArtifactAttachment({ sessionId: created, artifact });
+      setComposerFocus(request => request + 1);
+    },
+    [sessions, selectSession, markSessionStart, sessionDraft.start, setMode]
+  );
+  useEffect(() => {
+    if (!pendingArtifactAttachment || pendingArtifactAttachment.sessionId !== activeId) return;
+    setPendingArtifactAttachment(null);
+    void draft.add([{ source: 'bytes', ...artifactAttachment(pendingArtifactAttachment.artifact) }]);
+  }, [pendingArtifactAttachment, activeId, draft]);
+
   /** The catalog's own entry for an installed model, so the conversation routes to the server it runs on. */
   const modelWith = useCallback(
     (serverId: string, name: string) => {
@@ -1690,6 +1767,33 @@ export function ChatShell({
     [sessions, sessionDraft.start, clearCodeError, markSessionStart]
   );
 
+  /**
+   * A fresh Code draft on `hostId`, opened and focused; with a `directory`, already in that
+   * project, with the worktree toggle following the user's default as the group "+" does.
+   */
+  const startOnHost = useCallback(
+    async (hostId: string, directory?: string) => {
+      clearCodeError();
+      markSessionStart('new');
+      const inWorktree =
+        directory !== undefined &&
+        worktreeByDefault() &&
+        canHoldWorktree(await hostChat.inspectProject(hostId, directory));
+      setScreen('conversation');
+      setMode('code');
+      setActiveId(
+        sessionDraft.start(
+          'code',
+          directory ? { directory, ...(inWorktree && { workspace: true }) } : {},
+          undefined,
+          hostId
+        )
+      );
+      setComposerFocus(request => request + 1);
+    },
+    [sessionDraft.start, clearCodeError, markSessionStart]
+  );
+
   const [deleteSessionId, setDeleteSessionId] = useState<string | null>(null);
   const deleteTarget = useMemo(
     () => (deleteSessionId ? sessions.find(session => session.id === deleteSessionId) : undefined),
@@ -1735,7 +1839,7 @@ export function ChatShell({
             should a switch ever skip the `opening` gate that unmounts this today. */}
             <ImageMenuProvider
               key={activeId ?? 'none'}
-              onAttach={activeId && capabilities.desktopChat ? draft.attachImage : undefined}
+              onAttach={activeId && capabilities.attachments ? draft.attachImage : undefined}
             >
               {/* A path not found yet is asked again once a turn settles: replies name files before writing them.
               Keyed like the image menu: its answers and an open menu belong to one conversation's folders. */}
@@ -1745,7 +1849,7 @@ export function ChatShell({
                 recheck={conversation.settledTurns}
                 showFile={showFile}
                 selectionEpoch={fileSelectionEpoch}
-                onAttach={activeId && capabilities.desktopChat ? draft.attachFilePath : undefined}
+                onAttach={activeId && capabilities.attachments ? draft.attachFilePath : undefined}
               >
                 <MessageThread
                   // Remounted per conversation, so its window and scroll start over and nothing it
@@ -1819,11 +1923,13 @@ export function ChatShell({
                   // offered on top of it.
                   streaming={turnOpen}
                   onRespond={conversation.respondToApproval}
-                  {...(capabilities.desktopChat && {
-                    onMove: background.moveToBackground,
+                  {...(capabilities.turnRevision && {
                     onContinue: () => void conversation.continueReply(),
                     onEditMessage: conversation.editMessage,
                     onRegenerate: () => void conversation.regenerate(),
+                  })}
+                  {...(capabilities.desktopChat && {
+                    onMove: background.moveToBackground,
                     onReplyToSelection,
                     onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
                   })}
@@ -1958,7 +2064,20 @@ export function ChatShell({
         />
 
         {/* Studio, like web's, carries its own areas and medium rail in the main pane: it has no sidebar. */}
-        {inStudio ? null : inLibrary ? (
+        {inStudio ? null : inArtifacts ? (
+          !collapsed && (
+            <ArtifactsSidebar
+              width={readSidebarWidth()}
+              filter={artifactsFilter}
+              counts={artifactCounts}
+              onChange={filter => {
+                setScreen('conversation');
+                setArtifactsFilter(filter);
+              }}
+              onToggleCollapsed={() => setCollapsed(current => !current)}
+            />
+          )
+        ) : inLibrary ? (
           !collapsed && (
             <LibrarySidebar
               width={readSidebarWidth()}
@@ -1984,12 +2103,16 @@ export function ChatShell({
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSidebarSession}
             onCreate={() => void onCreate()}
-            onOpenArtifacts={() => setScreen('artifacts')}
+            onOpenArtifacts={() => selectPlace('artifacts')}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
             onCreateInSection={sectionId => void onCreateInSection(sectionId)}
+            onNewSessionOnHost={hostId => void startOnHost(hostId)}
+            onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
+            hostListings={hostListings}
             onDelete={setDeleteSessionId}
             onTogglePin={session => void togglePin(session)}
+            onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
             onDownload={session => void exportSession(session)}
@@ -2018,9 +2141,7 @@ export function ChatShell({
       </Box>
 
       {screen !== 'conversation' && updateNotice}
-      {screen === 'artifacts' ? (
-        <ArtifactLibraryPanel onClose={() => setScreen('conversation')} />
-      ) : screen === 'mission-control' ? (
+      {screen === 'mission-control' ? (
         <MissionControl
           sessions={sessions}
           statuses={statuses}
@@ -2070,6 +2191,15 @@ export function ChatShell({
               onOpenStudio={() => setStudioArea('create')}
             />
           }
+        />
+      ) : inArtifacts ? (
+        <ArtifactsMain
+          auth={auth}
+          filter={artifactsFilter}
+          accountKey={studioAccountKey}
+          reload={artifactsReload}
+          onRefresh={() => setArtifactsReload(current => current + 1)}
+          onOpenInChat={openArtifactInChat}
         />
       ) : inAgents ? (
         <AgentsPlace groups={board} onOpen={selectSession} onOpenMissionControl={() => setScreen('mission-control')} />
@@ -2278,6 +2408,7 @@ export function ChatShell({
                     preparing={preparing}
                     background={backgroundJobs}
                     prSummaries={prSummaries}
+                    canStartAgents={orchestrateCapable}
                     layout={orchestratorLayout}
                     onLayoutChange={changeOrchestratorLayout}
                     actions={agentActions}
@@ -2609,6 +2740,7 @@ export function ChatShell({
                 disabledPlaceholder={disabledPlaceholder}
                 streaming={turnOpen}
                 attachments={draft}
+                canAttach={capabilities.attachments}
                 blockedReason={blockedReason}
                 blockedAction={blockedAction}
                 blockedNotice={blockedNotice}
@@ -2666,46 +2798,47 @@ export function ChatShell({
                 skills={skills}
                 mentionSessions={sessions}
                 leading={
-                  capabilities.desktopChat && (
-                    <>
+                  <>
+                    <HostComposerChip hostId={activeHost} />
+                    {capabilities.sessionSettings && (
                       <ApprovalModePill
                         key={`approval:${activeId ?? ''}`}
                         mode={conversation.session?.approvalMode ?? 'ask'}
                         disabled={chatSettingsLocked}
                         onSelect={mode => void conversation.setApprovalMode(mode)}
                       />
-                      {orchestrateCapable && (
-                        <OrchestratePill
-                          on={delegating}
-                          disabled={!activeId}
-                          policy={conversation.session?.orchestrationPolicy}
-                          planner={conversation.session?.model}
-                          models={catalog.models}
-                          onChange={(on, budgetCredits) => void setOrchestrate(on, budgetCredits)}
-                        />
-                      )}
-                    </>
-                  )
+                    )}
+                    {capabilities.desktopChat && orchestrateCapable && (
+                      <OrchestratePill
+                        on={delegating}
+                        disabled={!activeId}
+                        policy={conversation.session?.orchestrationPolicy}
+                        planner={conversation.session?.model}
+                        models={catalog.models}
+                        onChange={(on, budgetCredits) => void setOrchestrate(on, budgetCredits)}
+                      />
+                    )}
+                  </>
                 }
                 footer={indicators =>
-                  capabilities.models ? (
+                  capabilities.sessionSettings ? (
                     <TuneTray
                       disabled={!activeId}
                       trailing={
                         <>
                           <ModelPicker
                             key={`model:${activeId ?? ''}`}
-                            catalog={catalog}
+                            catalog={pickerCatalog}
                             modelId={conversation.session?.model ?? null}
                             disabled={chatSettingsLocked}
                             onSelect={model => void conversation.setModel(model)}
-                            noLocal={noLocal}
-                            local={localMode}
+                            noLocal={capabilities.models && !linkedWebChat ? noLocal : null}
+                            local={capabilities.models && localMode}
                             onOpenModels={() => setScreen('models')}
                             switchCredits={model =>
                               modelSwitchCredits(model, composerUsage.contextTokens ?? 0, cacheTtlFor(model))
                             }
-                            servers={savedServers}
+                            servers={capabilities.models ? savedServers : []}
                             hasHistory={conversation.messages.length > 0}
                             sessionId={activeId}
                           />

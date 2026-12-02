@@ -1,9 +1,10 @@
-import { BaseStorage } from '@bike4mind/utils';
+import type { BaseStorage } from '@bike4mind/utils';
 import type { ILatticeModelRepository } from '../../../latticeService/latticeModelService';
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 import { type ICompletionBackend, type ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import type { DecisionToolRequest } from '../implementation/decide/request';
 import type { Logger } from '@bike4mind/observability';
+import type { UrlProvenance } from './urlProvenance';
 import { GetEffectiveApiKeyAdapters } from '../../../apiKeyService';
 import type { GeneratedImageCounter } from '../../recordGeneratedImages';
 import type { OperationalBillingAdapters } from '../../../billing/recordOperationalUsage';
@@ -123,6 +124,11 @@ export interface ToolContext {
    */
   questId?: string;
   requestConfirmation?: (action: { tool: string; params: Record<string, unknown>; ts: number }) => Promise<void>;
+  /**
+   * The URLs this turn has seen in text the model did not write. When set, web_fetch and edit_image
+   * fetch only those; when absent (hosts that do not track it) they fetch any URL.
+   */
+  urlProvenance?: UrlProvenance;
   slackDestination?: { workspaceId: string; channelId: string; threadTs: string };
   logger: Logger;
   db: GetEffectiveApiKeyAdapters['db'] & {
@@ -387,6 +393,12 @@ export interface ToolContext {
    * field, since there is no principal to vet it against.
    */
   sessionPreauthorizedLakeIds?: string[];
+  /**
+   * Lake ids the caller follows (resolveFollowedLakeIds), resolved once per turn. Present only
+   * while EnableLakeFollow is on; absent filters nothing. A session naming no lake then skips the
+   * public lakes the caller does not follow (dropUnfollowedPublic); a session naming one is unaffected.
+   */
+  followedLakeIds?: string[];
   /**
    * FabFile ids attached to THIS session whose text was actually delivered into this turn's
    * prompt (the `sessionKnowledgeIds` subset that is both NOT deferred to retrieval and NOT

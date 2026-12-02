@@ -2,6 +2,7 @@ import { dataLakeService } from '@bike4mind/services';
 import { dataLakeRepository, dataLakeAccessGrantRepository, dataLakeProposalRepository } from '@bike4mind/database';
 import type {
   AccessContext,
+  DataLakeProposalHostCounts,
   DataLakeProposalStatus,
   IDataLakeProposalDocument,
   LakeAccessSurface,
@@ -23,15 +24,7 @@ export interface ProposalListInput {
   servedLimit?: number;
 }
 
-export async function listLakeProposals(
-  req: Request,
-  lakeId: string,
-  ctx: AccessContext,
-  surface: LakeAccessSurface,
-  parseInput: () => ProposalListInput
-): Promise<IDataLakeProposalDocument[]> {
-  const input = parseInput();
-
+async function assertProposalReviewer(lakeId: string, ctx: AccessContext) {
   const lake = await dataLakeService.assertLakeAccess(lakeId, ctx, {
     db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
   });
@@ -44,6 +37,19 @@ export async function listLakeProposals(
   if (!canManage) {
     throw new ForbiddenError('You do not have permission to review proposals for this data lake');
   }
+  return lake;
+}
+
+export async function listLakeProposals(
+  req: Request,
+  lakeId: string,
+  ctx: AccessContext,
+  surface: LakeAccessSurface,
+  parseInput: () => ProposalListInput
+): Promise<IDataLakeProposalDocument[]> {
+  const input = parseInput();
+
+  const lake = await assertProposalReviewer(lakeId, ctx);
 
   const { servedLimit, ...window } = input;
   const proposals = await dataLakeProposalRepository.listByLake(lake.id, window);
@@ -54,4 +60,13 @@ export async function listLakeProposals(
     await recordLakeRead(req, { lakeIds: [lake.id], fileIds, surface });
   }
   return proposals;
+}
+
+/** Per-host approve and decline counts for the lake's research proposals. Same gates as the queue read. */
+export async function getLakeProposalHostCounts(
+  lakeId: string,
+  ctx: AccessContext
+): Promise<DataLakeProposalHostCounts> {
+  const lake = await assertProposalReviewer(lakeId, ctx);
+  return dataLakeProposalRepository.countDecisionsByHost(lake.id);
 }

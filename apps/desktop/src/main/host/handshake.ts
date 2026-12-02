@@ -27,6 +27,20 @@ const tooOldDesktop = (detail: string): ConnectOutcome => ({
   state: { status: 'failed', failure: { kind: 'protocolMismatch', detail, stderrTail: '' } },
 });
 
+/** A state that waits for the user to install or update the host program. */
+export type HostNeedsUserState = Extract<HostConnectionState, { status: 'needsInstall' | 'needsUpdate' }>;
+
+/**
+ * A connector's rejection when the machine needs the user first: the host program is missing, or
+ * is another version and updating it is the user's call (see HostProvisioner). Never retried.
+ */
+export class HostNeedsUserError extends Error {
+  constructor(readonly state: HostNeedsUserState) {
+    super(`Host is ${state.status}`);
+    this.name = 'HostNeedsUserError';
+  }
+}
+
 /** Maps a connector's failure to what happens next. Transient failures retry; the rest need the user. */
 export function outcomeForFailure(failure: HostConnectFailure): ConnectOutcome {
   switch (failure.kind) {
@@ -50,6 +64,7 @@ export function outcomeForFailure(failure: HostConnectFailure): ConnectOutcome {
 /** Anything a connector or a handshake throws, as an outcome. An unexpected error is a lost link, so it retries. */
 export function outcomeForError(error: unknown): ConnectOutcome {
   if (error instanceof HostConnectError) return outcomeForFailure(error.failure);
+  if (error instanceof HostNeedsUserError) return { retry: false, state: error.state };
   if (error instanceof HostRequestError && error.code === HOST_ERROR_CODES.protocolMismatch) {
     const data = protocolMismatchData.safeParse(error.data);
     if (data.success && data.data.reason === 'client-too-old') {
@@ -78,19 +93,22 @@ export type Handshake = { ok: true; info: HostInfo } | { ok: false; outcome: Con
 /**
  * Runs `host/initialize` on a fresh connection and checks the answer. A host that refuses this
  * client's major, or answers with another one, ends in an outcome that names which side must update.
+ * `clientCapabilities`, when given, lists the client requests this connection serves (since 1.6).
  */
 export async function initializeHost(
   transport: HostTransport,
   client: ClientIdentity,
-  timeoutMs: number
+  timeoutMs: number,
+  clientCapabilities: readonly string[] | null = null
 ): Promise<Handshake> {
+  const params = {
+    ...client,
+    protocol: HOST_PROTOCOL_VERSION,
+    ...(clientCapabilities === null ? {} : { clientCapabilities: [...clientCapabilities] }),
+  };
   let raw: unknown;
   try {
-    raw = await withTimeout(
-      transport.request('host/initialize', { ...client, protocol: HOST_PROTOCOL_VERSION }),
-      timeoutMs,
-      'host/initialize'
-    );
+    raw = await withTimeout(transport.request('host/initialize', params), timeoutMs, 'host/initialize');
   } catch (error) {
     return { ok: false, outcome: outcomeForError(error) };
   }

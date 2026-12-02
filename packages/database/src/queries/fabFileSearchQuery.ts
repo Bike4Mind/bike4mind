@@ -10,7 +10,6 @@ import {
 import { isObjectIdOrHexString } from 'mongoose';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { buildFilenameMarkerRegex } from '@bike4mind/utils/retrievalExclusion';
-import { USE_DOCUMENTDB } from '../utils/documentdb-compat';
 import { buildDataLakeMembershipFilter, buildLacksContentPrefixTagFilter } from './dataLakeLifecycleScope';
 
 /**
@@ -426,13 +425,12 @@ export interface FabFileSearchParams {
      */
     includeSupersessionRulings?: boolean;
   };
-  useDocumentDB?: boolean;
 }
 
 export interface FabFileSearchQuery {
   filter: Record<string, unknown>;
   sort: Record<string, 1 | -1>;
-  collation: { locale: string } | null;
+  collation: { locale: string };
   skip: number;
   limit: number;
   excludeContent?: boolean;
@@ -443,11 +441,10 @@ export interface FabFileSearchQuery {
  * Builds a MongoDB filter object from business parameters.
  * Pure function - no DB calls, no side effects.
  * Handles: stop-words, MIME mapping, regex escaping, ownership conditions,
- *          DocumentDB compat, session-summary exclusion.
+ *          session-summary exclusion.
  */
 export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSearchQuery {
   const { userId, search, filters, pagination, order, options } = params;
-  const useDocumentDB = params.useDocumentDB ?? USE_DOCUMENTDB();
 
   // archivedAt: null excludes files whose data lake is archived (matches null AND
   // missing, so non-data-lake files are unaffected). Keeps archived lake content out
@@ -628,23 +625,14 @@ export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSea
     filter.$and = andConditions;
   }
 
-  // Sort - DocumentDB uses lowercase field for case-insensitive sorting
   const direction = order.direction === 'asc' ? 1 : -1;
-  let sort: Record<string, 1 | -1>;
-  if (order.by === 'fileName' && useDocumentDB) {
-    sort = { fileNameLower: direction };
-  } else {
-    sort = { [order.by]: direction };
-  }
+  const sort: Record<string, 1 | -1> = { [order.by]: direction };
   // Neither `fileName` nor `fileSize` is unique - a lake legitimately holds duplicate uploads, and
   // byte-identical ones tie on both - so skip-paginating either can drop or repeat a file at a page
   // boundary. The `_id` tiebreaker makes them a total order. Unconditional rather than opt-in: this
   // was an opt-in and four listing callers silently did not take it.
   // Free on every path for these two: FabFileSchema declares no `fileName` and no `fileSize` index,
-  // so each is already an unavoidable blocking sort. The one real cost is `fileName` on the
-  // DocumentDB branch, which gives up the addLowercaseField plugin's `{fileNameLower: 1}` index -
-  // taken deliberately, since this find path sets no allowDiskUse (FabFileModel.executeSearch) and
-  // a silently short page is worse than a costly one.
+  // so each is already an unavoidable blocking sort.
   // `createdAt` is the third key this builder accepts and is deliberately EXCLUDED, on measurement
   // rather than assumption: no lake with tied values is known, and it is the only sort key with
   // indexes to lose. If a tied population is ever demonstrated, the remedy is this same line.
@@ -655,7 +643,7 @@ export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSea
   return {
     filter,
     sort,
-    collation: useDocumentDB ? null : { locale: 'en' },
+    collation: { locale: 'en' },
     skip: (pagination.page - 1) * pagination.limit,
     limit: pagination.limit + 1, // +1 for hasMore detection
     excludeContent: options?.excludeContent,

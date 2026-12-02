@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.1.5",
+  "version": "13.2.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -110,6 +110,36 @@
         "default": "./dist/llm/backend.cjs"
       }
     },
+    "./lambdaErrorHandler": {
+      "import": {
+        "types": "./dist/lambdaErrorHandler.d.mts",
+        "default": "./dist/lambdaErrorHandler.mjs"
+      },
+      "require": {
+        "types": "./dist/lambdaErrorHandler.d.cts",
+        "default": "./dist/lambdaErrorHandler.cjs"
+      }
+    },
+    "./settings": {
+      "import": {
+        "types": "./dist/settings.d.mts",
+        "default": "./dist/settings.mjs"
+      },
+      "require": {
+        "types": "./dist/settings.d.cts",
+        "default": "./dist/settings.cjs"
+      }
+    },
+    "./analytics": {
+      "import": {
+        "types": "./dist/analytics.d.mts",
+        "default": "./dist/analytics.mjs"
+      },
+      "require": {
+        "types": "./dist/analytics.d.cts",
+        "default": "./dist/analytics.cjs"
+      }
+    },
     "./escapeRegex": {
       "import": {
         "types": "./dist/escapeRegex.d.mts",
@@ -200,6 +230,16 @@
         "default": "./dist/registrableDomain.cjs"
       }
     },
+    "./emailToken": {
+      "import": {
+        "types": "./dist/emailToken.d.mts",
+        "default": "./dist/emailToken.mjs"
+      },
+      "require": {
+        "types": "./dist/emailToken.d.cts",
+        "default": "./dist/emailToken.cjs"
+      }
+    },
     "./decisionProviders": {
       "import": {
         "types": "./dist/decisionProviders/index.d.mts",
@@ -238,6 +278,16 @@
       "require": {
         "types": "./dist/embeddingProviders/index.d.cts",
         "default": "./dist/embeddingProviders/index.cjs"
+      }
+    },
+    "./embeddingCredentials": {
+      "import": {
+        "types": "./dist/embeddingProviders/credentials.d.mts",
+        "default": "./dist/embeddingProviders/credentials.mjs"
+      },
+      "require": {
+        "types": "./dist/embeddingProviders/credentials.d.cts",
+        "default": "./dist/embeddingProviders/credentials.cjs"
       }
     },
     "./imageProviders": {
@@ -299,7 +349,7 @@
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "generate:webp-wasm": "node scripts/generateWebpDecoderWasm.mjs"

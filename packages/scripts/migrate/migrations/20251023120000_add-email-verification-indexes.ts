@@ -33,21 +33,23 @@ const migration: MigrationFile = {
       }
     };
 
+    // Same spec as the User schema's `index: true`, which built these first on existing databases. A sparse
+    // variant here would leave a fresh database with indexes every later User.createIndexes() conflicts with.
     try {
       // Index for emailVerified field (used for filtering verified/unverified users)
       await createIndexSafely('emailVerified', { background: true });
 
       // Index for emailVerificationToken (used for token lookups)
-      await createIndexSafely('emailVerificationToken', { background: true, sparse: true });
+      await createIndexSafely('emailVerificationToken', { background: true });
 
       // Index for emailVerificationExpires (used for checking token expiration)
-      await createIndexSafely('emailVerificationExpires', { background: true, sparse: true });
+      await createIndexSafely('emailVerificationExpires', { background: true });
 
       // Index for pendingEmailToken (used for email change token lookups)
-      await createIndexSafely('pendingEmailToken', { background: true, sparse: true });
+      await createIndexSafely('pendingEmailToken', { background: true });
 
       // Index for pendingEmailExpires (used for checking email change token expiration)
-      await createIndexSafely('pendingEmailExpires', { background: true, sparse: true });
+      await createIndexSafely('pendingEmailExpires', { background: true });
 
       console.log('✓ All email verification indexes created successfully');
     } catch (error) {

@@ -10,7 +10,7 @@ export const IDP_ISSUER_MISMATCH = 'idp_issuer_mismatch';
 
 /**
  * The Issuer a SAMLResponse names, read before its signature is checked. It only picks which IdP
- * row validates the response: the SAML strategy (setupSamlStrategy in auth.ts) refuses an
+ * row validates the response: the SAML strategy (setupSamlStrategy in passportProviders.ts) refuses an
  * assertion whose signed Issuer differs from that row's, so a forged value here only fails the login.
  */
 export function samlResponseIssuer(samlResponse: unknown): string | undefined {

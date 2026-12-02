@@ -20,6 +20,8 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  HOST_STOPPED_LABEL,
+  HOST_STOPPED_STOP,
   isTurnBudgetStop,
   lastBoundaryIndex,
   RUN_BUDGET_STOP,
@@ -144,6 +146,20 @@ function StopReasonRow({
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
         <Chip size="sm" color="neutral" variant="soft" data-testid="chat-session-expired-chip">
           Paused - sign in again, then continue
+        </Chip>
+        {onContinue && (
+          <Button size="sm" variant="soft" color="primary" onClick={onContinue} data-testid="chat-continue-reply-btn">
+            Continue
+          </Button>
+        )}
+      </Stack>
+    );
+  }
+  if (reason === HOST_STOPPED_STOP) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-host-stopped-chip">
+          {HOST_STOPPED_LABEL}
         </Chip>
         {onContinue && (
           <Button size="sm" variant="soft" color="primary" onClick={onContinue} data-testid="chat-continue-reply-btn">
@@ -573,7 +589,7 @@ const AssistantTurn = memo(function AssistantTurn({
 
 /**
  * A message the app put in the thread rather than either speaker: a spawned session reporting
- * back to the conversation that started it.
+ * back to the conversation that started it, or a notice about work the host stopped under.
  *
  * Centred and quiet, on neither side of the conversation, because it is neither: drawn as a
  * user bubble it would read as something the user typed, and as an assistant turn as something
@@ -590,7 +606,7 @@ const SystemTurn = memo(function SystemTurn({ message }: { message: ChatMessage 
       data-testid="chat-message-system"
     >
       <Typography level="body-xs" textColor="text.tertiary" sx={{ fontWeight: 'lg', mb: 0.5 }}>
-        From a session you started
+        {message.hostStopped ? 'After the host stopped' : 'From a session you started'}
       </Typography>
       <Typography
         level="body-sm"

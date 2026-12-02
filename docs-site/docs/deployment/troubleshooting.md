@@ -189,15 +189,6 @@ curl -I https://app.example.com/
 
 ## Database Issues
 
-### "Retryable writes are not supported"
-
-**Cause:** Using DocumentDB without setting `MAIN_DB_TYPE`
-
-**Fix:**
-```bash
-pnpm sst secret set MAIN_DB_TYPE DocumentDB --stage <stage>
-```
-
 ### Database Connection Timeout
 
 **Causes:**

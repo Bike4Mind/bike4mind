@@ -7,11 +7,12 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { toast } from 'sonner';
 import type {
   AttackSimulationData,
+  IssueFilingRun,
+  IssueFilingStatus,
   SecurityDashboardOverview,
   SecurityDashboardProwlerSnapshot,
   SecurityScanSchedules,
 } from '@client/app/hooks/data/admin';
-import type { SecopsTriageRunSummary, SecopsTriageStatusResponse } from '@client/pages/api/admin/secops-triage/status';
 
 const mocks = vi.hoisted(() => ({
   overview: vi.fn(),
@@ -24,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   runProwler: { mutate: vi.fn(), isPending: false },
   runProbes: { mutate: vi.fn(), isPending: false },
   currentUser: { isAdmin: true } as Record<string, unknown>,
+  routes: [] as { path: string }[],
+  navigate: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/admin', () => ({
   SECURITY_DASHBOARD_CLOUD_QUERY_KEY: ['admin', 'security-dashboard', 'cloud'],
@@ -38,7 +41,7 @@ vi.mock('@client/app/hooks/data/admin', () => ({
   useSecurityScanSchedules: mocks.schedules,
   useSecurityDashboardProwler: mocks.prowler,
   useAttackSimulationData: mocks.attack,
-  useSecopsTriageStatus: mocks.filing,
+  useIssueFilingStatus: mocks.filing,
   useRunWebSecurityScan: () => mocks.runWeb,
   useRunCloudSecurityScan: () => mocks.runCloud,
   useRunProwlerScan: () => mocks.runProwler,
@@ -46,6 +49,8 @@ vi.mock('@client/app/hooks/data/admin', () => ({
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: mocks.currentUser }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: mocks.routes }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
 
 import { compactSeverityCounts, ScanSummaryTable } from './ScanSummaryTable';
 import { ProwlerScanRequestProvider } from './ProwlerScanRequest';
@@ -109,7 +114,7 @@ const attack = {
   ],
 } as unknown as AttackSimulationData;
 
-const filingRun = (overrides: Partial<SecopsTriageRunSummary>): SecopsTriageRunSummary => ({
+const filingRun = (overrides: Partial<IssueFilingRun>): IssueFilingRun => ({
   scanSource: 'web-owasp',
   status: 'completed',
   dryRun: false,
@@ -118,7 +123,7 @@ const filingRun = (overrides: Partial<SecopsTriageRunSummary>): SecopsTriageRunS
   ...overrides,
 });
 
-const filing: SecopsTriageStatusResponse = {
+const filing: IssueFilingStatus = {
   stage: 'test',
   enabled: true,
   dryRun: false,
@@ -168,6 +173,7 @@ describe('ScanSummaryTable', () => {
       runner.isPending = false;
     }
     mocks.currentUser = { isAdmin: true };
+    mocks.routes.splice(0, mocks.routes.length, { path: '/admin/ext/issue-filing' });
     vi.mocked(toast.success).mockReset();
     vi.mocked(toast.error).mockReset();
   });
@@ -247,12 +253,64 @@ describe('ScanSummaryTable', () => {
     it("shows the outcome of each scan's latest filing run in words", () => {
       renderTable();
       expect(issues('web')).toHaveTextContent('2 created, 1 closed');
-      expect(issues('cloud')).toHaveTextContent('Skipped: triage is disabled');
+      expect(issues('cloud')).toHaveTextContent('Not filed, filing is off');
     });
 
     it('gives Prowler the cloud run, since both scans file under the cloud source', () => {
       renderTable();
-      expect(issues('prowler')).toHaveTextContent('Skipped: triage is disabled');
+      expect(issues('prowler')).toHaveTextContent('Not filed, filing is off');
+    });
+
+    it('counts what is not filed while filing is off, from findings at or above the threshold', () => {
+      mocks.filing.mockReturnValue({ data: { ...filing, enabled: false }, isError: false, refetch: vi.fn() });
+      renderTable();
+      // Website reports 2 high; active defense has 1 open P1, which publishes as high.
+      expect(issues('web')).toHaveTextContent(/^2 not filed, filing is off$/);
+      expect(issues('active-defense')).toHaveTextContent(/^1 not filed, filing is off$/);
+      // Prowler has nothing at the threshold, so its latest run's outcome stays.
+      expect(issues('prowler')).toHaveTextContent('Not filed, filing is off');
+      expect(screen.getByTestId('security-issue-filing-status')).toHaveTextContent(
+        "Issue filing is off. 3 findings at high or above aren't being filed."
+      );
+    });
+
+    it('counts only critical findings for a critical threshold', () => {
+      mocks.filing.mockReturnValue({
+        data: { ...filing, enabled: false, severityThreshold: 'critical' },
+        isError: false,
+        refetch: vi.fn(),
+      });
+      renderTable();
+      expect(issues('web')).toHaveTextContent('2 created, 1 closed');
+      expect(issues('active-defense')).toHaveTextContent(/^\u2014$/);
+      const line = screen.getByTestId('security-issue-filing-status');
+      expect(line).toHaveTextContent('Issue filing is off.');
+      expect(line).not.toHaveTextContent('being filed');
+    });
+
+    it('shows the filing status line above the table', () => {
+      renderTable();
+      expect(screen.getByTestId('security-issue-filing-status')).toHaveAttribute('data-state', 'on');
+      expect(mocks.filing).toHaveBeenCalledWith(true);
+    });
+
+    it('leaves out the column and the status line, and asks for no status, without the Issue filing page', () => {
+      mocks.routes.splice(0, mocks.routes.length, { path: '/admin/ext/other' });
+      mocks.filing.mockClear();
+      renderTable();
+      expect(mocks.filing).toHaveBeenCalled();
+      expect(mocks.filing.mock.calls.every(([enabled]) => enabled === false)).toBe(true);
+      expect(screen.queryByTestId('security-scans-summary-web-issues')).not.toBeInTheDocument();
+      expect(screen.queryByRole('columnheader', { name: 'Issues' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('security-issue-filing-status')).not.toBeInTheDocument();
+      expect(screen.getByTestId('security-scans-summary-web-findings')).toHaveTextContent('2 high, 5 medium');
+    });
+
+    it('says unavailable when the filing status endpoint is not deployed', () => {
+      mocks.filing.mockReturnValue({ data: null, isError: false, refetch: vi.fn() });
+      renderTable();
+      expect(issues('web')).toHaveTextContent('Unavailable');
+      expect(screen.queryByTestId('security-issue-filing-status')).not.toBeInTheDocument();
     });
 
     it('shows a dash for a scan with no filing run', () => {

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { randomBytes } from 'crypto';
 import mongoose, { Model, Schema } from 'mongoose';
 import {
@@ -969,14 +970,19 @@ function staleCallbackDispatchFilter({
  * rather than a hand-written copy that could drift from it.
  * @internal
  */
-export function sessionKeysetFilter(sessionId: string, after?: { timestamp: Date; id: string }) {
+export function sessionKeysetFilter(
+  sessionId: string,
+  after?: { timestamp: Date; id: string },
+  order: 'asc' | 'desc' = 'asc'
+) {
   const filter: Record<string, unknown> = { sessionId, deletedAt: null };
   if (after) {
-    // The $gte bound is implied by the $or but lets the planner range-scan sessionId_timestamp_id.
-    filter.timestamp = { $gte: after.timestamp };
+    // The $gte/$lte bound is implied by the $or but lets the planner range-scan sessionId_timestamp_id.
+    const [bound, strict] = order === 'asc' ? ['$gte', '$gt'] : ['$lte', '$lt'];
+    filter.timestamp = { [bound]: after.timestamp };
     filter.$or = [
-      { timestamp: { $gt: after.timestamp } },
-      { timestamp: after.timestamp, _id: { $gt: convertId(after.id) } },
+      { timestamp: { [strict]: after.timestamp } },
+      { timestamp: after.timestamp, _id: { [strict]: convertId(after.id) } },
     ];
   }
   return filter;
@@ -1115,19 +1121,21 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
   }
 
   /**
-   * Keyset twin of findPageBySessionId, oldest first by (timestamp, _id): pass the last row of the
-   * previous page as `after` to continue strictly past it. Same filter and projection (plus the
-   * fields the public listing needs), so the two cannot disagree on which turns a session holds.
+   * Keyset twin of findPageBySessionId, by (timestamp, _id), oldest first unless `order` is 'desc':
+   * pass the last row of the previous page as `after` to continue strictly past it in that order.
+   * Same filter and projection (plus the fields the public listing needs), so the two cannot
+   * disagree on which turns a session holds.
    */
   async findPageAfterBySessionId(
     sessionId: string,
-    options: { limit: number; after?: { timestamp: Date; id: string } }
+    options: { limit: number; after?: { timestamp: Date; id: string }; order?: 'asc' | 'desc' }
   ): Promise<IChatHistoryItemDocument[]> {
-    const { limit, after } = options;
+    const { limit, after, order = 'asc' } = options;
+    const direction = order === 'asc' ? 1 : -1;
     const rows = await this.model
-      .find(sessionKeysetFilter(sessionId, after))
+      .find(sessionKeysetFilter(sessionId, after, order))
       .select(`${SESSION_PAGE_FIELDS} createdAt pendingAction`)
-      .sort({ timestamp: 1, _id: 1 })
+      .sort({ timestamp: direction, _id: direction })
       .limit(limit);
     return rows.map(d => ({ ...d.toJSON() }) as IChatHistoryItemDocument);
   }

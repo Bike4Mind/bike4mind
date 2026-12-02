@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { ISessionAgentConfig, ISessionAgentConfigDocument, ISessionAgentConfigRepository } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

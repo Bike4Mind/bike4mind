@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -59,6 +59,12 @@ const useDataLakeFiles = vi.hoisted(() =>
     return { data: state.firstPage ? { data: state.firstPage } : undefined, isLoading: false, isError: false };
   })
 );
+
+const followEnabled = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) =>
+    Object.fromEntries(features.map(f => [f, f === 'EnableLakeFollow' ? followEnabled() : false])),
+}));
 
 // ManagerNav's root view reaches these hooks directly (lifecycle lists + in-lake tree) -
 // stub them so the render doesn't need a QueryClientProvider.
@@ -439,5 +445,118 @@ describe('ManagerNav lake tree counts', () => {
 
     expect(screen.getByTestId('datalake-manager-node-war')).toBeInTheDocument();
     expect(screen.queryByTestId('datalake-manager-error')).toBeNull();
+  });
+});
+
+describe('ManagerNav responsive width', () => {
+  it('fills the row on phones and holds 280px from the md breakpoint', () => {
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: 'lake-1', name: 'Lake' })]} />
+      </TestWrapper>
+    );
+    const nav = screen.getByTestId('datalake-manager-nav');
+    const rules = Array.from(document.styleSheets).flatMap(sheet =>
+      Array.from(sheet.cssRules).map(rule => rule.cssText)
+    );
+    const forNav = rules.filter(text => nav.className.split(' ').some(cls => cls && text.includes(`.${cls}`)));
+    const css = forNav.join('\n');
+    expect(css).toMatch(/width:\s*100%/);
+    expect(css).toMatch(/@media[^{]*min-width[^{]*\{[^}]*width:\s*280px/);
+  });
+});
+
+describe('ManagerNav access groups', () => {
+  beforeEach(() => followEnabled.mockReturnValue(true));
+  afterEach(() => followEnabled.mockReturnValue(false));
+
+  const groupedLakes = [
+    makeLake({ id: 'own', name: 'Own', accessReason: 'owner' }),
+    makeLake({ id: 'managed', name: 'Managed', accessReason: 'manager' }),
+    makeLake({ id: 'org', name: 'Org', accessReason: 'organization' }),
+    makeLake({ id: 'granted', name: 'Granted', accessReason: 'shared' }),
+    makeLake({ id: 'tagged', name: 'Tagged', accessReason: 'tag' }),
+    makeLake({ id: 'followed', name: 'Followed', accessReason: 'followed' }),
+  ];
+  const rowIdsIn = (groupKey: string) =>
+    Array.from(
+      screen
+        .getByTestId(`datalake-manager-group-list-${groupKey}`)
+        .querySelectorAll('[data-testid^="datalake-manager-lake-name-"]')
+    ).map(el => el.getAttribute('data-testid')?.replace('datalake-manager-lake-name-', ''));
+
+  it('groups lakes into My lakes, Shared with me and Following by accessReason', () => {
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('datalake-manager-group-mine')).toHaveTextContent('My lakes');
+    expect(screen.getByTestId('datalake-manager-group-shared')).toHaveTextContent('Shared with me');
+    expect(screen.getByTestId('datalake-manager-group-following')).toHaveTextContent('Following');
+    expect(screen.queryByTestId('datalake-manager-group-public')).toBeNull();
+    expect(rowIdsIn('mine').sort()).toEqual(['managed', 'own']);
+    expect(rowIdsIn('shared').sort()).toEqual(['granted', 'org', 'tagged']);
+    expect(rowIdsIn('following')).toEqual(['followed']);
+  });
+
+  it('explains each shared lake with a reason tooltip', async () => {
+    const user = userEvent.setup();
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('datalake-manager-reason-org')).toHaveAttribute(
+      'aria-label',
+      'Shared through your organization'
+    );
+    expect(screen.getByTestId('datalake-manager-reason-granted')).toHaveAttribute('aria-label', 'Shared with you');
+    expect(screen.getByTestId('datalake-manager-reason-tagged')).toHaveAttribute(
+      'aria-label',
+      'You hold its access tag'
+    );
+    expect(screen.queryByTestId('datalake-manager-reason-own')).toBeNull();
+    expect(screen.queryByTestId('datalake-manager-reason-followed')).toBeNull();
+
+    await user.hover(screen.getByTestId('datalake-manager-reason-org'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Shared through your organization');
+  });
+
+  it('keeps the flat list and no reason tooltips while the follow setting is off', () => {
+    followEnabled.mockReturnValue(false);
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={groupedLakes} />
+      </TestWrapper>
+    );
+
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+    expect(screen.queryByTestId(/^datalake-manager-reason-/)).toBeNull();
+    expect(screen.getByTestId('datalake-manager-lake-org')).toBeInTheDocument();
+    expect(screen.getByTestId('datalake-manager-lake-followed')).toBeInTheDocument();
+  });
+
+  it('stays flat for the admin list, which carries no accessReason, and for a single group', () => {
+    const { unmount } = render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: 'a' }), makeLake({ id: 'b', isOwn: false })]} />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+    expect(screen.getByTestId('datalake-manager-lake-a')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[makeLake({ id: 'a', accessReason: 'owner' }), makeLake({ id: 'b', accessReason: 'manager' })]}
+        />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
   });
 });

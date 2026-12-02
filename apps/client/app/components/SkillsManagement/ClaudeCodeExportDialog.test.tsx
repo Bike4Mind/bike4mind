@@ -275,6 +275,10 @@ describe('ClaudeCodeExportDialog', () => {
     expect(setup).toHaveTextContent('claude -p "hi"');
     expect(setup).toHaveTextContent('not found');
     expect(setup).toHaveTextContent('claude plugin marketplace add <url>');
+    expect(setup).toHaveTextContent('If it still says not found after that first start');
+    expect(screen.getByTestId('skill-claude-code-marketplace-leave-note')).toHaveTextContent(
+      `does not remove skills you already installed. Remove them with claude plugin uninstall hello-team-abc123@b4m-org-${ORG_ID}`
+    );
     expect(screen.getByTestId('skill-claude-code-marketplace-install-shell')).toHaveTextContent(
       `claude plugin install hello-team-abc123@b4m-org-${ORG_ID}`
     );

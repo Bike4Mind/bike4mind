@@ -25,6 +25,7 @@ import {
   QueryComplexityType,
   getTextModelCost,
   getTurnsCost,
+  turnPricingInstants,
   PAID_PLAN_ENTITLEMENT_KEY,
   buildUsagePriceStamp,
   DEFAULT_PROMPT_CACHE_TTL,
@@ -159,7 +160,8 @@ import {
   reasonsWithinOutputBudget,
   getAvailableModels,
   getLlmByModel,
-  withFederatedSharedKeys,
+  parseProviderCredentialMode,
+  withProviderCredentialPlan,
   type ICompletionOptions,
   PipelineTimer,
   resolveDeprecatedModelId,
@@ -181,6 +183,7 @@ import { refusedUsageOf, timedOutAttemptUsageFields } from './timedOutAttemptUsa
 import { ToolCacheManager } from './tools/ToolCacheManager';
 import { ToolValidator } from './tools/ToolValidator';
 import { ToolBuilder } from './tools/ToolBuilder';
+import { UrlProvenance } from './tools/base/urlProvenance';
 import { mergeRetrievalSummary } from './tools/retrievalSummaryMerge';
 import { resolveAggregateToolModel, settleToolCallCredits } from './settleToolCredits';
 import { resolvePersonalCorpusOnly } from './resolvePersonalCorpusOnly';
@@ -252,7 +255,7 @@ import { createHmac } from 'crypto';
 import { MongoAbility } from '@casl/ability';
 import { z } from 'zod';
 import { admitsPrivateFileInputs } from './questStartBody';
-import { getEffectiveLLMApiKeys, sharedAdminKeyProviders } from '../apiKeyService';
+import { getEffectiveLLMApiKeys, sharedAdminKeyProviders, userKeyProviders } from '../apiKeyService';
 import { findKeyModerationExceptionCategories, moderationExceptionCovers } from './moderationException';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
@@ -321,10 +324,11 @@ import {
   type ResolvedLakeAccessSetWithAdmissions,
 } from '../dataLakeService/unionPreauthorizedLakeAccess';
 import {
-  narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   sessionNamesALake,
 } from '../dataLakeService/narrowLakeAccessToSession';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage, buildMemberCreditCapMessage } from './insufficientCreditsMessage';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
@@ -1112,6 +1116,8 @@ export interface ReservationUsage {
   cacheCreationInputTokens?: number;
   /** The share of cacheCreationInputTokens written at the 1-hour TTL, which is priced higher. */
   cacheWrite1hInputTokens?: number;
+  /** When the usage ran, for a model with off-peak pricing; absent, it bills the list rate. */
+  pricedAt?: readonly Date[];
 }
 
 /**
@@ -1318,6 +1324,8 @@ export class ChatCompletionProcess {
    * disagree with the first about what this caller can reach.
    */
   private dataLakeAccessContextMemo: MeasurableDataLakeAccessContext | undefined;
+  /** Single-flight memo for `resolveFollowedLakeIds()`, so every surface in the turn sees one follow set. */
+  private followedLakeIdsPromise?: Promise<string[] | undefined>;
   /**
    * This turn's VETTED `session.preauthorizedLakeIds` (see vetPreauthorizedLakeIds), captured on a
    * field because `getAccessibleDataLakeAccess` is a session-less private method and its consumers
@@ -1510,6 +1518,16 @@ export class ChatCompletionProcess {
       }
     })();
     return this.thinkingVisibilityPromise;
+  }
+
+  /**
+   * The caller's followed lake ids for this turn, or undefined while EnableLakeFollow is off (see
+   * resolveFollowedLakeIds). Read by every ambient lake surface: the knowledge tools, forced
+   * retrieval, the lake-memory card and the promptMeta lake-scope seed.
+   */
+  public resolveFollowedLakeIds(): Promise<string[] | undefined> {
+    this.followedLakeIdsPromise ??= resolveFollowedLakeIds(this.db, this.user?.id, this.logger);
+    return this.followedLakeIdsPromise;
   }
 
   private entitlementResolution(): EntitlementResolution {
@@ -2326,6 +2344,7 @@ export class ChatCompletionProcess {
     let actualArtifactProcessingDuration = 0;
     let actualOnCompleteDuration = 0;
     const actualFinalSaveDuration = 0;
+    const urlProvenance = new UrlProvenance();
 
     // (P2b) Resolve rapid reply OFF the critical path. These lookups (findByQuestId + the
     // blank-quest fallback scan) previously blocked init for ~2-3s and almost always return
@@ -2591,6 +2610,7 @@ export class ChatCompletionProcess {
         quest.reply = workspaceReply.replies.join('');
         if (workspaceReply.structuredReplies) quest.structuredReplies = workspaceReply.structuredReplies;
         if (workspaceReply.toolResults) quest.toolResults = workspaceReply.toolResults;
+        if (workspaceReply.deepResearchState) quest.deepResearchState = workspaceReply.deepResearchState;
         if (workspaceReply.uiSideEffects) quest.uiSideEffects = workspaceReply.uiSideEffects;
         // Invoke stamped the session's model; no model wrote this reply.
         if (quest.promptMeta?.model) {
@@ -2925,9 +2945,18 @@ export class ChatCompletionProcess {
       // The model id handed to features and tools that call the backend themselves: the
       // post-resolution id, never a retired pin the provider would reject.
       const runModel = shadowModelInfo ? shadowModelInfo.id : resolvedModelId;
-      // Reuse trusted federation provenance across primary and fallback chat backends.
-      // Direct-SDK consumers below keep the original static key table.
-      const chatApiKeyTable = withFederatedSharedKeys(apiKeyTable, sharedAdminKeyProviders(apiKeyTable));
+      // Reuse trusted key provenance (platform vs user key) and the per-provider credential mode
+      // across primary and fallback chat backends. Direct-SDK consumers below keep the original
+      // static key table.
+      const chatApiKeyTable = withProviderCredentialPlan(apiKeyTable, {
+        platformKeys: sharedAdminKeyProviders(apiKeyTable),
+        userKeys: userKeyProviders(apiKeyTable),
+        modes: {
+          openai: parseProviderCredentialMode(getSettingsValue('openaiCredentialMode', defaultAdminSettings)),
+          anthropic: parseProviderCredentialMode(getSettingsValue('anthropicCredentialMode', defaultAdminSettings)),
+        },
+        logger,
+      });
       const llm = getLlmByModel(chatApiKeyTable, {
         modelInfo,
         logger,
@@ -3753,6 +3782,7 @@ export class ChatCompletionProcess {
       const { keys: entitlementKeys } = await this.resolveEntitlementKeys();
 
       const toolBuilder = new ToolBuilder({
+        urlProvenance,
         user: this.user,
         db: this.db,
         entitlementKeys,
@@ -3780,6 +3810,7 @@ export class ChatCompletionProcess {
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
+        followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,
         storage: this.storage,
         imageGenerateStorage: this.imageGenerateStorage,
@@ -4117,7 +4148,9 @@ export class ChatCompletionProcess {
             ? undefined
             : await this.getAccessibleDataLakeAccess();
         const narrowedAccess =
-          accessForSeed === undefined ? undefined : narrowLakeAccessToSession(accessForSeed, session.retrievalTags);
+          accessForSeed === undefined
+            ? undefined
+            : scopeLakeAccessToSession(accessForSeed, session.retrievalTags, await this.resolveFollowedLakeIds());
         const lakeScope = narrowedAccess?.dataLakeTags ?? [];
         // Access-excluded count travels with the same resolution as lakeScope (#3055), but a REAL
         // narrowing (the session named a specific lake) cannot reuse the account-wide count
@@ -5825,8 +5858,8 @@ export class ChatCompletionProcess {
       let transitionMode = 'replace';
       let rapidReplyContent = '';
 
+      const modelInferenceStartTime = Date.now();
       try {
-        const modelInferenceStartTime = Date.now();
         // The live array the backend mutates (recordToolResult stamps results in place), so it
         // still holds the final tool result at post_process when no callback followed it.
         let echoToolsUsed: ToolsUsedEntry[] = [];
@@ -6030,6 +6063,7 @@ export class ChatCompletionProcess {
                 })
               : currentLlm;
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
+            urlProvenance.recordMessages(hopRequest.messages);
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -7148,6 +7182,8 @@ export class ChatCompletionProcess {
                 actualTokenUsage.cacheWrite1hInputTokens,
                 cacheTtlForSettlement
               );
+        // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
+        const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
@@ -7159,7 +7195,8 @@ export class ChatCompletionProcess {
                   cacheReadInputTokens,
                   cacheCreationInputTokens,
                   settledInputTokens + cacheReadInputTokens + cacheCreationInputTokens,
-                  cacheWrite1hInputTokens
+                  cacheWrite1hInputTokens,
+                  inferenceSpan
                 )
             : getTextModelCost(
                 pricedModel,
@@ -7168,7 +7205,9 @@ export class ChatCompletionProcess {
                 cacheReadInputTokens,
                 0,
                 // The local estimate is one whole prompt; the cache discount above must not lower its tier.
-                localInputTokens
+                localInputTokens,
+                0,
+                inferenceSpan
               );
         const estimatedCost = turnCostOn(currentModel);
         const chargedCost = turnCostOn(this.ledgerModel(currentModel));
@@ -7391,6 +7430,7 @@ export class ChatCompletionProcess {
               : localInputTokens,
             localEstimate: !hasProviderUsage,
             cacheWrite1hTokens: cacheWrite1hInputTokens,
+            at: inferenceSpan,
           });
 
           // Dual-write usage event: ties frozen COGS to credits debited
@@ -8342,7 +8382,8 @@ export class ChatCompletionProcess {
           usage.cacheReadInputTokens ?? 0,
           usage.cacheCreationInputTokens ?? 0,
           undefined,
-          usage.cacheWrite1hInputTokens ?? 0
+          usage.cacheWrite1hInputTokens ?? 0,
+          usage.pricedAt
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
@@ -8418,6 +8459,7 @@ export class ChatCompletionProcess {
           ...buildUsagePriceStamp(usage.modelInfo, {
             tierBasisTokens: usage.inputTokens,
             cacheWrite1hTokens: usage.cacheWrite1hInputTokens,
+            at: usage.pricedAt,
           }),
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
@@ -8523,6 +8565,13 @@ export class ChatCompletionProcess {
     );
     const toolCredits = this.chargedToolCredits();
     if (outputTokens === 0 && toolCredits === 0) return;
+    // Each reported turn ran at its own instants and output streamed past them ran until now; one
+    // untimed turn leaves the whole usage at the list rate.
+    const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
+    const pricedAt =
+      turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
+        ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
+        : undefined;
     const usage: ReservationUsage =
       reportedInput > basis.inputTokens
         ? {
@@ -8538,8 +8587,14 @@ export class ChatCompletionProcess {
                   reported.cacheWrite1hInputTokens,
                   basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
                 ),
+            ...(pricedAt ? { pricedAt } : {}),
           }
-        : { modelInfo: basis.modelInfo, inputTokens: basis.inputTokens, outputTokens };
+        : {
+            modelInfo: basis.modelInfo,
+            inputTokens: basis.inputTokens,
+            outputTokens,
+            ...(pricedAt ? { pricedAt } : {}),
+          };
     if (quest.promptMeta) {
       quest.promptMeta.functionCalls = settleToolCallCredits(
         this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),

@@ -4,11 +4,12 @@ import type { ToolResultValidator } from '@bike4mind/llm-adapters';
 import { ToolDefinition, ToolContext } from '../../base/types';
 import { FAILED_RESULT_SCORE } from '../../base/resultValidators';
 import { GetEffectiveApiKeyAdapters, getFirecrawlConfig } from '../../../../apiKeyService';
-import { CitableSource, ExpectedToolError, UnprocessableEntityError } from '@bike4mind/common';
+import { BadGatewayError, CitableSource, ExpectedToolError, UnprocessableEntityError } from '@bike4mind/common';
 import { FirecrawlError } from '@mendable/firecrawl-js';
 import { createFirecrawlApp, type FirecrawlClient, type FirecrawlScrapeParams } from './firecrawlApp';
 import { NoExtractableContentError, plainFetchScrape } from './plainFetch';
 import { refuseFetch, resolveAndVetUrl, unsafeFetchUrlReason } from './ssrfGuard';
+import { URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
 
 // Re-exported so external construction sites (e.g. apps/workers researchEngineQueue)
 // can use the interop-safe constructor instead of the raw default import.
@@ -250,6 +251,29 @@ export class UnreachableScrapeTargetError extends UnprocessableEntityError {
   }
 }
 
+// firecrawl-js reports a request that got no response (network failure, provider down, axios timeout)
+// as a FirecrawlError with statusCode 0. Its scrapeUrl also funnels anything thrown inside its try
+// block, such as a 200 body with success:false, through the same path (no `.response`), so status 0
+// means "no usable provider response", not proof the provider was down. All are upstream failures.
+function isNoResponseError(error: unknown): error is FirecrawlError {
+  return error instanceof FirecrawlError && error.statusCode === 0;
+}
+
+/**
+ * The scraping provider could not be reached. A transient upstream outage, not a fault of ours or of
+ * the URL: a 502 that /api/tools/web-fetch logs at warn (`expected`) instead of paging, with a message
+ * that names no provider.
+ */
+export class ScrapeProviderUnreachableError extends BadGatewayError {
+  // `cause` is the FirecrawlError, typed as Error for the same reason as UnsupportedScrapeTargetError.
+  constructor(cause: Error) {
+    super('The page could not be fetched right now: the web scraping service is unreachable. Try again later.');
+    this.name = 'ScrapeProviderUnreachableError';
+    this.expected = true;
+    this.cause = cause;
+  }
+}
+
 /** Scrape after a 1s wait for client-side rendering, retrying without the action where Firecrawl rejects actions. */
 async function scrapeAfterRenderWait(app: FirecrawlClient, url: string, params: FirecrawlScrapeParams) {
   try {
@@ -335,6 +359,7 @@ export async function firecrawlFetch(
     }
     if (isUnsupportedFileTypeError(scrapeError)) throw new UnsupportedContentTypeError(scrapeError);
     if (isAllEnginesFailedError(scrapeError)) throw new UnreachableScrapeTargetError(scrapeError);
+    if (isNoResponseError(scrapeError)) throw new ScrapeProviderUnreachableError(scrapeError);
     throw scrapeError;
   }
   const durationMs = Date.now() - startedAt;
@@ -476,6 +501,11 @@ export const webFetchTool: ToolDefinition = {
       const params = value as WebFetchParams;
       Logger.globalInstance.log('🌐 WebFetch Tool: Starting fetch for URL:', params.url);
 
+      if (context.urlProvenance && !context.urlProvenance.allows(params.url)) {
+        context.logger.warn('WebFetch refused a URL not present in the conversation');
+        throw new ExpectedToolError(URL_NOT_IN_CONVERSATION_MESSAGE);
+      }
+
       try {
         await context.statusUpdate({}, `Fetching content from ${params.url}...`);
 
@@ -555,6 +585,15 @@ export const webFetchTool: ToolDefinition = {
           });
           await context.statusUpdate({}, 'WebFetch: unsupported file type');
           return WEB_FETCH_UNSUPPORTED_FILE_TYPE_MSG;
+        }
+
+        if (error instanceof ScrapeProviderUnreachableError) {
+          context.logger.warn('WebFetch scraping provider unreachable', {
+            url: params.url,
+            cause: error.cause instanceof Error ? error.cause.message : undefined,
+          });
+          await context.statusUpdate({}, 'WebFetch: network error');
+          return WEB_FETCH_UNREACHABLE_MSG;
         }
 
         if (error instanceof UnreachableScrapeTargetError) {

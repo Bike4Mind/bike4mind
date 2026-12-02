@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 
 export const ORGANIZATION_AUDIT_ACTIONS = [

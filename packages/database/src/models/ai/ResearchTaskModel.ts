@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { IResearchTask, IResearchTaskRepository } from '@bike4mind/common';

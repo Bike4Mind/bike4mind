@@ -582,7 +582,7 @@ describe('organization model policy', () => {
   it('admits the successor of an allowlisted retired model', async () => {
     const successor = {
       ...priced,
-      id: 'global.anthropic.claude-sonnet-4-6',
+      id: 'global.anthropic.claude-sonnet-5-5',
       backend: ModelBackend.Bedrock,
     } as ModelInfo;
     const admission = createModelAdmission({

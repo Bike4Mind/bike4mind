@@ -10,8 +10,8 @@ describe('resolvePeriod', () => {
   });
 
   it('spans 7 and 30 days', () => {
-    expect(resolvePeriod('7d', now).dateFrom).toBe(now.subtract(7, 'day').toISOString());
-    expect(resolvePeriod('30d', now).dateFrom).toBe(now.subtract(30, 'day').toISOString());
+    expect(resolvePeriod('7d', now).dateFrom).toBe(now.subtract(24 * 7, 'hour').toISOString());
+    expect(resolvePeriod('30d', now).dateFrom).toBe(now.subtract(24 * 30, 'hour').toISOString());
   });
 
   it('runs today from the start to the end of the day', () => {

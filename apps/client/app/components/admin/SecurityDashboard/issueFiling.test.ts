@@ -1,59 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { SecopsTriageRunSummary } from '@client/pages/api/admin/secops-triage/status';
-import { describeIssueOutcome, describeTriageRun, latestFilingRun, scanSourceLabel } from './issueFiling';
+import type { IssueFilingRun, IssueFilingStatus } from '@client/app/hooks/data/admin';
+import {
+  countAtOrAbove,
+  describeIssueOutcome,
+  filingBlocked,
+  filingScope,
+  latestFilingRun,
+  openIssuesUrl,
+  unfiledSentence,
+} from './issueFiling';
 
 const counts = { created: 0, updated: 0, reopened: 0, closed: 0, suppressed: 0, belowThreshold: 0, overCap: 0 };
-const run = (overrides: Partial<SecopsTriageRunSummary> = {}): SecopsTriageRunSummary => ({
+const run = (overrides: Partial<IssueFilingRun> = {}): IssueFilingRun => ({
   scanSource: 'web-owasp',
   status: 'completed',
   dryRun: false,
   findingCount: 1,
   startedAt: '2026-11-17T10:00:00.000Z',
   ...overrides,
-});
-
-describe('describeTriageRun', () => {
-  it('summarises a completed run, adding only the non-zero extra counts', () => {
-    expect(describeTriageRun(run({ counts: { ...counts, belowThreshold: 1 } }))).toBe(
-      '1 finding, 1 below threshold, 0 created'
-    );
-    expect(
-      describeTriageRun(
-        run({
-          findingCount: 6,
-          counts: { ...counts, created: 1, updated: 1, reopened: 1, closed: 1, suppressed: 1, overCap: 1 },
-        })
-      )
-    ).toBe(
-      '6 findings, 0 below threshold, 1 created, 1 updated, 1 reopened, 1 closed, 1 left closed, 1 over the per-scan cap'
-    );
-    expect(describeTriageRun(run({ dryRun: true, counts }))).toBe('Dry run: 1 finding, 0 below threshold, 0 created');
-  });
-
-  it.each([
-    ['disabled', 'Skipped: triage is disabled'],
-    ['invalid_config', 'Skipped: the saved configuration is invalid'],
-    ['no_github_connection', 'Skipped: there is no GitHub connection'],
-    ['not_configured', 'Skipped: no repository is set'],
-    ['not_allowed', "Skipped: the repository is not in the connection's allowed repositories"],
-    ['not_found', 'Skipped: the repository was not found'],
-    ['archived', 'Skipped: the repository is archived'],
-    ['public', 'Skipped: the repository is public'],
-    ['issues_disabled', 'Skipped: issues are disabled on the repository'],
-  ])('explains a run skipped for %s', (reason, text) => {
-    expect(describeTriageRun(run({ status: 'skipped', reason }))).toBe(text);
-  });
-
-  it('shows an unknown skip reason as stored, and says when none was recorded', () => {
-    expect(describeTriageRun(run({ status: 'skipped', reason: 'something_new' }))).toBe('Skipped: something_new');
-    expect(describeTriageRun(run({ status: 'skipped', reason: 'constructor' }))).toBe('Skipped: constructor');
-    expect(describeTriageRun(run({ status: 'skipped' }))).toBe('Skipped: no reason was recorded');
-  });
-
-  it('shows the error of a failed run', () => {
-    expect(describeTriageRun(run({ status: 'failed', error: 'rate limited' }))).toBe('Failed: rate limited');
-    expect(describeTriageRun(run({ status: 'failed' }))).toBe('Failed: no error message was recorded');
-  });
 });
 
 describe('describeIssueOutcome', () => {
@@ -70,9 +34,24 @@ describe('describeIssueOutcome', () => {
     expect(describeIssueOutcome(run({ dryRun: true, counts: { ...counts, created: 1 } }))).toBe('Dry run: 1 created');
   });
 
-  it('keeps a failure short and gives the skip reason', () => {
+  it('keeps a failure short', () => {
     expect(describeIssueOutcome(run({ status: 'failed', error: 'a long provider error' }))).toBe('Failed');
-    expect(describeIssueOutcome(run({ status: 'skipped', reason: 'disabled' }))).toBe('Skipped: triage is disabled');
+  });
+
+  it('says a run skipped because filing was off was not filed', () => {
+    expect(describeIssueOutcome(run({ status: 'skipped', reason: 'disabled' }))).toBe('Not filed, filing is off');
+  });
+
+  it.each([
+    ['invalid_config', 'Skipped: the saved configuration is invalid'],
+    ['no_github_connection', 'Skipped: there is no GitHub connection'],
+    ['not_configured', 'Skipped: no repository is set'],
+    ['public', 'Skipped: the repository is public'],
+    ['something_new', 'Skipped: something_new'],
+    ['constructor', 'Skipped: constructor'],
+    [undefined, 'Skipped: no reason was recorded'],
+  ])('gives the skip reason %s in words', (reason, text) => {
+    expect(describeIssueOutcome(run({ status: 'skipped', reason }))).toBe(text);
   });
 });
 
@@ -98,16 +77,49 @@ describe('latestFilingRun', () => {
   });
 });
 
-describe('scanSourceLabel', () => {
-  it.each([
-    ['web-owasp', 'Website'],
-    ['cloud', 'Cloud baseline or Prowler'],
-    ['active-defense', 'Active defense'],
-    ['secrets', 'Secrets'],
-    ['packages', 'Packages'],
-    ['code-semgrep', 'Code'],
-    ['something-new', 'something-new'],
-  ])('labels %s as %s', (source, label) => {
-    expect(scanSourceLabel(source)).toBe(label);
+describe('countAtOrAbove', () => {
+  it('counts critical alone or critical and high', () => {
+    const severities = { critical: 1, high: 2, medium: 5 };
+    expect(countAtOrAbove(severities, 'critical')).toBe(1);
+    expect(countAtOrAbove(severities, 'high')).toBe(3);
+    expect(countAtOrAbove({}, 'high')).toBe(0);
+  });
+});
+
+describe('wording', () => {
+  it('reads the scope and the unfiled sentence', () => {
+    expect(filingScope({ severityThreshold: 'high', maxIssuesPerScan: 20 })).toBe(
+      'High and above, up to 20 issues per scan'
+    );
+    expect(filingScope({ severityThreshold: 'critical', maxIssuesPerScan: 1 })).toBe(
+      'Critical only, up to 1 issue per scan'
+    );
+    expect(unfiledSentence(7, 'high')).toBe("7 findings at high or above aren't being filed.");
+    expect(unfiledSentence(1, 'critical')).toBe("1 finding at critical isn't being filed.");
+  });
+
+  it('links the open auto-triage issues of the repository, escaping each path segment', () => {
+    expect(openIssuesUrl('acme/tracker')).toBe(
+      'https://github.com/acme/tracker/issues?q=is%3Aissue+is%3Aopen+label%3Aauto-triage'
+    );
+    expect(openIssuesUrl('acme/a b?')).toBe(
+      'https://github.com/acme/a%20b%3F/issues?q=is%3Aissue+is%3Aopen+label%3Aauto-triage'
+    );
+  });
+});
+
+describe('filingBlocked', () => {
+  const status = (github: IssueFilingStatus['github']) => ({ github }) as IssueFilingStatus;
+
+  it('is true without a connection or with a failed repository check', () => {
+    expect(filingBlocked(status({ connected: false, repo: 'a/b', check: null }))).toBe(true);
+    expect(filingBlocked(status({ connected: true, repo: 'a/b', check: { ok: false, reason: 'archived' } }))).toBe(
+      true
+    );
+  });
+
+  it('is false for a ready repository, or one whose check could not run', () => {
+    expect(filingBlocked(status({ connected: true, repo: 'a/b', check: { ok: true } }))).toBe(false);
+    expect(filingBlocked(status({ connected: true, repo: 'a/b', check: null, checkError: true }))).toBe(false);
   });
 });

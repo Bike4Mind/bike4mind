@@ -433,6 +433,17 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
+    id: 'admin.spaces',
+    section: 'admin',
+    label: 'Spaces',
+    description:
+      'Find any Space, see its owner, members with email and role, and domains, remove a member or delete the Space',
+    navigationType: 'tab',
+    target: '85', // AdminTab.Spaces
+    keywords: ['spaces', 'space members', 'shared spaces', 'delete space', 'remove space member'],
+    requiresAdmin: true,
+  },
+  {
     id: 'admin.analytics',
     section: 'admin',
     label: 'Analytics',
@@ -863,17 +874,6 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '36', // AdminTab.EmailMarketing
     keywords: ['email marketing', 'campaigns', 'newsletter', 'email templates', 'marketing email'],
-    requiresAdmin: true,
-  },
-  {
-    id: 'admin.secops_triage',
-    section: 'admin',
-    label: 'Security scan issue filing',
-    description:
-      'Security page, Scans view: GitHub issue filing status, recent filing runs and its settings (dry run, repository, Slack)',
-    navigationType: 'tab',
-    target: '51', // AdminTab.SecOpsTriage, retired: opens the Security page's Scans view
-    keywords: ['secops', 'security triage', 'security alerts', 'vulnerabilities', 'security issues'],
     requiresAdmin: true,
   },
   {

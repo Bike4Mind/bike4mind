@@ -56,7 +56,7 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 // stubbed. `fabFileRepository` here is a bare object (not the real repository) since the route
 // only reaches `.shareable.findUpdateAccessById` and `.update` on the PUT path under test.
 // Spread the real module first so a transitively-loaded model (Subscription, via the route's
-// dataLakes -> entitlements chain) still finds `mongoose`/`executeFacetCompatible`/BaseRepository
+// dataLakes -> entitlements chain) still finds `mongoose`/BaseRepository
 // at import time - a full-replace mock omits those and fails the suite to load depending on which
 // test in the shard loads the chain first.
 vi.mock('@bike4mind/database', async importOriginal => ({

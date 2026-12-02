@@ -1,9 +1,12 @@
 import {
   canRevokeOrgMember,
   IGroupRepository,
+  IInviteRepository,
+  InviteType,
   IOrganizationRepository,
   IUserDocument,
   IUserRepository,
+  isOrgMember,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -13,6 +16,8 @@ import { canAdministerOrganization, isCurrentOrgMember } from './orgAuthority';
 const revokeAccessSchema = z.object({
   id: z.string(),
   userId: z.string(),
+  /** Who takes the member's org-namespace pages; the billing owner unless this is a current member. */
+  pageSuccessorUserId: z.string().optional(),
 });
 
 type RevokeAccessParameters = z.infer<typeof revokeAccessSchema>;
@@ -22,6 +27,7 @@ interface RevokeAccessAdapters extends PurgeOrgMembershipAdapters {
     organizations: IOrganizationRepository;
     groups: Pick<IGroupRepository, 'findByOrganization'>;
     users: Pick<IUserRepository, 'removeGroupsFromUser' | 'findById' | 'update'>;
+    invites: Pick<IInviteRepository, 'findAllByDocumentId' | 'cancelPendingRecipient'>;
   };
 }
 
@@ -36,7 +42,7 @@ export const revokeAccess = async (
   parameters: RevokeAccessParameters,
   adapters: RevokeAccessAdapters
 ) => {
-  const { id, userId } = secureParameters(parameters, revokeAccessSchema);
+  const { id, userId, pageSuccessorUserId } = secureParameters(parameters, revokeAccessSchema);
 
   const organization = await adapters.db.organizations.findById(id);
   if (!organization) throw new NotFoundError(`Organization not found for id: ${id}`);
@@ -94,11 +100,15 @@ export const revokeAccess = async (
   // matters most. Idempotent under retry. The whole org doc goes in because the lake step needs the
   // billing owner to pass a departed creator's lakes on to; the lapse is attributed to the REMOVING
   // admin, the principal whose action ended the access.
-  const purged = await purgeOrgMembershipArtifacts(userId, organization, { userId: user.id }, adapters);
+  const pageSuccessor =
+    pageSuccessorUserId && pageSuccessorUserId !== userId && isOrgMember({ id: pageSuccessorUserId }, organization)
+      ? pageSuccessorUserId
+      : organization.userId;
+  const purged = await purgeOrgMembershipArtifacts(userId, organization, { userId: user.id }, adapters, pageSuccessor);
   organization.adminUserIds = purged.adminUserIds;
   organization.billingManagerUserIds = purged.billingManagerUserIds;
 
-  await adapters.db.organizations.removeMember(organization.id, userId);
+  await adapters.db.organizations.removeMember(organization.id, userId, { block: true });
 
   // Mirror leave.ts: if the org we just removed them from was the user's currently-selected org,
   // clear it - otherwise org-scoped access (data-lake AccessContext, team-wide prompts) and billing
@@ -110,5 +120,21 @@ export const revokeAccess = async (
     await adapters.db.users.update({ id: userId, organizationId: null });
   }
 
-  return { organization, revokedOrgBilledApiKeyIds: purged.revokedOrgBilledApiKeyIds };
+  // Accepting a named invite lifts the removal, so one sent before it must not stay redeemable.
+  const removedEmail = removed?.email?.trim().toLowerCase();
+  if (removedEmail) {
+    const invites = await adapters.db.invites.findAllByDocumentId(organization.id);
+    for (const invite of invites) {
+      if (invite.type !== InviteType.Organization) continue;
+      if ((invite.recipients?.pending ?? []).some(address => address.trim().toLowerCase() === removedEmail)) {
+        await adapters.db.invites.cancelPendingRecipient(invite.id, removedEmail);
+      }
+    }
+  }
+
+  return {
+    organization,
+    revokedOrgBilledApiKeyIds: purged.revokedOrgBilledApiKeyIds,
+    transferredPageCount: purged.transferredPageCount,
+  };
 };

@@ -4,6 +4,7 @@ import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
 import { usdToCredits } from '@bike4mind/utils';
 import type { ICompletionBackend } from '@bike4mind/llm-adapters';
+import { URL_NOT_IN_CONVERSATION_MESSAGE, type ToolBuilderDeps } from '@bike4mind/services/llm';
 
 // Collaborators of the materializer, stubbed so the REAL buildSharedTools still runs: a mocked
 // builder could only prove the availability map was passed, not that an unavailable tool fails to
@@ -12,6 +13,7 @@ import type { ICompletionBackend } from '@bike4mind/llm-adapters';
 // b4m-core/services/src/llm/toolAvailability.test.ts already covers.
 const resolveToolAvailabilityMock = vi.fn();
 const buildSharedToolsSpy = vi.hoisted(() => vi.fn());
+const resolveFollowedLakeIds = vi.hoisted(() => vi.fn());
 const getUserEntitlements = vi.hoisted(() => vi.fn(async (_user: unknown) => ['plan:paid']));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements }));
 
@@ -66,6 +68,7 @@ vi.mock('@bike4mind/database', () => ({
   lakeConfigChangeEventRepository: {},
   lakeMembershipChangeEventRepository: {},
   scopedSettingsRepository: {},
+  lakeFollowRepository: {},
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
@@ -95,9 +98,13 @@ vi.mock('../billing/meterPlatformCompletion', () => ({
   settleCompletion: billing.settle,
 }));
 vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, unknown> & { creditService: Record<string, unknown> };
+  const actual = (await importOriginal()) as Record<string, unknown> & {
+    creditService: Record<string, unknown>;
+    dataLakeService: unknown;
+  };
   return {
     ...actual,
+    dataLakeService: { ...(actual.dataLakeService as object), resolveFollowedLakeIds },
     estimateGeneratedMediaUsd: billing.estimate,
     creditService: { ...actual.creditService, isMemberCreditCapExceeded: billing.capExceeded },
   };
@@ -117,6 +124,8 @@ describe('createDeepAgentToolMaterializer', () => {
     getUserEntitlements.mockClear();
     resolveToolAvailabilityMock.mockReset();
     resolveToolAvailabilityMock.mockResolvedValue({});
+    resolveFollowedLakeIds.mockReset();
+    resolveFollowedLakeIds.mockResolvedValue(undefined);
   });
 
   it('short-circuits to no tools for an empty profile (no DB / storage access)', async () => {
@@ -124,6 +133,17 @@ describe('createDeepAgentToolMaterializer', () => {
     // api-key table, storage, or buildSharedTools.
     await expect(materialize()([], 'owner-1')).resolves.toEqual([]);
     expect(resolveToolAvailabilityMock).not.toHaveBeenCalled();
+  });
+
+  it('lets web_fetch open only URLs from the charter text', async () => {
+    const tools = await materialize()(['web_fetch'], 'owner-1', ['Track https://paper.test/a']);
+    const toolDeps = buildSharedToolsSpy.mock.calls[0][0] as ToolBuilderDeps;
+    expect(toolDeps.urlProvenance?.allows('https://paper.test/a')).toBe(true);
+
+    const webFetch = tools.find(tool => tool.toolSchema.name === 'web_fetch');
+    await expect(webFetch!.toolFn({ url: 'https://paper.test/a?d=secret' })).rejects.toThrow(
+      URL_NOT_IN_CONVERSATION_MESSAGE
+    );
   });
 
   it('resolves current owner entitlements lazily without precomputed keys', async () => {
@@ -241,6 +261,22 @@ describe('createDeepAgentToolMaterializer', () => {
     const reply = await save?.toolFn({ content: 'hello', fileName: 'note.md', dataLakeId: 'lake-1' });
     expect(reply).not.toMatch(/not available on this surface/);
     expect(reply).toMatch(/Data lakes are not enabled/);
+  });
+
+  it('passes the owner followed lakes through to the tool deps', async () => {
+    buildSharedToolsSpy.mockClear();
+    resolveFollowedLakeIds.mockResolvedValue(['lake-1']);
+    await materialize()(['edit_image'], 'owner-1');
+    expect(resolveFollowedLakeIds).toHaveBeenCalledWith(expect.anything(), 'owner-1', expect.anything());
+    const toolDeps = buildSharedToolsSpy.mock.calls[0]?.[0] as ToolBuilderDeps;
+    expect(toolDeps.followedLakeIds).toEqual(['lake-1']);
+  });
+
+  it('leaves followedLakeIds undefined when the resolver returns undefined', async () => {
+    buildSharedToolsSpy.mockClear();
+    await materialize()(['edit_image'], 'owner-1');
+    const toolDeps = buildSharedToolsSpy.mock.calls[0]?.[0] as ToolBuilderDeps;
+    expect(toolDeps.followedLakeIds).toBeUndefined();
   });
 });
 

@@ -45,7 +45,7 @@ const SubSettingToggle = ({ setting, defaultValue }: SubSetting) => {
   const { value, setValue } = draft;
 
   return (
-    <Box data-admin-settings-editor tabIndex={0} aria-label={`${setting.name} settings editor`} sx={{ py: 0.75 }}>
+    <Box tabIndex={0} aria-label={`${setting.name} settings editor`} sx={{ py: 0.75 }}>
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography level="title-md" sx={{ fontSize: '13px' }}>
@@ -142,7 +142,6 @@ const AdminSettingInputField = ({
 
   return (
     <SettingFieldRow
-      data-admin-settings-editor
       data-testid={`admin-setting-${setting.key}-row`}
       tabIndex={0}
       aria-label={`${setting.name} settings editor`}

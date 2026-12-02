@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "3.3.5",
+  "version": "3.3.6",
   "publishConfig": {
     "access": "restricted"
   },
@@ -33,6 +33,26 @@
         "types": "./dist/ssrf.d.cts",
         "default": "./dist/ssrf.cjs"
       }
+    },
+    "./atlasSearchIndex": {
+      "import": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.mts",
+        "default": "./dist/dataLake/atlasSearchIndex.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.cts",
+        "default": "./dist/dataLake/atlasSearchIndex.cjs"
+      }
+    },
+    "./storage": {
+      "import": {
+        "types": "./dist/storage/index.d.mts",
+        "default": "./dist/storage/index.mjs"
+      },
+      "require": {
+        "types": "./dist/storage/index.d.cts",
+        "default": "./dist/storage/index.cjs"
+      }
     }
   },
   "files": [
@@ -44,7 +64,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },

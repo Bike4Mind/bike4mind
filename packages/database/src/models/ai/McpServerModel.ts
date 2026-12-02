@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IMcpServerDocument, IMcpServerRepository, McpServerName } from '@bike4mind/common';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';

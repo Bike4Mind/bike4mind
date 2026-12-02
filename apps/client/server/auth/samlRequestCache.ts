@@ -1,5 +1,5 @@
 /**
- * node-saml CacheProvider backed by Mongo, wired into every SAML strategy in auth.ts.
+ * node-saml CacheProvider backed by Mongo, wired into every SAML strategy in passportProviders.ts.
  *
  * This is what makes `validateInResponseTo` usable: node-saml stores each outbound
  * AuthnRequest id here and removes it once the matching SAMLResponse is accepted, so a

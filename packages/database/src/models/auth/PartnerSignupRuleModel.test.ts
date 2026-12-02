@@ -13,7 +13,7 @@ describe('PartnerSignupRuleModel', () => {
   it('normalizes the domain on write (trim + lowercase)', async () => {
     const created = await partnerSignupRuleRepository.create({
       domain: '  PARTNER.com ',
-      entitlements: ['optihashi:pro'],
+      entitlements: ['example:pro'],
       signupCredits: 150_000,
       enabled: true,
     });
@@ -28,7 +28,7 @@ describe('PartnerSignupRuleModel', () => {
   it('findByDomain matches case-insensitively and ignores whitespace', async () => {
     await partnerSignupRuleRepository.create({
       domain: 'partner.com',
-      entitlements: ['optihashi:pro'],
+      entitlements: ['example:pro'],
       signupCredits: 150_000,
       enabled: true,
     });
@@ -98,13 +98,13 @@ describe('PartnerSignupRuleModel', () => {
   it('findActiveRules returns only enabled, non-deleted rules', async () => {
     await partnerSignupRuleRepository.create({
       domain: 'enabled.com',
-      entitlements: ['optihashi:pro'],
+      entitlements: ['example:pro'],
       signupCredits: 100,
       enabled: true,
     });
     await partnerSignupRuleRepository.create({
       domain: 'disabled.com',
-      entitlements: ['optihashi:pro'],
+      entitlements: ['example:pro'],
       signupCredits: 100,
       enabled: false,
     });

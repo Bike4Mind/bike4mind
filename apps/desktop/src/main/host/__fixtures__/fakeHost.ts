@@ -4,13 +4,17 @@ import {
   HOST_PROTOCOL_VERSION,
   HostConnectError,
   HostRequestError,
+  answerHostRequest,
   hostMethods,
   hostNotification,
+  hostRequest,
   negotiateHostProtocol,
   type HostCloseReason,
   type HostConnectFailure,
   type HostNotification,
   type HostProtocolVersion,
+  type HostRequestHandler,
+  type HostResponse,
   type HostTransport,
 } from '@shared/hostProtocol';
 import type { HostConnector } from '../HostLink';
@@ -50,6 +54,7 @@ export class FakeConnection implements HostTransport {
   private readonly pending = new Set<Pending>();
   /** Every listener ever attached, for delivering a notification that arrives after the close. */
   private readonly everyListener: Array<(notification: HostNotification) => void> = [];
+  private requestHandler: HostRequestHandler | null = null;
 
   constructor(private readonly host: FakeHost) {}
 
@@ -76,6 +81,18 @@ export class FakeConnection implements HostTransport {
     this.listeners.add(listener);
     this.everyListener.push(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  onRequest(handler: HostRequestHandler): () => void {
+    this.requestHandler = handler;
+    return () => {
+      if (this.requestHandler === handler) this.requestHandler = null;
+    };
+  }
+
+  /** Sends a request as the host would, answered the way the transports answer one. */
+  hostAsks(method: string, params?: unknown): Promise<HostResponse> {
+    return answerHostRequest(this.requestHandler, hostRequest(`h:${this.host.nextRequestId++}`, method, params));
   }
 
   onClose(listener: (reason: HostCloseReason) => void): () => void {
@@ -128,9 +145,11 @@ export class FakeConnection implements HostTransport {
  */
 export class FakeHost {
   readonly connections: FakeConnection[] = [];
+  nextRequestId = 1;
   /** Failures the next connect() calls reject with, in order. */
   readonly connectFailures: HostConnectFailure[] = [];
   protocol: HostProtocolVersion = HOST_PROTOCOL_VERSION;
+  capabilities: string[] = [];
   account: HostAccount = ACCOUNT;
   /** The id this host reports in host/initialize and host/info. */
   hostId = 'devbox-id';
@@ -149,7 +168,13 @@ export class FakeHost {
   handle: (method: string, params: unknown) => unknown = () => ({});
   private readonly logs = new Map<string, number>();
 
+  /** How long the connector's prepare step takes, in ms. */
+  prepareDelayMs = 0;
+
   readonly connector: HostConnector = {
+    prepare: async () => {
+      if (this.prepareDelayMs > 0) await new Promise(resolve => setTimeout(resolve, this.prepareDelayMs));
+    },
     connect: async () => {
       const failure = this.connectFailures.shift();
       if (failure) throw new HostConnectError(failure);
@@ -207,12 +232,18 @@ export class FakeHost {
         return hostInfo({
           hostId: this.hostId,
           protocol: { major: this.protocol.major, minor: negotiated.minor },
+          capabilities: this.capabilities,
           account: this.account,
         });
       }
       case 'host/info':
         if (this.silent) return new Promise(() => undefined);
-        return hostInfo({ hostId: this.hostId, protocol: this.protocol, account: this.account });
+        return hostInfo({
+          hostId: this.hostId,
+          protocol: this.protocol,
+          capabilities: this.capabilities,
+          account: this.account,
+        });
       case 'session/subscribe':
         return this.subscribe(connection, hostMethods['session/subscribe'].params.parse(params));
       case 'session/unsubscribe':

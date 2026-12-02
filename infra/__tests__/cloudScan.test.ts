@@ -17,17 +17,29 @@ describe('manual cloud scan dispatch boundary', () => {
     );
   });
 
-  it('links triage and retains async failures on both delivery legs', () => {
+  it('links the scan findings queue only when a package contributes it', () => {
+    expect(cron).toContain("const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;");
+    expect(cron).not.toMatch(/^\s*secopsTriageQueue,$/m);
     const worker = cron.slice(
       cron.indexOf('const cloudSecurityScanFunction'),
       cron.indexOf('const cloudSecurityScanCron')
     );
-    expect(worker).toContain('link: [...allSecrets, secopsTriageQueue]');
+    expect(worker).toContain('link: [...allSecrets, ...(scanFindingsQueue ? [scanFindingsQueue] : [])]');
+    expect(read('apps/workers/src/security/cloudScan.ts')).toContain('QueueUrl: queueUrl');
+    expect(read('packages/server-utils/src/security/scanFindingsQueue.ts')).toContain(
+      "SCAN_FINDINGS_QUEUE = 'secopsTriageQueue'"
+    );
+  });
+
+  it('retains async failures on both delivery legs', () => {
+    const worker = cron.slice(
+      cron.indexOf('const cloudSecurityScanFunction'),
+      cron.indexOf('const cloudSecurityScanCron')
+    );
     expect(worker).toContain('transform: cloudSecurityScanDeadLetter.functionTarget');
     expect(worker).toContain('cloudSecurityScanDeadLetter.sendPermission');
     expect(cron).toContain('transform: { target: cloudSecurityScanDeadLetter.ruleTarget.target }');
     expect(cron).toContain('cloudSecurityScanDeadLetter.allowRules');
-    expect(read('apps/workers/src/security/cloudScan.ts')).toContain('QueueUrl: Resource.secopsTriageQueue.url');
     expect(read('infra/dlqAlarms.ts')).toContain('queue: cloudSecurityScanDeadLetter.queue');
   });
 

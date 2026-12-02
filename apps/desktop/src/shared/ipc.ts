@@ -1,5 +1,5 @@
 import type { HostBridgeApi } from './hostBridge';
-import type { HostConnectionsApi } from './hostConnection';
+import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
@@ -9,7 +9,6 @@ import type { RolePolicy, TaskAction } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
-import type { PromptCacheTtl } from '@bike4mind/common';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
 import type { AppMenuAction, RendererErrorReport } from './appShell';
 import type { AccountBilling, AccountCredits, AccountProfile, AccountSelection, SubscribePlanResult } from './account';
@@ -41,11 +40,15 @@ import type {
   ModelServerView,
 } from './modelServers';
 import type {
-  AddAttachmentsResult,
+  AttachmentUploadProgress,
+  AttachmentUploadResult,
   BackgroundProcessInfo,
-  ChatApprovalMode,
   ChatArtifactContent,
+  ChatArtifactCounts,
   ChatArtifactLibrary,
+  ChatArtifactListQuery,
+  ChatArtifactVersionContent,
+  ChatArtifactVersions,
   ChatArtifactPublish,
   ChatArtifactPublishProgress,
   ChatArtifactPublishRequest,
@@ -64,14 +67,12 @@ import type {
   ChatSessionMode,
   ChatSessionExportResult,
   ChatSessionSummary,
+  OrchestratorLabel,
   RaiseRunBudgetResult,
   ChatVideoJob,
   ChatVideoLinkResult,
   CreateCodeSessionRequest,
   ContextBoundaryResult,
-  ReasoningEffortSetting,
-  EditMessageRequest,
-  SendMessageResult,
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
@@ -80,7 +81,6 @@ import type {
   UpdateProjectRequest,
   UpdateProjectResult,
 } from './chat';
-import type { GenerationSettings } from './generation';
 import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './modelSettings';
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
 import type { ShareDirectoryResult } from './directoryRequest';
@@ -177,8 +177,14 @@ export const IPC_CHANNELS = {
   hostDisconnect: 'host:disconnect',
   hostRemove: 'host:remove',
   hostSshAliases: 'host:ssh-aliases',
-  hostSshDescribe: 'host:ssh-describe',
+  hostSshDescribeAll: 'host:ssh-describe-all',
   hostSshAdd: 'host:ssh-add',
+  hostInstall: 'host:install',
+  hostUpdate: 'host:update',
+  /** main -> renderer: one step of an install or update of a remote host program. */
+  hostInstallProgress: 'host:install-progress',
+  /** Each host's latest unfinished install step, for a renderer that starts listening late. */
+  hostInstallProgressReplay: 'host:install-progress-replay',
   /** main -> renderer: the whole host list, on every change of any host's connection state. */
   hostStateChanged: 'host:state-changed',
   studioGet: 'studio:get',
@@ -239,34 +245,26 @@ export const IPC_CHANNELS = {
   chatSetSpawnLocation: 'chat:set-spawn-location',
   chatSpawnLocation: 'chat:spawn-location',
   chatListCreationTools: 'chat:list-creation-tools',
-  chatSetSessionModel: 'chat:set-session-model',
   chatSettleLocalModel: 'chat:settle-local-model',
   chatSetSessionHistory: 'chat:set-session-history',
   chatSearchHistory: 'chat:search-history',
   chatClearHistory: 'chat:clear-history',
   chatHistoryState: 'chat:history-state',
   chatHistoryChanged: 'chat:history-changed',
-  chatSetSessionReasoningEffort: 'chat:set-session-reasoning-effort',
-  chatSetSessionPromptCacheTtl: 'chat:set-session-prompt-cache-ttl',
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
-  chatSetSessionGeneration: 'chat:set-session-generation',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
   chatGetModelLoadOffer: 'chat:get-model-load-offer',
   chatSetSessionPinned: 'chat:set-session-pinned',
+  chatSetSessionOrchestratorLabel: 'chat:set-session-orchestrator-label',
   chatSetSessionOrchestrate: 'chat:set-session-orchestrate',
   chatRaiseRunBudget: 'chat:raise-run-budget',
   chatGetRolePolicy: 'chat:get-role-policy',
   chatSetRolePolicy: 'chat:set-role-policy',
   chatTaskAction: 'chat:task-action',
-  /**
-   * The one way an approval mode changes. Renderer -> main only, driven by the composer pill:
-   * there is deliberately no tool, no MCP surface and no model-facing path to this channel.
-   */
-  chatSetApprovalMode: 'chat:set-approval-mode',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
   chatExportLocalData: 'chat:export-local-data',
@@ -285,9 +283,6 @@ export const IPC_CHANNELS = {
   chatLoopCommand: 'chat:loop-command',
   chatGetLoop: 'chat:get-loop',
   chatLoopChanged: 'chat:loop-changed',
-  chatContinueReply: 'chat:continue-reply',
-  chatEditMessage: 'chat:edit-message',
-  chatRegenerateReply: 'chat:regenerate-reply',
   /**
    * The two context commands. Renderer -> main only, and deliberately NOT reachable from a
    * tool: see the renderer's commands.ts for why a slash command is not a model capability.
@@ -303,26 +298,26 @@ export const IPC_CHANNELS = {
   chatDismissSpawnSuggestion: 'chat:dismiss-spawn-suggestion',
   chatPickAttachments: 'chat:pick-attachments',
   chatAddAttachments: 'chat:add-attachments',
-  chatReadAttachment: 'chat:read-attachment',
-  chatDiscardAttachment: 'chat:discard-attachment',
-  chatCopyDraftAttachments: 'chat:copy-draft-attachments',
-  chatDiscardDraftAttachments: 'chat:discard-draft-attachments',
+  /** Stops a pickAttachments or addAttachments batch, or one file of it. */
+  chatCancelAttachmentUpload: 'chat:cancel-attachment-upload',
+  /** main -> renderer push: where an attachment batch the window started stands (AttachmentUploadProgress). */
+  chatAttachmentUploadProgress: 'chat:attachment-upload-progress',
   chatImageAction: 'chat:image-action',
-  chatAttachImage: 'chat:attach-image',
   chatCheckFilePaths: 'chat:check-file-paths',
   chatOpenFilePath: 'chat:open-file-path',
   chatReadFilePath: 'chat:read-file-path',
   chatFilePathAction: 'chat:file-path-action',
-  chatAttachFilePath: 'chat:attach-file-path',
   chatListArtifacts: 'chat:list-artifacts',
   chatReadArtifact: 'chat:read-artifact',
+  chatArtifactCounts: 'chat:artifact-counts',
+  chatListArtifactVersions: 'chat:list-artifact-versions',
+  chatReadArtifactVersion: 'chat:read-artifact-version',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
   chatListBackground: 'chat:list-background',
   chatReadBackground: 'chat:read-background',
-  chatStopBackground: 'chat:stop-background',
   chatMoveToBackground: 'chat:move-to-background',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
@@ -400,10 +395,13 @@ export const IPC_CHANNELS = {
   claudeImportSetWebSettings: 'claude:set-web-import',
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
+  claudeImportWatchWebChat: 'claude:watch-web-chat',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
   claudeImportedSessionsChanged: 'claude:imported-sessions-changed',
+  /** One synced chat's transcript moved (a live reply); the sidebar does not need to re-list. */
+  claudeImportedSessionUpdated: 'claude:imported-session-updated',
   updateGetState: 'update:get-state',
   updateCheck: 'update:check',
   updateDownload: 'update:download',
@@ -834,7 +832,7 @@ export interface OrchestrateMiniApi {
 
 export interface DesktopApi {
   studio: StudioApi;
-  host: HostBridgeApi & HostConnectionsApi;
+  host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
   productions: ProductionsApi;
   getAppInfo(): Promise<AppInfo>;
@@ -990,8 +988,6 @@ export interface DesktopApi {
     onSpawnLocation(listener: (location: SpawnLocation) => void): () => void;
     /** The generation tools a Chat turn on `model` would be offered now; empty when signed out, local or unsupported. */
     listCreationTools(model: string): Promise<CreationTool[]>;
-    /** Pin a conversation to a model. Null when the session is gone. */
-    setSessionModel(sessionId: string, model: string): Promise<ChatSessionSummary | null>;
     /** Device-local only: moves a conversation whose model is not installed to the pick a send would use. */
     settleLocalModel(sessionId: string): Promise<{ session: ChatSessionSummary; notice?: string } | null>;
     setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null>;
@@ -999,16 +995,10 @@ export interface DesktopApi {
     clearHistory(): Promise<LocalHistoryState>;
     historyState(): Promise<LocalHistoryState>;
     onHistoryChanged(listener: () => void): () => void;
-    /** How hard this conversation's model should think. Null when the session is gone. */
-    setSessionReasoningEffort(sessionId: string, effort: ReasoningEffortSetting): Promise<ChatSessionSummary | null>;
-    /** How long this conversation's prompt cache lives. Null when the session is gone. */
-    setSessionPromptCacheTtl(sessionId: string, ttl: PromptCacheTtl): Promise<ChatSessionSummary | null>;
     /** How many times a productive turn is carried on past its budget; 0 always stops. */
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
-    /** Replace this conversation's sampling and output overrides; `{}` clears them. Null when the session is gone. */
-    setSessionGeneration(sessionId: string, generation: GenerationSettings): Promise<ChatSessionSummary | null>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
@@ -1022,6 +1012,8 @@ export interface DesktopApi {
     getModelLoadOffer(modelId: string, draftTokens?: number): Promise<ModelLoadOffer | null>;
     /** Pin a conversation to the top of the sidebar. Null when the session is gone. */
     setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null>;
+    /** Override the sidebar's orchestrator label ('auto' clears it). Null when the session is gone. */
+    setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null>;
     /** `budgetCredits` caps the run Orchestrate starts; only read when it turns on. */
     setSessionOrchestrate(
       sessionId: string,
@@ -1033,11 +1025,6 @@ export interface DesktopApi {
     getRolePolicy(): Promise<RolePolicy>;
     setRolePolicy(policy: RolePolicy): Promise<RolePolicy>;
     taskAction(sessionId: string, action: TaskAction): Promise<ChatSessionSummary>;
-    /**
-     * Set how much this conversation may do without asking. Called from the composer pill, in
-     * response to the user clicking it, and from nowhere else - see IPC_CHANNELS above.
-     */
-    setApprovalMode(sessionId: string, mode: ChatApprovalMode): Promise<ChatSessionSummary | null>;
     /**
      * Asks this machine's user, in a native dialog, the question session/setArchived answered
      * with; null when they cancel. Local only, whichever host the session lives on.
@@ -1081,15 +1068,6 @@ export interface DesktopApi {
     loopCommand(sessionId: string, args: string): Promise<LoopResult>;
     getLoop(sessionId: string): Promise<LoopState | null>;
     onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): () => void;
-    /**
-     * Carry on the last reply if the agent loop's budget cut it short. Streams into the SAME
-     * message, so the events are indistinguishable from the turn never having stopped.
-     */
-    continueReply(sessionId: string): Promise<SendMessageResult>;
-    /** Replace a sent prompt and drop every turn after it, then send the edit; ChatService.editMessage. */
-    editMessage(request: EditMessageRequest): Promise<SendMessageResult>;
-    /** Drop the last reply and run its prompt again; ChatService.regenerateReply. */
-    regenerateReply(sessionId: string): Promise<SendMessageResult>;
     /**
      * `/clear`: insert a context boundary, carrying nothing across. Instant - no model involved.
      * Nothing is deleted; the transcript keeps every message and folds the earlier ones away.
@@ -1136,23 +1114,27 @@ export interface DesktopApi {
      * that passage and an excerpt of the parent. Runs no turn: the user asks there.
      */
     startSideChat(request: StartSideChatRequest): Promise<StartSideChatResult>;
-    /** Open the OS file picker and take in whatever is chosen. Resolves empty if the user cancels. */
-    pickAttachments(sessionId: string): Promise<AddAttachmentsResult>;
-    /** Take in dropped or pasted files. The bytes are written to disk before this resolves. */
-    addAttachments(sessionId: string, inputs: ChatAttachmentInput[]): Promise<AddAttachmentsResult>;
     /**
-     * The stored bytes of one attachment, for showing it: a `data:` URL for an image, the text
-     * itself for a text file. Null when the file is gone from disk.
+     * Opens the OS file picker and sends what is chosen to the session's draft on `hostId`; empty
+     * if the user cancels. `batchId` is the caller's, naming the batch in its progress and cancel.
      */
-    readAttachment(sessionId: string, attachmentId: string, mediaType: string): Promise<string | null>;
-    /** Throw away an attachment the user removed before sending. Unknown ids are ignored. */
-    discardAttachment(sessionId: string, attachmentId: string): Promise<void>;
-    copyDraftAttachments(draftId: string, sessionId: string, attachmentIds: string[]): Promise<void>;
-    discardDraftAttachments(draftId: string): Promise<void>;
+    pickAttachments(hostId: string, sessionId: string, batchId: string): Promise<AttachmentUploadResult>;
+    /**
+     * Sends dropped or pasted files to the session's draft on `hostId` (see AttachmentUploader);
+     * resolves once every file is attached, refused, failed or cancelled.
+     */
+    addAttachments(
+      hostId: string,
+      sessionId: string,
+      inputs: ChatAttachmentInput[],
+      batchId: string
+    ): Promise<AttachmentUploadResult>;
+    /** Stops file `fileIndex` of a batch, or all of it not yet sent; what was attached stays. */
+    cancelAttachmentUpload(batchId: string, fileIndex?: number): Promise<void>;
+    /** This window's batches as they go; see AttachmentUploadProgress. */
+    onAttachmentUploadProgress(listener: (progress: AttachmentUploadProgress) => void): () => void;
     /** One image context menu item, run in main against a ref main resolves itself. Never rejects. */
     imageAction(image: ChatImageRef, action: ChatImageAction): Promise<ChatImageActionResult>;
-    /** Add a thread image to this session's draft, through the same intake as a paste. */
-    attachImage(sessionId: string, image: ChatImageRef): Promise<AddAttachmentsResult>;
     /**
      * For each path a reply names, its absolute path when it exists inside this session's shared
      * folders, else null. Same order as `paths`; an over-long or malformed list answers empty.
@@ -1164,18 +1146,22 @@ export interface DesktopApi {
     readFilePath(sessionId: string, path: string): Promise<ChatFileView>;
     /** Copy or reveal a path a reply names, under the same checks as opening it. Never rejects. */
     filePathAction(sessionId: string, path: string, action: ChatFilePathAction): Promise<ChatFilePathActionResult>;
-    /** Add a path a reply names to this session's draft, under the same checks as opening it. */
-    attachFilePath(sessionId: string, path: string): Promise<AddAttachmentsResult>;
     /**
-     * Every artifact this account has made from a desktop client, newest first.
+     * One page of this account's artifacts, from every client, narrowed by the query.
      *
      * Read from the SERVER, not from the local session files, so it spans machines and shows
      * whatever the current body is. Never rejects: an offline or signed-out read comes back as
-     * `error` on the result, which the panel renders (see ChatArtifactLibrary).
+     * `error` on the result, which the place renders (see ChatArtifactLibrary).
      */
-    listArtifacts(): Promise<ChatArtifactLibrary>;
+    listArtifacts(query?: ChatArtifactListQuery): Promise<ChatArtifactLibrary>;
+    /** How many artifacts the account has per origin. Never rejects. */
+    artifactCounts(): Promise<ChatArtifactCounts>;
     /** One artifact's body, fetched when the user opens its row. Never rejects. */
     readArtifact(artifactId: string): Promise<ChatArtifactContent>;
+    /** Every stored version of one artifact, newest first. Never rejects. */
+    listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
+    /** One stored version's body. Never rejects. */
+    readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
@@ -1204,8 +1190,6 @@ export interface DesktopApi {
     listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]>;
     /** The newest output of one background process, for the panel after a reload. */
     readBackgroundOutput(sessionId: string, processId: string): Promise<string>;
-    /** Stop a background process and everything it spawned. Unknown ids are ignored. */
-    stopBackgroundProcess(sessionId: string, processId: string): Promise<void>;
     /**
      * Move a command still running in the foreground to the background, so the turn stops
      * waiting on it. Keyed on the tool call it belongs to, which is what the transcript row
@@ -1470,6 +1454,9 @@ export interface DesktopApi {
     remove(kind: ClaudeImportKind): Promise<ClaudeRemoveResult>;
     onStateChanged(listener: (state: ClaudeImportState) => void): () => void;
     onSessionsChanged(listener: () => void): () => void;
+    /** Which chat this window shows (null for none), so a synced web chat is followed live. */
+    watchWebChat(sessionId: string | null): Promise<void>;
+    onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {
     /**

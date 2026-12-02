@@ -145,6 +145,8 @@ type SendStatusUpdate = (
 // the deps for the lower-level buildSharedTools() function.
 export interface ToolBuilderConfig {
   user: IUserDocument;
+  /** Forwarded to buildSharedTools (see ToolContext.urlProvenance). */
+  urlProvenance?: ToolBuilderDeps['urlProvenance'];
   db: IChatCompletionServiceOptions['db'];
   /** Caller's resolved entitlement keys, forwarded to the tool context (see ToolContext). */
   entitlementKeys?: string[];
@@ -176,6 +178,8 @@ export interface ToolBuilderConfig {
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   logger: Logger;
   storage: IChatCompletionServiceOptions['storage'];
   imageGenerateStorage: IChatCompletionServiceOptions['imageGenerateStorage'];
@@ -1046,6 +1050,7 @@ export class ToolBuilder {
         sessionLakeScopeExplicit: this.deps.sessionLakeScopeExplicit,
         sessionIncludeLibraryFiles: this.deps.sessionIncludeLibraryFiles,
         sessionPreauthorizedLakeIds: this.deps.sessionPreauthorizedLakeIds,
+        followedLakeIds: this.deps.followedLakeIds,
         organizationId: organization?.id,
         authOrigin: this.deps.authOrigin,
         apiKeyId: this.deps.apiKeyId,
@@ -1066,6 +1071,7 @@ export class ToolBuilder {
         thinkingVisibility,
         agentStore,
         modelAdmission: this.deps.modelAdmission,
+        urlProvenance: this.deps.urlProvenance,
       },
       {
         onStatusUpdate: async (changes, status) => {

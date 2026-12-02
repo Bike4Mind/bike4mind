@@ -128,6 +128,21 @@ describe('mergeCatalog: per-field-group precedence', () => {
     expect(merged[0].pricing).toEqual(seed.pricing);
   });
 
+  it('keeps the adapter off-peak schedule under discovery and operator rows', () => {
+    const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+    const seed = seedModel({ offPeak });
+    const merged = mergeCatalog(
+      [seed],
+      [
+        row({ modelId: seed.id, ownedGroups: ['limits'], patch: { contextWindow: 200_000 } }),
+        row({ modelId: seed.id, source: 'operator', ownedGroups: ['presentation'], patch: { rank: 1 } }),
+      ],
+      NO_KEYS
+    );
+    expect(merged[0]).toMatchObject({ contextWindow: 200_000, rank: 1 });
+    expect(merged[0].offPeak).toEqual(offPeak);
+  });
+
   it('lets an operator patch owning {presentation} survive a discovery change to {limits}', () => {
     const seed = seedModel();
     const merged = mergeCatalog(
@@ -1372,7 +1387,14 @@ describe('mergeCatalog: the apiSurface group', () => {
   });
 
   it('falls back to the conservative default when no row states the flags', () => {
-    const { models } = mergeCatalogWithDrops([], [discoveryRow(null)], ANTHROPIC_KEY);
+    // The seed tables name Fable 5.2, so this needs an id they do not.
+    const fable53 = { ...fable52, id: 'claude-fable-5-3', name: 'Claude Fable 5.3' };
+    const unseeded = row({
+      modelId: fable53.id,
+      ownedGroups: ['identity', 'limits', 'dispatch', 'lifecycle', 'reasoning'],
+      patch: fable53,
+    }) as IModelCatalogRow;
+    const { models } = mergeCatalogWithDrops([], [unseeded], ANTHROPIC_KEY);
 
     expect(models[0]).not.toHaveProperty('forcedToolChoice');
     expect(resolveApiSurface(models[0])).toMatchObject({

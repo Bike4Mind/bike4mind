@@ -4,16 +4,16 @@ import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 
 // Config is module-scoped; mock it so tests can control analytics configuration state.
-vi.mock('../utils/config', () => ({
-  Config: {
+const { CONFIGURED } = vi.hoisted(() => ({
+  CONFIGURED: {
     B4M_ANALYTICS_ENABLED: 'true',
-    OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
+    OVERWATCH_INGEST_URL: 'https://overwatch.invalid/api/overwatch/v1/events',
     OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
     OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
     OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-    STAGE: 'test',
   },
 }));
+vi.mock('../utils/config', () => ({ Config: { ...CONFIGURED, STAGE: 'test' } }));
 const { mockEmitMetric } = vi.hoisted(() => ({ mockEmitMetric: vi.fn() }));
 vi.mock('../utils/cloudwatch', () => ({ emitMetric: mockEmitMetric }));
 
@@ -24,18 +24,12 @@ import {
   emitVisitEvent,
   emitPageViewEvent,
   emitProductEvent,
+  buildProductEvent,
 } from './emitActiveEvent';
 import { pseudonymize } from './pseudonymize';
 import { OVERWATCH_ANONYMOUS_USER_ID, OVERWATCH_UNKNOWN_SESSION_ID } from '@bike4mind/common';
 import { Config } from '../utils/config';
 
-const CONFIGURED = {
-  B4M_ANALYTICS_ENABLED: 'true',
-  OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
-  OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
-  OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
-  OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-};
 const WIDGETS_KEY = 'b4m_live_widgetkey234567890abcdef1234567';
 
 function resetConfig() {
@@ -484,6 +478,27 @@ describe('emitProductEvent', () => {
     warn.mockRestore();
   });
 
+  it.each(['src', 'dest', 'srcProductId'] as const)('keeps a %s that the product registry allows', async key => {
+    resetConfig();
+    const ids = ['acme', 'Acme', 'acme_widgets', '1acme', 'a'.repeat(64)];
+    for (const id of ids) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toEqual({ [key]: id });
+    }
+  });
+
+  it.each(['src', 'dest', 'srcProductId'] as const)('drops a %s that is not a product id', async key => {
+    resetConfig();
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    for (const id of ['', 'a.b', 'a b', 'a/b', 'a'.repeat(65)]) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toBeUndefined();
+    }
+    warn.mockRestore();
+  });
+
   it.each([
     ['plan', 'Enterprise'],
     ['direction', 'sideways'],
@@ -716,6 +731,41 @@ describe('emitProductEvent', () => {
     await emitActiveEvent({ pseudoUserId: 'p', sessionId: 's', userType: 'free' });
     expect(sent().productId).toBe('bike4mind');
     expect(headerKey()).toBe(CONFIGURED.OVERWATCH_INGEST_KEY);
+  });
+});
+
+describe('buildProductEvent', () => {
+  // A replay rebuilds a lost event through this, so it must be byte-for-byte what the emit posts.
+  it('builds exactly the event emitProductEvent posts, at the time it is given', async () => {
+    resetConfig();
+    const mockFetch = vi.fn().mockResolvedValue({ status: 200 });
+    vi.stubGlobal('fetch', mockFetch);
+    vi.useFakeTimers({ now: new Date('2030-03-10T08:00:00.000Z'), toFake: ['Date'] });
+    try {
+      const opts = {
+        productId: 'widgets',
+        event: 'purchase',
+        eventId: '00000000-0000-4000-8000-000000000001',
+        userId: 'u1',
+        sessionId: 'visit_1',
+        utm: { source: 'widgets' },
+        metadata: { kind: 'credits', value: 9, currency: 'USD', userAction: false },
+      } as const;
+      await emitProductEvent({ ...opts, metadata: { ...opts.metadata } });
+      const posted = JSON.parse((mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string) as {
+        event: unknown;
+      };
+      expect(buildProductEvent({ ...opts, metadata: { ...opts.metadata } }, new Date())).toEqual(posted.event);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stamps the given time, not now, and builds nothing for an unconfigured product', () => {
+    resetConfig();
+    const at = new Date('2030-03-10T06:10:00.000Z');
+    expect(buildProductEvent({ productId: 'widgets', event: 'purchase' }, at)?.timestamp).toBe(at.toISOString());
+    expect(buildProductEvent({ productId: 'unregistered', event: 'purchase' }, at)).toBeUndefined();
   });
 });
 

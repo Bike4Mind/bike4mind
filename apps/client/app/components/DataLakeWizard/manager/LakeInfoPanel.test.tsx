@@ -103,6 +103,7 @@ type RebuildStatusMock =
   | undefined;
 const useUnderChunkedCount = vi.fn<() => { data: RebuildStatusMock }>(() => ({ data: undefined }));
 
+const unfollowMutate = vi.hoisted(() => vi.fn());
 vi.mock('@client/app/hooks/data/dataLakes', () => {
   const mutation = () => ({ mutate: vi.fn(), isPending: false });
   return {
@@ -128,6 +129,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => {
       buildHookSpy(id);
       return { mutate: buildMutate, isPending: buildPending() };
     },
+    useFollowDataLake: () => ({ mutate: vi.fn(), isPending: false }),
+    useUnfollowDataLake: () => ({ mutate: unfollowMutate, isPending: false }),
     usePurgeLakeMemory: (id: string | null) => {
       purgeHookSpy(id);
       return { mutate: purgeMutate, isPending: purgePending() };
@@ -826,7 +829,7 @@ describe('LakeInfoPanel - Start chat on a draft lake', () => {
     startChat.mockRejectedValue(new Error('boom'));
     await clickStart(draft);
     await userEvent.click(screen.getByTestId('datalake-startchat-draft-publish-btn'));
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Published, but could not start a chat'));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Live, but could not start a chat'));
     expect(promoteMutateAsync).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('datalake-startchat-draft-modal')).not.toBeInTheDocument();
   });
@@ -939,5 +942,40 @@ describe('LakeInfoPanel research entry points', () => {
 
     expect(screen.queryByTestId('datalake-research-btn-lake-1')).toBeNull();
     expect(screen.queryByTestId('datalake-review-proposals-btn-lake-1')).toBeNull();
+  });
+});
+
+describe('LakeInfoPanel - followed lake', () => {
+  const followedLake = {
+    ...baseLake,
+    isOwn: false,
+    canManage: false,
+    canRebuild: false,
+    canManageMemory: false,
+    isPublic: true,
+    accessReason: 'followed',
+  } as ManagerLake;
+
+  it('shows Following with Unfollow and explains what following gives the reader', async () => {
+    const user = userEvent.setup();
+    unfollowMutate.mockClear();
+    renderPanel(followedLake);
+
+    expect(screen.getByTestId('datalake-lakeinfo-follow-note-lake-1')).toHaveTextContent(
+      'You can read and ask about this lake. The owner adds files and pays for its research.'
+    );
+    const following = screen.getByTestId('lake-following-btn-lake-1');
+    expect(following).toHaveTextContent('Following');
+
+    await user.hover(following);
+    expect(following).toHaveTextContent('Unfollow');
+    await user.click(following);
+    expect(unfollowMutate).toHaveBeenCalledWith({ id: 'lake-1', name: 'Test Lake' });
+  });
+
+  it('shows neither for a lake reached any other way', () => {
+    renderPanel({ ...baseLake, isOwn: false, canManage: false, accessReason: 'organization' } as ManagerLake);
+    expect(screen.queryByTestId('datalake-lakeinfo-follow-note-lake-1')).toBeNull();
+    expect(screen.queryByTestId('lake-following-btn-lake-1')).toBeNull();
   });
 });

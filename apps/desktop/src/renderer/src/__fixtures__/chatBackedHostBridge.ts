@@ -13,7 +13,17 @@ import {
   type HostBridgeResponse,
   type HostNotificationDelivery,
 } from '@shared/hostBridge';
-import type { HostConnectionsApi, HostEntry, HostInfo } from '@shared/hostConnection';
+import type {
+  HostConnectionsApi,
+  HostConnectionState,
+  HostEntry,
+  HostInfo,
+  HostInstallApi,
+  HostInstallProgressEvent,
+  HostInstallResult,
+  SshAliasDescription,
+  SshAliasEntry,
+} from '@shared/hostConnection';
 import { HOST_ERROR_CODES, HOST_PROTOCOL_VERSION, hostNotification } from '@shared/hostProtocol';
 import { pageSessions, sessionPageRequestSchema } from '@shared/sessionPage';
 
@@ -131,6 +141,13 @@ const routeFor = (
     case 'queue/sendNow':
       return route('sendQueuedMessageNow', p => [p.sessionId, p.queuedId]);
     case 'model/list':
+      if (params.scope === 'webChat') {
+        return route(
+          'listWebChatModels',
+          p => [p.force === true],
+          r => ({ models: r })
+        );
+      }
       return route(
         'listModels',
         p => (p.force === undefined ? [] : [p.force]),
@@ -160,10 +177,91 @@ const routeFor = (
         p => [p.directory],
         r => ({ inspection: r })
       );
+    case 'turn/continue':
+      return route(
+        'continueReply',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'turn/edit':
+      return route(
+        'editMessage',
+        p => [{ sessionId: p.sessionId, messageId: p.messageId, text: p.text }],
+        r => r
+      );
+    case 'turn/regenerate':
+      return route(
+        'regenerateReply',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'attachment/read':
+      return route(
+        'readAttachment',
+        p => [p.sessionId, p.attachmentId],
+        r => ({ content: r ?? null })
+      );
+    case 'attachment/discard':
+      return route('discardAttachment', p => [p.sessionId, p.attachmentId]);
+    case 'attachment/copyDraft':
+      return route('copyDraftAttachments', p => [p.draftId, p.sessionId, p.attachmentIds]);
+    case 'attachment/discardDraft':
+      return route('discardDraftAttachments', p => [p.draftId]);
+    case 'attachment/fromMedia':
+      return route(
+        'attachImage',
+        p => [p.sessionId, p.ref],
+        r => r
+      );
+    case 'attachment/fromPath':
+      return route(
+        'attachFilePath',
+        p => [p.sessionId, p.path],
+        r => r
+      );
+    case 'background/stop':
+      return route(
+        'stopBackgroundProcess',
+        p => [p.sessionId, p.processId],
+        r => (r && typeof r === 'object' ? { process: r } : {})
+      );
     default:
       return undefined;
   }
 };
+
+/** The per-setting stub each `session/configure` patch key used to be sent through, in the order main applied them. */
+const CONFIGURE_STUBS = [
+  ['model', 'setSessionModel'],
+  ['approvalMode', 'setApprovalMode'],
+  ['reasoningEffort', 'setSessionReasoningEffort'],
+  ['promptCacheTtl', 'setSessionPromptCacheTtl'],
+  ['generation', 'setSessionGeneration'],
+] as const;
+
+async function configure(chat: ChatMethodStubs, params: Record<string, unknown>): Promise<HostBridgeResponse> {
+  const patch = asRecord(params.patch);
+  let summary: unknown = null;
+  try {
+    for (const [key, stubName] of CONFIGURE_STUBS) {
+      if (!(key in patch)) continue;
+      const stub = chat[stubName];
+      if (!stub) return notServed(`session/configure (${key})`);
+      summary = await Reflect.apply(stub, undefined, [params.sessionId, patch[key]]);
+      // A stub's null is the old "no such session"; the host answers that as sessionNotFound.
+      if (!summary) {
+        return {
+          ok: false,
+          error: { code: HOST_ERROR_CODES.sessionNotFound, message: `No session ${params.sessionId}` },
+        };
+      }
+    }
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught);
+    return { ok: false, error: { code: HOST_ERROR_CODES.internalError, message } };
+  }
+  return { ok: true, result: { summary } };
+}
 
 const asUnsubscribe = (value: unknown): (() => void) =>
   typeof value === 'function' ? () => void value() : () => undefined;
@@ -195,9 +293,7 @@ export const localHostConnections = (): HostConnectionsApi => ({
   disconnect: async () => undefined,
   remove: async () => undefined,
   sshAliases: async () => [],
-  describeSshAlias: async alias => {
-    throw new Error(`No SSH alias ${alias} in this test`);
-  },
+  describeSshAliases: async () => [],
   addSshHost: async alias => {
     throw new Error(`No SSH alias ${alias} in this test`);
   },
@@ -213,6 +309,10 @@ export type FakeRemoteHostOptions = {
   statuses?: readonly ChatSessionStatusEvent[];
   /** Starts connected unless false; 'connecting' is a host main is still reaching. */
   connected?: boolean | 'connecting';
+  /** The exact connection state to start in (needs sign-in, failed, ...); wins over `connected`. */
+  state?: HostConnectionState;
+  /** Whether the user already agreed to installs on it, as main records. */
+  installConsent?: boolean;
   /** Methods it fails with an internal error while connected. */
   failing?: readonly string[];
   /** Answers any other method; undefined fails it as one the host does not serve. */
@@ -226,6 +326,10 @@ export type FakeRemoteHost = {
   readonly requests: { method: string; params: Record<string, unknown> }[];
   sessions: ChatSessionSummary[];
   setConnected(connected: boolean | 'connecting'): void;
+  /** Moves the host to any connection state, as main would push it. */
+  setState(state: HostConnectionState): void;
+  /** Main's record of the user's consent to installs, pushed with the host list. */
+  setInstallConsent(consent: boolean): void;
   /** Holds every `method` request until the returned release is called. */
   hold(method: string): () => void;
   /** A notification from this host, delivered as its bridge would. */
@@ -234,8 +338,34 @@ export type FakeRemoteHost = {
   emitStreamEvent(event: ChatStreamEvent): void;
 };
 
+/** What the faked host management was asked to do, and what its installer answers. */
+export type FakeHostManagement = {
+  connects: string[];
+  disconnects: string[];
+  removes: string[];
+  added: string[];
+  installs: string[];
+  updates: { hostId: string; force: boolean }[];
+  /** What install resolves with. */
+  installResult: HostInstallResult;
+  /** What each update resolves with, in order; the last one repeats. */
+  updateResults: HostInstallResult[];
+  emitProgress(event: HostInstallProgressEvent): void;
+};
+
+export type BridgeHostOptions = {
+  remote?: FakeRemoteHostOptions;
+  /** The local host's state, for a test of its daemon; connected and never changing by default. */
+  local?: HostConnectionState;
+  /** The Host aliases `~/.ssh/config` lists. */
+  aliases?: readonly SshAliasEntry[];
+  descriptions?: Readonly<Record<string, SshAliasDescription>>;
+};
+
 export type ChatBackedHostBridge = HostBridgeApi &
-  HostConnectionsApi & {
+  HostConnectionsApi &
+  HostInstallApi & {
+    management: FakeHostManagement;
     /** The faked second host, when the bridge was made with one. */
     remote: FakeRemoteHost | null;
   };
@@ -247,7 +377,7 @@ export type ChatBackedHostBridge = HostBridgeApi &
  * missing fails as one the host does not serve; a stub that throws fails with its message.
  * Stream events are numbered per session and reach only subscribed sessions, as a host sends them.
  */
-export function chatBackedHostBridge(options: { remote?: FakeRemoteHostOptions } = {}): ChatBackedHostBridge {
+export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBackedHostBridge {
   // One upstream subscription shared by every listener, as the real bridge's single IPC channel is.
   const listeners = new Set<(delivery: HostNotificationDelivery) => void>();
   const deliver = (delivery: HostNotificationDelivery) => listeners.forEach(listener => listener(delivery));
@@ -323,27 +453,67 @@ export function chatBackedHostBridge(options: { remote?: FakeRemoteHostOptions }
   const hostListeners = new Set<(hosts: HostEntry[]) => void>();
   const announce = () => hostListeners.forEach(listener => listener(entries()));
   const remote = options.remote ? createFakeRemote(options.remote, deliver, announce) : null;
-  const entries = (): HostEntry[] => (remote ? [LOCAL_ENTRY, remote.entry()] : [LOCAL_ENTRY]);
+  const local: HostEntry = options.local ? { ...LOCAL_ENTRY, state: options.local } : LOCAL_ENTRY;
+  const entries = (): HostEntry[] => (remote ? [local, remote.entry()] : [local]);
+  const progressListeners = new Set<(event: HostInstallProgressEvent) => void>();
+  const unfinished = new Map<string, HostInstallProgressEvent>();
+  const management: FakeHostManagement = {
+    connects: [],
+    disconnects: [],
+    removes: [],
+    added: [],
+    installs: [],
+    updates: [],
+    installResult: { status: 'installed', version: 'test', restarted: false },
+    updateResults: [{ status: 'installed', version: 'test', restarted: true }],
+    emitProgress: event => {
+      // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
+      if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired')
+        unfinished.delete(event.hostId);
+      else unfinished.set(event.hostId, event);
+      progressListeners.forEach(listener => listener(event));
+    },
+  };
   return {
     remote: remote?.controls ?? null,
+    management,
     list: async () => entries(),
     onStateChanged(listener) {
       hostListeners.add(listener);
       return () => hostListeners.delete(listener);
     },
     async connect(hostId) {
+      management.connects.push(hostId);
       if (remote?.controls.hostId === hostId) remote.controls.setConnected(true);
     },
     async disconnect(hostId) {
+      management.disconnects.push(hostId);
       if (remote?.controls.hostId === hostId) remote.controls.setConnected(false);
     },
-    remove: async () => undefined,
-    sshAliases: async () => [],
-    describeSshAlias: async alias => {
-      throw new Error(`No SSH alias ${alias} in this test`);
+    async remove(hostId) {
+      management.removes.push(hostId);
     },
+    sshAliases: async () => [...(options.aliases ?? [])],
+    describeSshAliases: async () => Object.values(options.descriptions ?? {}),
     addSshHost: async alias => {
-      throw new Error(`No SSH alias ${alias} in this test`);
+      management.added.push(alias);
+      return `host-${alias}`;
+    },
+    async install(hostId) {
+      management.installs.push(hostId);
+      // Installing records the consent in main, which shows on the host's entry.
+      if (remote?.controls.hostId === hostId) remote.controls.setInstallConsent(true);
+      return management.installResult;
+    },
+    async update(hostId, { force }) {
+      management.updates.push({ hostId, force });
+      const index = Math.min(management.updates.length - 1, management.updateResults.length - 1);
+      return management.updateResults[index] ?? management.installResult;
+    },
+    onInstallProgress(listener, onSnapshot) {
+      progressListeners.add(listener);
+      onSnapshot([...unfinished.values()]);
+      return () => progressListeners.delete(listener);
     },
     async request(hostId, method, params): Promise<HostBridgeResponse> {
       if (remote && hostId === remote.controls.hostId) return remote.request(method, asRecord(params));
@@ -372,6 +542,7 @@ export function chatBackedHostBridge(options: { remote?: FakeRemoteHostOptions }
         subscribed.delete(sessionId);
         return { ok: true, result: {} };
       }
+      if (hostId === LOCAL_HOST_ID && method === 'session/configure') return configure(chat, asRecord(params));
       const matched = hostId === LOCAL_HOST_ID ? routeFor(method, asRecord(params), cursorOf, noticesOf) : undefined;
       const stub = matched && chat[matched.stub];
       if (!matched || !stub) {
@@ -413,6 +584,8 @@ function createFakeRemote(
 ) {
   const { hostId } = options;
   let state: boolean | 'connecting' = options.connected ?? true;
+  let exact: HostConnectionState | null = options.state ?? null;
+  let installConsent = options.installConsent ?? false;
   const held = new Map<string, Promise<void>>();
   const seqs = new Map<string, number>();
   const subscribed = new Set<string>();
@@ -421,9 +594,19 @@ function createFakeRemote(
     requests: [],
     sessions: [...(options.sessions ?? [])],
     setConnected(next) {
-      if (next === state) return;
+      if (next === state && exact === null) return;
       state = next;
+      exact = null;
       if (next !== true) subscribed.clear();
+      announce();
+    },
+    setInstallConsent(consent) {
+      installConsent = consent;
+      announce();
+    },
+    setState(next) {
+      exact = next;
+      if (next.status !== 'connected') subscribed.clear();
       announce();
     },
     hold(method) {
@@ -450,18 +633,22 @@ function createFakeRemote(
     hostId,
     label: options.label ?? hostId,
     kind: 'remote',
+    installConsent,
     state:
-      state === true
+      exact ??
+      (state === true
         ? { status: 'connected', info: fakeHostInfo(hostId, options.capabilities), latencyMs: 1 }
         : state === 'connecting'
           ? { status: 'connecting' }
-          : { status: 'offline', reason: 'unreachable', lastSeenAt: null },
+          : { status: 'offline', reason: 'unreachable', lastSeenAt: null }),
   });
   const request = async (method: string, params: Record<string, unknown>): Promise<HostBridgeResponse> => {
     controls.requests.push({ method, params });
     const gate = held.get(method);
     if (gate) await gate;
-    if (state !== true) {
+    // A host awaiting sign-in is up, and serves the sign-in method alone.
+    const servesSignIn = method === 'host/auth/start' && entry().state.status === 'needsSignIn';
+    if (entry().state.status !== 'connected' && !servesSignIn) {
       return { ok: false, error: { code: HOST_ERROR_CODES.capabilityUnavailable, message: `${hostId} is offline` } };
     }
     if (options.failing?.includes(method)) {

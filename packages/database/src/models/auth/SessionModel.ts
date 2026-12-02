@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
@@ -30,7 +31,7 @@ import {
 } from '@bike4mind/common';
 import { softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import User from './UserModel';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { Quest as QuestModel } from '../content/QuestModel';
 

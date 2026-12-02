@@ -17,6 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class BriefState(
     /** True until the first load settles. */
     val loading: Boolean = true,
+    /** A [BriefController.load] is fetching; ends before any poll of a composing brief it finds. */
+    val refreshing: Boolean = false,
     /** The brief on screen; null after a load that found none (the empty state). */
     val brief: Brief? = null,
     /** The last load or compose failed. Kept alongside [brief] so a failed refresh does not blank the screen. */
@@ -57,7 +59,13 @@ class BriefController(
     private var memoBriefId: String? = null
 
     fun load() = launchExclusive {
-        fetch()
+        mutableState.update { it.copy(refreshing = true) }
+        try {
+            fetch()
+        } finally {
+            // Also when a newer load or a compose cancels this one; a newer load sets the flag again after this runs.
+            mutableState.update { it.copy(refreshing = false) }
+        }
         pollWhileComposing()
     }
 

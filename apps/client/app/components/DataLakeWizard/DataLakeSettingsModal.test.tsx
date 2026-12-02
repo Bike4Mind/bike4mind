@@ -80,6 +80,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useUndoLakeConfigChange: () => ({ mutate: vi.fn(), isPending: false, variables: undefined }),
   useDataLakeProposals: (...args: unknown[]) => useDataLakeProposalsMock(...args),
   useReviewDataLakeProposal: () => ({ mutate: reviewProposalMutate, isPending: false, variables: undefined }),
+  useLakeProposalHostCounts: () => ({ data: undefined }),
+  useMoveResearchSite: () => ({ mutate: vi.fn(), isPending: false }),
   useGetDataLakes: (...args: unknown[]) => useGetDataLakesMock(...args),
   useGetDataLakesWithRetrievability: (...args: unknown[]) => useGetDataLakesMock(...args),
   // The research tab (#1682). Mocked here rather than in its own file because the modal
@@ -153,9 +155,15 @@ vi.mock('sonner', () => ({
 // Platform lake-memory flag: on by default so the toggle's helper text describes the feature
 // rather than "disabled platform-wide" - the platform-off suite below overrides it per test.
 const lakeMemoryPlatformEnabled = vi.fn(() => true);
+const lakeFollowEnabled = vi.fn(() => false);
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useFeatureFlags: (features: string[]) =>
-    Object.fromEntries(features.map(f => [f, f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : false])),
+    Object.fromEntries(
+      features.map(f => [
+        f,
+        f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : f === 'EnableLakeFollow' ? lakeFollowEnabled() : false,
+      ])
+    ),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -357,72 +365,230 @@ describe('DataLakeSettingsModal \u2014 clearing an access gate', () => {
   });
 });
 
-describe('DataLakeSettingsModal \u2014 public visibility', () => {
+describe('DataLakeSettingsModal - visibility applies on Save', () => {
+  const publicLake = { ...openLake, isPublic: true };
+
   beforeEach(() => {
     visibilityMutate.mockReset();
+    updateMutate.mockReset();
+    vi.mocked(toast.success).mockClear();
   });
 
-  it('disables the Public option for a gated lake (a gate can\u2019t be exposed app-wide)', () => {
+  it('disables the Public option for a gated lake and shows the reason inline', () => {
     render(
       <Wrapper>
         <DataLakeSettingsModal lake={gatedLake} onClose={vi.fn()} />
       </Wrapper>
     );
     expect(screen.getByRole('radio', { name: 'Public' })).toBeDisabled();
+    expect(screen.getByText(/has an access gate, so it can't be made public/)).toBeInTheDocument();
   });
 
-  it('selecting Public opens an explicit confirm and does NOT publish until confirmed', async () => {
+  it('disables Public with the gate reason once an access tag is typed on an ungated lake', async () => {
     const user = userEvent.setup({ delay: null });
     render(
       <Wrapper>
         <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
       </Wrapper>
     );
+    expect(screen.getByRole('radio', { name: 'Public' })).not.toBeDisabled();
+    await user.type(within(screen.getByTestId('datalake-settings-usertag')).getByRole('textbox'), 'Opti');
+    expect(screen.getByRole('radio', { name: 'Public' })).toBeDisabled();
+    expect(screen.getByText(/has an access gate, so it can't be made public/)).toBeInTheDocument();
+  });
 
+  it('Public then a typed tag then Save posts nothing and shows the reason', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
     await user.click(screen.getByRole('radio', { name: 'Public' }));
-    // The radio only arms the confirm dialog - it must not fire the mutation on its own.
+    await user.type(within(screen.getByTestId('datalake-settings-usertag')).getByRole('textbox'), 'Opti');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(visibilityMutate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('datalake-publish-confirm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('datalake-settings-visibility-error')).toHaveTextContent(/has an access gate/);
+  });
+
+  it('puts Visibility directly under Name and Description', () => {
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    const description = screen.getByTestId('datalake-settings-description');
+    const visibility = screen.getByTestId('datalake-settings-visibility');
+    const accessTag = screen.getByTestId('datalake-settings-usertag');
+    expect(description.compareDocumentPosition(visibility) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(visibility.compareDocumentPosition(accessTag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('posts nothing when a radio is selected', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Public' }));
+
+    expect(visibilityMutate).not.toHaveBeenCalled();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('datalake-publish-confirm')).toBeNull();
+  });
+
+  it('posts a visibility-only change once on Save, without a settings PATCH', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={publicLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Private' }));
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    expect(visibilityMutate).toHaveBeenCalledTimes(1);
+    expect(visibilityMutate.mock.calls[0][0]).toMatchObject({ id: 'lake-2', visibility: 'private' });
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it('closes after a visibility-only change succeeds', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onClose = vi.fn();
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={publicLake} onClose={onClose} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Private' }));
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+    act(() => visibilityMutate.mock.calls[0][1].onSuccess());
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('Public then Save opens the confirm, and Confirm posts once', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Public' }));
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
     expect(visibilityMutate).not.toHaveBeenCalled();
     expect(screen.getByTestId('datalake-publish-confirm')).toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-publish-confirm-discover-note')).toBeNull();
 
     await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
     expect(visibilityMutate).toHaveBeenCalledTimes(1);
     expect(visibilityMutate.mock.calls[0][0]).toMatchObject({ id: 'lake-2', visibility: 'public' });
   });
 
-  it('cancelling the confirm leaves the lake unpublished', async () => {
+  it('with lake follow on, the confirm says people can find and follow the lake', async () => {
+    lakeFollowEnabled.mockReturnValue(true);
+    try {
+      const user = userEvent.setup({ delay: null });
+      render(
+        <Wrapper>
+          <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+        </Wrapper>
+      );
+      await user.click(screen.getByRole('radio', { name: 'Public' }));
+      await user.click(screen.getByTestId('datalake-settings-save-btn'));
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'People can find it in Discover and follow it.'
+      );
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'Its Discover card also shows up to three of its trusted research sites.'
+      );
+    } finally {
+      lakeFollowEnabled.mockReturnValue(false);
+    }
+  });
+
+  it('cancelling the confirm posts nothing and leaves Save enabled', async () => {
     const user = userEvent.setup({ delay: null });
     render(
       <Wrapper>
         <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
       </Wrapper>
     );
-
     await user.click(screen.getByRole('radio', { name: 'Public' }));
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
     const confirm = screen.getByTestId('datalake-publish-confirm');
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
 
     expect(visibilityMutate).not.toHaveBeenCalled();
-  });
-});
-
-describe('DataLakeSettingsModal - Save beside a refused visibility change', () => {
-  beforeEach(() => {
-    visibilityMutate.mockReset();
-    updateMutate.mockClear();
-    vi.mocked(toast.success).mockClear();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('datalake-settings-save-btn')).toBeEnabled();
+    expect(screen.getByRole('radio', { name: 'Public' })).toBeChecked();
   });
 
-  const refusePublish = async (user: ReturnType<typeof userEvent.setup>) => {
+  it('going public with a settings change PATCHes first, then posts visibility', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
     await user.click(screen.getByRole('radio', { name: 'Public' }));
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
     await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
-    const options = visibilityMutate.mock.calls.at(-1)[1];
-    act(() => {
-      options.onError(new Error('Clear the gate first.'));
-      options.onSettled();
-    });
-  };
 
-  it('closes a Save with nothing changed without writing or toasting', async () => {
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(visibilityMutate).not.toHaveBeenCalled();
+    act(() => updateMutate.mock.calls[0][1].onSuccess());
+
+    expect(visibilityMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.invocationCallOrder[0]).toBeLessThan(visibilityMutate.mock.invocationCallOrder[0]);
+  });
+
+  it('leaving public with a settings change posts visibility first, then PATCHes', async () => {
+    const user = userEvent.setup({ delay: null });
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={publicLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Private' }));
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+
+    expect(visibilityMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate).not.toHaveBeenCalled();
+    act(() => visibilityMutate.mock.calls[0][1].onSuccess());
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(visibilityMutate.mock.invocationCallOrder[0]).toBeLessThan(updateMutate.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps the modal open and the PATCH unsent when leaving public is refused', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onClose = vi.fn();
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={publicLake} onClose={onClose} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Private' }));
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.click(screen.getByTestId('datalake-settings-save-btn'));
+    act(() => visibilityMutate.mock.calls[0][1].onError(new Error('Not allowed.')));
+
+    expect(screen.getByTestId('datalake-settings-visibility-error')).toHaveTextContent('Not allowed.');
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps the modal open with the reason inline when going public is refused after the PATCH', async () => {
     const user = userEvent.setup({ delay: null });
     const onClose = vi.fn();
     render(
@@ -430,52 +596,31 @@ describe('DataLakeSettingsModal - Save beside a refused visibility change', () =
         <DataLakeSettingsModal lake={openLake} onClose={onClose} />
       </Wrapper>
     );
-
-    await refusePublish(user);
-    await user.click(screen.getByTestId('datalake-settings-save-btn'));
-
-    expect(updateMutate).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the refusal on screen and says visibility was not changed on a real save', async () => {
-    const user = userEvent.setup({ delay: null });
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
-      </Wrapper>
-    );
-
-    await refusePublish(user);
-    expect(screen.getByTestId('datalake-settings-visibility-error')).toHaveTextContent('Clear the gate first.');
-
-    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
-    await user.click(screen.getByTestId('datalake-settings-save-btn'));
-    act(() => updateMutate.mock.calls[0][1].onSuccess());
-
-    expect(toast.success).toHaveBeenCalledWith('Data lake updated. Visibility was not changed.');
-  });
-
-  it('clears the refusal on the next attempt and keeps the plain toast for a normal save', async () => {
-    const user = userEvent.setup({ delay: null });
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
-      </Wrapper>
-    );
-
-    await refusePublish(user);
     await user.click(screen.getByRole('radio', { name: 'Public' }));
-    await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
-    expect(screen.queryByTestId('datalake-settings-visibility-error')).toBeNull();
-    act(() => visibilityMutate.mock.calls.at(-1)[1].onSettled());
-
     await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
     await user.click(screen.getByTestId('datalake-settings-save-btn'));
+    await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
     act(() => updateMutate.mock.calls[0][1].onSuccess());
+    act(() => visibilityMutate.mock.calls[0][1].onError(new Error('Clear the gate first.')));
 
-    expect(toast.success).toHaveBeenCalledWith('Data lake updated');
+    expect(screen.getByTestId('datalake-settings-visibility-error')).toHaveTextContent('Clear the gate first.');
+    expect(toast.success).toHaveBeenCalledWith('Data lake updated. Visibility was not changed.');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('Cancel discards a visibility draft without posting', async () => {
+    const user = userEvent.setup({ delay: null });
+    const onClose = vi.fn();
+    render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={openLake} onClose={onClose} />
+      </Wrapper>
+    );
+    await user.click(screen.getByRole('radio', { name: 'Public' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(visibilityMutate).not.toHaveBeenCalled();
   });
 });
 
@@ -1336,9 +1481,8 @@ describe('DataLakeSettingsModal - Proposals tab visibility', () => {
     expect(screen.getByTestId('datalake-settings-save-btn')).toBeInTheDocument();
   });
 
-  // Same shape as the Research draft: the half-typed reason is this panel's own state, so an
-  // unmount loses it.
-  it('keeps a half-typed decline reason while the curator visits another tab', async () => {
+  // The held decline is this panel's own state, so an unmount would send it early.
+  it('keeps a skipped card in its reason window while the curator visits another tab', async () => {
     withQueue([queued()]);
     const user = userEvent.setup({ delay: null });
     render(
@@ -1349,48 +1493,10 @@ describe('DataLakeSettingsModal - Proposals tab visibility', () => {
 
     await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
     await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await typeIn(user, screen.getByTestId('datalake-proposal-decline-reason'), 'Paywalled');
-
     await user.click(screen.getByTestId('datalake-settings-tab-settings'));
     await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
 
-    expect(screen.getByTestId('datalake-proposal-decline-reason')).toHaveValue('Paywalled');
-  });
-
-  it('asks before discarding an unsaved decline reason', async () => {
-    withQueue([queued()]);
-    const user = userEvent.setup({ delay: null });
-    const onClose = vi.fn();
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={manageableLake} onClose={onClose} />
-      </Wrapper>
-    );
-
-    await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
-    await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await typeIn(user, screen.getByTestId('datalake-proposal-decline-reason'), 'Paywalled');
-    await user.click(screen.getByTestId('datalake-settings-close-btn'));
-
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId('datalake-discard-confirm')).toBeInTheDocument();
-  });
-
-  it('closes without asking when a decline was opened but no reason typed', async () => {
-    withQueue([queued()]);
-    const user = userEvent.setup({ delay: null });
-    const onClose = vi.fn();
-    render(
-      <Wrapper>
-        <DataLakeSettingsModal lake={manageableLake} onClose={onClose} />
-      </Wrapper>
-    );
-
-    await user.click(screen.getByTestId('datalake-settings-tab-proposals'));
-    await user.click(screen.getByTestId('datalake-proposal-decline-btn'));
-    await user.click(screen.getByTestId('datalake-settings-close-btn'));
-
-    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByTestId('datalake-proposal-skipped')).toBeInTheDocument();
   });
 });
 

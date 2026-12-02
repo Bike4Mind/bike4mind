@@ -87,6 +87,7 @@ import {
   useSetLakeVisibility,
   useUpdateDataLake,
   useUpdateFallbackLakeSettings,
+  useUndoLakeConfigChange,
   useArchiveDataLake,
   usePromoteDataLake,
   useGetTransitionalDataLakes,
@@ -112,6 +113,8 @@ import {
   useRefreshLakePickerReads,
   useGetDataLakeArticles,
   useDataLakeSlugPreview,
+  useFollowDataLake,
+  useUnfollowDataLake,
 } from './dataLakes';
 import { dataLakeKeys } from './dataLakeKeys';
 
@@ -523,6 +526,49 @@ describe('useBrowsePublicDataLakes', () => {
   });
 });
 
+describe('useFollowDataLake / useUnfollowDataLake', () => {
+  const setup = () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    const keys = () => invalidate.mock.calls.map(call => JSON.stringify(call[0]?.queryKey));
+    return { wrapper, keys };
+  };
+
+  it('follow POSTs and refreshes the lake list and every Discover search', async () => {
+    const { wrapper, keys } = setup();
+    apiPost.mockResolvedValueOnce({ data: { data: { followed: true } } });
+
+    const { result } = renderHook(() => useFollowDataLake(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lk1', name: 'Atlas' });
+    });
+
+    expect(apiPost).toHaveBeenCalledWith('/api/data-lakes/lk1/follow');
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.list));
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.publicRoot));
+  });
+
+  it('unfollow DELETEs and refreshes the same queries', async () => {
+    const { wrapper, keys } = setup();
+    apiDelete.mockResolvedValueOnce({ data: { data: { followed: false } } });
+
+    const { result } = renderHook(() => useUnfollowDataLake(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lk1', name: 'Atlas' });
+    });
+
+    expect(apiDelete).toHaveBeenCalledWith('/api/data-lakes/lk1/follow');
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.list));
+    expect(keys()).toContain(JSON.stringify(dataLakeKeys.publicRoot));
+  });
+
+  it('publicRoot is a prefix of every per-search Discover key', () => {
+    expect(dataLakeKeys.public('sales').slice(0, dataLakeKeys.publicRoot.length)).toEqual([...dataLakeKeys.publicRoot]);
+  });
+});
+
 describe('useRemoveFileFromDataLake cache invalidation', () => {
   it('invalidates every tag-derived view, not just the lake file list', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -694,6 +740,26 @@ describe('useReviewDataLakeProposal cache invalidation', () => {
     const keys = await run('restore');
     expect(keys).toContain(JSON.stringify(['data-lakes']));
     expect(keys).not.toContain(JSON.stringify(['dataLakeTagCounts']));
+  });
+});
+
+describe('useUndoLakeConfigChange cache invalidation', () => {
+  it('refreshes the proposal queue and research configs once the undo settles', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    apiPost.mockResolvedValueOnce({ data: { data: { ok: true } } });
+
+    const { result } = renderHook(() => useUndoLakeConfigChange('lake1'), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('evt1');
+    });
+
+    const keys = invalidate.mock.calls.map(call => JSON.stringify(call[0]?.queryKey));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.proposalsOf('lake1')));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.researchConfigs('lake1')));
+    expect(keys).toContain(JSON.stringify(dataLakeKeys.configHistoryOf('lake1')));
   });
 });
 

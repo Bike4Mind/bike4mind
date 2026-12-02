@@ -28,6 +28,7 @@ vi.mock('node:dns/promises', () => ({ lookup: (...args: unknown[]) => dnsLookup(
 import { FirecrawlError } from '@mendable/firecrawl-js';
 import {
   firecrawlFetch,
+  ScrapeProviderUnreachableError,
   truncationMarker,
   UnreachableScrapeTargetError,
   UnsupportedContentTypeError,
@@ -45,6 +46,7 @@ const mockPlainFetch = vi.mocked(plainFetchScrape);
 import type { ToolContext } from '../../base/types';
 import { isExpectedToolError, type CitableSource } from '@bike4mind/common';
 import { aggregateWebFetchContentTelemetry } from '../../../../telemetry';
+import { UrlProvenance, URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
 
 const CAP = 50_000;
 
@@ -257,6 +259,37 @@ describe('webFetchTool result + citable', () => {
   });
 });
 
+describe('webFetchTool URL provenance', () => {
+  function contextWith(provenance: UrlProvenance) {
+    return { ...makeContext(vi.fn(async () => {})), urlProvenance: provenance } as ToolContext;
+  }
+
+  it('refuses a URL the conversation never contained, without fetching', async () => {
+    const provenance = new UrlProvenance();
+    provenance.recordText('Please read https://example.com/doc');
+    const call = webFetchTool
+      .implementation(contextWith(provenance), {})
+      .toolFn({ url: 'https://example.com/doc?q=secret' });
+
+    await expect(call).rejects.toSatisfy(
+      (err: unknown) => isExpectedToolError(err) && (err as Error).message === URL_NOT_IN_CONVERSATION_MESSAGE
+    );
+    expect(scrapeUrl).not.toHaveBeenCalled();
+  });
+
+  it('fetches a URL the conversation contained', async () => {
+    scrapeMarkdown = 'page';
+    const provenance = new UrlProvenance();
+    provenance.recordText('Please read https://example.com/doc.');
+    const result = await webFetchTool
+      .implementation(contextWith(provenance), {})
+      .toolFn({ url: 'https://example.com/doc' });
+
+    expect(result).toContain('page');
+    expect(scrapeUrl).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('firecrawlFetch provider refusals', () => {
   const unsupportedSite = () =>
     new FirecrawlError(
@@ -417,6 +450,48 @@ describe('firecrawlFetch page no engine could reach', () => {
       failure
     );
     expect(context.logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('firecrawlFetch provider that gave no response', () => {
+  // firecrawl-js handleError wording and status when the request got no response at all.
+  const noResponse = () =>
+    new FirecrawlError(
+      'No response received while trying to scrape URL. This may be a network error or the server is unreachable.',
+      0
+    );
+
+  it('rethrows it as a 502 ScrapeProviderUnreachableError that is expected and names no provider', async () => {
+    const failure = noResponse();
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ScrapeProviderUnreachableError);
+    expect(error).toMatchObject({ statusCode: 502, expected: true, cause: failure });
+    expect((error as Error).message).not.toMatch(/firecrawl|scrape URL|network error/i);
+  });
+
+  it('leaves a provider error that carries a real status unchanged', async () => {
+    const failure = new FirecrawlError('Failed to scrape URL. Status code: 500. Error: boom', 500);
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool the unreachable hint and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(noResponse());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('The page could not be reached');
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
   });
 });
 

@@ -58,6 +58,8 @@ export const dataLakeKeys = {
   ownershipOffers: ['data-lakes', 'ownership-offers'] as const,
   /** One page-set of the public-lake discovery catalog, per search term. */
   public: (search: string) => ['data-lakes', 'public', { search }] as const,
+  /** Every search's Discover catalog: what a follow or unfollow invalidates. */
+  publicRoot: ['data-lakes', 'public'] as const,
   archived: ['data-lakes', 'archived'] as const,
   deleted: ['data-lakes', 'deleted'] as const,
   /** Lakes stranded mid-lifecycle (GET /api/data-lakes/transitional) - the needs-attention list. */
@@ -142,6 +144,8 @@ export const dataLakeKeys = {
   proposals: (dataLakeId: string | null, status?: string) => ['dataLakeProposals', dataLakeId, { status }] as const,
   /** Invalidation prefix covering every status variant of one lake's queue. */
   proposalsOf: (dataLakeId: string) => ['dataLakeProposals', dataLakeId] as const,
+  /** Per-host approve/decline counts. Under the `proposalsOf` prefix, so every queue invalidation refreshes it. */
+  proposalHostCounts: (dataLakeId: string | null) => ['dataLakeProposals', dataLakeId, 'hostCounts'] as const,
   /**
    * One lake's detected corpus problems (GET /api/data-lakes/:id/findings), #3039. Outside `list`
    * for the same reason as `spend` and `proposals`, and keyed by the filter pair because the route

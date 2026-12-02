@@ -43,6 +43,7 @@ import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import { useTranslation } from 'react-i18next';
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import StartLakeChatButton from '@client/app/components/datalake/StartLakeChatButton';
+import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
 import DataLakeEmptyState from '@client/app/components/datalake/DataLakeEmptyState';
 import LakeHealthBadge from '@client/app/components/datalake/LakeHealthBadge';
 import DuplicateAdmissionsChip from '@client/app/components/datalake/DuplicateAdmissionDialog';
@@ -241,6 +242,8 @@ export function LakeInfoPanel({
           >
             Start chat
           </StartLakeChatButton>
+          {/* The list route only labels a row 'followed' while EnableLakeFollow is on. */}
+          {lake.accessReason === 'followed' && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed />}
           {/* Add files / Settings / Archive are owner-or-admin only (the backend enforces the
               same rule). The nav surfaces other users' read-only public lakes too. */}
           {lake.canManage && (
@@ -319,11 +322,11 @@ export function LakeInfoPanel({
                   Access
                 </Button>
               </Tooltip>
-              {/* Draft is excluded from grounding until an owner or admin explicitly publishes it
+              {/* Draft is excluded from grounding until an owner or admin explicitly takes it live
                   - adding files no longer does this as a side effect. Matches promoteDataLake and
                   activateIfDraft's `$in: ['draft', null]`. */}
               {isDraftLake(lake) && (
-                <Tooltip title="Publish this lake so it starts grounding answers" size="sm">
+                <Tooltip title="Go live so this lake starts grounding answers" size="sm">
                   <Button
                     size="sm"
                     variant="soft"
@@ -334,7 +337,7 @@ export function LakeInfoPanel({
                     onClick={() => promoteLake.mutate(lake.id)}
                     sx={{ flexShrink: 0, fontSize: '13px' }}
                   >
-                    Publish
+                    Go live
                   </Button>
                 </Tooltip>
               )}
@@ -349,7 +352,7 @@ export function LakeInfoPanel({
                     onClick={() => setDemoteConfirmOpen(true)}
                     sx={{ flexShrink: 0, fontSize: '13px' }}
                   >
-                    Move to draft
+                    Move back to draft
                   </Button>
                 </Tooltip>
               )}
@@ -565,6 +568,16 @@ export function LakeInfoPanel({
             </ModalDialog>
           </Modal>
         </Box>
+        {lake.accessReason === 'followed' && (
+          <Typography
+            level="body-sm"
+            textColor="text.secondary"
+            sx={{ mb: 1 }}
+            data-testid={`datalake-lakeinfo-follow-note-${lake.id}`}
+          >
+            You can read and ask about this lake. The owner adds files and pays for its research.
+          </Typography>
+        )}
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
           {/* Not-your-lake marker: the sidebar lists lakes the caller can REACH, not only ones
               they own (org lakes, others' public lakes, and - for an admin - every tenant's, even
@@ -890,7 +903,7 @@ export function LakeInfoPanel({
             <DialogTitle>Move this lake back to draft?</DialogTitle>
             <DialogContent>
               {lake.name} stops grounding answers for everyone who can read it, including chats already scoped to it.
-              Its files stay stored and indexed, and publishing it again restores grounding.
+              Its files stay stored and indexed, and going live again restores grounding.
             </DialogContent>
             <DialogActions>
               <Button
@@ -900,7 +913,7 @@ export function LakeInfoPanel({
                 data-testid="datalake-demote-confirm-btn"
                 onClick={() => demoteLake.mutate(lake.id, { onSuccess: () => setDemoteConfirmOpen(false) })}
               >
-                Move to draft
+                Move back to draft
               </Button>
               <Button variant="plain" color="neutral" onClick={() => setDemoteConfirmOpen(false)}>
                 Cancel

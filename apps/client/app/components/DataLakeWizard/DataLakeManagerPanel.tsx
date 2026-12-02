@@ -151,6 +151,7 @@ export default function DataLakeManagerPanel() {
           requiredPassageTokenTarget: l.requiredPassageTokenTarget ?? null,
           canManage: !!l.canManage,
           isOwn: !!l.isOwn,
+          status: l.status,
           embeddingSpendMicroUsd: l.embeddingSpendMicroUsd,
         }
       : null;
@@ -217,7 +218,16 @@ export default function DataLakeManagerPanel() {
       sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden', p: '12px' }}
     >
       <LakeOwnershipOffersBanner />
-      <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: '12px', overflow: 'hidden' }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', md: 'row' },
+          flex: 1,
+          minHeight: 0,
+          gap: '12px',
+          overflow: 'hidden',
+        }}
+      >
         <ManagerNav
           lakes={dataLakes}
           lakesLoading={isLoading}

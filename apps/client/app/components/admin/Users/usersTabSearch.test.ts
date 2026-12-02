@@ -228,6 +228,20 @@ describe('AI advisory link', () => {
   });
 });
 
+describe('plan filter', () => {
+  it('accepts the subscription plans', () => {
+    expect(USERS_SEARCH_PARSERS.plan('paid')).toBe('paid');
+    expect(USERS_SEARCH_PARSERS.plan('comped')).toBe('comped');
+    expect(USERS_SEARCH_PARSERS.plan('free')).toBe('free');
+  });
+
+  it('opens an old level link or stored view as the matching plan, and drops the levels with none', () => {
+    expect(usersViewFromSearch({ plan: 'PaidUser' })).toMatchObject({ plan: 'paid' });
+    expect(migrateStoredUsersParams({ plan: 'DemoUser' }).plan).toBe('free');
+    expect(USERS_SEARCH_PARSERS.plan('VIPUser')).toBeUndefined();
+  });
+});
+
 describe('admin role filter', () => {
   const ROLE_ID = '0123456789ABCDEF01234567';
 

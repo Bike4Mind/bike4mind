@@ -32,6 +32,9 @@ vi.mock('@client/app/hooks/data/dataLakeWizard', () => ({
   useBatchProgressListener: () => undefined,
   OFFLINE_MESSAGE: 'No internet connection. Check your network and try again.',
 }));
+vi.mock('@client/app/hooks/data/useCreateLakeFromTopic', () => ({
+  useCreateLakeFromTopic: () => ({ mutate: vi.fn(), isPending: false }),
+}));
 // ConfigStep reads the lake list for its duplicate-name hint; stub it so this test
 // needs no QueryClientProvider.
 const prefixClash = vi.hoisted(() => ({ current: undefined as { name: string; fileTagPrefix: string } | undefined }));

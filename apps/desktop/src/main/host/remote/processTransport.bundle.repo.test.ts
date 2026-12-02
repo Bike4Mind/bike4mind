@@ -10,6 +10,7 @@ import {
 } from '@shared/hostProtocol';
 import {
   buildHostBundle,
+  E2E_USER_EMAIL,
   E2E_USER_ID,
   seedSignedInVault,
   startFakeApi,
@@ -46,7 +47,8 @@ describePosix('the process transport against the built b4m-host', () => {
   const connectSpec = (): ProcessSpec => ({
     command: process.execPath,
     args: [bin, 'connect', '--data-dir', dataDirectory],
-    env: { PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root },
+    // Keeps the host off this machine's session bus, so it uses 0600 files as on an SSH host.
+    env: { PATH: process.env.PATH ?? '', HOME: root, TMPDIR: root, DBUS_SESSION_BUS_ADDRESS: 'disabled:' },
     cwd: root,
     label: 'loopback',
   });
@@ -98,7 +100,7 @@ describePosix('the process transport against the built b4m-host', () => {
   it('runs a turn, and resumes it from the cursor after the child is killed', async () => {
     const first = await open();
     const hello = await initialize(first.transport);
-    expect(hello.account).toEqual({ userId: E2E_USER_ID, environmentUrl: apiUrl });
+    expect(hello.account).toEqual({ userId: E2E_USER_ID, email: E2E_USER_EMAIL, environmentUrl: apiUrl });
 
     const created = (await first.transport.request('session/create')) as { ok: boolean; session?: { id: string } };
     expect(created.ok).toBe(true);

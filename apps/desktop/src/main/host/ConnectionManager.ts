@@ -5,9 +5,11 @@ import {
   HostConnectError,
   HostRequestError,
   hostMethods,
+  hostServesMethod,
   isHostMethod,
   type HostError,
 } from '@shared/hostProtocol';
+import { ClientRequestHandlers } from './ClientRequestHandlers';
 import type { ClientIdentity } from './handshake';
 import {
   DEFAULT_HOST_LINK_TUNING,
@@ -53,6 +55,8 @@ export type ConnectionManagerOptions = {
   now?: () => number;
   random?: () => number;
   log?: (message: string) => void;
+  /** The client/* requests this app serves; none when left out. */
+  clientRequests?: ClientRequestHandlers;
 };
 
 /** What the user asked of a host through connect, disconnect or remove, for a registrant that keeps its own record. */
@@ -67,6 +71,8 @@ export type HostRegistration = {
   lastSeenAt?: number | null;
   /** Called after connect, disconnect or remove has acted on this host; never for register or unregister. */
   onUserAction?(action: HostUserAction): void;
+  /** Whether the user agreed to installs on this host; shown on its entry. Omitted for hosts that have no such record. */
+  installConsent?(): boolean;
 };
 
 type RegisteredHost = {
@@ -74,6 +80,7 @@ type RegisteredHost = {
   label: string;
   windows: Map<number, WindowConnection>;
   onUserAction(action: HostUserAction): void;
+  installConsent?(): boolean;
 };
 
 /** The `host/*` methods reach a host whose control connection is up, signed in or not; the rest need `connected`. */
@@ -92,6 +99,13 @@ const asHostError = (error: unknown): HostError => {
   }
   return { code: HOST_ERROR_CODES.internalError, message: error instanceof Error ? error.message : String(error) };
 };
+
+const servesClientFocus = (state: HostConnectionState): boolean =>
+  state.status === 'connected' &&
+  hostServesMethod('client/focus', {
+    capabilities: state.info.capabilities,
+    agreedMinor: state.info.protocol.minor,
+  });
 
 const ALWAYS_ONLINE: SystemSignals = {
   isOnline: () => true,
@@ -115,8 +129,12 @@ export class ConnectionManager {
   private readonly signals: SystemSignals;
   private readonly unsubscribe: Array<() => void>;
   private account: HostAccount;
+  /** The window the user focused last, if it is still open. */
+  private focusedWindow: number | null = null;
+  readonly clientRequests: ClientRequestHandlers;
 
   constructor(private readonly options: ConnectionManagerOptions) {
+    this.clientRequests = options.clientRequests ?? new ClientRequestHandlers();
     this.tuning = { ...DEFAULT_HOST_LINK_TUNING, ...options.tuning };
     this.signals = options.signals ?? ALWAYS_ONLINE;
     this.account = options.account.current();
@@ -138,6 +156,7 @@ export class ConnectionManager {
       label: registration.label,
       windows: new Map(),
       onUserAction: registration.onUserAction ?? (() => undefined),
+      installConsent: registration.installConsent,
     };
     this.hosts.set(hostId, host);
     if (registration.connect === false) host.link.disconnect('disconnected');
@@ -164,12 +183,18 @@ export class ConnectionManager {
     this.emit();
   }
 
+  /** Sends the list again after a registrant changed something an entry shows besides its state. */
+  refresh(): void {
+    this.emit();
+  }
+
   list(): HostEntry[] {
     return [...this.hosts].map(([hostId, host]) => ({
       hostId,
       label: host.label,
       kind: host.link.kind,
       state: host.link.state,
+      ...(host.installConsent ? { installConsent: host.installConsent() } : {}),
     }));
   }
 
@@ -198,6 +223,20 @@ export class ConnectionManager {
     if (host.link.kind === 'local') throw new Error('The local host cannot be removed');
     this.unregister(hostId);
     host.onUserAction('remove');
+  }
+
+  /**
+   * The user focused the window `clientId`. Each host that may send this app client requests
+   * hears it (client/focus) and sends its next one here.
+   */
+  windowFocused(clientId: number): void {
+    this.focusedWindow = clientId;
+    for (const host of this.hosts.values()) {
+      for (const [windowId, window] of host.windows) {
+        if (windowId === clientId) window.focus();
+        else window.blur();
+      }
+    }
   }
 
   /** The sessions a window is subscribed to on a host, as of the host's last answer. */
@@ -263,6 +302,10 @@ export class ConnectionManager {
       lastSeenAt,
       connector,
       client: this.options.client,
+      clientRequests: {
+        capabilities: () => this.clientRequests.capabilitiesFor(hostId),
+        handler: windowId => (method, params) => this.clientRequests.handle({ hostId, windowId }, method, params),
+      },
       desktopAccount: () => this.account,
       isOnline: () => this.signals.isOnline(),
       now: this.options.now ?? Date.now,
@@ -299,18 +342,33 @@ export class ConnectionManager {
       this.endpoints.add(client.id);
       client.onClosed(() => this.release(client.id));
     }
+    const log = this.options.log ?? (() => undefined);
+    // Focus only matters to a host this app serves requests for, so an app offering nothing sends none.
+    const offersClientRequests = (this.clientRequests.capabilitiesFor(hostId) ?? []).length > 0;
     const created = new WindowConnection({
       hostId,
-      open: () => host.link.openClient(),
+      open: () => host.link.openClient(client.id),
       deliver: delivery => client.deliver(delivery),
       reportBroken: detail => host.link.reportBroken(detail),
+      ...(offersClientRequests
+        ? {
+            reportFocus: transport => {
+              if (!servesClientFocus(host.link.state)) return;
+              transport.request('client/focus', {}).catch((error: unknown) => {
+                log(`Could not report a window focus to ${hostId}: ${asHostError(error).message}`);
+              });
+            },
+          }
+        : {}),
     });
     host.windows.set(client.id, created);
+    if (this.focusedWindow === client.id) created.focus();
     return created;
   }
 
   private release(clientId: number): void {
     this.endpoints.delete(clientId);
+    if (this.focusedWindow === clientId) this.focusedWindow = null;
     for (const host of this.hosts.values()) {
       host.windows.get(clientId)?.close();
       host.windows.delete(clientId);

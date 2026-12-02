@@ -236,6 +236,9 @@ vi.mock('./DataLakeRailViewer', () => ({
 
 // The tree footer's Manage affordance folds in the EnableDataLakes gate, which reaches the
 // admin settings cache; mirror manageKnowledge.test's stubs for that chain.
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) => Object.fromEntries(features.map(f => [f, false])),
+}));
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isAdminFeatureEnabled: () => true, isFeatureEnabled: () => true, isLoading: false }),
 }));

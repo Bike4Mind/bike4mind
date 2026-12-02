@@ -108,6 +108,44 @@ describe('ModelPricingCatalog', () => {
     for (const chip of [seed, admin]) expect(chip).toHaveClass('MuiChip-colorNeutral');
   });
 
+  it('shows a tiered row as ranges, not raw keys', async () => {
+    const tier = (input: number) => ({ input, output: input * 4 });
+    mockGet.mockResolvedValue({
+      data: {
+        seeded: [],
+        rows: [
+          {
+            ...ROWS[0],
+            modelId: 'tiered-model',
+            pricing: { '272000': tier(2e-6), '1050000': tier(4e-6) },
+          },
+        ],
+      },
+    });
+    renderCatalog();
+    expect(await screen.findByTestId('model-pricing-ranges-tiered-model')).toHaveTextContent('up to 272K, above 272K');
+  });
+
+  it('labels a 0-keyed ladder as needing correction and blocks saving it from the reprice modal', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        seeded: [],
+        rows: [
+          {
+            ...ROWS[0],
+            modelId: 'legacy-model',
+            pricing: { '0': { input: 2e-6, output: 8e-6 }, '272000': { input: 4e-6, output: 12e-6 } },
+          },
+        ],
+      },
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByTestId('model-pricing-reprice-legacy-model-per_token'));
+    expect(await screen.findByTestId('reprice-legacy-note')).toHaveTextContent('lower bounds');
+    fireEvent.change(screen.getByTestId('reprice-note-input'), { target: { value: 'fix' } });
+    expect(screen.getByTestId('reprice-save-btn')).toBeDisabled();
+  });
+
   it('keeps the full catalog visible without locally paging away models', async () => {
     mockGet.mockResolvedValue({
       data: { rows: Array.from({ length: 30 }, (_, index) => ({ ...ROWS[0], modelId: `model-${index}` })) },

@@ -47,6 +47,13 @@ export interface WebSyncDeps {
   /** The account the run started under; a switch mid-run makes the store refuse the write. */
   scopeKey: string;
   pickModel: () => Promise<string | undefined>;
+  /** The models the server offers this caller in a synced chat, or null when the list cannot be read. */
+  webChatModels?: () => Promise<readonly string[] | null>;
+  /**
+   * True while Desktop runs a turn in that session. Its own stream is writing the reply, so a read
+   * now would swap in the server's partial copy under it; the notebook is read again next time.
+   */
+  isReplying?: (sessionId: string) => boolean;
   now?: () => Date;
 }
 
@@ -324,6 +331,17 @@ function lastUpdatedOf(version: string): string {
   return version.slice(WEB_VERSION_PREFIX.length, version.lastIndexOf('|'));
 }
 
+/**
+ * The web's last model when the server's synced-chat list still offers it: `lastUsedModel` may predate
+ * a plan change, belong to another payer's policy, or be retired, and a linked send never repairs it.
+ */
+async function offeredLastUsedModel(notebook: WebNotebook, deps: WebSyncDeps): Promise<string | undefined> {
+  const model = notebook.lastUsedModel;
+  if (!model || !deps.webChatModels) return undefined;
+  const offered = await deps.webChatModels();
+  return offered?.includes(model) ? model : undefined;
+}
+
 /** Re-reads the whole notebook and replaces the desktop copy; quest ids keep message ids stable. */
 export async function importNotebook(
   notebook: WebNotebook,
@@ -337,6 +355,7 @@ export async function importNotebook(
   // Imported once and since deleted by the user: do not bring it back.
   if ((previous?.status === 'imported' || previous?.wasImported) && !existing)
     return { ...previous, status: 'removed' };
+  if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
 
   const { quests, truncated } = await fetchQuests(deps.api, notebook.id);
   const { messages, settled } = mapQuests(quests, notebook.updatedAt);
@@ -353,7 +372,8 @@ export async function importNotebook(
   const session: ChatSession = {
     id: sessionId,
     title: deriveTitle(notebook.name),
-    model: existing?.model ?? (await deps.pickModel()) ?? '',
+    // A copy keeps whatever model it has; a new one continues on the web's when the server still offers it.
+    model: existing?.model || (await offeredLastUsedModel(notebook, deps)) || (await deps.pickModel()) || '',
     createdAt: notebook.createdAt,
     updatedAt: notebook.updatedAt,
     mode: 'chat',
@@ -368,6 +388,7 @@ export async function importNotebook(
     },
     messages,
   };
+  if (existing && deps.isReplying?.(sessionId)) return { sessionId, version: '', status: 'imported' };
   const outcome = await deps.store.putImported(session, deps.scopeKey, { mustExist: !!existing });
   return { sessionId, version, status: outcome === 'written' ? 'imported' : outcome };
 }

@@ -4,6 +4,7 @@ import type {
   DataLakeConfig,
   DataLakeDocumentPurgeReceipt,
   DataLakeMembershipArm,
+  DataLakeProposalHostCounts,
   DataLakeProposalStatus,
   IDataLakeProposalDocument,
   IDataLakeResearchConfigResponse,
@@ -280,8 +281,9 @@ export function useLakeConfigHistory(dataLakeId: string | null, enabled = true, 
 /**
  * Reverse one History row. A refusal is returned to the caller (the row shows it inline) rather than
  * toasted, since it names the field or reason the user can act on. Every success refreshes History
- * plus whatever the reversed change touched: the research configs, proposals and file lists all live
- * under the lake keys.
+ * plus whatever the reversed change touched: the lake list, file lists, research configs and the
+ * proposal queue (the same set useReviewDataLakeProposal refreshes, since undoing a decision moves
+ * the pending count).
  */
 export function useUndoLakeConfigChange(dataLakeId: string | null) {
   const queryClient = useQueryClient();
@@ -297,6 +299,8 @@ export function useUndoLakeConfigChange(dataLakeId: string | null) {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(dataLakeId) });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.filesRoot });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.proposalsOf(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
     },
   });
 }
@@ -755,7 +759,7 @@ export type LakeVisibilityChoice = 'private' | 'organization' | 'public';
 
 const VISIBILITY_TOAST: Record<LakeVisibilityChoice, string> = {
   organization: 'Data lake shared to your organization',
-  public: 'Data lake published — readable by everyone',
+  public: 'Lake is now public - readable by everyone',
   private: 'Data lake set to private',
 };
 
@@ -827,6 +831,40 @@ export function useBrowsePublicDataLakes(search: string) {
   });
 }
 
+/**
+ * Follow or unfollow a public lake. Following adds it to the caller's lake list and unscoped
+ * retrieval (while EnableLakeFollow is on), so both the list and the Discover cards refresh.
+ */
+function useLakeFollowMutation(follow: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const url = `/api/data-lakes/${id}/follow`;
+      const response = follow ? await api.post(url) : await api.delete(url);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      const lake = name ? `"${name}"` : 'lake';
+      toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) || error.message || (follow ? 'Failed to follow lake' : 'Failed to unfollow lake')
+      );
+    },
+  });
+}
+
+export function useFollowDataLake() {
+  return useLakeFollowMutation(true);
+}
+
+export function useUnfollowDataLake() {
+  return useLakeFollowMutation(false);
+}
+
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';
 
 async function postLifecycle(id: string, action: LifecycleAction) {
@@ -896,13 +934,13 @@ export function useRestoreDeletedDataLake() {
 }
 
 /**
- * Publishes a draft lake - the explicit, owner/admin-only replacement for the old implicit
+ * Takes a draft lake live - the explicit, owner/admin-only replacement for the old implicit
  * draft -> active flip. A draft lake is excluded from grounding until this runs.
  */
 export function usePromoteDataLake() {
-  // Longer and more descriptive than the other lifecycle toasts: publishing changes what every reader's
+  // Longer and more descriptive than the other lifecycle toasts: going live changes what every reader's
   // answers draw on, and the default toast was gone before most people saw it.
-  return useLifecycleMutation('promote', 'Data lake published', 'Failed to publish data lake', {
+  return useLifecycleMutation('promote', 'Lake is live', 'Failed to take data lake live', {
     description: 'It now grounds answers for everyone who can read it.',
     duration: 8000,
   });
@@ -2439,6 +2477,25 @@ export function useDataLakeProposals(
 }
 
 /**
+ * Approve and decline counts per source host for one lake's research proposals. Sits under the
+ * `proposalsOf` key prefix, so the review and undo mutations refresh it with the queue.
+ */
+export function useLakeProposalHostCounts(dataLakeId: string | null, opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: dataLakeKeys.proposalHostCounts(dataLakeId),
+    queryFn: async () => {
+      const { data } = await api.get<{ data: DataLakeProposalHostCounts }>(
+        `/api/data-lakes/${dataLakeId}/proposals/host-counts`
+      );
+      return data.data;
+    },
+    enabled: !!dataLakeId && (opts?.enabled ?? true),
+    retry: false,
+    staleTime: 1000 * 15,
+  });
+}
+
+/**
  * The server's own refusal text for a failed review decision, or a fallback.
  *
  * Shared by the toast and the card's inline alert so the two can never disagree about what went
@@ -2977,6 +3034,30 @@ export function useUpdateDataLakeResearchConfig(dataLakeId: string) {
     },
     onError: (error: unknown) => {
       toast.error(serverRefusalMessage(error) || 'Could not update that research configuration.');
+    },
+  });
+}
+
+export type ResearchSiteList = 'trusted' | 'review' | 'blocked' | 'none';
+
+/** Moves one site between a configuration's source lists without resubmitting its other levers. */
+export function useMoveResearchSite(dataLakeId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ configId, domain, list }: { configId: string; domain: string; list: ResearchSiteList }) => {
+      const { data } = await api.post<{ data: IDataLakeResearchConfigResponse }>(
+        `/api/data-lakes/${dataLakeId}/research/configs/${configId}/sites`,
+        { domain, list }
+      );
+      return data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(dataLakeId) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.proposalsOf(dataLakeId) });
+    },
+    onError: (error: unknown) => {
+      toast.error(serverRefusalMessage(error) || 'Could not move that site.');
     },
   });
 }

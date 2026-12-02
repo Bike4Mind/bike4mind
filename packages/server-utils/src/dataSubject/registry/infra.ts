@@ -150,6 +150,15 @@ export const infraHolders = {
         ...AUDIT_LOG,
         where: { 'target.kind': 'user' },
       },
+      // Written by apps/client/pages/api/admin/oauth-clients/[id]/roles/[key].ts, capped at 100 ids
+      // (`removedUserIdsTruncated` flags the rest).
+      {
+        path: 'details.removedUserIds',
+        matchBy: 'userId',
+        action: 'retain',
+        ...AUDIT_LOG,
+        where: { action: 'oauth_client.role_removed' },
+      },
     ],
     secretPaths: ['related.impersonationSessionId'],
     // Written by `approvalAuditDetails` (server/admin/approvals/auditWriter.ts) and the team grant in
@@ -322,6 +331,10 @@ export const infraHolders = {
     kind: 'noUserData',
     note: 'Queue failure metadata keyed by SQS message ID, not a user reference. Thrown error text may contain incidental identifiers and expires after 15 days.',
   },
+  DlqFixLink: {
+    kind: 'holder',
+    references: [{ path: 'attachedBy', matchBy: 'userId', action: 'anonymize' }],
+  },
   // `messageBody` is the replayed queue message and may carry user content; it is not scanned.
   DlqReplayLog: {
     kind: 'holder',
@@ -453,6 +466,11 @@ export const infraHolders = {
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   Migration: { kind: 'noUserData', note: 'Database migration bookkeeping.' },
+  MigrationLock: {
+    kind: 'noUserData',
+    note: 'Migration runner lease; `owner` is a random id for one runner process, not a person.',
+    unrelatedPaths: ['owner'],
+  },
   OrgGitHubConnection: {
     kind: 'holder',
     references: [
@@ -505,6 +523,7 @@ export const infraHolders = {
       { path: 'users.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'adminUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'billingManagerUserIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'removedUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'userDetails.id', matchBy: 'userId', action: 'pullFromArray' },
     ],
     unrelatedPaths: [
@@ -554,7 +573,6 @@ export const infraHolders = {
       },
     ],
   },
-  SecopsTriageRun: { kind: 'noUserData', note: 'Platform security triage run summary.' },
   SecretRotation: {
     kind: 'holder',
     references: [

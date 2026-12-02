@@ -26,6 +26,20 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   adminSettingsRepository: {},
   cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrement },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: {},
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrement },
+  };
+});
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<object>()),
   getSettingsMap: vi.fn(),

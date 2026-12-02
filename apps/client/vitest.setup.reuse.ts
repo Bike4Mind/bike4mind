@@ -173,6 +173,23 @@ if (typeof window !== 'undefined') {
     }
   };
   resetDocument();
+  // A frame requested under an earlier file's fake setInterval stalls jsdom's frame timer. Draining only
+  // when stalled avoids cancelling a live frame that some library is still waiting on.
+  const DRAINED_FRAMES = Symbol.for('b4m.test.drainedFrames');
+  const timerAlive = await new Promise<boolean>(resolve => {
+    const timeout = setTimeout(() => resolve(false), 100);
+    requestAnimationFrame(() => {
+      clearTimeout(timeout);
+      resolve(true);
+    });
+  });
+  const latestFrame = requestAnimationFrame(() => {});
+  if (!timerAlive) {
+    for (let handle = latestFrame; handle > ((scope[DRAINED_FRAMES] as number | undefined) ?? 0); handle--) {
+      cancelAnimationFrame(handle);
+    }
+  }
+  scope[DRAINED_FRAMES] = latestFrame;
   afterEach(() => {
     cleanup();
   });

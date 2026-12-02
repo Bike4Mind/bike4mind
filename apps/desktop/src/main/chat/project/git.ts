@@ -82,7 +82,7 @@ export function readableGitMessage(stderr: string): string {
   return message.length <= MAX_GIT_MESSAGE_CHARS ? message : `${message.slice(0, MAX_GIT_MESSAGE_CHARS - 3)}...`;
 }
 
-/** Subcommands this file runs that read no work-tree file content, so no filter or diff driver can run. */
+/** Subcommands this file runs that read no work-tree file content and update no refs, so no driver or hook can run. */
 const CONTENT_FREE = new Set([
   'rev-parse',
   'rev-list',
@@ -92,7 +92,6 @@ const CONTENT_FREE = new Set([
   'merge-base',
   'remote',
   'config',
-  'branch',
   'log',
   'ls-files',
 ]);

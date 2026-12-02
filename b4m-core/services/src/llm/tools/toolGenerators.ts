@@ -47,12 +47,14 @@ export const generateTools = (
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     governingOrgModelPolicy,
     authOrigin,
     apiKeyId,
     questId,
     requestConfirmation,
+    urlProvenance,
     slackDestination,
     numberCitables,
     decide,
@@ -73,12 +75,14 @@ export const generateTools = (
     /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
     sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
     sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+    followedLakeIds?: ToolContext['followedLakeIds'];
     organizationId?: ToolContext['organizationId'];
     governingOrgModelPolicy?: ToolContext['governingOrgModelPolicy'];
     authOrigin: ToolContext['authOrigin'];
     apiKeyId?: ToolContext['apiKeyId'];
     questId?: ToolContext['questId'];
     requestConfirmation?: ToolContext['requestConfirmation'];
+    urlProvenance?: ToolContext['urlProvenance'];
     slackDestination?: ToolContext['slackDestination'];
     numberCitables?: ToolContext['numberCitables'];
     decide?: ToolContext['decide'];
@@ -114,6 +118,7 @@ export const generateTools = (
     sessionId,
     questId,
     requestConfirmation,
+    urlProvenance,
     slackDestination,
     logger,
     db,
@@ -139,6 +144,7 @@ export const generateTools = (
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     governingOrgModelPolicy,
     authOrigin,

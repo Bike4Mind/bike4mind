@@ -32,7 +32,6 @@ vi.mock('./BrowserPane', () => ({
     <div data-testid="test-browser-pane" data-session-id={sessionId} />
   ),
 }));
-vi.mock('./ArtifactLibraryPanel', () => ({ ArtifactLibraryPanel: () => null }));
 // The 3D engine's iframe would make jsdom boot a whole extra window on every mount.
 vi.mock('./model3d/modelEngineFrame', async importOriginal => ({
   ...(await importOriginal<typeof import('./model3d/modelEngineFrame')>()),
@@ -524,7 +523,7 @@ describe('orchestrate mode in the chat shell', () => {
     // Even when the parent has a remembered agents surface.
     await clickSessionRow(PARENT.title);
     await enterOrchestrate();
-    await act(async () => el('chat-artifacts-btn').click());
+    await act(async () => el('sidebar-mission-control-btn').click());
     await clickSessionRow(CHILD.title);
     expect(el('chat-session-title').textContent).toBe(CHILD.title);
     expect(query('orchestrator-stage')).toBeNull();
@@ -900,8 +899,10 @@ describe('orchestrate mode in the chat shell', () => {
 
     await clickSessionRow(noTools.title);
     expect(el('chat-session-title').textContent).toBe(noTools.title);
-    expect(query('chat-surface-toggle-orchestrate')).toBeNull();
-    expect(query('orchestrator-stage')).toBeNull();
+    // Still an orchestrator, so its Agent View matches the sidebar icon; the empty stage says why
+    // no agent can start, and there is no Orchestrate toggle to turn on.
+    expect(query('orchestrator-stage')).not.toBeNull();
+    expect(el('orchestrator-empty-state').textContent).toContain('This session cannot start agents.');
     expect(query('composer-orchestrate-toggle')).toBeNull();
   });
 
