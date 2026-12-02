@@ -1,4 +1,4 @@
-import { CloudWatchClient, PutMetricDataCommand, StandardUnit } from '@aws-sdk/client-cloudwatch';
+import type { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import type {
   FeedbackDeliveryChannel,
   FeedbackDeliveryStageClass,
@@ -12,6 +12,9 @@ import { Logger } from '@bike4mind/observability';
 export interface MetricDimensions {
   [key: string]: string;
 }
+
+// The SDK loads on the first emit, not with this module, which sits on every API route's import path.
+const loadCloudWatch = () => import('@aws-sdk/client-cloudwatch');
 
 /** One datapoint in a PutMetricData call, as the build* helpers below hand it to emitMetrics. */
 type MetricEntry = { name: string; value: number; dimensions?: MetricDimensions; unit: StandardUnit };
@@ -30,9 +33,10 @@ export async function emitMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   try {
+    const { CloudWatchClient, PutMetricDataCommand } = await loadCloudWatch();
     // Create client on each call to ensure fresh AWS credentials.
     // Lambda containers can stay warm for extended periods (>15-60 min), causing
     // module-level clients to capture expired credentials. This pattern prevents
@@ -85,6 +89,7 @@ export async function emitMetrics(
   if (metrics.length === 0) return;
 
   try {
+    const { CloudWatchClient, PutMetricDataCommand } = await loadCloudWatch();
     // Create client on each call to ensure fresh AWS credentials.
     // Lambda containers can stay warm for extended periods (>15-60 min), causing
     // module-level clients to capture expired credentials. This pattern prevents
@@ -98,7 +103,7 @@ export async function emitMetrics(
       MetricData: metrics.map(metric => ({
         MetricName: metric.name,
         Value: metric.value,
-        Unit: metric.unit || StandardUnit.None,
+        Unit: metric.unit || 'None',
         Timestamp: new Date(),
         Dimensions: metric.dimensions
           ? Object.entries(metric.dimensions).map(([Name, Value]) => ({
@@ -126,7 +131,7 @@ export async function emitModalGenerationMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   return emitMetric('Lumina5/ModalGeneration', metricName, value, dimensions, unit);
 }
@@ -158,7 +163,7 @@ export async function emitWebhookDeliveryMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   return emitMetric(WEBHOOK_DELIVERY_NAMESPACE, metricName, value, dimensions, unit);
 }
@@ -204,16 +209,16 @@ export async function recordWebhookDeliverySuccess(
   const baseDimensions = { orgId, eventType };
 
   return emitWebhookDeliveryMetrics([
-    { name: WebhookMetrics.DELIVERY_ATTEMPTED, value: 1, dimensions: baseDimensions, unit: StandardUnit.Count },
-    { name: WebhookMetrics.DELIVERY_SUCCEEDED, value: 1, dimensions: baseDimensions, unit: StandardUnit.Count },
-    { name: WebhookMetrics.DELIVERY_LATENCY, value: latencyMs, dimensions: { orgId }, unit: StandardUnit.Milliseconds },
+    { name: WebhookMetrics.DELIVERY_ATTEMPTED, value: 1, dimensions: baseDimensions, unit: 'Count' },
+    { name: WebhookMetrics.DELIVERY_SUCCEEDED, value: 1, dimensions: baseDimensions, unit: 'Count' },
+    { name: WebhookMetrics.DELIVERY_LATENCY, value: latencyMs, dimensions: { orgId }, unit: 'Milliseconds' },
     {
       name: WebhookMetrics.HTTP_RESPONSE_CODE,
       value: 1,
       dimensions: { statusCode: String(httpStatusCode) },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
-    { name: WebhookMetrics.RETRY_COUNT, value: retryCount, dimensions: { orgId }, unit: StandardUnit.Count },
+    { name: WebhookMetrics.RETRY_COUNT, value: retryCount, dimensions: { orgId }, unit: 'Count' },
   ]);
 }
 
@@ -230,24 +235,24 @@ export async function recordWebhookDeliveryFailure(
   const baseDimensions = { orgId, eventType };
 
   return emitWebhookDeliveryMetrics([
-    { name: WebhookMetrics.DELIVERY_ATTEMPTED, value: 1, dimensions: baseDimensions, unit: StandardUnit.Count },
+    { name: WebhookMetrics.DELIVERY_ATTEMPTED, value: 1, dimensions: baseDimensions, unit: 'Count' },
     {
       name: WebhookMetrics.DELIVERY_FAILED,
       value: 1,
       dimensions: { ...baseDimensions, errorType },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
     // Dimensionless copy: webhookDeliveryHighFailures (infra/alarms.ts) alarms on this metric
     // with no dimension filter, so it needs its own dimensionless data point to receive any data.
-    { name: WebhookMetrics.DELIVERY_FAILED, value: 1, dimensions: {}, unit: StandardUnit.Count },
-    { name: WebhookMetrics.DELIVERY_LATENCY, value: latencyMs, dimensions: { orgId }, unit: StandardUnit.Milliseconds },
+    { name: WebhookMetrics.DELIVERY_FAILED, value: 1, dimensions: {}, unit: 'Count' },
+    { name: WebhookMetrics.DELIVERY_LATENCY, value: latencyMs, dimensions: { orgId }, unit: 'Milliseconds' },
     ...(httpStatusCode > 0
       ? [
           {
             name: WebhookMetrics.HTTP_RESPONSE_CODE,
             value: 1,
             dimensions: { statusCode: String(httpStatusCode) },
-            unit: StandardUnit.Count,
+            unit: 'Count',
           },
         ]
       : []),
@@ -258,19 +263,14 @@ export async function recordWebhookDeliveryFailure(
  * Record a skipped webhook delivery
  */
 export async function recordWebhookDeliverySkipped(orgId: string, eventType: string, reason: string): Promise<void> {
-  return emitWebhookDeliveryMetric(
-    WebhookMetrics.DELIVERY_SKIPPED,
-    1,
-    { orgId, eventType, reason },
-    StandardUnit.Count
-  );
+  return emitWebhookDeliveryMetric(WebhookMetrics.DELIVERY_SKIPPED, 1, { orgId, eventType, reason }, 'Count');
 }
 
 /**
  * Record subscriber count for a fan-out event
  */
 export async function recordWebhookSubscriberCount(orgId: string, subscriberCount: number): Promise<void> {
-  return emitWebhookDeliveryMetric(WebhookMetrics.SUBSCRIBER_COUNT, subscriberCount, { orgId }, StandardUnit.Count);
+  return emitWebhookDeliveryMetric(WebhookMetrics.SUBSCRIBER_COUNT, subscriberCount, { orgId }, 'Count');
 }
 
 // Rate Limit Metrics - Namespace: Lumina5/RateLimits
@@ -294,7 +294,7 @@ export async function emitRateLimitMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   return emitMetric(RATE_LIMIT_NAMESPACE, metricName, value, dimensions, unit);
 }
@@ -324,7 +324,7 @@ export async function recordRateLimitEvent(
       name: RateLimitMetrics.USAGE_PERCENT,
       value: usagePercent,
       dimensions,
-      unit: StandardUnit.Percent,
+      unit: 'Percent',
     });
   }
 
@@ -333,7 +333,7 @@ export async function recordRateLimitEvent(
       name: RateLimitMetrics.THROTTLED,
       value: 1,
       dimensions,
-      unit: StandardUnit.Count,
+      unit: 'Count',
     });
   }
 
@@ -342,7 +342,7 @@ export async function recordRateLimitEvent(
       name: RateLimitMetrics.NEAR_LIMIT,
       value: 1,
       dimensions,
-      unit: StandardUnit.Count,
+      unit: 'Count',
     });
   }
 
@@ -368,7 +368,7 @@ export async function emitTokenRotationMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   return emitMetric(TOKEN_ROTATION_NAMESPACE, metricName, value, dimensions, unit);
 }
@@ -377,24 +377,14 @@ export async function emitTokenRotationMetric(
  * Record a successful token rotation initiation
  */
 export async function recordTokenRotationInitiated(integration: string, reason: string): Promise<void> {
-  return emitTokenRotationMetric(
-    TokenRotationMetrics.ROTATION_INITIATED,
-    1,
-    { integration, reason },
-    StandardUnit.Count
-  );
+  return emitTokenRotationMetric(TokenRotationMetrics.ROTATION_INITIATED, 1, { integration, reason }, 'Count');
 }
 
 /**
  * Record a failed token rotation attempt
  */
 export async function recordTokenRotationFailed(integration: string, errorType: string): Promise<void> {
-  return emitTokenRotationMetric(
-    TokenRotationMetrics.ROTATION_FAILED,
-    1,
-    { integration, errorType },
-    StandardUnit.Count
-  );
+  return emitTokenRotationMetric(TokenRotationMetrics.ROTATION_FAILED, 1, { integration, errorType }, 'Count');
 }
 
 // Circuit Breaker Metrics - Namespace: Lumina5/CircuitBreaker
@@ -425,13 +415,13 @@ export async function recordCircuitBreakerTransition(
       name: CircuitBreakerMetrics.STATE_TRANSITION,
       value: 1,
       dimensions: { ...baseDimensions, FromState: fromState, ToState: toState },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
     {
       name: CircuitBreakerMetrics.CIRCUIT_OPEN,
       value: toState === 'OPEN' ? 1 : 0,
       dimensions: baseDimensions,
-      unit: StandardUnit.None,
+      unit: 'None',
     },
   ]);
 }
@@ -445,7 +435,7 @@ export async function recordCircuitBreakerRejection(integration: string): Promis
     CircuitBreakerMetrics.REJECTED_CALLS,
     1,
     { Integration: integration },
-    StandardUnit.Count
+    'Count'
   );
 }
 
@@ -486,39 +476,34 @@ export async function emitDataLakeBatchMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.None
+  unit: StandardUnit = 'None'
 ): Promise<void> {
   return emitMetric(DATA_LAKE_BATCH_NAMESPACE, metricName, value, dimensions, unit);
 }
 
 /** A stuck batch was forced terminal by the reconciler (always completed_with_errors; work lost). */
 export async function recordReconcilerForcedTerminal(): Promise<void> {
-  return emitDataLakeBatchMetric(
-    DataLakeBatchMetrics.RECONCILER_FORCED_TERMINAL,
-    1,
-    { actor: 'reconciler' },
-    StandardUnit.Count
-  );
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.RECONCILER_FORCED_TERMINAL, 1, { actor: 'reconciler' }, 'Count');
 }
 
 /** Normal (non-reconciler) batch completion, split by outcome for clean-vs-error visibility. */
 export async function recordBatchCompletion(outcome: 'completed' | 'completed_with_errors'): Promise<void> {
-  return emitDataLakeBatchMetric(DataLakeBatchMetrics.BATCH_COMPLETED, 1, { outcome }, StandardUnit.Count);
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.BATCH_COMPLETED, 1, { outcome }, 'Count');
 }
 
 /** Gauge: count of currently-stuck batches, sampled on a fixed cadence by the reconciler cron. */
 export async function recordStuckBatchGauge(count: number): Promise<void> {
-  return emitDataLakeBatchMetric(DataLakeBatchMetrics.STUCK_BATCHES, count, {}, StandardUnit.Count);
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.STUCK_BATCHES, count, {}, 'Count');
 }
 
 /** A batch's automatic AI-tag-suggestion enqueue was blocked by the shared per-user daily cap. */
 export async function recordTaxonomyDailyCapExceeded(): Promise<void> {
-  return emitDataLakeBatchMetric(DataLakeBatchMetrics.TAXONOMY_DAILY_CAP_EXCEEDED, 1, {}, StandardUnit.Count);
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.TAXONOMY_DAILY_CAP_EXCEEDED, 1, {}, 'Count');
 }
 
 /** Heartbeat: the reconciler cron ran. Emit even on zero work so absence-of-data can alarm. */
 export async function recordReconcileRun(): Promise<void> {
-  return emitDataLakeBatchMetric(DataLakeBatchMetrics.RECONCILE_RUNS, 1, {}, StandardUnit.Count);
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.RECONCILE_RUNS, 1, {}, 'Count');
 }
 
 /**
@@ -557,27 +542,27 @@ export function buildChunkRescueSweepMetrics(
       name: DataLakeBatchMetrics.CHUNK_RESCUE_RUNS,
       value: 1,
       dimensions: { outcome },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
     {
       name: DataLakeBatchMetrics.CHUNK_RESCUE_RUNS,
       value: 1,
       dimensions: { outcome, Stage: scoped },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
-    { name: DataLakeBatchMetrics.CHUNK_RESCUE_ENQUEUED, value: enqueued, unit: StandardUnit.Count },
+    { name: DataLakeBatchMetrics.CHUNK_RESCUE_ENQUEUED, value: enqueued, unit: 'Count' },
     {
       name: DataLakeBatchMetrics.CHUNK_RESCUE_ENQUEUED,
       value: enqueued,
       dimensions: { Stage: scoped },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
-    { name: DataLakeBatchMetrics.CHUNK_RESCUE_FAILURES, value: failed, unit: StandardUnit.Count },
+    { name: DataLakeBatchMetrics.CHUNK_RESCUE_FAILURES, value: failed, unit: 'Count' },
     {
       name: DataLakeBatchMetrics.CHUNK_RESCUE_FAILURES,
       value: failed,
       dimensions: { Stage: scoped },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
   ];
 }
@@ -616,7 +601,7 @@ export async function recordChunkRescueSweep(
  * real rate over time, not just a per-batch log line.
  */
 export async function recordTaxonomyTagsApplySkipped(count: number): Promise<void> {
-  return emitDataLakeBatchMetric(DataLakeBatchMetrics.TAXONOMY_TAGS_APPLY_SKIPPED, count, {}, StandardUnit.Count);
+  return emitDataLakeBatchMetric(DataLakeBatchMetrics.TAXONOMY_TAGS_APPLY_SKIPPED, count, {}, 'Count');
 }
 
 // Feedback Delivery Metrics - Namespace: Lumina5/FeedbackDelivery
@@ -647,7 +632,7 @@ export async function emitFeedbackDeliveryMetric(
   metricName: string,
   value: number,
   dimensions: MetricDimensions = {},
-  unit: StandardUnit = StandardUnit.Count
+  unit: StandardUnit = 'Count'
 ): Promise<void> {
   return emitMetric(FEEDBACK_DELIVERY_NAMESPACE, metricName, value, dimensions, unit);
 }
@@ -684,13 +669,13 @@ export function buildFeedbackDeliveryFailureMetrics(
       name: FeedbackDeliveryMetrics.DELIVERY_FAILED,
       value: 1,
       dimensions: { channel, stageClass, errorType },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
     {
       name: FeedbackDeliveryMetrics.DELIVERY_FAILED,
       value: 1,
       dimensions: { Stage: stage ?? 'unknown' },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
   ];
 }
@@ -713,7 +698,7 @@ export function buildFeedbackDeliverySkippedMetrics(
       name: FeedbackDeliveryMetrics.DELIVERY_SKIPPED,
       value: 1,
       dimensions: { channel, stageClass, reason },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     },
   ];
   if (ALARM_WORTHY_SKIP_REASONS.includes(reason)) {
@@ -721,7 +706,7 @@ export function buildFeedbackDeliverySkippedMetrics(
       name: FeedbackDeliveryMetrics.DELIVERY_SKIPPED,
       value: 1,
       dimensions: { Stage: stage ?? 'unknown' },
-      unit: StandardUnit.Count,
+      unit: 'Count',
     });
   }
   return metrics;
@@ -768,10 +753,10 @@ export const AuthSecurityMetrics = {
 
 /** Emits one count when refresh-token reuse revokes a session. */
 export async function recordSessionReuseRevoked(): Promise<void> {
-  return emitMetric(AUTH_SECURITY_NAMESPACE, AuthSecurityMetrics.SESSION_REUSE_REVOKED, 1, {}, StandardUnit.Count);
+  return emitMetric(AUTH_SECURITY_NAMESPACE, AuthSecurityMetrics.SESSION_REUSE_REVOKED, 1, {}, 'Count');
 }
 
 /** Emits one count when a stale token is accepted under the recovery allowance (benign retry). */
 export async function recordSessionRecovered(): Promise<void> {
-  return emitMetric(AUTH_SECURITY_NAMESPACE, AuthSecurityMetrics.SESSION_RECOVERED, 1, {}, StandardUnit.Count);
+  return emitMetric(AUTH_SECURITY_NAMESPACE, AuthSecurityMetrics.SESSION_RECOVERED, 1, {}, 'Count');
 }
