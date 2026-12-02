@@ -106,7 +106,8 @@ undeclared name.
 
 A package may set an integer `contractLevel` (>= 1, default 1) beside `infraResources`.
 Core refuses to evaluate the stage when a package's level is below `REQUIRED_CONTRACT_LEVEL`, so a
-contract change fails at deploy time instead of silently mis-wiring. Packages receive their
+contract change fails at deploy time instead of silently mis-wiring. The generated file records only
+the levels, in ascending order, never package names. Packages receive their
 registered secrets by name in the `contributedSecrets` context entry.
 
 Contributed secrets are delivered to ChatCompletion as SSM task secrets in the Standard tier (4 KB);

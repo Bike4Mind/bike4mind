@@ -2489,7 +2489,7 @@ function readCoreDlqLabels() {
 
 function generateInfraResources(packages) {
   const merged = { secrets: [], rotations: [], queues: [] };
-  const contractLevels = {};
+  const contractLevels = [];
   for (const pkg of packages) {
     if (
       pkg.contributions.infra === undefined &&
@@ -2497,7 +2497,7 @@ function generateInfraResources(packages) {
       pkg.contributions.contractLevel === undefined
     )
       continue;
-    contractLevels[pkg.name] = readContractLevel(pkg);
+    contractLevels.push(readContractLevel(pkg));
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
     merged.secrets.push(...secrets);
@@ -2508,7 +2508,7 @@ function generateInfraResources(packages) {
   const content =
     `${GENERATED_BANNER}import type { InfraResourceContributions } from '@bike4mind/infra';\n\n` +
     `export const contributedInfraResources: InfraResourceContributions = ${JSON.stringify(merged, null, 2)};\n\n` +
-    `export const contributedContractLevels: Readonly<Record<string, number>> = ${JSON.stringify(contractLevels, null, 2)};\n\n` +
+    `export const contributedContractLevels: readonly number[] = [${contractLevels.sort((a, b) => a - b).join(', ')}];\n\n` +
     `export const coreResourceNames: readonly string[] | null = ${JSON.stringify(coreNames)};\n\n` +
     `export const coreEnvNames: readonly string[] | null = ${JSON.stringify(readCoreEnvNames(coreNames))};\n\n` +
     `export const coreDlqLabels: readonly string[] | null = ${JSON.stringify(readCoreDlqLabels())};\n`;

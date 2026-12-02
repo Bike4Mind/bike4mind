@@ -228,7 +228,7 @@ export interface CoreQueueNames {
  */
 export interface GeneratedInfraResources {
   contributedInfraResources: InfraResourceContributions;
-  contributedContractLevels?: Readonly<Record<string, number>>;
+  contributedContractLevels?: readonly number[];
   coreResourceNames: readonly string[] | null;
   coreEnvNames: readonly string[] | null;
   coreDlqLabels: readonly string[] | null;
@@ -317,18 +317,16 @@ export function partitionContributedQueues(
 export const REQUIRED_CONTRACT_LEVEL = 1;
 
 /** Throws during stage evaluation when a package was written against an older contract. */
-export function assertContractLevels(
-  levels: Readonly<Record<string, number>> | undefined,
-  required = REQUIRED_CONTRACT_LEVEL
-): void {
-  // A generated file written before the levels map existed must not pass the gate by default.
+export function assertContractLevels(levels: readonly number[] | undefined, required = REQUIRED_CONTRACT_LEVEL): void {
+  // A generated file written before the levels list existed must not pass the gate by default.
   if (levels === undefined) {
     throw new Error('[infra] contributed contract levels missing from the generated file; re-run pnpm codegen.');
   }
-  const stale = Object.entries(levels).filter(([, level]) => level < required);
+  // The generated file carries no package names, so point at the field to check instead.
+  const stale = levels.filter(level => level < required);
   if (stale.length === 0) return;
   throw new Error(
-    `[infra] contributed package(s) ${stale.map(([name, level]) => `${name} (level ${level})`).join(', ')} ` +
-      `predate contract level ${required}; update them before deploying.`
+    `[infra] ${stale.length} contributed package(s) at level(s) ${stale.join(', ')} predate contract level ` +
+      `${required}; raise b4mContributions.contractLevel in each after updating it, then re-run pnpm codegen.`
   );
 }

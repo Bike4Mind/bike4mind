@@ -3,7 +3,7 @@ import { assertContractLevels, REQUIRED_CONTRACT_LEVEL } from '../contributions'
 
 describe('assertContractLevels', () => {
   it('accepts no packages', () => {
-    expect(() => assertContractLevels({})).not.toThrow();
+    expect(() => assertContractLevels([])).not.toThrow();
   });
 
   it('refuses a generated file that predates the levels map', () => {
@@ -11,12 +11,10 @@ describe('assertContractLevels', () => {
   });
 
   it('accepts levels at or above the requirement', () => {
-    expect(() => assertContractLevels({ '@fixture/a': REQUIRED_CONTRACT_LEVEL, '@fixture/b': 5 })).not.toThrow();
+    expect(() => assertContractLevels([REQUIRED_CONTRACT_LEVEL, 5])).not.toThrow();
   });
 
-  it('names every package below the requirement', () => {
-    expect(() => assertContractLevels({ '@fixture/a': 1, '@fixture/b': 2, '@fixture/c': 3 }, 3)).toThrow(
-      /@fixture\/a \(level 1\), @fixture\/b \(level 2\)/
-    );
+  it('counts every level below the requirement', () => {
+    expect(() => assertContractLevels([1, 2, 3], 3)).toThrow(/2 contributed package\(s\) at level\(s\) 1, 2 predate/);
   });
 });

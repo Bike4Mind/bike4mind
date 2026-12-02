@@ -234,11 +234,10 @@ describe('generate-premium-glue.mjs', () => {
 
       expect(result.status).toBe(0);
       const out = read(root, INFRA_RESOURCES);
-      expect(out).toContain(`"@fixture/fx": ${expected}`);
+      expect(out).toContain(`contributedContractLevels: readonly number[] = [${expected}];`);
       expect(out).toContain('EXAMPLE_TOKEN');
-      expect(read(root, 'packages/server-utils/src/premium-generated/infraResources.generated.ts')).toContain(
-        `"@fixture/fx": ${expected}`
-      );
+      expect(out).not.toContain('@fixture/fx');
+      expect(read(root, 'packages/server-utils/src/premium-generated/infraResources.generated.ts')).toBe(out);
     });
 
     it.each([0, 1.5, '2', -1, null])('rejects %j', bad => {
@@ -255,14 +254,28 @@ describe('generate-premium-glue.mjs', () => {
       });
 
       expect(run(root).status).toBe(0);
-      expect(read(root, INFRA_RESOURCES)).toContain('"@fixture/fx": 1');
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [1];');
+    });
+
+    it('lists levels in ascending order and skips packages that contribute no infra', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [
+          { name: '@fixture/a', dir: 'a', contributions: { infra: './src/infra', contractLevel: 4 } },
+          { name: '@fixture/b', dir: 'b', contributions: { infra: './src/infra', contractLevel: 2 } },
+          { name: '@fixture/c', dir: 'c', contributions: {} },
+        ],
+      });
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [2, 4];');
     });
 
     it('emits an empty map when no package contributes', () => {
       const root = makeTree({ premiumDir: true });
       run(root);
 
-      expect(read(root, INFRA_RESOURCES)).toMatch(/contributedContractLevels: [^=]+= \{\};/);
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [];');
     });
   });
 
