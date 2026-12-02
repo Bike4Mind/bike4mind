@@ -263,6 +263,6 @@ export type ContributedDataHolderRegistry = Readonly<Record<string, ContributedD
 export type ContributedStoragePrefix = {
   bucket: 'appFilesBucket';
   holds: string;
-  /** Must return a folder ending in `/<encodedUserId>/`; anything else is logged and skipped. */
+  /** Must return a folder ending in `/<encodedUserId>/`; anything else is refused: erasure fails, export logs and skips it. */
   prefixFor(encodedUserId: string): string;
 };
