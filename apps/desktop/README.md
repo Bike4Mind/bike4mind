@@ -872,8 +872,8 @@ groups with per-group actions (new session, search, settings) and a leading stat
   global subscription to main's stream events, not the open conversation, so a session replying in
   the background shows as running.
 
-**Artifacts** on the app rail (shortcut 4) opens a searchable grid of the artifacts created by this
-app across your machines.
+**Artifacts** on the app rail (Cmd+4, or Ctrl+4 on Windows and Linux) opens a searchable grid of
+the artifacts created by this app across your machines.
 Thumbnails load as cards approach the viewport; select a card to view it or share its live link.
 Use Back or Escape to return to the grid. **Refresh** reloads the list and thumbnail bodies after
 an edit in the web app. Search, filters and counts cover the newest 100 artifacts at most.
