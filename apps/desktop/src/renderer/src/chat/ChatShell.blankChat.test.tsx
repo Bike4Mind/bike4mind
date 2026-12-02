@@ -282,6 +282,7 @@ describe('the blank chat', () => {
 
     // The Artifacts place replaces the conversation, composer included.
     await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-artifacts-btn"]')?.click());
+    expect(composer()).toBeNull();
     await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-chat-btn"]')?.click());
     await act(async () => undefined);
 
