@@ -21,7 +21,6 @@ import {
 } from '@bike4mind/server-utils/utils/adminAudit';
 import type { CreditGrantHold, ExecuteDeps } from '@bike4mind/server-utils/admin/usersBulk/execute';
 import { reserveWithinWindow, type ReleaseWindow } from './gate';
-import { fenceExplicitOnlyPermissions } from './seniorGranters';
 import { SELF_GRANT_APPROVAL } from './selfGrant';
 
 /**
@@ -43,26 +42,26 @@ type TierActor = {
 };
 
 /**
- * Approver requirement of a grant over the immediate limit: the same one as a held self-grant
- * (selfGrant.ts), and only a listed account can decide it (approvals/service.ts canDecideAs).
+ * Approver requirement of a grant over the immediate limit: the same one as a held self-grant (selfGrant.ts),
+ * decided by any other admin holding `credits:approve_self_grant` (approvals/service.ts canDecideAs).
  */
 export const LARGE_GRANT_APPROVAL = SELF_GRANT_APPROVAL;
 
-/** Whether the grant runs on an approval a listed approver gave for its whole amount. */
+/** Whether the grant runs on an approval a `credits:approve_self_grant` holder gave for its whole amount. */
 export const isLargeGrantApproval = (approval: AdminApproval | undefined): boolean =>
   approval?.requiredPermission === LARGE_GRANT_APPROVAL.requiredPermission;
 
 /**
- * What the actor may grant one subject at once over 24 hours. A listed approver (`credits:approve_self_grant`)
- * grants others up to the hard limit, and a listed `credits:self_grant` holder grants themselves up to it;
- * everyone else, and every impersonated session, up to ADMIN_GRANT_IMMEDIATE_LIMIT. The list only raises the
- * limit: the actor still needs `credits:adjust`.
+ * What the actor may grant one subject at once over 24 hours. An approver (`credits:approve_self_grant`, which
+ * Super Admins hold) grants others up to the hard limit; everyone else, every impersonated session, and every
+ * grant to the actor's own account or org up to ADMIN_GRANT_IMMEDIATE_LIMIT, so a large self-grant always needs
+ * a second admin. The raised limit still needs `credits:adjust`.
  */
 export function immediateGrantLimit(actor: TierActor, targetsSelf: boolean): number {
-  if (!hasAdminPermission(actor, 'credits:adjust')) return ADMIN_GRANT_IMMEDIATE_LIMIT;
-  const fenced = fenceExplicitOnlyPermissions(actor);
-  const raised = targetsSelf ? 'credits:self_grant' : 'credits:approve_self_grant';
-  return hasAdminPermission(fenced, raised) ? ADMIN_GRANT_HARD_LIMIT : ADMIN_GRANT_IMMEDIATE_LIMIT;
+  if (targetsSelf || actor.impersonatedBy || !hasAdminPermission(actor, 'credits:adjust')) {
+    return ADMIN_GRANT_IMMEDIATE_LIMIT;
+  }
+  return hasAdminPermission(actor, 'credits:approve_self_grant') ? ADMIN_GRANT_HARD_LIMIT : ADMIN_GRANT_IMMEDIATE_LIMIT;
 }
 
 export type CreditGrantCapRequest = {
@@ -82,7 +81,7 @@ export type CreditGrantCapRequest = {
   approvalAvailable: boolean;
   /** False where the caller cannot ask for the typed confirmation (bulk adjust). */
   confirmable?: boolean;
-  /** Running on a listed approver's approval of the whole amount (isLargeGrantApproval): only the hard limit applies. */
+  /** Running on an approver's approval of the whole amount (isLargeGrantApproval): only the hard limit applies. */
   approved?: boolean;
   /** Set by the typed confirmation; only counts with a reason beside it. */
   confirmLargeGrant?: boolean;
@@ -96,7 +95,7 @@ export type CreditGrantRefusal = Omit<AdminGrantLimitRefusal, 'code'> & { messag
 export type CreditGrantCapResult =
   /**
    * `aboveStandardLimit`: the grant takes a subject past ADMIN_GRANT_IMMEDIATE_LIMIT, so it passed only on the
-   * actor's raised limit; an approval of it must go to a listed approver, or an unlisted one could not run it.
+   * actor's raised limit; an approval of it must go to another approver, or an approver without it could not run it.
    */
   | { outcome: 'immediate'; release: ReleaseWindow; aboveStandardLimit: boolean }
   | { outcome: 'approval' }
@@ -142,8 +141,8 @@ const subjectsOf = ({ recipient, countRecipient = true, organizationId }: Credit
 ];
 
 /**
- * `bound` is the limit the grant crossed; `needs` is what would let it past: a listed approver's approval
- * (above the admin's immediate limit) or only the typed confirmation (a listed approver above the immediate limit).
+ * `bound` is the limit the grant crossed; `needs` is what would let it past: another admin's approval
+ * (above the admin's immediate limit) or only the typed confirmation (an approver above the immediate limit).
  */
 function refusalFor(
   reason: CreditGrantRefusal['reason'],
@@ -158,9 +157,9 @@ function refusalFor(
     hard_limit: `${head} No grant can take it above ${formatCredits(bound)} in 24 hours, approved or not, so at most ${remaining} more can be granted.`,
     confirmation_required:
       needs === 'approval'
-        ? `${head} ${above} the whole grant needs a senior granter's approval: type the confirmation and give a reason to submit it, or grant up to ${remaining} now.`
+        ? `${head} ${above} the whole grant needs another admin's approval: type the confirmation and give a reason to submit it, or grant up to ${remaining} now.`
         : `${head} ${above} needs the typed confirmation and a reason, so without it you can grant up to ${remaining} more.`,
-    approval_unavailable: `${head} ${above} a grant needs ${needs === 'approval' ? "a senior granter's approval, which this action cannot request" : 'the typed confirmation, which this action cannot take'}, so you can grant up to ${remaining} more now.`,
+    approval_unavailable: `${head} ${above} a grant needs ${needs === 'approval' ? "another admin's approval, which this action cannot request" : 'the typed confirmation, which this action cannot take'}, so you can grant up to ${remaining} more now.`,
   };
   return {
     subject,
@@ -178,7 +177,7 @@ const firstOver = (judged: Judged[], credits: number, limit: number) =>
 /**
  * Judges a grant against the cap of each subject it counts against. `immediate`: it may run now and, with
  * `reserve` (the default), its credits are held per subject until `release`, so concurrent grants from any
- * admins cannot both pass on a stale sum. `approval`: the whole grant must go to a listed approver; nothing
+ * admins cannot both pass on a stale sum. `approval`: the whole grant must go to another approver; nothing
  * is held. `refused`: written to the admin audit log through `writeAudit`. `reserve: false` only reads, for
  * a route's check before it decides between running the grant and queueing it.
  */
@@ -238,7 +237,7 @@ export async function checkCreditGrantCap(
     if (!confirmed) return refuse('confirmation_required', overRun, runLimit);
     return { outcome: 'approval' };
   }
-  // A listed approver's grant past the immediate limit still needs the phrase; an approved one gave it on request.
+  // An approver's grant past the immediate limit still needs the phrase; an approved one gave it on request.
   const overUnconfirmed = request.approved ? undefined : firstOver(judged, credits, ADMIN_GRANT_IMMEDIATE_LIMIT);
   if (overUnconfirmed && !confirmed) {
     const reason = request.confirmable === false ? 'approval_unavailable' : 'confirmation_required';

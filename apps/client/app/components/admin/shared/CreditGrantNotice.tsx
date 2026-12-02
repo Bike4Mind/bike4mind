@@ -67,7 +67,7 @@ export const planCreditGrant = (
     return {
       kind: 'approval',
       typedConfirm: phraseConfirm(PHRASE_LEAD),
-      notice: `This takes the user above ${formatCredits(figures.immediateLimit)} admin-granted credits in 24 hours, so the whole grant goes to a senior granter for approval. Nothing is granted until it is approved.`,
+      notice: `This takes the user above ${formatCredits(figures.immediateLimit)} admin-granted credits in 24 hours, so the whole grant goes to another admin for approval. Nothing is granted until it is approved.`,
       ...grantNow,
     };
   }

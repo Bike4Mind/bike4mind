@@ -314,7 +314,7 @@ const handler = baseApi().put(
       const changesCredits = requestsCreditChange(body, targetBefore?.currentCredits);
 
       // Self credit adjustments are flagged in their audit entry and capped like any other grant; above the
-      // immediate limit they go to a listed approver other than the requester.
+      // immediate limit they go to an approver other than the requester.
       const targetsSelf = isSelfOrImpersonator(currentUser, userId);
 
       // Validated before any write so a missing reason never leaves a half-applied update, and before the

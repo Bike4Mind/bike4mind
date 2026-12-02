@@ -1,8 +1,8 @@
 /**
  * Admin credit grant limits, per recipient over a rolling 24 hours and summed across every admin. Any admin
  * who can grant credits grants up to ADMIN_GRANT_IMMEDIATE_LIMIT at once; above it the whole grant becomes one
- * approval request. A listed approver (apps/client/server/admin/creditGrants/seniorGranters.ts) grants others
- * up to ADMIN_GRANT_HARD_LIMIT at once, and no grant, approved or not, goes past it except a subscription
+ * approval request. An approver (`credits:approve_self_grant`, which Super Admins hold) grants others up to
+ * ADMIN_GRANT_HARD_LIMIT at once, never their own account, and no grant, approved or not, goes past it except a subscription
  * grant. Enforced by apps/client/server/admin/creditGrants/tierCap.ts.
  */
 export const ADMIN_GRANT_IMMEDIATE_LIMIT = 100_000;

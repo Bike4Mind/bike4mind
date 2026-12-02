@@ -82,8 +82,6 @@ pnpm db:grant-explicit-admin-permission <email> credits:approve_self_grant
 
 The script writes no audit entry, so prefer granting from the admin console.
 
-Because only listed accounts can hold either permission, a holder cannot give it to another account they control unless the deployment's operator has put that account on the list.
-
 Every grant to your own account, approved or exempt, is recorded in the audit log and flagged as a self-grant.
 
 Organization and user-profile tabs still require full admin access. Their delegated credit operations are available through their permission-gated APIs, while the Subscriptions and Held signup grants tabs provide the supported console entry points.
@@ -94,11 +92,11 @@ Grant limits count the admin-granted credits a user received in any rolling 24 h
 
 - An admin with `credits:adjust` can grant a user up to 100,000 credits in 24 hours at once, including their own account.
 - A grant that takes the user above 100,000 becomes one approval request for the whole amount, and nothing is granted until it is approved. It needs the typed confirmation `I UNDERSTAND` and a reason. The dialog says so before you submit and offers to grant now the credits still left under 100,000.
-- Only a senior granter can approve it: an admin on the senior granter list who holds `credits:approve_self_grant`. You cannot approve your own request, or a grant to your own account or an organization you belong to.
-- A senior granter can grant other users up to 500,000 credits in 24 hours at once, with `I UNDERSTAND` and a reason above 100,000. A grant to their own account above 100,000 still needs another senior granter, unless they also hold `credits:self_grant`.
-- When the approval settings hold a senior granter's grant that takes the user or organization above 100,000, only another senior granter can approve it.
+- Only an admin who holds `credits:approve_self_grant` can approve it. Super Admins hold it. You cannot approve your own request, or a grant to your own account or an organization you belong to.
+- An admin who holds `credits:approve_self_grant` can grant other users up to 500,000 credits in 24 hours at once, with `I UNDERSTAND` and a reason above 100,000. A grant to their own account above 100,000 always needs another admin's approval, even for a Super Admin.
+- When the approval settings hold such a grant that takes the user or organization above 100,000, only another admin who holds `credits:approve_self_grant` can approve it.
 - No grant takes a user or organization above 500,000 credits in 24 hours, approved or not. Subscription grants are the exception: above 100,000, approval is their control.
-- The senior granter list is kept in the deployment's configuration (`ADMIN_SENIOR_GRANTER_IDS`), outside the app: no admin, full or delegated, can add anyone to it from the console. Only a listed account can hold `credits:self_grant` or `credits:approve_self_grant`; either permission has no effect on an unlisted account, including during Login as User.
+- During Login as User, every grant is limited to 100,000 at once, whatever permissions the account holds.
 - A bulk adjustment cannot ask for approval or the typed confirmation, so it refuses the users it would take above 100,000 and grants the rest.
 - A refused grant states how many credits the user or organization received in the last 24 hours and how many more you can grant.
 - An approved grant is checked again against the 500,000 limit when it runs, and is refused if it would go over.

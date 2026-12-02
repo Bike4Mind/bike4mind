@@ -235,8 +235,8 @@ export const adminRecentCreditGrantsSchema = z.object({
   /** Admin-granted credits the user received in the window, reservations included, as the cap counts them. */
   receivedCredits: z.number(),
   /**
-   * What the caller may take this user to at once: ADMIN_GRANT_IMMEDIATE_LIMIT, or the hard limit for a listed
-   * approver granting another user or a listed credits:self_grant holder granting their own account.
+   * What the caller may take this user to at once: ADMIN_GRANT_IMMEDIATE_LIMIT, or the hard limit for a
+   * credits:approve_self_grant holder granting another user (never their own account).
    */
   immediateLimit: z.number(),
   /** Newest first, at most ADMIN_RECENT_CREDIT_GRANTS_LIMIT. */

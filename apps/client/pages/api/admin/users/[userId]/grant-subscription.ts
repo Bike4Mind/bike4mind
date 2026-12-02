@@ -57,7 +57,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       return res.status(202).json(pending);
     };
 
-    // Before the approval gate: past the admin's immediate limit the whole grant goes to a listed approver,
+    // Before the approval gate: past the admin's immediate limit the whole grant goes to another approver,
     // whatever the approval settings. An immediate outcome holds the credits until the grant is done.
     const cap = await checkGrantSubscriptionCap(request, params, credits, user, { targetIds, approvalAvailable: true });
     if (cap.outcome === 'approval') return queue(LARGE_GRANT_APPROVAL);
@@ -66,7 +66,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       const gate = await creditGrantNeedsApproval(credits, req.user.id);
       if (gate.policy) {
         // The executor judges the grant against the approver's own limit, so one that passed only on this
-        // admin's raised limit, like one to their own account, needs a listed approver.
+        // admin's raised limit, like one to their own account, needs another approver.
         if (targetsSelf) return queue(SELF_GRANT_APPROVAL, gate.policy);
         if (cap.aboveStandardLimit) return queue(LARGE_GRANT_APPROVAL, gate.policy);
         return queue({ requiredPermission: 'credits:adjust', requiresFullAdmin: false }, gate.policy);
