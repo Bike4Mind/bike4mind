@@ -7,8 +7,8 @@ const { getSettingByNameMock, getRequestEntitlementsMock } = vi.hoisted(() => ({
   getRequestEntitlementsMock: vi.fn(),
 }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingByName: getSettingByNameMock }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingByName: getSettingByNameMock }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('../entitlements', () => ({ getRequestEntitlements: getRequestEntitlementsMock }));
 
 import { isStudioFeatureEnabled, requireStudioFeature } from './studioFeatureFlag';

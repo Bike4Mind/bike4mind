@@ -129,6 +129,9 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findBySettingName: vi.fn(async () => null) },
 }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
+  partnerSignupRuleRepository: { findActiveRules: vi.fn(async () => []) },
+}));
 vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
   authSessionRepository: {},
 }));

@@ -1,6 +1,6 @@
 import { resolveSettingDefinition, SettingKey } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
-import { getSettingByName } from '@bike4mind/utils';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingByName } from '@bike4mind/utils/settings';
 import type { Request, RequestHandler } from 'express';
 import { Logger } from '@bike4mind/observability';
 

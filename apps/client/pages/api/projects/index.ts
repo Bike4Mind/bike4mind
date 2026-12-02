@@ -1,7 +1,16 @@
 import { z } from 'zod';
-import { Permission, ProjectEvents, projectResponseSchema } from '@bike4mind/common';
-import { fabFileRepository, Project, projectRepository, sessionRepository } from '@bike4mind/database';
-import { projectService } from '@bike4mind/services';
+import {
+  Permission,
+  ProjectEvents,
+  projectResponseSchema,
+  HTTPError,
+  InternalServerError,
+  UnprocessableEntityError,
+} from '@bike4mind/common';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { Project, projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import * as projectService from '@bike4mind/services/projectService';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   assertProjectsReadScope,
@@ -10,8 +19,6 @@ import {
 } from '@server/projects/projectScopes';
 import qs from 'qs';
 import { accessibleBy } from '@casl/mongoose';
-import { HTTPError } from '@bike4mind/common';
-import { InternalServerError, UnprocessableEntityError } from '@bike4mind/utils';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { respond } from '@server/utils/respond';
 import { withReadableProjectItems } from '@server/projects/projectItemReach';

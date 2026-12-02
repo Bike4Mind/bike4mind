@@ -49,6 +49,26 @@ vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
   Group: {},
 }));
+vi.mock('@bike4mind/services/sharingService', () => ({
+  cancelInviteById,
+  authorizeByInviteType,
+  resolveRedeemableInvite,
+  resolveAddressedInvite,
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 const getInviteDetails = vi.hoisted(() => vi.fn());
 // Keep the real filterInviteRecipientsToSelf; stub only the DB-touching getInviteDetails.
 vi.mock('@server/managers/inviteManager', async importOriginal => {

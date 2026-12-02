@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 
 const { getSettingByNameMock } = vi.hoisted(() => ({ getSettingByNameMock: vi.fn() }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingByName: getSettingByNameMock }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingByName: getSettingByNameMock }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 // EnableMementos is a defaultValue:true boolean flag - the case where an admin-disabled
 // value must NOT fall back to the (enabled) default.
 // ContributedDefaultOn stands in for a registered extension setting: resolvable, but absent from settingsMap.

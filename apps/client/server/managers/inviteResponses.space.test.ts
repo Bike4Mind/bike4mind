@@ -31,7 +31,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (name: string) => h.settings[name] === true),
 }));
-vi.mock('@bike4mind/database', () => ({
+const db = vi.hoisted(() => ({
   inviteRepository: {
     findByToken: vi.fn(async () => h.state.invite),
     findById: vi.fn(async () => h.state.invite),
@@ -44,8 +44,6 @@ vi.mock('@bike4mind/database', () => ({
   sessionRepository: {},
   projectRepository: {},
   fabFileRepository: {},
-  fileTagRepository: {},
-  Project: {},
   Group: { findById: vi.fn() },
   userRepository: {
     findById: vi.fn(async (id: string) => (id === 'minter' ? { id: 'minter' } : h.state.user)),
@@ -55,9 +53,31 @@ vi.mock('@bike4mind/database', () => ({
     findLiveById: vi.fn(async () => h.state.space),
     addMember: h.addMember,
   },
+}));
+vi.mock('@bike4mind/database', () => ({
+  ...db,
+  fileTagRepository: {},
+  Project: {},
   adminSettingsRepository: {},
   withTransaction: async <T>(fn: () => Promise<T>) => fn(),
 }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: db.inviteRepository }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: db.organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: {},
+  sessionRepository: db.sessionRepository,
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: db.projectRepository }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: db.fabFileRepository,
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: db.Group }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {}, userRepository: db.userRepository }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: db.spaceRepository }));
 
 import { acceptInviteForUser, refuseInviteForUser } from './inviteResponses';
 import { isDisabledSpaceInviteKey, withoutDisabledSpaceInvites } from './inviteManager';

@@ -67,6 +67,10 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mockUserFindById },
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockOrgFindById },
+}));
+
 vi.mock('@bike4mind/server-utils/middlewares/studioFeatureFlag', () => ({
   isStudioFeatureEnabled: mockIsStudioFeatureEnabled,
 }));

@@ -46,12 +46,15 @@ vi.mock('../coreDrafts', () => ({
   coreDraftStore: { servableById: async (id: string) => (state.draft?.id === id ? state.draft.served : null) },
 }));
 vi.mock('../coreDeps', () => ({ coreTutorialDepsFor: () => ({}) }));
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
   sessionRepository: {
     findByIdAndUserId: async (id: string) => ({ id }),
     update: async (u: Record<string, unknown>) => state.updates.push(u),
   },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/QuestModel')>()),
   questRepository: {
     create: async (q: Record<string, unknown>) => state.quests.push({ ...q, id: `q${state.quests.length}` } as never),
     findAllBySessionId: async (s: string) => state.quests.filter(q => q.sessionId === s),

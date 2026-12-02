@@ -17,16 +17,15 @@ const deleteFabFile = vi.hoisted(() => vi.fn());
 const TAG = 'tutorial:fixture';
 const tagged = (row: Row, tag = TAG) => (row.tags ?? [{ name: TAG }]).some(t => t.name === tag);
 
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {}, userRepository: {} }));
+vi.mock('@bike4mind/db-core', () => ({ withTransaction: (fn: () => unknown) => fn() }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   fabFileChunkRepository: {},
   fabFileRepository: {},
-  sessionRepository: {},
-  userRepository: {},
-  dataLakeRepository: {},
-  organizationRepository: {},
-  User: {},
-  withTransaction: (fn: () => unknown) => fn(),
   FabFile: {
     find: (query: { _id?: { $in: string[] }; 'tags.name'?: string }) => {
       db.queries.push(query);
@@ -75,7 +74,8 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
 }));
-vi.mock('@bike4mind/services', () => ({ fabFilesService: { createFabFile, deleteFabFile } }));
+vi.mock('@bike4mind/services/fabFileService/create', () => ({ createFabFile }));
+vi.mock('@bike4mind/services/fabFileService/delete', () => ({ deleteFabFile }));
 vi.mock('../../utils/storage/index', () => ({ getFilesStorage: () => ({}) }));
 
 import {

@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { ForbiddenError, type SettingKey } from '@bike4mind/common';
-import { AdminSettings, withTransaction } from '@bike4mind/database';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { withTransaction } from '@bike4mind/db-core';
 import { isFeatureEnabled } from '../../middlewares/featureFlag';
-import { invalidateSettingsCache } from '@bike4mind/utils';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import { recordAdminSettingChange } from '../../utils/adminSettingsAudit';
 import type { AdminCheck, ApiBuilder } from './types';
 

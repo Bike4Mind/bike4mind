@@ -7,7 +7,7 @@ import {
   walkIsCurrent,
   type TutorialRunModule,
 } from '@bike4mind/common';
-import { questRepository } from '@bike4mind/database';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import type { ITutorialModuleProgress, TutorialModels, TutorialModuleStatus } from './models';
 import { progressStoreFor } from './progressStore';
 import type { EnsureSheetOptions } from './sheet';
