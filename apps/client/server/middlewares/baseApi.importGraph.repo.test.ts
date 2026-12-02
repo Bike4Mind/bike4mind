@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Every API route loads baseApi.ts, so its import graph is the floor of every cold start. Walks value
- * imports and top-level require()/import() calls from it and from two common routes through local
+ * imports and top-level require()/import() calls from it and from three common routes through local
  * files, the client aliases, @bike4mind/server-utils, @bike4mind/database and the b4m-core packages
  * (source), and pins what must stay out.
  */
@@ -18,14 +18,9 @@ const ENTRIES = [
   'apps/client/server/middlewares/baseApi.ts',
   'apps/client/pages/api/identify.ts',
   'apps/client/pages/api/sessions/index.ts',
+  // Fetched on every signed-in app load.
+  'apps/client/pages/api/settings/serverConfig.ts',
 ];
-
-// Roots an entry still reaches through code outside this guard's reach. Each fails once its root is
-// gone, so an exemption cannot outlive the import it covers.
-const KNOWN_ROOTS: Record<string, string[]> = {
-  // sessionService's modules take NotFoundError and secureParameters from the utils root.
-  'apps/client/pages/api/sessions/index.ts': ['@bike4mind/utils'],
-};
 
 // A route that imports models one file at a time compiles a couple dozen; a barrel compiles hundreds.
 const MAX_MODEL_FILES = 50;
@@ -39,9 +34,16 @@ const CLIENT_ALIASES: Array<[string, string]> = [
 ];
 
 // Roots whose barrels are the cost being kept off the shared path; a subpath of any is fine.
-const FORBIDDEN_ROOTS = ['@bike4mind/services', '@bike4mind/utils', '@bike4mind/database', '@bike4mind/fab-pipeline'];
+const FORBIDDEN_ROOTS = [
+  '@bike4mind/services',
+  '@bike4mind/utils',
+  '@bike4mind/database',
+  '@bike4mind/fab-pipeline',
+  '@bike4mind/llm-adapters',
+  '@bike4mind/auth',
+];
 
-// Sign-in strategies other than passport-jwt; they belong to the /api/auth routes alone.
+// Sign-in strategies other than passport-jwt and the MFA setup libraries; they belong to the /api/auth routes alone.
 const FORBIDDEN_PACKAGES = [
   'passport-google-oauth20',
   'passport-github',
@@ -50,6 +52,26 @@ const FORBIDDEN_PACKAGES = [
   '@node-saml/passport-saml',
   'openid-client',
   'disposable-domains',
+  '@simplewebauthn/server',
+  'qrcode',
+];
+
+// Model and search SDKs belong to the routes that call a provider.
+const PROVIDER_SDKS = [
+  'openai',
+  '@anthropic-ai/sdk',
+  '@google/genai',
+  '@aws-sdk/client-bedrock-runtime',
+  'ollama',
+  '@opensearch-project/opensearch',
+];
+
+// Storage, CDN and queue clients belong to the handlers that write through them.
+const WRITE_PATH_CLIENTS = [
+  '@aws-sdk/client-s3',
+  '@aws-sdk/client-cloudfront',
+  '@aws-sdk/client-sqs',
+  '@aws-sdk/client-eventbridge',
 ];
 
 const FORBIDDEN_FILES = [
@@ -206,18 +228,10 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
     expect(closure.files.has(path.join(DATABASE_MODELS, 'auth/UserModel.ts'))).toBe(true);
   });
 
-  const known = KNOWN_ROOTS[entry] ?? [];
-
-  it.each(FORBIDDEN_ROOTS.filter(root => !known.includes(root)))('does not import the %s root barrel', root => {
+  it.each(FORBIDDEN_ROOTS)('does not import the %s root barrel', root => {
     const chain = closure.packages.get(root);
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
-
-  for (const root of known) {
-    it(`still reaches ${root}; drop its exemption once it does not`, () => {
-      expect(closure.packages.has(root)).toBe(true);
-    });
-  }
 
   it('reaches no models barrel or domain index', () => {
     const barrels = reached(path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
@@ -235,6 +249,16 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   it.each(FORBIDDEN_PACKAGES)('does not load %s', pkg => {
     const chain = closure.packages.get(pkg);
     expect(chain, `only the /api/auth routes may load it; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(PROVIDER_SDKS)('does not load the %s SDK', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `load it where a provider is called; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+
+  it.each(WRITE_PATH_CLIENTS)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg);
+    expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(FORBIDDEN_FILES)('does not load %s', file => {

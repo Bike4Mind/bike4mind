@@ -199,7 +199,7 @@ describe('database model import closure', () => {
   });
 
   it('still sees the barrel and SDKs from the package root', () => {
-    // Guards the guard: the root reaches llm-adapters through connectDB's price-catalog bootstrap,
+    // Guards the guard: the root reaches llm-adapters through the model price seed generator,
     // so a walk that stopped resolving workspace packages would fail here instead of passing above.
     const closure = traceFrom([path.join(DATABASE_SRC, 'index.ts')]);
     expect(closure.files.has(path.join(REPO, 'b4m-core/llm-adapters/src/index.ts'))).toBe(true);

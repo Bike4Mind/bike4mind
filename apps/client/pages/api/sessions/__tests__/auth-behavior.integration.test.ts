@@ -79,8 +79,8 @@ vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async o
 });
 
 // Only the session read is stubbed; the auth chain above it all runs for real.
-// /api/sessions reads through the sessionService subpath, /api/sessions/count through the barrel.
-vi.mock('@bike4mind/services/sessionService', async orig => ({
+// /api/sessions reads through the searchOwn subpath, /api/sessions/count through the barrel.
+vi.mock('@bike4mind/services/sessionService/searchOwn', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
 }));

@@ -54,7 +54,7 @@ vi.mock('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia', () => ({
   purgeDeletedNotebookMedia: (...a: unknown[]) => mockPurgeMedia(...a),
 }));
 
-vi.mock('@bike4mind/services/sessionService', async orig => ({
+vi.mock('@bike4mind/services/sessionService/searchOwn', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
 }));

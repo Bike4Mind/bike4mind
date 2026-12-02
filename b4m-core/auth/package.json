@@ -73,6 +73,16 @@
         "types": "./dist/crypto.d.cts",
         "default": "./dist/crypto.cjs"
       }
+    },
+    "./tokens": {
+      "import": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.mts",
+        "default": "./dist/auth/AuthTokenGeneratorService.mjs"
+      },
+      "require": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.cts",
+        "default": "./dist/auth/AuthTokenGeneratorService.cjs"
+      }
     }
   },
   "files": [

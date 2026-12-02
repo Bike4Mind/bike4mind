@@ -1,18 +1,19 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Config } from '@bike4mind/server-utils/utils/config';
-import { apiKeyService } from '@bike4mind/services';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
 import {
   resolveToolAvailability,
   isLocalImageBackendAvailable,
   isLocalEmbedderAvailable,
   type ToolAvailability,
 } from '@bike4mind/services/llm/toolAvailability';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { stageHiddenSettingKeys } from '@bike4mind/common';
 import { PRODUCTION_STAGES } from '@bike4mind/infra';
 import { resolveEffectiveEmbeddingModel } from '@bike4mind/server-utils/embeddings/effectiveEmbeddingModel';
-import { apiKeyRepository, adminSettingsRepository } from '@bike4mind/database';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { isTurnstileSecretConfigured } from '@bike4mind/server-utils/utils/turnstile';
 import { Resource } from 'sst';
 import { resolveWhatsNewUpstreamOrigin } from '@server/utils/deploymentMediaOrigins';
