@@ -1,4 +1,5 @@
 import {
+  assertContractLevels,
   describeDroppedContributions,
   evaluateTier1Secrets,
   formatTier1DeployFailure,
@@ -6,11 +7,13 @@ import {
   type Tier1SecretStatus,
 } from '@bike4mind/infra';
 import {
+  contributedContractLevels,
   contributedInfraResources,
   coreEnvNames,
   coreResourceNames,
 } from './premium-generated/infraResources.generated';
 import { PRODUCTION_STAGES } from './constants';
+import { splitContributedForEcs } from './contributedSecretRouting';
 
 export const secrets = {
   MONGODB_URI: new sst.Secret('MONGODB_URI', 'my-secret-placeholder-value'),
@@ -223,6 +226,8 @@ export const secrets = {
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
 };
 
+assertContractLevels(contributedContractLevels);
+
 // Without core names, nothing stops a contribution from shadowing a core resource or env var.
 if ((coreResourceNames === null || coreEnvNames === null) && contributedInfraResources.secrets.length > 0) {
   throw new Error(
@@ -249,11 +254,16 @@ export const contributedSecrets: Record<string, sst.Secret> = Object.fromEntries
   ])
 );
 
-/** Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*). */
-export function contributedSecretEnvironment() {
+export const contributedSecretRouting = splitContributedForEcs(contributedSecretPartition.registered);
+
+/**
+ * Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*).
+ * `except` omits names a consumer receives as task secrets instead, which must not also be plain environment.
+ */
+export function contributedSecretEnvironment(options: { except?: readonly string[] } = {}) {
   return Object.fromEntries(
     contributedSecretPartition.registered
-      .filter(spec => spec.env)
+      .filter(spec => spec.env && !options.except?.includes(spec.name))
       .map(spec => [spec.name, contributedSecrets[spec.name].value])
   );
 }

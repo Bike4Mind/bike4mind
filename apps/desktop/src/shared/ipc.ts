@@ -76,10 +76,12 @@ import type {
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
+  ShellSandboxSetting,
   StartSideChatResult,
   ToolAccessState,
   UpdateProjectRequest,
   UpdateProjectResult,
+  ContinueAsLocalCopyResult,
 } from './chat';
 import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './modelSettings';
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
@@ -254,6 +256,9 @@ export const IPC_CHANNELS = {
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
+  /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
+  chatGetShellSandbox: 'chat:get-shell-sandbox',
+  chatSetShellSandbox: 'chat:set-shell-sandbox',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
@@ -270,6 +275,7 @@ export const IPC_CHANNELS = {
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
   chatLaunchSignals: 'chat:launch-signals',
@@ -999,6 +1005,10 @@ export interface DesktopApi {
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
+    /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
+    getShellSandbox(): Promise<ShellSandboxSetting>;
+    /** Answers with what was saved. */
+    setShellSandbox(enabled: boolean): Promise<ShellSandboxSetting>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
@@ -1037,6 +1047,11 @@ export interface DesktopApi {
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /**
+     * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
+     * `attachmentIds`: the refused send's files, copied into the new conversation.
+     */
+    continueAsLocalCopy(sessionId: string, attachmentIds?: readonly string[]): Promise<ContinueAsLocalCopyResult>;
     /**
      * Ground a Code session that already exists: its first directory, or a different directory,
      * branch or workspace choice. Refused while the session is busy - see UpdateProjectResult.

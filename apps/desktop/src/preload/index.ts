@@ -292,6 +292,8 @@ const api: DesktopApi = {
     },
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
+    getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
+    setShellSandbox: (enabled: boolean) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),
@@ -318,6 +320,8 @@ const api: DesktopApi = {
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.chatListSessions),
     createSession: (request?: CreateSessionRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatCreateSession, request),
+    continueAsLocalCopy: (sessionId: string, attachmentIds?: readonly string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatContinueAsLocalCopy, sessionId, attachmentIds),
     updateProject: (request: UpdateProjectRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatUpdateProject, request),
     pickProjectDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.chatPickProjectDirectory),
     launchSignals: () => ipcRenderer.invoke(IPC_CHANNELS.chatLaunchSignals),

@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ChatModelOption,
   ChatQueuedMessage,
+  ContinueAsLocalCopyResult,
   ChatSession,
   ChatSessionStatus,
   ChatSessionStatusEvent,
@@ -28,6 +29,7 @@ import { carriedNotes, regenerableReply } from '@shared/threadRewind';
 import { summarizeSession } from '@shared/agentOutcome';
 import { HELD_CONTEXT_NOTICE_KINDS, normalizeSessionTitle } from '@shared/chat';
 import { hostChat } from '../host/hostChat';
+import { isLinkedWebSession, type LocalCopyReason } from '@shared/webLinkedChat';
 import { isUntouchedImport } from './grouping';
 import type { GenerationSettings } from '@shared/generation';
 import type { CreatedSession } from '@shared/ipc';
@@ -148,6 +150,13 @@ const backgroundNotices = new Map<string, ContextNotice[]>();
 
 // Refused prompts of a conversation that was not open when the refusal arrived; returned to its composer when it opens.
 const backgroundReturned = new Map<string, ChatQueuedMessage[]>();
+
+const refusedPrompt = (sessionId: string, text: string): ChatQueuedMessage => ({
+  id: 'refused',
+  sessionId,
+  text,
+  queuedAt: new Date().toISOString(),
+});
 
 interface ContextNotice {
   message: string;
@@ -1028,8 +1037,41 @@ export interface ProjectBindingController {
   removeContextDirectory: (directory: string) => Promise<void>;
 }
 
+/**
+ * Something a synced web chat cannot do on the server, held until the user answers the local
+ * copy dialog. The synced chat is left as it was either way.
+ */
+export interface LocalCopyRequest {
+  sessionId: string;
+  reason: LocalCopyReason;
+  /**
+   * The refused send's text and files. Cancel puts them back in the composer; Continue gives the
+   * copy its own copy of the files; leaving the chat stashes the text for when it is reopened.
+   */
+  prompt?: string;
+  attachments?: readonly ChatAttachment[];
+  /** Redoes the action in the copy; resolves to what refused it there, or null. */
+  replay?: (copyId: string) => Promise<string | null>;
+  /** Puts back what the refusal took (the typed text) when the user keeps the synced chat. */
+  restore?: () => void;
+}
+
 export interface ConversationController {
   session: ChatSession | null;
+  /** A local copy waiting on the user's answer; see LocalCopyDialog. */
+  localCopy: LocalCopyRequest | null;
+  /** Ask about a local copy for something with nothing to redo in it, such as being offline. */
+  offerLocalCopy: (reason: LocalCopyReason) => void;
+  /**
+   * Keep the synced chat: put back the refused text and close the question. Returns the refused
+   * send's attachments, which the composer's draft owns, for the caller to put back.
+   */
+  keepSynced: () => readonly ChatAttachment[];
+  /**
+   * Make the local copy and redo the action in it. The copy to open, or why there is none; a
+   * refusal of the redone action waits in the copy as a notice.
+   */
+  continueAsLocalCopy: () => Promise<ContinueAsLocalCopyResult>;
   setHistory: (enabled: boolean) => Promise<void>;
   messages: ChatMessage[];
   /** Set while a reply for THIS session is streaming. */
@@ -1151,6 +1193,9 @@ export function useConversation(
   const [projectError, setProjectError] = useState<ProjectBindingError | null>(null);
   const [queued, setQueued] = useState<ChatQueuedMessage[]>([]);
   const [returned, setReturned] = useState<{ id: number; messages: ChatQueuedMessage[] } | null>(null);
+  const [localCopy, setLocalCopy] = useState<LocalCopyRequest | null>(null);
+  const localCopyRef = useRef(localCopy);
+  localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
   const [commandProgress, setCommandProgress] = useState<string | null>(null);
   /**
@@ -1230,6 +1275,15 @@ export function useConversation(
     const stashed = sessionId ? backgroundReturned.get(sessionId) : undefined;
     if (sessionId) backgroundReturned.delete(sessionId);
     setReturned(stashed ? { id: ++returnBatch.current, messages: stashed } : null);
+    // A question left open by switching away keeps its text for when that chat is reopened.
+    const unanswered = localCopyRef.current;
+    if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
+      backgroundReturned.set(unanswered.sessionId, [
+        ...(backgroundReturned.get(unanswered.sessionId) ?? []),
+        refusedPrompt(unanswered.sessionId, unanswered.prompt),
+      ]);
+    }
+    setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
     setPreparing(null);
@@ -1726,6 +1780,30 @@ export function useConversation(
         }
         return result.ok;
       }
+      if (!result.ok && result.localCopy) {
+        discardOptimistic();
+        const turn = {
+          text: prompt,
+          ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+          ...(notes.length > 0 ? { notes: [...notes] } : {}),
+        };
+        setLocalCopy({
+          sessionId,
+          reason: result.localCopy,
+          ...(prompt ? { prompt } : {}),
+          ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+          replay: async copyId => {
+            const sent = await hostChat.sendMessage({ sessionId: copyId, ...turn });
+            if (sent.ok) return null;
+            if (prompt) backgroundReturned.set(copyId, [refusedPrompt(copyId, prompt)]);
+            return sent.error;
+          },
+          restore: () => {
+            if (prompt) setReturned({ id: ++returnBatch.current, messages: [refusedPrompt(sessionId, prompt)] });
+          },
+        });
+        return false;
+      }
       if (!result.ok) {
         discardOptimistic();
         setSendError(result.error);
@@ -1811,7 +1889,17 @@ export function useConversation(
       if (activeSessionId.current !== sessionId) return result.ok;
       if (!result.ok) {
         setMessages(before);
-        setSendError(result.error);
+        if (result.localCopy) {
+          // The copy keeps the message ids, so the same rewind applies there unchanged.
+          setLocalCopy({
+            sessionId,
+            reason: result.localCopy,
+            replay: async copyId => {
+              const redone = await call(copyId);
+              return redone.ok ? null : redone.error;
+            },
+          });
+        } else setSendError(result.error);
         return false;
       }
       if (!result.queued && result.notice) setNotice(result.notice);
@@ -1881,6 +1969,17 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
+      if (session?.id === target && isLinkedWebSession(session)) {
+        setLocalCopy({
+          sessionId: target,
+          reason: 'folder',
+          replay: async copyId => {
+            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
+            return shared.status === 'refused' ? shared.error : null;
+          },
+        });
+        return;
+      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -1900,7 +1999,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, applySummary]
+    [sessionId, session, applySummary]
   );
 
   /**
@@ -1956,6 +2055,20 @@ export function useConversation(
             ? await window.b4m.chat.compactContext(sessionId, args)
             : await window.b4m.chat.clearContext(sessionId);
         if (activeSessionId.current !== sessionId) return;
+        if (!result.ok && result.localCopy) {
+          setLocalCopy({
+            sessionId,
+            reason: result.localCopy,
+            replay: async copyId => {
+              const redone =
+                name === 'compact'
+                  ? await window.b4m.chat.compactContext(copyId, args)
+                  : await window.b4m.chat.clearContext(copyId);
+              return redone.ok ? null : redone.error;
+            },
+          });
+          return;
+        }
         if (!result.ok) {
           setSendError(result.error);
           return;
@@ -2136,9 +2249,49 @@ export function useConversation(
     [sessionId, saveSetting]
   );
 
+  const offerLocalCopy = useCallback(
+    (reason: LocalCopyReason) => {
+      if (sessionId) setLocalCopy({ sessionId, reason });
+    },
+    [sessionId]
+  );
+
+  const keepSynced = useCallback((): readonly ChatAttachment[] => {
+    localCopy?.restore?.();
+    setLocalCopy(null);
+    return localCopy?.attachments ?? [];
+  }, [localCopy]);
+
+  const continueAsLocalCopy = useCallback(async (): Promise<ContinueAsLocalCopyResult> => {
+    if (!localCopy) return { ok: false, error: 'There is nothing to continue.' };
+    const copy = await window.b4m.chat.continueAsLocalCopy(
+      localCopy.sessionId,
+      localCopy.attachments?.map(attachment => attachment.id)
+    );
+    if (!copy.ok) return copy;
+    setLocalCopy(null);
+    const refused = localCopy.replay ? await localCopy.replay(copy.session.id) : null;
+    // Shown when the copy opens, which the caller does next.
+    if (refused) backgroundNotices.set(copy.session.id, [{ message: refused }]);
+    return copy;
+  }, [localCopy]);
+
   const setOrchestrate = useCallback(
     async (orchestrate: boolean, budgetCredits?: number) => {
       if (!sessionId) return;
+      if (orchestrate && session?.id === sessionId && isLinkedWebSession(session)) {
+        setLocalCopy({
+          sessionId,
+          reason: 'orchestrate',
+          replay: async copyId => {
+            const updated = await (budgetCredits === undefined
+              ? window.b4m.chat.setSessionOrchestrate(copyId, true)
+              : window.b4m.chat.setSessionOrchestrate(copyId, true, budgetCredits));
+            return updated ? null : 'Could not turn on Orchestrate in the local copy.';
+          },
+        });
+        return;
+      }
       const request =
         budgetCredits === undefined
           ? window.b4m.chat.setSessionOrchestrate(sessionId, orchestrate)
@@ -2163,7 +2316,7 @@ export function useConversation(
       });
       onSummaryChanged(updated);
     },
-    [sessionId, onSummaryChanged, outdateOpenRead]
+    [sessionId, session, onSummaryChanged, outdateOpenRead]
   );
 
   const respondToApproval = useCallback(
@@ -2362,5 +2515,9 @@ export function useConversation(
     project,
     addContextDirectoryTo,
     respondToApproval,
+    localCopy,
+    offerLocalCopy,
+    keepSynced,
+    continueAsLocalCopy,
   };
 }

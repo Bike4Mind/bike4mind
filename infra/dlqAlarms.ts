@@ -90,6 +90,7 @@ import {
 import type { InspectableDlqDescriptor } from '@bike4mind/infra';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
@@ -689,6 +690,15 @@ if (isMonitoredStage) {
       displayName: 'API Probe Detector',
       application: 'Security',
       queue: apiProbeDetectorDeadLetter.queue,
+    });
+  }
+
+  if (detectionClearCaseDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'detection-clear-case-digest',
+      displayName: 'Detection Clear-Case Digest',
+      application: 'Security',
+      queue: detectionClearCaseDigestDeadLetter.queue,
     });
   }
 

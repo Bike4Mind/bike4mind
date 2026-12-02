@@ -47,6 +47,11 @@ const ReactQueryDevtools = lazy(() =>
 // result is user-specific. Reference key constants, not literals, so a renamed key can't silently drop out.
 const PERSISTABLE_QUERY_KEYS = new Set<string>(['server-config-public', BRANDING_SETTINGS_QUERY_KEY[0]]);
 
+// On a phone the notebook header (layouts/Notebook/Header.tsx) is fixed across the top, so a top-positioned toast
+// starts below it, keeping sonner's own 16px phone edge gap. sonner's phone query (max-width 600px) lines up with
+// the header's Joy `sm` cutoff. Only the top offset moves; desktop and bottom placement keep sonner's defaults.
+const TOASTER_MOBILE_OFFSET = { top: 'calc(var(--notebook-header-height) + 16px)' };
+
 function createIDBPersister(idbValidKey: IDBValidKey = 'reactQuery') {
   return {
     persistClient: async (client: PersistedClient) => {
@@ -195,7 +200,7 @@ export function ClientProviders({ children }: { children: ReactNode }) {
 
   return (
     <CoreProviders>
-      {mounted && <Toaster richColors closeButton position="bottom-right" />}
+      {mounted && <Toaster richColors closeButton position="bottom-right" mobileOffset={TOASTER_MOBILE_OFFSET} />}
       {mounted && <CookieConsentBanner />}
       <ClientOutdatedBanner />
       <TranslationProvider>

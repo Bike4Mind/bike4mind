@@ -208,7 +208,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.media_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) },
             )
         },
         bottomBar = {
