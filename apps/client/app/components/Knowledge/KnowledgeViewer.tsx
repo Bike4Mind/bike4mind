@@ -102,7 +102,8 @@ import { api } from '@client/app/contexts/ApiContext';
 import { findArtifactSaveTarget } from '@client/app/utils/artifactPersistence';
 import { useRefreshArtifactOnNewVersion } from '@client/app/hooks/useRefreshArtifactOnNewVersion';
 import { useOpenArtifactFollowsReplies } from '@client/app/hooks/useOpenArtifactFollowsReplies';
-import { useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useArtifact } from '@client/app/hooks/data/artifacts';
 import { useArtifactPersistence } from '@client/app/hooks/useArtifactPersistence';
 import ContentPreviewModal from '@client/app/components/ProfileModal/ContentPreviewModal';
@@ -462,12 +463,17 @@ interface KnowledgeViewerProps {
 const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { systemFiles } = useSystemPromptFiles();
+  const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
   const { setWorkBenchFiles } = useWorkBenchActions();
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
+  // Observes the query useMessageFiles runs (same key) without fetching, to learn when it settled.
+  const { isFetched: messageFilesFetched } = useQuery({
+    queryKey: fabFileKeys.ownBySession(currentSessionId ?? ''),
+    queryFn: skipToken,
+  });
 
   const pendingMessageFilesRaw = useSessionLayout(s => s.pendingMessageFiles);
   const pendingMessageFiles = useMemo(() => pendingMessageFilesRaw || [], [pendingMessageFilesRaw]);
@@ -504,6 +510,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   const isMobile = useIsMobile();
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
+  const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
   const [markdownContent, setMarkdownContent] = useState<string | null>(null);
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
@@ -950,6 +957,31 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
       }
     }
   }, [knowledgeItems.length, recentArtifacts.length, trustedItemCount, autoHideOnEmpty, currentSessionId]); // Also watch recentArtifacts to prevent hiding during state updates
+
+  // A pane restored open on page load comes back without its artifact tabs (recentArtifacts is
+  // not persisted), so once the notebook's own sources have settled with nothing to show, close it
+  // rather than tell the user the notebook is empty. Decided once per load; a pane opened by hand
+  // never carries the marker and keeps the empty state. knowledgeIds stands in for the workbench
+  // files, which load a round-trip after the session doc.
+  const knowledgeIds = currentSession?.id === currentSessionId ? currentSession?.knowledgeIds : undefined;
+  useEffect(() => {
+    if (!layoutRestoredOnLoad || !autoHideOnEmpty) return;
+    if (!Array.isArray(knowledgeIds) || !messageFilesFetched || systemFilesLoading) return;
+    const hasContent = knowledgeItems.length > 0 || recentArtifacts.length > 0 || knowledgeIds.length > 0;
+    if (hasContent) {
+      useSessionLayout.setState({ layoutRestoredOnLoad: false });
+    } else {
+      setSessionLayout({ layout: 'hide' });
+    }
+  }, [
+    layoutRestoredOnLoad,
+    autoHideOnEmpty,
+    knowledgeIds,
+    messageFilesFetched,
+    systemFilesLoading,
+    knowledgeItems.length,
+    recentArtifacts.length,
+  ]);
 
   // Effect: Auto-switch tab when selectedArtifactId changes.
   useEffect(() => {
