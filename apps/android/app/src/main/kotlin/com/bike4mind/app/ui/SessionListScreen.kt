@@ -138,12 +138,12 @@ fun SessionListScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.sessions_title)) },
                 actions = {
-                    TopBarIconButton(R.drawable.ic_today, stringResource(R.string.sessions_brief), onOpenBrief, Modifier.testTag("sessions-brief-btn"))
+                    TopBarIconButton(icon = R.drawable.ic_today, label = stringResource(R.string.sessions_brief), onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn"))
                     if (state.artifactsEnabled) {
-                        TopBarIconButton(R.drawable.ic_widgets, stringResource(R.string.sessions_artifacts), onOpenArtifacts, Modifier.testTag("sessions-artifacts-btn"))
+                        TopBarIconButton(icon = R.drawable.ic_widgets, label = stringResource(R.string.sessions_artifacts), onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn"))
                     }
-                    TopBarIconButton(R.drawable.ic_photo_library, stringResource(R.string.sessions_studio), onOpenStudio, Modifier.testTag("sessions-studio-btn"))
-                    TopBarIconButton(R.drawable.ic_settings, stringResource(R.string.sessions_settings), onOpenSettings, Modifier.testTag("sessions-settings-btn"))
+                    TopBarIconButton(icon = R.drawable.ic_photo_library, label = stringResource(R.string.sessions_studio), onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn"))
+                    TopBarIconButton(icon = R.drawable.ic_settings, label = stringResource(R.string.sessions_settings), onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn"))
                 },
             )
         },
