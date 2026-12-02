@@ -413,7 +413,7 @@ describe('AdjustCreditsDialog', () => {
       pickReason();
 
       expect(screen.getByTestId('adjust-credits-grant-value-approval')).toHaveTextContent(
-        'This takes the user above 100,000 admin-granted credits in 24 hours, so the whole grant goes to a senior granter for approval. Nothing is granted until it is approved.'
+        'This takes the user above 100,000 admin-granted credits in 24 hours, so the whole grant goes to another admin for approval. Nothing is granted until it is approved.'
       );
       expect(screen.getByTestId('adjust-credits-dialog-typed-expected')).toHaveTextContent('I UNDERSTAND');
       expect(confirmButton()).toHaveTextContent('Submit for approval');
@@ -445,7 +445,7 @@ describe('AdjustCreditsDialog', () => {
       );
     });
 
-    it('lets a listed approver grant up to 500,000 at once after the phrase', async () => {
+    it('lets an approver grant up to 500,000 at once after the phrase', async () => {
       mocks.recentGrants.mockReturnValue(figures(0, 500_000));
       setup();
       fireEvent.click(screen.getByTestId('adjust-credits-mode-add'));
@@ -492,7 +492,7 @@ describe('AdjustCreditsDialog', () => {
     });
 
     it('plans a grant to the admin own account like any other: the server reports the same 100,000 limit', () => {
-      // The endpoint gives a self-grant the standard limit unless the admin is a listed credits:self_grant holder.
+      // The endpoint gives a self-grant the standard limit whoever the admin is.
       mocks.recentGrants.mockReturnValue(figures(0, 100_000));
       setup();
       fireEvent.click(screen.getByTestId('adjust-credits-mode-add'));

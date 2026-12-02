@@ -200,13 +200,6 @@ vi.mock('@bike4mind/database', () => ({
     release: async (id: string) => void grantCap.rows.delete(id),
   },
 }));
-// Fake id. The real list check (seniorGranters.ts) runs over this list; every other Config value stays real.
-const { SENIOR_ID } = vi.hoisted(() => ({ SENIOR_ID: 'a00000000000000000000001' }));
-vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/config')>();
-  return { ...actual, Config: Object.create(actual.Config, { ADMIN_SENIOR_GRANTER_IDS: { value: SENIOR_ID } }) };
-});
-
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 
 // parseAdminActionReason and isSameUserId stay real so the 400s are the route's own.
@@ -259,6 +252,8 @@ const run = ({
 };
 
 const ADMIN = { id: 'admin1', isAdmin: true };
+// Fake id.
+const APPROVER_ID = 'a00000000000000000000001';
 
 beforeEach(() => {
   // Default: a plain truthy user doc, standing in for whatever findById was called
@@ -287,7 +282,10 @@ beforeEach(() => {
 
 describe('PUT /api/users/:id/update - admin grant cap', () => {
   const REASON = 'Enterprise pilot onboarding grant';
-  const APPROVER = { id: SENIOR_ID, isAdmin: true, adminPermissions: ['credits:approve_self_grant'] };
+  // This route is for full admins only, who hold credits:approve_self_grant, so they grant others up to 500,000.
+  const APPROVER = { id: APPROVER_ID, isAdmin: true };
+  // An impersonated session is held to the 100,000 limit; approval above it.
+  const STANDARD_ADMIN = { ...ADMIN, impersonatedBy: 'admin2' };
   const recipient = (currentCredits = 0) => ({ id: 'other-user', name: 'Other', isAdmin: false, currentCredits });
   const grant = (user: unknown, body: Record<string, unknown>) =>
     run({ user, userId: 'other-user', body: { creditReason: REASON, ...body } });
@@ -303,7 +301,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
       return { user: recipient(100_000), creditAdjustment: undefined };
     });
 
-    const { res, promise } = grant(ADMIN, { creditDelta: 100_000 });
+    const { res, promise } = grant(STANDARD_ADMIN, { creditDelta: 100_000 });
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -316,10 +314,10 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     mockUserFindById.mockReturnValue(recipient());
     grantCap.received.mockResolvedValue(30_000);
 
-    await expect(grant(ADMIN, { creditDelta: 80_000 }).promise).rejects.toMatchObject({
+    await expect(grant(STANDARD_ADMIN, { creditDelta: 80_000 }).promise).rejects.toMatchObject({
       statusCode: 403,
       message:
-        "This user has received 30,000 admin-granted credits in the last 24 hours. Above 100,000 the whole grant needs a senior granter's approval: type the confirmation and give a reason to submit it, or grant up to 70,000 now.",
+        "This user has received 30,000 admin-granted credits in the last 24 hours. Above 100,000 the whole grant needs another admin's approval: type the confirmation and give a reason to submit it, or grant up to 70,000 now.",
       additionalInfo: { code: 'admin_grant_limit', reason: 'confirmation_required', remainingCredits: 70_000 },
     });
     expect(mockAdminUpdateUser).not.toHaveBeenCalled();
@@ -329,11 +327,11 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     expect(grantCap.rows.size).toBe(0);
   });
 
-  it('turns the whole grant past 100,000 into one approval request for a listed approver', async () => {
+  it('turns the whole grant past 100,000 into one approval request for an impersonated session', async () => {
     mockUserFindById.mockReturnValue(recipient());
     mockRequestApproval.mockResolvedValue(PENDING);
 
-    const { res, promise } = grant(ADMIN, { creditDelta: 150_000, confirmLargeGrant: true });
+    const { res, promise } = grant(STANDARD_ADMIN, { creditDelta: 150_000, confirmLargeGrant: true });
     await promise;
 
     expect(res._getStatusCode()).toBe(202);
@@ -354,7 +352,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
   it('refuses a grant that needs approval sent with other changes', async () => {
     mockUserFindById.mockReturnValue(recipient());
     await expect(
-      grant(ADMIN, { name: 'Renamed', creditDelta: 150_000, confirmLargeGrant: true }).promise
+      grant(STANDARD_ADMIN, { name: 'Renamed', creditDelta: 150_000, confirmLargeGrant: true }).promise
     ).rejects.toMatchObject({
       statusCode: 400,
       message: 'A credit grant that needs approval must be sent on its own. Also sent: name',
@@ -365,10 +363,10 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
   it('counts an absolute currentCredits as new minus old balance', async () => {
     mockUserFindById.mockReturnValue(recipient(100_000));
 
-    await expect(grant(ADMIN, { currentCredits: 200_001 }).promise).rejects.toMatchObject({ statusCode: 403 });
+    await expect(grant(STANDARD_ADMIN, { currentCredits: 200_001 }).promise).rejects.toMatchObject({ statusCode: 403 });
     expect(mockAdminUpdateUser).not.toHaveBeenCalled();
 
-    const allowed = grant(ADMIN, { currentCredits: 200_000 });
+    const allowed = grant(STANDARD_ADMIN, { currentCredits: 200_000 });
     await allowed.promise;
     expect(allowed.res._getStatusCode()).toBe(200);
   });
@@ -383,7 +381,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     expect(grantCap.rows.size).toBe(0);
   });
 
-  describe('a listed approver', () => {
+  describe('a Super Admin', () => {
     it('grants another user up to 500,000 at once with the phrase and a reason', async () => {
       mockUserFindById.mockReturnValue(recipient());
       const { res, promise } = grant(APPROVER, { creditDelta: 300_000, confirmLargeGrant: true });
@@ -418,12 +416,12 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
       expect(mockAdminUpdateUser).not.toHaveBeenCalled();
     });
 
-    it('is a standard admin when not on the list', async () => {
+    it('is held to 100,000 while impersonating', async () => {
       mockUserFindById.mockReturnValue(recipient());
       mockRequestApproval.mockResolvedValue(PENDING);
-      const unlisted = { ...APPROVER, id: 'admin1' };
+      const impersonated = { ...APPROVER, impersonatedBy: 'admin2' };
 
-      const { res, promise } = grant(unlisted, { creditDelta: 300_000, confirmLargeGrant: true });
+      const { res, promise } = grant(impersonated, { creditDelta: 300_000, confirmLargeGrant: true });
       await promise;
 
       expect(res._getStatusCode()).toBe(202);
@@ -442,7 +440,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
         return { user: recipient(150_000), creditAdjustment: undefined };
       });
 
-      const { res, promise } = grant(ADMIN, { currentCredits: 150_000 });
+      const { res, promise } = grant(STANDARD_ADMIN, { currentCredits: 150_000 });
       await promise;
 
       expect(res._getStatusCode()).toBe(200);
@@ -457,7 +455,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
         return { user: recipient(150_000), creditAdjustment: undefined };
       });
 
-      await expect(grant(ADMIN, { currentCredits: 150_000 }).promise).rejects.toMatchObject({
+      await expect(grant(STANDARD_ADMIN, { currentCredits: 150_000 }).promise).rejects.toMatchObject({
         statusCode: 403,
         additionalInfo: { reason: 'approval_unavailable' },
       });
@@ -471,7 +469,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
         return { user: recipient(150_000), creditAdjustment: undefined };
       });
 
-      await grant(ADMIN, { currentCredits: 150_000 }).promise;
+      await grant(STANDARD_ADMIN, { currentCredits: 150_000 }).promise;
 
       // The first hold is taken before the change runs, the raised one during it.
       expect(grantCap.reservedInChange).toEqual([false, false]);
@@ -488,7 +486,9 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
         return { user: recipient(150_000), creditAdjustment: undefined };
       });
 
-      await expect(grant(ADMIN, { currentCredits: 150_000 }).promise).rejects.toMatchObject({ statusCode: 403 });
+      await expect(grant(STANDARD_ADMIN, { currentCredits: 150_000 }).promise).rejects.toMatchObject({
+        statusCode: 403,
+      });
       expect(deniedInChange).toBe(false);
     });
 
@@ -503,7 +503,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
         return { user: recipient(150_000), creditAdjustment: undefined };
       });
 
-      await grant(ADMIN, { currentCredits: 150_000 }).promise;
+      await grant(STANDARD_ADMIN, { currentCredits: 150_000 }).promise;
 
       expect(heldOnRetry).toEqual([{ recipientId: 'other-user', kind: 'recipientCredits', amount: 90_000 }]);
       expect(grantCap.reservedInChange).toHaveLength(2);
@@ -514,9 +514,11 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
   it('checks every reason before reserving, so a 400 leaves no hold on the recipient', async () => {
     mockUserFindById.mockReturnValue(recipient());
 
-    await expect(grant(ADMIN, { creditDelta: 100_000, throttleTier: 'shadow' }).promise).rejects.toMatchObject({
-      statusCode: 400,
-    });
+    await expect(grant(STANDARD_ADMIN, { creditDelta: 100_000, throttleTier: 'shadow' }).promise).rejects.toMatchObject(
+      {
+        statusCode: 400,
+      }
+    );
     expect(grantCap.reservedInChange).toEqual([]);
     expect(grantCap.rows.size).toBe(0);
     expect(mockAdminUpdateUser).not.toHaveBeenCalled();
@@ -529,7 +531,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     mockUserFindById.mockReturnValue(recipient(balance));
     grantCap.received.mockResolvedValue(10_000_000);
 
-    const { res, promise } = grant(ADMIN, body);
+    const { res, promise } = grant(STANDARD_ADMIN, body);
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
@@ -540,7 +542,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
     mockUserFindById.mockReturnValue(recipient());
     mockAdminUpdateUser.mockRejectedValue(new Error('write failed'));
 
-    await expect(grant(ADMIN, { creditDelta: 1000 }).promise).rejects.toThrow('write failed');
+    await expect(grant(STANDARD_ADMIN, { creditDelta: 1000 }).promise).rejects.toThrow('write failed');
     expect(grantCap.rows.size).toBe(0);
   });
 
@@ -565,7 +567,7 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
       expect(grantCap.rows.size).toBe(0);
     });
 
-    it('needs the phrase for a self-grant of 100,001, then queues it whole for another listed approver', async () => {
+    it('needs the phrase for a self-grant of 100,001, then queues it whole for another approver', async () => {
       mockUserFindById.mockReturnValue({ ...recipient(), id: ADMIN.id });
       mockRequestApproval.mockResolvedValue(PENDING);
 
@@ -590,8 +592,8 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
       expect(grantCap.rows.size).toBe(0);
     });
 
-    it('queues a listed approver self-grant of 150,000, which their own limit does not cover', async () => {
-      mockUserFindById.mockReturnValue({ ...recipient(), id: SENIOR_ID });
+    it('queues an approver self-grant of 150,000, which their own limit does not cover', async () => {
+      mockUserFindById.mockReturnValue({ ...recipient(), id: APPROVER_ID });
       mockRequestApproval.mockResolvedValue(PENDING);
 
       const { res, promise } = own(APPROVER, { creditDelta: 150_000, confirmLargeGrant: true });
@@ -605,37 +607,9 @@ describe('PUT /api/users/:id/update - admin grant cap', () => {
       expect(mockAdminUpdateUser).not.toHaveBeenCalled();
     });
 
-    it('runs a listed credits:self_grant holder self-grant of 150,000 at once with the phrase', async () => {
-      const holder = { id: SENIOR_ID, isAdmin: true, adminPermissions: ['credits:self_grant'] };
-      mockUserFindById.mockReturnValue({ ...recipient(), id: SENIOR_ID });
-
-      await expect(own(holder, { creditDelta: 150_000 }).promise).rejects.toMatchObject({
-        statusCode: 403,
-        additionalInfo: { reason: 'confirmation_required' },
-      });
-      const { res, promise } = own(holder, { creditDelta: 150_000, confirmLargeGrant: true });
-      await promise;
-
-      expect(res._getStatusCode()).toBe(200);
-      expect(mockRequestApproval).not.toHaveBeenCalled();
-      expect(mockAdminUpdateUser).toHaveBeenCalled();
-    });
-
-    it('never lets a listed credits:self_grant holder past 500,000 in 24 hours', async () => {
-      const holder = { id: SENIOR_ID, isAdmin: true, adminPermissions: ['credits:self_grant'] };
-      mockUserFindById.mockReturnValue({ ...recipient(), id: SENIOR_ID });
-      grantCap.received.mockResolvedValue(300_000);
-
-      await expect(own(holder, { creditDelta: 200_001, confirmLargeGrant: true }).promise).rejects.toMatchObject({
-        statusCode: 403,
-        additionalInfo: { reason: 'hard_limit' },
-      });
-      expect(mockAdminUpdateUser).not.toHaveBeenCalled();
-    });
-
-    it('treats an unlisted credits:self_grant holder as a standard admin: past 100,000 goes for approval', async () => {
-      const holder = { ...ADMIN, adminPermissions: ['credits:self_grant'] };
-      mockUserFindById.mockReturnValue({ ...recipient(), id: ADMIN.id });
+    it('does not let credits:self_grant raise the limit: a self-grant of 150,000 goes for approval', async () => {
+      const holder = { id: APPROVER_ID, isAdmin: true, adminPermissions: ['credits:self_grant'] };
+      mockUserFindById.mockReturnValue({ ...recipient(), id: APPROVER_ID });
       mockRequestApproval.mockResolvedValue(PENDING);
 
       const { res, promise } = own(holder, { creditDelta: 150_000, confirmLargeGrant: true });
@@ -1630,7 +1604,7 @@ describe('PUT /api/users/:id/update - admin audit trail', () => {
       mockAdminUpdateUser.mockResolvedValue({ user: target({ id: ADMIN.id }), creditAdjustment: adjustment(50) });
       const { res, promise } = run({
         user: exempt,
-        userId: SENIOR_ID,
+        userId: ADMIN.id,
         body: { creditDelta: 50, creditReason: CREDIT_REASON },
       });
       await promise;

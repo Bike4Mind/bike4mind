@@ -1,9 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { AdminApproval } from '@bike4mind/common';
-
-// Fake id only: the senior granter list (seniorGranters.ts) fences credits:self_grant.
-const LISTED = vi.hoisted(() => 'a00000000000000000000001');
-vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { ADMIN_SENIOR_GRANTER_IDS: LISTED } }));
 
 import { SELF_GRANT_APPROVAL, isApprovedSelfGrant, isHeldSelfGrant } from './selfGrant';
 

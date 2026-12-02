@@ -19,12 +19,6 @@ import {
   settleAutoIndexBuilds,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 
-const config = vi.hoisted(() => ({ ADMIN_SENIOR_GRANTER_IDS: 'bbbbbbbbbbbbbbbbbbbbbbbb,cccccccccccccccccccccccc' }));
-vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/config')>()),
-  Config: config,
-}));
-
 const auditHook = vi.hoisted(() => vi.fn(async (_action: string) => undefined));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>();
@@ -130,7 +124,7 @@ beforeEach(async () => {
 describe('approved credit execution on a real replica set', () => {
   it.each([
     ['a full administrator', FULL_ADMIN, true],
-    ['a listed delegated approver', DELEGATE, false],
+    ['a delegated approver', DELEGATE, false],
   ] as const)(
     'credits an ordinary recipient as %s without changing profile privileges',
     async (_label, actorId, isAdmin) => {

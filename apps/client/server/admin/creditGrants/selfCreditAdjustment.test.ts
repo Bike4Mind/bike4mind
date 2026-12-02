@@ -37,8 +37,6 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>()),
   recordAdminActionFromRequest: mocks.audit,
 }));
-// Every account counts as listed here; the senior granter list is covered by seniorGranters.test.ts.
-vi.mock('./seniorGranters', () => ({ fenceExplicitOnlyPermissions: <T>(actor: T) => actor }));
 vi.mock('@server/admin/approvals/auditWriter', () => ({
   approvalAuditDetails: (approval: AdminApproval) => ({ id: approval.id }),
 }));

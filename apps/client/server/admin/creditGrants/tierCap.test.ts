@@ -3,8 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminActionReasonSchema, type AdminApproval } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ received: vi.fn(), orgReceived: vi.fn(), audit: vi.fn() }));
-const config = vi.hoisted(() => ({ ADMIN_SENIOR_GRANTER_IDS: undefined as string | undefined }));
-vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: config }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { error: vi.fn(), warn: vi.fn() } } }));
 
 const reservations = vi.hoisted(() => {
@@ -50,14 +48,14 @@ import {
 // Fake ids only.
 const APPROVER_ID = 'a00000000000000000000001';
 const SELF_GRANTER_ID = 'd00000000000000000000004';
-const UNLISTED_ID = 'b00000000000000000000002';
+const STANDARD_ID = 'b00000000000000000000002';
 const RECIPIENT = { id: 'e00000000000000000000005', displayName: 'user@example.com' };
 const REASON = 'Enterprise pilot onboarding grant';
 
-const STANDARD = { id: UNLISTED_ID, isAdmin: true };
+const STANDARD = { id: STANDARD_ID, adminPermissions: ['credits:adjust'] };
+const SUPER_ADMIN = { id: STANDARD_ID, isAdmin: true };
 const APPROVER = { id: APPROVER_ID, adminPermissions: ['credits:adjust', 'credits:approve_self_grant'] };
 const SELF_GRANTER = { id: SELF_GRANTER_ID, adminPermissions: ['credits:adjust', 'credits:self_grant'] };
-const UNLISTED_APPROVER = { id: UNLISTED_ID, adminPermissions: ['credits:adjust', 'credits:approve_self_grant'] };
 
 const request = (overrides: Partial<CreditGrantCapRequest>): CreditGrantCapRequest => ({
   actor: STANDARD,
@@ -83,43 +81,33 @@ beforeEach(() => {
   mocks.received.mockResolvedValue(0);
   mocks.orgReceived.mockResolvedValue(0);
   mocks.audit.mockResolvedValue(null);
-  config.ADMIN_SENIOR_GRANTER_IDS = `c00000000000000000000003, ${APPROVER_ID},${SELF_GRANTER_ID}`;
 });
 
 describe('immediateGrantLimit', () => {
   it.each([
-    ['a full admin, who does not imply the explicit-only permissions', STANDARD, false, 100_000],
-    ['a listed full admin without credits:approve_self_grant', { id: APPROVER_ID, isAdmin: true }, false, 100_000],
-    ['a listed approver granting others', APPROVER, false, 500_000],
-    ['a listed approver granting themselves', APPROVER, true, 100_000],
+    ['a delegated admin with only credits:adjust', STANDARD, false, 100_000],
+    ['a Super Admin, who holds every permission, granting others', SUPER_ADMIN, false, 500_000],
+    ['a Super Admin granting themselves', SUPER_ADMIN, true, 100_000],
+    ['an approver granting others', APPROVER, false, 500_000],
+    ['an approver granting themselves', APPROVER, true, 100_000],
     [
-      'a listed approver holding the permission through a role',
+      'an approver holding the permission through a role',
       { id: APPROVER_ID, roleAdminPermissions: ['credits:adjust', 'credits:approve_self_grant'] },
       false,
       500_000,
     ],
-    ['an unlisted holder of credits:approve_self_grant', UNLISTED_APPROVER, false, 100_000],
     [
-      'a listed approver without credits:adjust',
+      'an approver without credits:adjust',
       { id: APPROVER_ID, adminPermissions: ['credits:approve_self_grant'] },
       false,
       100_000,
     ],
-    ['a session impersonating a listed approver', { ...APPROVER, impersonatedBy: UNLISTED_ID }, false, 100_000],
-    ['a listed credits:self_grant holder granting themselves', SELF_GRANTER, true, 500_000],
-    ['a listed credits:self_grant holder granting others', SELF_GRANTER, false, 100_000],
-    ['an unlisted credits:self_grant holder granting themselves', { ...SELF_GRANTER, id: UNLISTED_ID }, true, 100_000],
+    ['a session impersonating an approver', { ...APPROVER, impersonatedBy: STANDARD_ID }, false, 100_000],
+    ['a session impersonating a Super Admin', { ...SUPER_ADMIN, impersonatedBy: APPROVER_ID }, false, 100_000],
+    ['a credits:self_grant holder granting themselves', SELF_GRANTER, true, 100_000],
+    ['a credits:self_grant holder granting others', SELF_GRANTER, false, 100_000],
   ])('gives %s %i', (_label, actor, targetsSelf, limit) => {
     expect(immediateGrantLimit(actor, targetsSelf)).toBe(limit);
-  });
-
-  it.each([
-    ['unset', undefined],
-    ['empty', ''],
-    ['only separators and spaces', ' , ,'],
-  ])('fails closed when the list is %s', (_label, raw) => {
-    config.ADMIN_SENIOR_GRANTER_IDS = raw;
-    expect(immediateGrantLimit(APPROVER, false)).toBe(100_000);
   });
 });
 
@@ -177,7 +165,7 @@ describe('checkCreditGrantCap', () => {
         receivedCredits: 30_000,
         remainingCredits: 70_000,
         message:
-          "This user has received 30,000 admin-granted credits in the last 24 hours. Above 100,000 the whole grant needs a senior granter's approval: type the confirmation and give a reason to submit it, or grant up to 70,000 now.",
+          "This user has received 30,000 admin-granted credits in the last 24 hours. Above 100,000 the whole grant needs another admin's approval: type the confirmation and give a reason to submit it, or grant up to 70,000 now.",
       });
     });
 
@@ -204,7 +192,7 @@ describe('checkCreditGrantCap', () => {
     });
   });
 
-  describe('a listed approver', () => {
+  describe('an approver', () => {
     it('grants others up to 500,000 at once with the typed phrase', async () => {
       mocks.received.mockResolvedValue(100_000);
       const result = await checkCreditGrantCap(confirmed({ actor: APPROVER, credits: 400_000 }), mocks.audit);
@@ -231,28 +219,33 @@ describe('checkCreditGrantCap', () => {
       expect(result).toEqual({ outcome: 'approval' });
     });
 
-    it('is a standard admin when not on the list, whatever they hold', async () => {
-      const result = await checkCreditGrantCap(confirmed({ actor: UNLISTED_APPROVER, credits: 150_000 }), mocks.audit);
+    it('sends a Super Admin grant above 100,000 to their own account for another approver', async () => {
+      const result = await checkCreditGrantCap(
+        confirmed({ actor: SUPER_ADMIN, credits: 150_000, targetsSelf: true }),
+        mocks.audit
+      );
       expect(result).toEqual({ outcome: 'approval' });
     });
 
+    it('lets a Super Admin grant others up to 500,000 at once with the typed phrase', async () => {
+      const result = await checkCreditGrantCap(confirmed({ actor: SUPER_ADMIN, credits: 400_000 }), mocks.audit);
+      expect(result.outcome).toBe('immediate');
+    });
+
     it('is a standard admin while impersonating', async () => {
-      const actor = { ...APPROVER, impersonatedBy: UNLISTED_ID };
+      const actor = { ...APPROVER, impersonatedBy: STANDARD_ID };
       expect(await checkCreditGrantCap(confirmed({ actor, credits: 150_000 }), mocks.audit)).toEqual({
         outcome: 'approval',
       });
     });
   });
 
-  it('lets a listed credits:self_grant holder grant themselves up to 500,000 at once, never more', async () => {
-    const actor = SELF_GRANTER;
-    expect(
-      (await checkCreditGrantCap(confirmed({ actor, credits: 400_000, targetsSelf: true }), mocks.audit)).outcome
-    ).toBe('immediate');
-    reservations.rows.clear();
-    expect((await refusalOf({ actor, credits: 500_001, targetsSelf: true, confirmLargeGrant: true })).reason).toBe(
-      'hard_limit'
+  it('does not let credits:self_grant raise the limit: a self-grant above 100,000 goes for approval', async () => {
+    const result = await checkCreditGrantCap(
+      confirmed({ actor: SELF_GRANTER, credits: 150_000, targetsSelf: true }),
+      mocks.audit
     );
+    expect(result).toEqual({ outcome: 'approval' });
   });
 
   describe('the 500,000 hard limit', () => {
@@ -300,7 +293,7 @@ describe('checkCreditGrantCap', () => {
       ['100,001 without the phrase is refused', {}, 0, 100_001, 'confirmation_required'],
       ['100,001 with the phrase goes for approval', { confirmLargeGrant: true }, 0, 100_001, 'approval'],
       [
-        '500,000 (400,000 received + 100,000) runs for a listed approver with the phrase',
+        '500,000 (400,000 received + 100,000) runs for an approver with the phrase',
         { actor: APPROVER, confirmLargeGrant: true },
         400_000,
         100_000,
@@ -308,7 +301,7 @@ describe('checkCreditGrantCap', () => {
       ],
       ['500,000 runs on an approval', { approved: true }, 400_000, 100_000, 'immediate'],
       [
-        '500,001 is refused for a listed approver',
+        '500,001 is refused for an approver',
         { actor: APPROVER, confirmLargeGrant: true },
         400_000,
         100_001,
@@ -349,7 +342,7 @@ describe('checkCreditGrantCap', () => {
       expect(reservations.rows.size).toBe(0);
     });
 
-    it("refuses a listed approver's unconfirmed grant that concurrent grants took past 100,000", async () => {
+    it("refuses an approver's unconfirmed grant that concurrent grants took past 100,000", async () => {
       const first = await checkCreditGrantCap(request({ actor: APPROVER, credits: 60_000 }), mocks.audit);
       expect(first.outcome).toBe('immediate');
       // The second grant read the recipient before the first one reserved.
@@ -394,7 +387,7 @@ describe('checkCreditGrantCap', () => {
     expect(reservations.rows.size).toBe(0);
   });
 
-  it('flags an immediate grant that passed only on a listed approver limit', async () => {
+  it('flags an immediate grant that passed only on an approver limit', async () => {
     mocks.received.mockResolvedValue(90_000);
 
     const result = await checkCreditGrantCap(confirmed({ actor: APPROVER, credits: 20_000 }), mocks.audit);
@@ -579,14 +572,14 @@ describe('usersBulkCreditGrantCap', () => {
 
     expect(hold).toEqual({
       allowed: false,
-      message: expect.stringContaining("needs a senior granter's approval, which this action cannot request"),
+      message: expect.stringContaining("needs another admin's approval, which this action cannot request"),
     });
     expect(mocks.audit).toHaveBeenCalledWith(
       expect.objectContaining({ details: expect.objectContaining({ attemptedAction: 'user.bulk.credits_adjusted' }) })
     );
   });
 
-  it('fails it for a listed approver too, since a batch cannot take the typed phrase', async () => {
+  it('fails it for an approver too, since a batch cannot take the typed phrase', async () => {
     mocks.received.mockResolvedValue(50_000);
     const hold = await usersBulkCreditGrantCap(APPROVER, mocks.audit, REASON)(user, 100_000);
     expect(hold).toEqual({

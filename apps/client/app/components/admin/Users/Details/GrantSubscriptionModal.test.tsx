@@ -215,7 +215,7 @@ describe('GrantSubscriptionModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More seats' }));
     const confirm = screen.getByTestId('grant-subscription-dialog-confirm-btn');
     expect(approvalNotice()).toHaveTextContent(
-      'This takes the user above 100,000 admin-granted credits in 24 hours, so the whole grant goes to a senior granter for approval.'
+      'This takes the user above 100,000 admin-granted credits in 24 hours, so the whole grant goes to another admin for approval.'
     );
     expect(confirm).toHaveTextContent('Submit for approval');
     expect(confirm).toBeDisabled();

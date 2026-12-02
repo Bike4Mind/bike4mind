@@ -104,8 +104,6 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   };
 });
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
-// Every account counts as listed here; the senior granter list is covered by seniorGranters.test.ts and tierCap.test.ts.
-vi.mock('@server/admin/creditGrants/seniorGranters', () => ({ fenceExplicitOnlyPermissions: <T>(actor: T) => actor }));
 
 import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -477,7 +475,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
     expect(mockSubCreate).toHaveBeenCalled();
   });
 
-  it('queues a self-grant that takes the admin past 100,000 for a listed approver, whatever the approval settings', async () => {
+  it('queues a self-grant that takes the admin past 100,000 for an approver, whatever the approval settings', async () => {
     grantCap.received.mockResolvedValue(100_000);
     mockUserFindById.mockResolvedValue({ id: 'admin-1', email: 'a@example.com' });
     const plan = SUBSCRIPTION_PLANS[0];
@@ -665,7 +663,10 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
   const deniedEntries = () =>
     vi.mocked(recordAdminActionFromRequest).mock.calls.filter(([, input]) => input.action === 'user.credits.denied');
 
-  function callAs(body: Record<string, unknown>, user: Record<string, unknown> = { isAdmin: true, id: 'admin-1' }) {
+  function callAs(
+    body: Record<string, unknown>,
+    user: Record<string, unknown> = { id: 'admin-1', adminPermissions: ['credits:adjust'] }
+  ) {
     const { req, res } = createMocks({ method: 'POST', query: { userId: 'user-1' }, body });
     Object.assign(req, { user, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
     return { res, run: () => (handler as unknown as (rq: unknown, rs: unknown) => Promise<unknown>)(req, res) };
@@ -693,7 +694,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     expect(deniedEntries()).toHaveLength(0);
   });
 
-  it('queues the whole grant for a listed approver with the phrase, whatever the approval settings', async () => {
+  it('queues the whole grant for an approver with the phrase, whatever the approval settings', async () => {
     grantCap.orgReceived.mockResolvedValue(98_000);
 
     const { res, run } = callAs({ ...teamBody, confirmLargeGrant: true });
@@ -739,7 +740,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     expect(grantCap.received).toHaveBeenCalledWith('user-1', expect.any(Date));
   });
 
-  it('lets a listed approver grant others past 100,000 at once with the phrase, reading the cap once', async () => {
+  it('lets an approver grant others past 100,000 at once with the phrase, reading the cap once', async () => {
     grantCap.orgReceived.mockResolvedValue(98_000);
 
     const { res, run } = callAs({ ...teamBody, confirmLargeGrant: true }, APPROVER);
@@ -754,7 +755,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     expect(grantCap.orgReceived).toHaveBeenCalledTimes(2);
   });
 
-  it('holds a listed approver grant past 100,000 for a listed approver when the approval settings hold it', async () => {
+  it('holds an approver grant past 100,000 for another approver when the approval settings hold it', async () => {
     grantCap.orgReceived.mockResolvedValue(98_000);
     approvalMocks.policy.mockResolvedValueOnce(POLICY);
 
@@ -771,7 +772,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
     expect(grantCap.rows.size).toBe(0);
   });
 
-  it('runs such a held grant on the listed approval it was queued for, even past the immediate limit', async () => {
+  it('runs such a held grant on the approval it was queued for, even past the immediate limit', async () => {
     grantCap.orgReceived.mockResolvedValue(98_000);
     approvalMocks.policy.mockResolvedValueOnce(POLICY);
     await callAs({ ...teamBody, confirmLargeGrant: true }, APPROVER).run();
@@ -804,7 +805,10 @@ describe('POST /api/admin/users/[userId]/grant-subscription - per-recipient gran
       confirmLargeGrant: true,
       creditsAtRequest: 5000,
     };
-    const approverReq = { user: { id: 'admin-2', isAdmin: true }, logger: { info: vi.fn() } } as unknown as Request;
+    const approverReq = {
+      user: { id: 'admin-2', adminPermissions: ['credits:adjust'] },
+      logger: { info: vi.fn() },
+    } as unknown as Request;
     const approval = (requiredPermission: string) =>
       ({
         id: 'approval-1',

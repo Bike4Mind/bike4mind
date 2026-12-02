@@ -27,13 +27,6 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUser },
 }));
 vi.mock('@server/admin/approvals/service', () => ({ getApprovalPolicy: vi.fn() }));
-// Fake id. The real list check (seniorGranters.ts) runs over this list; every other Config value stays real.
-const { LISTED } = vi.hoisted(() => ({ LISTED: '650000000000000000000007' }));
-vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/config')>();
-  return { ...actual, Config: Object.create(actual.Config, { ADMIN_SENIOR_GRANTER_IDS: { value: LISTED } }) };
-});
-
 import handler from '../recent-credit-grants';
 
 const USER_ID = '650000000000000000000001';
@@ -46,7 +39,10 @@ const actor = (fields: { name: string; email?: string }) => ({
   ...fields,
 });
 
-const run = (userId: string = USER_ID, user: Record<string, unknown> = { id: 'admin-1', isAdmin: true }) => {
+const run = (
+  userId: string = USER_ID,
+  user: Record<string, unknown> = { id: 'admin-1', adminPermissions: ['credits:adjust'] }
+) => {
   const { req, res } = createMocks({ method: 'GET', query: { userId } });
   (req as Record<string, unknown>).user = user;
   return { res, promise: (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res) };
@@ -111,32 +107,22 @@ describe('GET /api/admin/users/[userId]/recent-credit-grants', () => {
     expect(res._getJSONData()).toEqual({ receivedCredits: 0, immediateLimit: 100_000, grants: [] });
   });
 
+  const APPROVER_ID = '650000000000000000000007';
   it.each([
+    ['a Super Admin granting another user', { id: 'admin-1', isAdmin: true }, USER_ID, 500_000],
     [
-      'a listed approver granting another user',
-      { id: LISTED, isAdmin: true, adminPermissions: ['credits:approve_self_grant'] },
+      'an approver granting another user',
+      { id: APPROVER_ID, adminPermissions: ['credits:adjust', 'credits:approve_self_grant'] },
       USER_ID,
       500_000,
     ],
     [
-      'an unlisted holder of credits:approve_self_grant',
-      { id: 'admin-1', isAdmin: true, adminPermissions: ['credits:approve_self_grant'] },
+      'a delegated admin with only credits:adjust granting another user',
+      { id: 'admin-1', adminPermissions: ['credits:adjust'] },
       USER_ID,
       100_000,
     ],
-    ['a full admin granting their own account', { id: USER_ID, isAdmin: true }, USER_ID, 100_000],
-    [
-      'a listed approver granting their own account',
-      { id: LISTED, isAdmin: true, adminPermissions: ['credits:approve_self_grant'] },
-      LISTED,
-      100_000,
-    ],
-    [
-      'a listed credits:self_grant holder granting their own account',
-      { id: LISTED, isAdmin: true, adminPermissions: ['credits:self_grant'] },
-      LISTED,
-      500_000,
-    ],
+    ['a Super Admin granting their own account', { id: USER_ID, isAdmin: true }, USER_ID, 100_000],
   ])('gives %s its immediate limit', async (_label, user, userId, immediateLimit) => {
     h.findUser.mockResolvedValue({ id: userId });
     const { res, promise } = run(userId, user);
