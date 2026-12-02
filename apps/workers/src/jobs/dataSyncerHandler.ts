@@ -1,7 +1,7 @@
 /**
  * DataSyncer Lambda Handler
  *
- * Seeds a preview environment (pr* stages) with staging's config on preview deploys:
+ * Seeds a preview environment (preview stages) with staging's config on preview deploys:
  * adminsettings (minus sensitive rows) and rapid reply mappings, copied directly between
  * the two MongoDB databases. A syncmarkers doc makes later deploys of the same preview skip.
  *

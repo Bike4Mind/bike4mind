@@ -10,8 +10,9 @@ export default $config({
     // passphrase - unrecoverable (sst/sst#6593).
     //
     // This is an ALLOWLIST of stages that are genuinely disposable, not a
-    // denylist of the ones we remembered to protect. Only `pr####` previews
-    // qualify: CI creates and destroys those per pull request. Written as a
+    // denylist of the ones we remembered to protect. Only preview stages
+    // (`pr####` or `pr-<tag>-####`) qualify: CI creates and destroys those per pull request. The
+    // pattern below is pinned to the shared preview rule by a test. Written as a
     // denylist, every stage was purgeable unless somebody thought to exclude it,
     // so the blast radius grew silently as stages were added - a future `qa` or
     // `demo`, a second staging box, or a typo like `--stage de` would each have
