@@ -14,7 +14,7 @@ export const DEEP_RESEARCH_STEPS: TutorialStep[] = [
     avoid: '[data-testid="session-bottom-container"]',
     params: { tool: 'deep_research' },
     title: 'Turn on Deep Research',
-    body: 'Open the tools menu (on a phone: + then Tools) and switch on Deep Research. It reads sources and writes a report. Then press Next.',
+    body: 'Open the tools menu (on a phone: + then Tools) and switch on Deep Research. It reads sources and writes a report. Close the menu, then press Next.',
   },
   {
     id: 'deep-research-ask',
