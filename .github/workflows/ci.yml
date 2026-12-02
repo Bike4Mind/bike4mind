@@ -468,7 +468,8 @@ jobs:
   #     `--shard=i/2` the same way as the client legs.
   #   - client-integration 1/2, 2/2: the apps/client integration lane split by `--shard=i/2`,
   #     with db-core on one leg's unit filter and core on the other's.
-  #   - desktop: apps/desktop alone, the largest suite outside apps/client.
+  #   - desktop 1/2, 2/2: apps/desktop alone, the largest suite outside apps/client, split by
+  #     `--shard=i/2`.
   #   - cli-workers: a hand-grouped bucket of mid-sized packages, also carrying the
   #     workspace typecheck.
   #   - misc: a NEGATION catch-all (every non-client package minus the ones
@@ -588,12 +589,18 @@ jobs:
             tier: medium
             filter: '--filter @bike4mind/scripts'
             workers: ''
-          # apps/desktop has a leg of its own: 730+ files, 5-9 min on this runner, which made a
-          # shared leg with cli and workers run 13-17 min with everything in series.
-          - name: desktop
+          # apps/desktop: 750 files that fill every core, 5.5-9.5 min as one leg on this runner
+          # and the matrix's longest. Split by `--shard=i/2` like the client legs.
+          - name: desktop 1/2
             tier: medium
             filter: '--filter @bike4mind/desktop'
             workers: ''
+            args: '--shard=1/2'
+          - name: desktop 2/2
+            tier: medium
+            filter: '--filter @bike4mind/desktop'
+            workers: ''
+            args: '--shard=2/2'
           # The buckets below hold several packages, but the step runs them one at a time, so
           # each still owns the runner and needs no per-package cap.
           # apps/workers (~90s) rides here rather than in `misc`, which otherwise ran ~10 minutes
