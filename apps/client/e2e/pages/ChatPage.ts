@@ -1,6 +1,7 @@
 import { expect, type Response } from '@playwright/test';
 import { TIMEOUTS } from '../constants';
 import { BasePage } from './BasePage';
+import { readArtifactDocumentText } from '../helpers/artifact-text';
 import { scopeWafBypass } from '../helpers/waf-bypass';
 import {
   describeStall,
@@ -457,29 +458,34 @@ export class ChatPage extends BasePage {
   }
 
   /**
-   * Text rendered inside the newest reply's inline artifact previews, or '' when there is none.
+   * Text inside the newest reply's inline artifact previews, or '' when there is none.
    *
    * An html or react artifact renders in a sandboxed iframe (`inline-artifact-iframe`), which
    * innerText on the reply does not descend into: an artifact-only reply scrapes as just the
-   * card chrome (type chip, title, buttons). The sandbox writes its document after a postMessage
-   * handshake, so each frame is polled until it has text. Best-effort: a frame still empty at
-   * `timeout` contributes nothing instead of throwing.
+   * card chrome (type chip, title, buttons). Each frame's text includes its hidden elements, so
+   * a paged artifact contributes every page, not just the one on screen (see
+   * readArtifactDocumentText). The sandbox writes its document after a postMessage handshake, so
+   * each frame is polled until it has text. `timeout` is shared by all frames. Best-effort: a
+   * frame still empty when it runs out contributes nothing instead of throwing.
    */
   async readArtifactPreviewText(timeout: number = 15_000): Promise<string> {
     if (timeout <= 0 || (await this.aiResponseRoot.count()) === 0) return '';
+    const deadline = Date.now() + timeout;
     const frames = this.aiResponseRoot.last().getByTestId('inline-artifact-iframe');
     const texts: string[] = [];
     const frameCount = await frames.count();
     for (let i = 0; i < frameCount; i++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       const body = frames.nth(i).contentFrame().locator('body');
       let text = '';
       await expect
         .poll(
           async () => {
-            text = (await body.innerText({ timeout: 2_000 }).catch(() => '')).trim();
+            text = await readArtifactDocumentText(body, Math.min(2_000, remaining)).catch(() => '');
             return text.length;
           },
-          { timeout }
+          { timeout: remaining }
         )
         .toBeGreaterThan(0)
         .catch(() => undefined);
