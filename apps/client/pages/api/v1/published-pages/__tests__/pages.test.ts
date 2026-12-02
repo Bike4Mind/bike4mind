@@ -255,6 +255,55 @@ describe('published-pages routes', () => {
     expect((await finalize())._getStatusCode()).toBe(404);
   });
 
+  it('maps keep, base_sha256_index and file_id entries to the service input', async () => {
+    const sha = 'a'.repeat(64);
+    const res = await createUpload({
+      ...UPLOAD_BODY,
+      files: [
+        { path: 'app.js', size: 3, mime_type: 'application/javascript' },
+        { path: 'logo.png', file_id: '0123456789abcdef01234567' },
+      ],
+      keep: [{ path: 'index.html', sha256: sha }],
+      base_sha256_index: sha,
+    });
+    expect(res._getStatusCode()).toBe(201);
+    const input = mockCreateUpload.mock.calls[0][0];
+    expect(input).toMatchObject({
+      files: [{ path: 'app.js', size: 3, mimeType: 'application/javascript' }],
+      keep: [{ path: 'index.html', sha256: sha }],
+      baseSha256Index: sha,
+      fileSources: { entries: [{ path: 'logo.png', fileId: '0123456789abcdef01234567' }] },
+    });
+    expect(typeof input.fileSources.resolve).toBe('function');
+  });
+
+  it('passes no file source resolver to an upload without file_id entries', async () => {
+    await createUpload();
+    expect(mockCreateUpload.mock.calls[0][0]).not.toHaveProperty('fileSources');
+  });
+
+  it('keeps the documented statuses of incremental republish refusals', async () => {
+    const cases: Array<[number, string, number]> = [
+      [409, 'base_version_mismatch', 409],
+      [422, 'keep_mismatch', 422],
+      [403, 'file_source_scope_required', 403],
+      [404, 'file_source_not_found', 404],
+      [409, 'file_source_not_ready', 409],
+      [422, 'file_source_blocked', 422],
+    ];
+    for (const [thrown, errorCode, expected] of cases) {
+      mockCreateUpload.mockRejectedValueOnce(new HTTPError(thrown, errorCode, { errorCode }));
+      expect([errorCode, (await createUpload())._getStatusCode()]).toEqual([errorCode, expected]);
+      mockFinalize.mockRejectedValueOnce(new HTTPError(thrown, errorCode, { errorCode }));
+      expect([errorCode, (await finalize())._getStatusCode()]).toEqual([errorCode, expected]);
+    }
+  });
+
+  it('hands finalize a file source resolver', async () => {
+    await finalize();
+    expect(typeof mockFinalize.mock.calls[0][0].resolveFileSource).toBe('function');
+  });
+
   it('passes an API key caller to upload, finalize and PATCH as a credential', async () => {
     await createUpload();
     await finalize();

@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/published-pages/uploads - step 1 of publishing a bundle: validate the declaration and
- * return a draft id with one presigned upload URL per file. Same service as /api/publish/artifact/upload-url.
+ * return a draft id with one presigned upload URL per uploaded file. Same service as /api/publish/artifact/upload-url.
  */
 
 import { createPublishedPageUploadContract } from '@bike4mind/common';
@@ -8,6 +8,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { createBundleUpload } from '@server/services/publish/publishBundle';
+import { buildPublishFileSourceResolver } from '@server/services/publish/resolvePublishFileSource';
 import { toBundlePublisher, withStatusMap, declaredStatuses } from '@server/publish/v1PublishedPageRoute';
 import { publicationCredential } from '@server/publish/publicationCredential';
 
@@ -16,6 +17,9 @@ export default nextRouteForContract(createPublishedPageUploadContract, {
 }).post(async (req, res) => {
   await assertOutboundActionAllowed(req.user, req);
   const body = req.validated;
+  type File = (typeof body.files)[number];
+  const uploaded = body.files.filter((f): f is Extract<File, { size: number }> => !('file_id' in f));
+  const stored = body.files.filter((f): f is Extract<File, { file_id: string }> => 'file_id' in f);
 
   const result = await withStatusMap(
     () =>
@@ -33,7 +37,15 @@ export default nextRouteForContract(createPublishedPageUploadContract, {
         gatedToGroupId: body.gated_to_group_id,
         commentPolicy: body.comment_policy,
         embedOrigins: body.embed_origins,
-        files: body.files.map(f => ({ path: f.path, size: f.size, mimeType: f.mime_type })),
+        files: uploaded.map(f => ({ path: f.path, size: f.size, mimeType: f.mime_type })),
+        keep: body.keep,
+        baseSha256Index: body.base_sha256_index,
+        ...(stored.length && {
+          fileSources: {
+            resolve: buildPublishFileSourceResolver(req),
+            entries: stored.map(f => ({ path: f.path, fileId: f.file_id })),
+          },
+        }),
       }),
     declaredStatuses([403, 409, 422, 429])
   );

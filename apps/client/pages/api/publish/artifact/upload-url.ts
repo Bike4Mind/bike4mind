@@ -32,6 +32,9 @@ const handler = baseApi({
   try {
     const response = await createBundleUpload({
       ...parsed.data,
+      // The in-app share dialog turns comments off by omitting the policy, so this door resets an
+      // omitted one to 'none'. Only the v1 route keeps the current policy on omit.
+      commentPolicy: parsed.data.commentPolicy ?? 'none',
       logger: req.logger,
       credential: publicationCredential(req),
       user: {

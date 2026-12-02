@@ -6,6 +6,7 @@ import {
   SLUG_OWNED_BY_OTHER,
 } from '@bike4mind/common';
 import type { BundlePublisher } from '@server/services/publish/publishBundle';
+import { PUBLISH_FILE_SOURCE_ERROR_CODES } from '@server/services/publish/resolvePublishFileSource';
 
 type RouteUser = {
   id: unknown;
@@ -30,14 +31,17 @@ const KEPT_ERROR_CODES = new Set<string>([
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  // File-source refusals already carry the status the contracts document (403 files:read, 404 unreadable).
+  PUBLISH_FILE_SOURCE_ERROR_CODES.scopeRequired,
+  PUBLISH_FILE_SOURCE_ERROR_CODES.notFound,
 ]);
 
 /**
  * The remap for a route whose contract declares `declared`. 403 is reserved for API key scope, so a
  * service 403/401/404 reads as "not found" where the contract has a 404 and as 422 otherwise; the
  * legacy 400/413 validation statuses are 422. A slug owned by another user is 409. The publish policy
- * refusals (organizationPolicy.ts) keep their 403 / 400 and errorCode, which every publish contract
- * declares. Anything else is left alone.
+ * refusals (organizationPolicy.ts) and the file-source scope / not-found refusals keep their 403 / 400 / 404
+ * and errorCode, which the publish contracts declare. Anything else is left alone.
  */
 export function declaredStatuses(declared: readonly number[]): (error: HTTPError) => number | undefined {
   return error => {

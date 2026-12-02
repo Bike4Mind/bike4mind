@@ -58,6 +58,17 @@ const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
     .optional()
     .describe('With `trustReason: not_yet_trusted`: when the account becomes eligible (ISO 8601).'),
 });
+/** The upload and finalize 403: also refuses a `file_id` source when the key lacks `files:read`. */
+const PublishFileSourceForbiddenErrorSchema = PublishForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([
+      ACCOUNT_SUSPENDED_ERROR_CODE,
+      ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+      ...PUBLISH_POLICY_ERROR_CODES,
+      'file_source_scope_required',
+    ])
+    .optional(),
+});
 const TRUST_403 =
   'The API key lacks `artifacts:publish` (scope error body), or the account may not use this action yet: ' +
   '`errorCode: account_trust_required` (new or unverified account, with `trustReason` and `trustedAfter`) or an ' +
@@ -126,8 +137,10 @@ export const createPublishedPageUploadContract = defineEndpoint({
   summary: 'Start a published-page upload',
   description:
     'Step 1 of publishing a bundle. Validates the scope, visibility and file list, and returns a `draft_id` with ' +
-    'one presigned upload URL per file. PUT each file to its URL, then call `finalize`. Drafts expire after ' +
-    'a short time. Republishing an existing slug you own replaces its content.',
+    'one presigned upload URL per uploaded file. PUT each file to its URL, then call `finalize`. Drafts expire after ' +
+    'a short time. Republishing an existing slug you own replaces its content. A republish can send only what ' +
+    'changed: list unchanged files in `keep` with `base_sha256_index`, and copy stored files in with `file_id` ' +
+    'entries (needs `files:read`).',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -145,13 +158,32 @@ export const createPublishedPageUploadContract = defineEndpoint({
       },
     },
     400: STALE_BILLING_ORGANIZATION_400,
-    403: FORBIDDEN_OR_POLICY,
-    422: {
+    403: {
       description:
-        'The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, or the publish quota is used up.',
+        TRUST_403 +
+        PUBLISH_POLICY_403_NOTE +
+        ' A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`).',
+      schema: PublishFileSourceForbiddenErrorSchema,
+    },
+    404: {
+      description: 'A `file_id` names a file that does not exist or you cannot read (`file_source_not_found`).',
       schema: ApiErrorSchema,
     },
-    409: { description: 'The slug is published by another user.', schema: ApiErrorSchema },
+    422: {
+      description:
+        'The body failed validation, the file list breaks the bundle limits, the visibility or embed origins are not allowed, ' +
+        'the publish quota is used up, a `keep` entry is not in the current version with that SHA-256 (`keep_mismatch`), or ' +
+        'a `file_id` was blocked by moderation (`file_source_blocked`).',
+      schema: ApiErrorSchema,
+    },
+    409: {
+      description:
+        'The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page ' +
+        'does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
+        'base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is ' +
+        'listed in `keep`.',
+      schema: ApiErrorSchema,
+    },
     429: RATE_LIMITED,
   },
   codeSample: {
@@ -173,8 +205,9 @@ export const finalizePublishedPageContract = defineEndpoint({
   operationId: 'finalizePublishedPage',
   summary: 'Finalize a published-page upload',
   description:
-    'Step 3 of publishing a bundle. Verifies every uploaded file, validates `index.html` and promotes the draft to ' +
-    'the live page. Returns the page, or 422 with the validation `violations`.',
+    'Step 3 of publishing a bundle. Verifies every uploaded file, re-hashes every `keep` file, copies `file_id` ' +
+    'sources, validates `index.html` and promotes the draft to the live page. Returns the page, or 422 with the ' +
+    'validation `violations`.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -183,13 +216,32 @@ export const finalizePublishedPageContract = defineEndpoint({
   responses: {
     200: { description: 'The published page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
     400: STALE_BILLING_ORGANIZATION_400,
-    403: FORBIDDEN_OR_POLICY,
+    403: {
+      description:
+        TRUST_403 +
+        PUBLISH_POLICY_403_NOTE +
+        ' A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`).',
+      schema: PublishFileSourceForbiddenErrorSchema,
+    },
     404: {
-      description: 'The draft does not exist, has expired, or was not created by the caller.',
+      description:
+        'The draft does not exist, has expired, or was not created by the caller, or a `file_id` is no longer readable ' +
+        '(`file_source_not_found`).',
       schema: ApiErrorSchema,
     },
-    409: { description: 'The slug was published by another request.', schema: ApiErrorSchema },
-    422: { description: 'A file is missing or does not match, or the page failed validation.', schema: ApiErrorSchema },
+    409: {
+      description:
+        'The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` ' +
+        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a ' +
+        '`file_id` is still being scanned (`file_source_not_ready`).',
+      schema: ApiErrorSchema,
+    },
+    422: {
+      description:
+        'A file is missing or does not match, a `keep` file no longer has its SHA-256 (`keep_mismatch`), a `file_id` ' +
+        'was blocked by moderation (`file_source_blocked`), or the page failed validation.',
+      schema: ApiErrorSchema,
+    },
     429: RATE_LIMITED,
   },
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
