@@ -24,7 +24,7 @@ export default $config({
     // means removing one now leaves its secrets and passphrase in SSM rather
     // than destroying them. Narrowing that back to a maintained roster of
     // developer stage names is a separate decision.
-    const purgeable = /^pr\d+$/.test(input?.stage ?? '');
+    const purgeable = /^pr(?:\d+|-[a-z]+-\d+)$/.test(input?.stage ?? '');
     return {
       name: process.env.SEED_APP_NAME || 'bike4mind',
       removal: permanent ? 'retain' : 'remove',
