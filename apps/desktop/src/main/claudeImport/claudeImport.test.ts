@@ -25,6 +25,7 @@ import {
   CHANGE_OVERLAP_MS,
   describeWebError,
   fetchQuests,
+  importNotebook,
   listWebNotebookChanges,
   listWebNotebooks,
   needsWebImport,
@@ -521,6 +522,7 @@ describe('registerClaudeImport', () => {
         IPC_CHANNELS.claudeImportSyncWeb,
         IPC_CHANNELS.claudeImportDismissHint,
         IPC_CHANNELS.claudeImportRemove,
+        IPC_CHANNELS.claudeImportWatchWebChat,
       ].sort()
     );
 
@@ -1418,6 +1420,9 @@ describe('web session sync', () => {
       const MINUTE = 60_000;
       const listReads = (web: ReturnType<typeof fakeWeb>) =>
         web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
+      // The next poll is armed only once the previous one's sync finishes, so advancing before then moves no timer.
+      const pollArmed = (service: ClaudeImportService) =>
+        (service as unknown as { webPollTimer: unknown }).webPollTimer !== null;
 
       async function focusedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -1432,7 +1437,7 @@ describe('web session sync', () => {
 
       it('picks up the web every three minutes', async () => {
         const web = fakeWeb(oneNotebook());
-        await focusedService(web);
+        const service = await focusedService(web);
         const base = listReads(web);
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE - 1000);
@@ -1440,7 +1445,7 @@ describe('web session sync', () => {
         expect(listReads(web)).toBe(base);
         await vi.advanceTimersByTimeAsync(1000);
         await until(() => listReads(web) === base + 1);
-        await realSleep(30);
+        await until(() => pollArmed(service));
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 2);
       });
@@ -1472,14 +1477,14 @@ describe('web session sync', () => {
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 1);
-        await until(() => (service as unknown as { webPollTimer: unknown }).webPollTimer !== null);
+        await until(() => pollArmed(service));
         failing = false;
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await realSleep(30);
         expect(listReads(web)).toBe(base + 1);
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 2);
-        await until(() => (service as unknown as { webPollTimer: unknown }).webPollTimer !== null);
+        await until(() => pollArmed(service));
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
         await until(() => listReads(web) === base + 3);
       });
@@ -2858,5 +2863,40 @@ describe('json streams and zip reading', () => {
         expect(isUnsafeMemberName(name)).toBe(false);
       }
     });
+  });
+});
+
+describe('importNotebook', () => {
+  it('writes nothing when a Desktop turn starts during the fetch', async () => {
+    let replying = false;
+    const putImported = vi.fn();
+    const api: WebApi = {
+      get: async <T>() => {
+        replying = true;
+        return { data: [{ id: 'q1', prompt: 'hi', reply: 'x', status: 'done' }], hasMore: false } as T;
+      },
+    };
+    const existing = { id: 's1', importOrigin: { kind: 'b4m-web', sourceId: 'nb1' }, messages: [] };
+    const cursor = await importNotebook(
+      {
+        id: 'nb1',
+        name: 'Trip',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        version: 'v1',
+      },
+      's1',
+      undefined,
+      {
+        api,
+        store: { getImported: async () => existing as unknown as ChatSession, putImported },
+        deleteImported: async () => 'removed',
+        scopeKey: 'scope',
+        pickModel: async () => 'm',
+        isReplying: () => replying,
+      }
+    );
+    expect(putImported).not.toHaveBeenCalled();
+    expect(cursor).toEqual({ sessionId: 's1', version: '', status: 'imported' });
   });
 });

@@ -104,6 +104,12 @@ vi.mock('@bike4mind/server-utils/callableFunctions/access', () => ({
   resolveCallableFunctionsEnabled: mockResolveCallableFunctions,
 }));
 
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn(async (_questId: string, _logger: unknown) => {}));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  recordFeatureOperationAttempt: vi.fn(async () => {}),
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+}));
+
 vi.mock('@server/utils/waitTurnDeadline', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   get WAIT_TURN_BUDGET_MS() {
@@ -391,6 +397,27 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
+  it('sets the daily credit headers from the cap gate on an accepted turn', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    mockCheckFreeTierDailySpendCap.mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('X-Daily-Credits-Limit')).toBe(2500);
+    expect(res.getHeader('X-Daily-Credits-Remaining')).toBe(640);
+    expect(res.getHeader('X-Daily-Credits-Reset')).toBe(Date.parse('2026-11-25T00:00:00.000Z') / 1000);
+  });
+
+  it('sets no daily credit headers when the cap does not apply', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('X-Daily-Credits-Remaining')).toBeUndefined();
+  });
+
   it.each([
     ['API key', VALID_KEY, { message: 'hello' }],
     ['new conversation', null, { message: 'hello', newConversation: true }],
@@ -544,6 +571,19 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       expect(((await users.findById('user-1')) as { isAdmin?: boolean }).isAdmin).toBe(expected);
     }
   );
+
+  it('settles the feature operation from the quest when a wait=true process() throws', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    mockProcess.mockRejectedValueOnce(new Error('provider exploded'));
+    const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
+    mockSettleFeatureOperation.mockClear();
+    await handler(req, res).catch(() => {});
+    // Once when the attempt is recorded, once more after the failed turn.
+    expect(mockSettleFeatureOperation.mock.calls).toEqual([
+      ['quest-1', expect.anything()],
+      ['quest-1', expect.anything()],
+    ]);
+  });
 
   it('hands a wait=true process() a resolver that asks whether callable functions are on for the caller', async () => {
     validateWithScopes([ApiKeyScope.AI_CHAT]);

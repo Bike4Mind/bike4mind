@@ -38,7 +38,7 @@ describe('Bedrock client region routing', () => {
   }
 
   it.each([
-    [ChatModels.CLAUDE_3_HAIKU_BEDROCK, 'us-east-1'],
+    [ChatModels.LLAMA3_INSTRUCT_8B_V1, 'us-east-1'],
     [ChatModels.CLAUDE_3_5_HAIKU_BEDROCK, 'us-east-2'],
     [ChatModels.CLAUDE_5_SONNET_BEDROCK, 'us-east-2'],
     ['global.anthropic.claude-sonnet-5-5', 'us-east-2'],

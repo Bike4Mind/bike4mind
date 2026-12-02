@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   findKey: vi.fn(),
   restore: vi.fn(),
   findUser: vi.fn(),
+  findClient: vi.fn(),
   audit: vi.fn(),
   withTransaction: vi.fn(),
 }));
@@ -38,6 +39,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUser },
+  oauthClientRepository: { findByClientId: h.findClient },
   realtimeConnectionRepository: {},
   withTransaction: h.withTransaction,
 }));
@@ -105,6 +107,7 @@ describe('POST /api/admin/user-api-keys/[id]/restore', () => {
     h.findKey.mockResolvedValue(revokedKey());
     h.findUser.mockResolvedValue({ id: 'owner-1', email: 'owner@example.com' });
     h.restore.mockResolvedValue(true);
+    h.findClient.mockResolvedValue({ clientId: 'spoke-a', isActive: true });
   });
 
   it('is jwt-only and rejects non-admins and a missing reason before any read', async () => {
@@ -140,6 +143,17 @@ describe('POST /api/admin/user-api-keys/[id]/restore', () => {
     await expect(h.handler!(request(), response())).rejects.toBeInstanceOf(ConflictError);
     expect(h.restore).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it('409s for an exchange key whose OAuth client is inactive, and restores one whose client is active', async () => {
+    h.findKey.mockResolvedValue(revokedKey({ metadata: { createdFrom: 'oauth-exchange', oauthClientId: 'spoke-a' } }));
+    h.findClient.mockResolvedValueOnce(null);
+    await expect(h.handler!(request(), response())).rejects.toBeInstanceOf(ConflictError);
+    expect(h.findClient).toHaveBeenCalledWith('spoke-a');
+    expect(h.restore).not.toHaveBeenCalled();
+
+    await h.handler!(request(), response());
+    expect(h.restore).toHaveBeenCalledTimes(1);
   });
 
   it('409s without auditing when a concurrent restore wins the conditional write', async () => {

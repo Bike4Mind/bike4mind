@@ -224,6 +224,44 @@ describe('updatePublishedPage', () => {
     expect(mocks.refund).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['user-bound', { tier: 'user', scopeId: 'owner-1' }],
+    ['tier-bound', { tier: 'organization', scopeId: 'org-1' }],
+    ['source-bound', { tier: 'user', scopeId: 'owner-1', source: { artifactId: 'art-1' } }],
+  ])('checks a %s page against the owner and the credential when a key widens it', async (_, binding) => {
+    const credential = { billingOrganizationId: 'key-org' };
+    mocks.findOne.mockResolvedValue(makeArtifact({ visibility: 'private', ...binding }));
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' }, credential });
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith({
+      tier: binding.tier,
+      scopeId: binding.scopeId,
+      source: (binding as { source?: unknown }).source,
+      ownerId: 'owner-1',
+      credential,
+    });
+  });
+
+  it('passes no credential for a session widening', async () => {
+    await run({ visibility: 'public' }, makeArtifact({ visibility: 'private' }));
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  it('saves nothing when the policy refuses a key widening', async () => {
+    const artifact = makeArtifact({ visibility: 'private' });
+    mocks.findOne.mockResolvedValue(artifact);
+    mocks.assertPublicationPublicLink.mockRejectedValueOnce(new Error('blocked'));
+    await expect(
+      updatePublishedPage({
+        user: OWNER,
+        logger,
+        publicId: 'pub-1',
+        patch: { visibility: 'public' },
+        credential: { billingOrganizationId: null },
+      })
+    ).rejects.toThrow('blocked');
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
   it('does not charge a non-widening edit', async () => {
     await run({ title: 'x' });
     expect(mocks.consume).not.toHaveBeenCalled();

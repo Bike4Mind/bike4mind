@@ -92,7 +92,14 @@ import {
   PublishedPageUploadResourceSchema,
 } from '@bike4mind/common';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 import listRoute from '../index';
 import uploadRoute from '../uploads/index';
 import finalizeRoute from '../uploads/[draft_id]/finalize';
@@ -295,6 +302,45 @@ describe('published-pages routes', () => {
   it('hands finalize a file source resolver', async () => {
     await finalize();
     expect(typeof mockFinalize.mock.calls[0][0].resolveFileSource).toBe('function');
+  });
+
+  it('passes an API key caller to upload, finalize and PATCH as a credential', async () => {
+    await createUpload();
+    await finalize();
+    await patchPage({ visibility: 'public' });
+    const credential = { billingOrganizationId: null };
+    expect(mockCreateUpload).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockUpdatePage).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+  });
+
+  it.each([
+    [PUBLIC_SHARING_BLOCKED, PUBLIC_SHARING_BLOCKED_ERROR_CODE],
+    [EXTERNAL_SHARING_BLOCKED, EXTERNAL_SHARING_BLOCKED_ERROR_CODE],
+  ])(
+    'answers the organization policy refusal "%s" as 403 with its errorCode on upload, finalize and PATCH',
+    async (message, errorCode) => {
+      const refusal = () => new HTTPError(403, message, { errorCode });
+      mockCreateUpload.mockRejectedValueOnce(refusal());
+      mockFinalize.mockRejectedValueOnce(refusal());
+      mockUpdatePage.mockRejectedValueOnce(refusal());
+      for (const res of [await createUpload(), await finalize(), await patchPage({ visibility: 'public' })]) {
+        expect(res._getStatusCode()).toBe(403);
+        expect(res._getJSONData()).toMatchObject({ error: message, errorCode });
+      }
+    }
+  );
+
+  it('answers a stale billing organization as 400 with its errorCode, not a validation 422', async () => {
+    const stale = () =>
+      new HTTPError(400, 'Re-mint the key.', { errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE });
+    mockCreateUpload.mockRejectedValueOnce(stale());
+    mockFinalize.mockRejectedValueOnce(stale());
+    mockUpdatePage.mockRejectedValueOnce(stale());
+    for (const res of [await createUpload(), await finalize(), await patchPage({ visibility: 'public' })]) {
+      expect(res._getStatusCode()).toBe(400);
+      expect(res._getJSONData()).toMatchObject({ errorCode: BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE });
+    }
   });
 
   it('finalizes (200) and returns the managed page', async () => {

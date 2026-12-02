@@ -30,6 +30,9 @@ export const BRIEF_DECISION_CLOSED_ERROR_CODE = 'decision_closed';
 export const END_USER_ID_NOT_ALLOWED_ERROR_CODE = 'end_user_id_not_allowed';
 export const INVALID_END_USER_ID_ERROR_CODE = 'invalid_end_user_id';
 export const FUNCTION_REVIEW_REQUIRED_ERROR_CODE = 'review_required';
+export const PUBLIC_SHARING_BLOCKED_ERROR_CODE = 'public_sharing_blocked';
+export const EXTERNAL_SHARING_BLOCKED_ERROR_CODE = 'external_sharing_blocked';
+export const BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE = 'billing_organization_unavailable';
 
 /**
  * The one enumerated vocabulary for the `errorCode` field on a public error body
@@ -219,6 +222,12 @@ export const API_ERROR_CODES = [
   'local_changes',
   /** The caller already has a skill with that name; retry with another `name`. */
   'name_taken',
+  // Skill Market version-submit conflicts (POST /api/v1/skills/market/listings/{id}/versions); see
+  // SKILL_MARKET_SUBMIT_ERROR_CODES in schemas/skillMarketPublic.ts.
+  /** The live version was submitted by someone else and is not the one the submission was based on; retry with `overwrite`. */
+  'stale_base',
+  /** Another person's version is waiting for review and this submission would replace it; retry with `overwrite`. */
+  'pending_by_other',
   // Slack posting (POST /api/v1/slack/messages); see SLACK_MESSAGE_ERROR_CODES in schemas/slackMessagesApi.ts.
   /** The Bike4Mind bot is not a member of the channel; remediation is inviting it (`/invite @<bot name>`). */
   'slack_bot_not_in_channel',
@@ -228,6 +237,15 @@ export const API_ERROR_CODES = [
   'slack_channel_restricted',
   /** A 403 on a function call: the function was shared with the caller, who has not allowed it (or withdrew it). */
   FUNCTION_REVIEW_REQUIRED_ERROR_CODE,
+  /**
+   * A 403 on publishing: an organization the page is bound to, one its owner belongs to, or the API key's
+   * billing organization blocks public links.
+   */
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  /** A 403 on publishing: such an organization only allows sharing with members and approved email domains. */
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  /** A 400: the organization an org-billed API key bills no longer exists; remediation is re-minting the key. */
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

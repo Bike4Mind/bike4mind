@@ -58,6 +58,8 @@ export const ADMIN_REASON_PRESETS = {
   productAccess: ['Pilot or partner access', 'Plan change', 'Support request'],
   systemMessage: ['Account notice', 'Support follow-up', 'Policy warning'],
   rolePermissionsChange: ['Role scope updated for new duties', 'Role change on the team', 'Least-privilege cleanup'],
+  featureReleaseRecord: ['Feature launched', 'Rollout or eligibility changed', 'Backfilling history'],
+  featureReleaseRemove: ['Recorded in error', 'Duplicate entry', 'Wrong date or eligibility'],
   permissionsChange: ['Joined the support rotation', 'Role change on the team', 'Access no longer needed'],
   roleChange: ['Joined the admin team', 'Left the admin team', 'Temporary on-call access'],
   subscriptionGrant: ['Pilot or partner access', 'Billing correction', 'Goodwill grant', 'Internal testing'],
@@ -134,6 +136,10 @@ export const ADMIN_REASON_PRESETS = {
     'Suspicious usage',
     'Requested by the app owner',
   ],
+  oauthClientRoleAdd: ['App launched a new feature', 'Requested by the app owner', 'Replacing a retired role'],
+  oauthClientRoleRemove: ['Role no longer used by the app', 'Requested by the app owner', 'Added in error'],
+  oauthClientRoleAssign: ['Requested by the app owner', 'Staff or support access for the app', 'Internal testing'],
+  oauthClientRoleUnassign: ['Access no longer needed', 'Requested by the app owner', 'Assigned in error'],
   identityProviderDelete: ['Replaced by another provider', 'Domain no longer uses single sign-on', 'Created in error'],
   platformMcpConnectorRemove: ['No longer needed', 'Server retired', 'Replaced by another connector', 'Added in error'],
   partnerSignupRule: ['Partner agreement ended', 'Created in error', 'Replaced by another rule', 'Account cleanup'],
@@ -183,6 +189,8 @@ export const ADMIN_REASON_PRESETS = {
   moderationManualReport: ['Report filed on the web form', 'Filed after the second review'],
   moderationEscalation: ['Needs a second opinion', 'Unsure which verdict applies', 'Outside my review remit'],
   modalDelete: ['Outdated announcement', 'Created in error', 'Replaced by a newer modal'],
+  spaceMemberRemoval: ['Abuse or policy violation', 'Owner or member request', 'Added in error'],
+  spaceDeletion: ['Abuse or policy violation', 'Owner request', 'Created in error'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AdminReasonPresetKey = keyof typeof ADMIN_REASON_PRESETS;

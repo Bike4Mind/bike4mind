@@ -90,6 +90,42 @@ describe('retrieval check', () => {
     expect(detailOf(starve, 'retrieval')).toContain('nothing was retrieved');
   });
 
+  const emptyOn = (surfaces: string[]): PromptMeta => ({
+    retrieval: {
+      attempted: true,
+      mode: 'forced',
+      outcome: 'ok',
+      surfaces,
+      dataLakeTags: ['x'],
+      injected: { chunks: 0, chars: 0 },
+    },
+  });
+
+  it('grades an empty automatic search as a warn that does not break the verdict', () => {
+    const meta = emptyOn(['forced-retrieval']);
+    expect(statusOf(meta, 'retrieval')).toBe('warn');
+    const { verdict } = diagnoseAnswer(meta);
+    expect(verdict.status).toBe('warn');
+    expect(verdict.headline).toBe('The model may not have had what it needed');
+  });
+
+  it('grades an empty forced search plus lake memory as a warn', () => {
+    expect(statusOf(emptyOn(['forced-retrieval', 'lake-memory']), 'retrieval')).toBe('warn');
+  });
+
+  it('keeps an empty automatic search unknown while an uninstrumented content tool also ran', () => {
+    const meta: PromptMeta = {
+      ...emptyOn(['forced-retrieval']),
+      functionCalls: [{ name: 'retrieve_knowledge_content', success: true }],
+    };
+    expect(statusOf(meta, 'retrieval')).toBe('unknown');
+  });
+
+  it('still fails an empty result once a model-invoked knowledge tool is among the surfaces', () => {
+    expect(statusOf(emptyOn(['forced-retrieval', 'knowledgeBaseSearch']), 'retrieval')).toBe('fail');
+    expect(statusOf(emptyOn(['knowledgeBaseSearch']), 'retrieval')).toBe('fail');
+  });
+
   it('does not call a recorded zero a starve while an uninstrumented content tool also ran', () => {
     const meta: PromptMeta = {
       retrieval: { attempted: true, outcome: 'ok', surfaces: [], dataLakeTags: [], injected: { chunks: 0, chars: 0 } },
@@ -177,6 +213,13 @@ describe('retrieval check', () => {
     expect(detailOf(legacy as unknown as PromptMeta, 'retrieval')).toBe('2 passages reached the model.');
   });
 
+  it('keeps zero-volume stored turns without surfaces as failures', () => {
+    const legacy = { retrieval: { attempted: true, outcome: 'ok', injected: { chunks: 0, chars: 0 } } };
+    const meta = legacy as unknown as PromptMeta;
+    expect(statusOf(meta, 'retrieval')).toBe('fail');
+    expect(detailOf(meta, 'retrieval')).toContain('nothing was retrieved');
+  });
+
   it('does not attribute a forced-only turn, whose pool bounds its own total', () => {
     const meta: PromptMeta = {
       retrieval: {
@@ -221,14 +264,14 @@ describe("scope abstain (the chat's lake was never searched)", () => {
     detail:
       "This chat's data lake is a draft, so it was not searched as a data lake. Your own and shared files were searched, and nothing matched.",
     remedy:
-      'Publish the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
+      'Use Go live on the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
   };
   const draftNothingSearchedWarn = {
     id: 'retrieval',
     label: 'Retrieval',
     status: 'warn',
     detail: "This chat's data lake is a draft, so it was not searched - drafts do not ground answers.",
-    remedy: 'Publish the lake to ground answers in it.',
+    remedy: 'Use Go live on the lake to ground answers in it.',
   };
   const accessWarn = {
     id: 'retrieval',

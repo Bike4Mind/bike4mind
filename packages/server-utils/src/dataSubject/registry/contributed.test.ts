@@ -303,7 +303,7 @@ describe('contributed data holder registry', () => {
             references: [{ path: 'ownerId', matchBy: 'userId', action: 'anonymize', exportScope: 'reference' }],
           },
         },
-        /"FixtureScalarNote".*exportScope or identifies set on non-retain references: ownerId/,
+        /"FixtureScalarNote".*exportScope or identifies incompatible with reference action: ownerId/,
       ],
       [
         'identifies on a non-retain reference',
@@ -313,7 +313,7 @@ describe('contributed data holder registry', () => {
             references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', identifies: ['label'] }],
           },
         },
-        /"FixtureScalarNote".*exportScope or identifies set on non-retain references: ownerId/,
+        /"FixtureScalarNote".*exportScope or identifies incompatible with reference action: ownerId/,
       ],
       [
         'a where value the schema does not allow',
@@ -334,6 +334,43 @@ describe('contributed data holder registry', () => {
           },
         },
         /"FixtureKindNote".*FixtureKindNote.label has no enum to check x against/,
+      ],
+      [
+        'a Boolean where value on a non-Boolean path',
+        {
+          FixtureKindNote: {
+            kind: 'holder',
+            references: [{ ...ownerRef, where: { label: true } }],
+          },
+        },
+        /"FixtureKindNote".*FixtureKindNote.label is not a Boolean schema path/,
+      ],
+      [
+        'a non-null where condition on an array path',
+        {
+          FixtureArrayNote: {
+            kind: 'holder',
+            references: [{ ...ownerRef, where: { members: { notNull: true } } }],
+          },
+        },
+        /"FixtureArrayNote".*FixtureArrayNote.members must be a String or ObjectId schema path/,
+      ],
+      [
+        'exportScope document on a non-anonymize reference',
+        {
+          FixtureScalarNote: {
+            kind: 'holder',
+            references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', exportScope: 'document' }],
+          },
+        },
+        /"FixtureScalarNote".*exportScope or identifies incompatible with reference action: ownerId/,
+      ],
+      [
+        'a collection alias of itself',
+        {
+          FixtureOverlayNote: { kind: 'holder', collectionAliasOf: 'FixtureOverlayNote', references: [ownerRef] },
+        },
+        /"FixtureOverlayNote".*collectionAliasOf must name a different model/,
       ],
       [
         'a personal-scoped reference with no unscoped anonymize',

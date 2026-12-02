@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { revokeAccess } from './revokeAccess';
-import { IOrganizationDocument, IUserDocument } from '@bike4mind/common';
+import { InviteType, IOrganizationDocument, IUserDocument } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { Permission } from '@bike4mind/common';
 
@@ -66,6 +66,9 @@ describe('organizationService - revokeAccess', () => {
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
+        publishedArtifacts: {
+          transferOrgTierOwnership: vi.fn().mockResolvedValue(0),
+        },
         users: {
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
           // Default: the removed user has no home-org pointer, so the clear below is a no-op and the
@@ -73,6 +76,10 @@ describe('organizationService - revokeAccess', () => {
           // override findById.
           findById: vi.fn().mockResolvedValue(null),
           update: vi.fn().mockResolvedValue(undefined),
+        },
+        invites: {
+          findAllByDocumentId: vi.fn().mockResolvedValue([]),
+          cancelPendingRecipient: vi.fn().mockResolvedValue(null),
         },
         // No org lakes by default, so the lake-access lapse is a no-op unless a test sets some and
         // the org-update assertions in the existing cases stay exact.
@@ -112,7 +119,7 @@ describe('organizationService - revokeAccess', () => {
     };
 
     expect(result).toEqual(expectedUpdatedOrg);
-    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1');
+    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
   });
 
   it('revokes the removed member org-billed API keys, attributed to the removing admin', async () => {
@@ -200,7 +207,7 @@ describe('organizationService - revokeAccess', () => {
 
     await revokeAccess({ id: 'user2' } as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
 
-    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1');
+    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
   });
 
   // Removal purges adminUserIds, so this would let a manager edit the Managers list.
@@ -244,7 +251,7 @@ describe('organizationService - revokeAccess', () => {
 
     await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
 
-    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1');
+    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
   });
 
   it('lets a platform admin remove a manager', async () => {
@@ -261,7 +268,7 @@ describe('organizationService - revokeAccess', () => {
       mockAdapters
     );
 
-    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1');
+    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
   });
 
   it('refuses a manager who is no longer on the roster, and removes nothing', async () => {
@@ -377,12 +384,81 @@ describe('organizationService - revokeAccess', () => {
     expect(mockAdapters.db.users.update).toHaveBeenCalledWith({ id: 'user1', organizationId: null });
   });
 
+  it("cancels the removed user's pending named invites to this organization only", async () => {
+    mockAdapters.db.users.findById.mockResolvedValue({ id: 'user1', email: 'Member@Example.com' });
+    mockAdapters.db.invites.findAllByDocumentId.mockResolvedValue([
+      { id: 'own', type: InviteType.Organization, recipients: { pending: [' member@example.com'] } },
+      { id: 'other', type: InviteType.Organization, recipients: { pending: ['someone@example.com'] } },
+      { id: 'group', type: InviteType.Group, recipients: { pending: ['member@example.com'] } },
+    ]);
+
+    await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
+
+    expect(mockAdapters.db.invites.findAllByDocumentId).toHaveBeenCalledWith('org1');
+    expect(mockAdapters.db.invites.cancelPendingRecipient).toHaveBeenCalledExactlyOnceWith('own', 'member@example.com');
+  });
+
+  it('clears the pointer when the route id is spelled differently from the stored id', async () => {
+    mockAdapters.db.users.findById.mockResolvedValue({ id: 'user1', organizationId: 'org1' });
+
+    await revokeAccess(mockOwnerUser as IUserDocument, { id: 'ORG1', userId: 'user1' }, mockAdapters);
+
+    expect(mockAdapters.db.users.update).toHaveBeenCalledWith({ id: 'user1', organizationId: null });
+  });
+
   it('leaves the removed user organizationId alone when it points at a different org', async () => {
     mockAdapters.db.users.findById.mockResolvedValue({ id: 'user1', organizationId: 'other-org' });
 
     await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
 
     expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
+  });
+
+  it("passes the removed member's org-namespace pages to the billing owner", async () => {
+    await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
+  it('passes the pages to a named successor who is a current member, and reports how many moved', async () => {
+    mockAdapters.db.publishedArtifacts.transferOrgTierOwnership.mockResolvedValue(3);
+
+    const result = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'user2');
+    expect(result.transferredPageCount).toBe(3);
+  });
+
+  it.each([
+    ['a non-member', 'stranger'],
+    ['the removed member', 'user1'],
+  ])('falls back to the billing owner when the named successor is %s', async (_label, successor) => {
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: successor },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
+  });
+
+  it('falls back to the billing owner when the named successor holds a roster row with no membership permission', async () => {
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      users: [userToRevoke, { ...secondUser, permissions: [] }],
+    });
+
+    await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1', pageSuccessorUserId: 'user2' },
+      mockAdapters
+    );
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
   });
 
   it('should validate and secure parameters', async () => {
@@ -397,6 +473,6 @@ describe('organizationService - revokeAccess', () => {
 
     expect(mockAdapters.db.organizations.findById).toHaveBeenCalledWith('org1');
 
-    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1');
+    expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
   });
 });

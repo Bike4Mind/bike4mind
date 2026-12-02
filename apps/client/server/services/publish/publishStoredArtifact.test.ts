@@ -21,8 +21,9 @@ const m = vi.hoisted(() => ({
   buildReactArtifactBundle: vi.fn(),
 }));
 
-/** A query that resolves when awaited and also supports the `.select().lean()` chain. */
+/** A query that resolves when awaited and also supports the `.sort().select().lean()` chain. */
 const query = (value: unknown) => ({
+  sort: () => query(value),
   select: () => ({ lean: () => Promise.resolve(value) }),
   then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
     Promise.resolve(value).then(resolve, reject),
@@ -58,10 +59,8 @@ vi.mock('./checkPublishQuota', () => ({
 vi.mock('./publishRateLimit', () => ({
   consumePublishAction: (...a: unknown[]) => m.consumePublishAction(...a),
 }));
-vi.mock('./transpileReactArtifact', () => ({
+vi.mock('@bike4mind/server-utils/services/publish/reactBundleRunner', () => ({
   buildReactArtifactBundle: (...a: unknown[]) => m.buildReactArtifactBundle(...a),
-  ReactArtifactTranspileError: class ReactArtifactTranspileError extends Error {},
-  UnsupportedReactDependencyError: class UnsupportedReactDependencyError extends Error {},
 }));
 
 import {
@@ -123,6 +122,16 @@ describe('publishStoredArtifact', () => {
     expect(m.create).toHaveBeenCalledTimes(1);
     expect(m.create.mock.calls[0][0]).toMatchObject({ tier: 'user', scopeId: user.id, slug: base.slug });
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks a key publish against the owner and the credential, and writes nothing when refused', async () => {
+    const credential = { billingOrganizationId: null };
+    m.assertPublicationPublicLink.mockRejectedValueOnce(new Error('blocked'));
+    await expect(publishStoredArtifact({ ...base, visibility: 'public', credential })).rejects.toThrow('blocked');
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', scopeId: user.id, ownerId: user.id, credential })
+    );
+    expect(m.create).not.toHaveBeenCalled();
   });
 
   it('marks the new page with the artifact id that its unique index keys on', async () => {
@@ -279,6 +288,15 @@ describe('republishStoredArtifact', () => {
     m.findOne.mockReturnValue(query({ ...previousPage, visibility: 'private', shareTokens: [{ tokenHash: 'h' }] }));
     await republishStoredArtifact(base);
     expect(m.assertPublicationPublicLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the credential and owner to the policy on republish', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    const credential = { billingOrganizationId: 'key-org' };
+    await republishStoredArtifact({ ...base, credential });
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', ownerId: user.id, credential, source: { artifactId: artifact.id } })
+    );
   });
 
   it('skips the policy check for a private page with no share link', async () => {

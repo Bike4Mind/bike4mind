@@ -105,7 +105,11 @@ const post = async (sessionId: string): Promise<JsonResponse> => {
     body: { sessionId, message: 'Hello there', historyCount: 10, fabFileIds: [], params: { model: 'gpt-4o' } },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   };
-  await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, { json, status });
+  await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, {
+    json,
+    status,
+    setHeader: vi.fn(),
+  });
 
   expect(status).not.toHaveBeenCalled();
   expect(json).toHaveBeenCalledTimes(1);

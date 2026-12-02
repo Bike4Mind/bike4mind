@@ -14,6 +14,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
+import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -23,8 +24,6 @@ const EDGE = 16;
 const DOCK = EDGE * 1.5;
 const GAP = 12;
 const RING_PAD = 6;
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 // How long after a step starts the card keeps re-revealing an anchor the page moves out of view (a reply
 // laid out late, a list re-measuring), and how still the layout must be before it looks again.
 const SETTLE_MS = 2000;
@@ -53,6 +52,13 @@ export const TOAST_SELECTOR = '[data-sonner-toast]';
  * sits in the corner the pill docks in, and a step pointing at the canvas has no reason to name it.
  */
 export const PILL_AVOID_SELECTOR = `${TOAST_SELECTOR}, [data-testid="voice-record-btn"]`;
+
+/**
+ * The newest assistant answer. A step that follows a reply is nearly always about it, so an anchored card keeps
+ * clear of it on every step, as it does of toasts. Tour steps that `avoid` the answer select the same last item.
+ */
+export const LATEST_ANSWER_SELECTOR =
+  '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response-root-container"]';
 
 export interface Rect {
   left: number;
@@ -296,6 +302,14 @@ function useSize(ref: RefObject<HTMLElement | null>) {
 const onScreen = (rect: Rect) =>
   rect.bottom >= 0 && rect.right >= 0 && rect.top <= window.innerHeight && rect.left <= window.innerWidth;
 
+const scrollParent = (element: HTMLElement) => {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return null;
+};
+
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 const overlap = (a: Rect, b: Rect) =>
   Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
@@ -329,8 +343,9 @@ export interface PlaceCardInput {
 /**
  * Where the card goes beside its target. Sides are tried in turn: the step's preferred one, the roomier of
  * below and above, then right and left. A side is taken when the card fits on screen there and covers neither
- * the target nor an obstacle, after sliding past any obstacle in its way. When no side is clear, the card
- * covers as little of the target, then of the obstacles, as it can.
+ * the target nor an obstacle, after sliding past any obstacle in its way; failing that, above or below slid
+ * sideways off one. When no place is clear, the card covers as little of the target, then of the obstacles, as
+ * it can.
  */
 export function placeCard({ target, obstacles, card, viewport, prefer }: PlaceCardInput) {
   const { width: w, height: h } = card;
@@ -359,15 +374,21 @@ export function placeCard({ target, obstacles, card, viewport, prefer }: PlaceCa
   const fits = (rect: Rect) => rect.left >= EDGE && rect.top >= EDGE && rect.left <= maxLeft && rect.top <= maxTop;
   const covered = (rect: Rect) => obstacles.reduce((sum, obstacle) => sum + overlap(rect, obstacle), 0);
 
-  const candidates = order.map(side => {
-    let rect = start(side);
+  const clearOf = (side: TutorialCardSide, from: Rect, slide: TutorialCardSide = side): Rect => {
+    let rect = from;
     for (let i = 0; i < obstacles.length; i++) {
       const hit = obstacles.find(obstacle => overlap(rect, obstacle) > 0);
       if (!hit) break;
-      rect = slidePast(side, rect, hit);
+      rect = slidePast(slide, rect, hit);
     }
-    return { side, rect };
-  });
+    return rect;
+  };
+  // Last resort before covering anything: above or below the target, but slid sideways off an obstacle too
+  // tall to clear upward or downward, such as an answer running past the screen's top.
+  const beside = order
+    .filter(side => side === 'above' || side === 'below')
+    .flatMap(side => (['left', 'right'] as const).map(slide => ({ side, rect: clearOf(side, start(side), slide) })));
+  const candidates = [...order.map(side => ({ side, rect: clearOf(side, start(side)) })), ...beside];
   const clear = candidates.find(({ rect }) => fits(rect) && overlap(rect, target) === 0 && covered(rect) === 0);
   if (clear) return { side: clear.side, left: clear.rect.left, top: clear.rect.top };
 
@@ -406,7 +427,8 @@ export function dockCard({ side, card, viewport, obstacles }: DockCardInput): nu
   return Math.min(bottom, Math.max(DOCK, viewport.height - h - EDGE));
 }
 
-export type PhoneEdge = 'top' | 'bottom';
+/** A screen edge, or `beside`: just above the target, or just below one in the screen's top half. */
+export type PhoneEdge = 'top' | 'bottom' | 'beside';
 
 export interface DockPhoneCardInput {
   target: Rect;
@@ -419,29 +441,39 @@ export interface DockPhoneCardInput {
   topInset?: number;
 }
 
+/** Where a full-width phone card's top sits on `edge`. */
+export function phoneCardTop(
+  edge: PhoneEdge,
+  { target, card, viewport, topInset = 0 }: Omit<DockPhoneCardInput, 'obstacles' | 'current'>
+): number {
+  if (edge === 'top') return topInset + EDGE;
+  if (edge === 'bottom') return viewport.height - EDGE - card.height;
+  return target.top > viewport.height / 2 ? target.top - GAP - card.height : target.bottom + GAP;
+}
+
 /**
  * Which edge a full-width card docks to on a phone. It keeps its edge while that stays clear of the target, else
- * moves to a clear edge, preferring the bottom and one clear of the obstacles too. With neither edge clear (an
- * answer taller than the screen) it stays put, so it does not jump as the user scrolls the target under it.
+ * moves to a clear edge, preferring the bottom and one clear of the obstacles too. When each clear edge covers an
+ * obstacle, such as the answer above a short conversation's composer, it docks beside the target if that spot is
+ * on screen and clear of both. With neither edge clear (an answer taller than the screen) it stays put, so it does
+ * not jump as the user scrolls the target under it.
  */
-export function dockPhoneCard({
-  target,
-  obstacles,
-  card,
-  viewport,
-  current,
-  topInset = 0,
-}: DockPhoneCardInput): PhoneEdge {
+export function dockPhoneCard(input: DockPhoneCardInput): PhoneEdge {
+  const { target, obstacles, card, viewport, current, topInset = 0 } = input;
   const at = (edge: PhoneEdge): Rect => {
-    const top = edge === 'top' ? topInset + EDGE : viewport.height - EDGE - card.height;
+    const top = phoneCardTop(edge, input);
     return { left: EDGE, top, right: viewport.width - EDGE, bottom: top + card.height };
   };
+  const fitsOn = (edge: PhoneEdge) => at(edge).top >= topInset + EDGE && at(edge).bottom <= viewport.height - EDGE;
   const onTarget = (edge: PhoneEdge) => overlap(at(edge), target);
-  if (current && onTarget(current) === 0) return current;
+  const onObstacles = (edge: PhoneEdge) => obstacles.some(obstacle => overlap(at(edge), obstacle) > 0);
+  if (current && onTarget(current) === 0 && (current !== 'beside' || fitsOn(current))) return current;
   const clear = (['bottom', 'top'] as const).filter(edge => onTarget(edge) === 0);
-  if (clear.length > 0)
-    return clear.find(edge => obstacles.every(obstacle => overlap(at(edge), obstacle) === 0)) ?? clear[0];
-  return current ?? (onTarget('top') < onTarget('bottom') ? 'top' : 'bottom');
+  const clean = clear.find(edge => !onObstacles(edge));
+  if (clean) return clean;
+  if (fitsOn('beside') && onTarget('beside') === 0 && !onObstacles('beside')) return 'beside';
+  if (clear.length > 0) return clear[0];
+  return current === 'top' || current === 'bottom' ? current : onTarget('top') < onTarget('bottom') ? 'top' : 'bottom';
 }
 
 interface StepPillProps {
@@ -498,6 +530,8 @@ export interface CoachMarkProps {
   /** The step reports its action done; a card hidden to its pill comes back to say what is next. */
   done?: boolean;
   onLeave: () => void;
+  /** False on a card that ends the module (its own Done finishes it), which then offers no "Leave tutorial". */
+  offerLeave?: boolean;
   onShowSteps?: () => void;
   /** Offered as "Skip step" beside Leave; absent, the card offers no skip. */
   onSkip?: () => void;
@@ -528,6 +562,7 @@ export function CoachMark({
   panel = false,
   done = false,
   onLeave,
+  offerLeave = true,
   onShowSteps,
   onSkip,
   progress,
@@ -560,6 +595,7 @@ export function CoachMark({
   // An open nav drawer over the page covers the card, unless the step points into it.
   const veiled = useCovered(element) && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
+  const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
   const pillAvoided = useRects(panel ? undefined : PILL_AVOID_SELECTOR);
   const topBars = useRects(panel ? undefined : COACH_TOP_BAR_SELECTOR);
@@ -569,7 +605,8 @@ export function CoachMark({
     // A panel is modal, so focus has to enter it even when it offers no primary button. preventScroll
     // keeps a long card (a panel, or one capped at half a phone screen) opening at its top rather than at
     // a button low down in it. A hidden card cannot take focus, so it takes it when the drawer over it closes.
-    if (veiled) return;
+    // Nor does it take focus from a dialog the user is working in; Tab reaches the card from there.
+    if (veiled || topModalDialog()?.contains(document.activeElement)) return;
     const primary = cardRef.current?.querySelector<HTMLElement>('[data-tutorial-primary]');
     const target = primary ?? (panel ? cardRef.current : null);
     target?.focus({ preventScroll: true });
@@ -596,6 +633,14 @@ export function CoachMark({
     },
     []
   );
+
+  // Read from the page, not from `hidden`: the pill focuses itself on mount, before this effect could re-run.
+  useEffect(() => {
+    if (panel || veiled) return;
+    return bridgeDialogFocus(
+      () => document.querySelector<HTMLElement>('[data-testid="tutorial-coach-pill"]') ?? cardRef.current
+    );
+  }, [panel, veiled]);
 
   const onLeaveRef = useRef(onLeave);
   // eslint-disable-next-line react-hooks/refs -- the panel's key handler must call the latest onLeave
@@ -655,16 +700,41 @@ export function CoachMark({
     placement === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
-  const obstacles = [...toasts, ...avoided];
+  const obstacles = [...toasts, ...avoided, ...answers];
   // Kept per step and anchor, so dockPhoneCard can hold the card on its edge while the user scrolls.
   const [phoneDock, setPhoneDock] = useState<{ key: string; edge: PhoneEdge } | null>(null);
   const currentEdge = phoneDock?.key === pulseKey ? phoneDock.edge : undefined;
   const topInset = Math.max(0, ...topBars.filter(bar => bar.top <= 0).map(bar => bar.bottom));
   const edge =
     phone && target ? dockPhoneCard({ target, obstacles, card, viewport, current: currentEdge, topInset }) : undefined;
-  if (edge && edge !== currentEdge) setPhoneDock({ key: pulseKey, edge });
-  if (edge) {
-    position = edge === 'top' ? { left: EDGE, top: topInset + EDGE } : { left: EDGE, bottom: EDGE };
+  // Claimed once the target holds still, so an anchor still sliding in (a sheet opening) does not hold the card
+  // on the edge it passed through.
+  const targetTop = target?.top;
+  const targetBottom = target?.bottom;
+  useEffect(() => {
+    if (!edge || edge === currentEdge) return;
+    const claim = window.setTimeout(() => setPhoneDock({ key: pulseKey, edge }), QUIET_MS);
+    return () => clearTimeout(claim);
+  }, [edge, currentEdge, pulseKey, targetTop, targetBottom]);
+  // A phone card docked on top lies over the answer whenever the answer reaches up under it, as one the list
+  // has followed to its end does. Scroll the answer's start to just below the card, once per step, so the user
+  // reads it from the top and their own scrolling afterwards is left alone.
+  const nudgedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (currentEdge !== 'top' || hidden || veiled || nudgedFor.current === pulseKey) return;
+    const cardBox = cardRef.current?.getBoundingClientRect();
+    const answer = document.querySelector<HTMLElement>(LATEST_ANSWER_SELECTOR);
+    if (!cardBox || !answer) return;
+    const answerBox = answer.getBoundingClientRect();
+    if (answerBox.bottom <= cardBox.top || answerBox.top >= cardBox.bottom + GAP) return;
+    nudgedFor.current = pulseKey;
+    scrollParent(answer)?.scrollBy({ top: answerBox.top - cardBox.bottom - GAP });
+  }, [currentEdge, hidden, veiled, pulseKey, answers]);
+  if (edge && target) {
+    position =
+      edge === 'bottom'
+        ? { left: EDGE, bottom: EDGE }
+        : { left: EDGE, top: phoneCardTop(edge, { target, card, viewport, topInset }) };
   } else if (target) {
     const { left, top } = placeCard({ target, obstacles, card, viewport, prefer: placement });
     position = { left, top };
@@ -818,7 +888,7 @@ export function CoachMark({
           )}
         </Stack>
         {children && <Box sx={{ mt: 1.5, '&:empty': { display: 'none' } }}>{children}</Box>}
-        {!panel && (
+        {!panel && (onSkip || offerLeave) && (
           <Stack direction="row" justifyContent="flex-end" gap={onSkip ? 1.5 : undefined} sx={{ mt: 1 }}>
             {onSkip && (
               <Button
@@ -832,16 +902,18 @@ export function CoachMark({
                 Skip step
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="plain"
-              color="neutral"
-              onClick={onLeave}
-              data-testid="tutorial-coach-leave"
-              sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
-            >
-              Leave tutorial
-            </Button>
+            {offerLeave && (
+              <Button
+                size="sm"
+                variant="plain"
+                color="neutral"
+                onClick={onLeave}
+                data-testid="tutorial-coach-leave"
+                sx={{ minHeight: 0, px: 0.5, py: 0.25, mr: -0.5, fontSize: 'xs', fontWeight: 'md' }}
+              >
+                Leave tutorial
+              </Button>
+            )}
           </Stack>
         )}
       </Sheet>

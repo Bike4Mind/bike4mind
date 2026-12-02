@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
@@ -101,6 +102,7 @@ const PULL_REQUEST: PrBarState = {
 };
 
 const binding: ProjectBindingController = {
+  hostId: LOCAL_HOST_ID,
   busy: false,
   error: null,
   dismissError: vi.fn(),
@@ -399,7 +401,7 @@ describe('the Background tasks section', () => {
       },
     });
     expect(get('session-panel-section-background').contains(get('loop-status'))).toBe(true);
-    expect(get('loop-status').textContent).toContain('30s after completion');
+    expect(get('loop-status-meta').getAttribute('title')).toBe('Every 30s after completion');
     await act(async () => get('loop-stop-btn').click());
     expect(stop).toHaveBeenCalledWith('s', 'stop');
     await act(async () => get('session-panel-background-toggle-btn').click());

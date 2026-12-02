@@ -356,6 +356,35 @@ describe('SubjectRecordExport over the real registry', () => {
     expect(records[0]).not.toHaveProperty('context.ip');
   });
 
+  it('exports and retains only the subject from a role-removal audit entry naming several users', async () => {
+    const subject = new mongoose.Types.ObjectId().toString();
+    const other = new mongoose.Types.ObjectId().toString();
+    const admin = new mongoose.Types.ObjectId().toString();
+    const row = (removedUserIds: string[]) => ({
+      action: 'oauth_client.role_removed',
+      actor: { kind: 'user', scope: 'platform', userId: admin, email: 'a@example.com', name: 'A', wasAdmin: true },
+      target: { kind: 'oauthClient', id: 'role-app' },
+      details: { clientId: 'role-app', role: 'editor', label: 'Editor', removedUserIds },
+    });
+    await mongoose.model('AdminAuditLog').collection.insertMany([row([other, subject]), row([other])]);
+
+    const records = [];
+    for await (const record of new SubjectRecordExport({ userId: subject, email: null }).records('AdminAuditLog')) {
+      records.push(JSON.parse(JSON.stringify(record)));
+    }
+
+    expect(records).toHaveLength(1);
+    expect(records[0].details.removedUserIds).toEqual([subject]);
+    expect(JSON.stringify(records)).not.toContain(other);
+
+    const collections = await new SubjectErasurePlan({ userId: subject, email: null }).collections();
+    expect(collections.find(({ model }) => model === 'AdminAuditLog')).toMatchObject({
+      deleted: 0,
+      anonymized: 0,
+      retained: 1,
+    });
+  });
+
   it('exports only their own part of an eval-set example to the flagged user and to each reviewer', async () => {
     const [flagged, other, reviewerA, reviewerB, creator] = Array.from({ length: 5 }, () =>
       new mongoose.Types.ObjectId().toString()

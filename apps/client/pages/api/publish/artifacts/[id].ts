@@ -14,6 +14,7 @@ import {
   toLegacyErrorBody,
   updatePublishedPage,
 } from '@server/services/publish/managePublishedPages';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
  * /api/publish/artifacts/[id] - manage one published artifact by its publicId.
@@ -126,6 +127,7 @@ const handler = baseApi({
         publicId: String(req.query.id),
         patch: parsed.data,
         request: req,
+        credential: publicationCredential(req),
       });
       return res.status(200).json({ artifact });
     } catch (error) {

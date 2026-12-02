@@ -192,7 +192,8 @@ re-deciding per endpoint:
 | Org-billed API key names a billing organization other than its own | `403` | `billing_organization_mismatch` |
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |
-| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key) |
+| An organization sharing policy refuses a public page or share link (publish routes) | `403` | `public_sharing_blocked` or `external_sharing_blocked` |
+| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key); the publish routes classify a gone organization as `billing_organization_unavailable` |
 | Cancel of a job the provider is already rendering and billing | `409` | `not_cancellable` (do not retry; the job runs to its end and is charged if it produces output) |
 | Declared client build (`X-Client-Name` + `X-Client-Version`) is below the minimum served for that client | `426` | `upgrade_required` (the body carries `client_name` and `minimum_version`; answered by every transport, auto-documented on every operation, see [section 9](#9-client-versions)) |
 
@@ -461,6 +462,11 @@ who declared the status, not off the status number.
 
 There is no unwindowed `X-RateLimit-Limit`/`-Remaining`/`-Reset`. A client reading those
 names gets `undefined`.
+
+The free-tier daily credit cap sets its own three headers, `X-Daily-Credits-{Limit,Remaining,Reset}`
+(`freeTierDailyCreditHeaders.ts`). They appear only on a Free-tier caller's turn, whatever the auth
+mode, and on its `daily_free_limit_reached` 429. They are credits, not requests, and reset at UTC
+midnight rather than on a rolling window.
 
 ---
 

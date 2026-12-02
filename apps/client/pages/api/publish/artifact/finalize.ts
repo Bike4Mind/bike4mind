@@ -2,6 +2,7 @@ import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { FinalizeRequestSchema, ApiKeyScope } from '@bike4mind/common';
 import { finalizeBundle, toLegacyPublishErrorResponse } from '@server/services/publish/publishBundle';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
  * POST /api/publish/artifact/finalize - step 3 of the 3-step publish flow.
@@ -30,6 +31,7 @@ const handler = baseApi({
     const response = await finalizeBundle({
       draftId: parsed.data.draftId,
       logger: req.logger,
+      credential: publicationCredential(req),
       user: {
         id: String(req.user.id),
         username: (req.user as { username?: string }).username,

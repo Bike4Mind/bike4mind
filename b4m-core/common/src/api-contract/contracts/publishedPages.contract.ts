@@ -25,6 +25,11 @@ import { z } from 'zod';
 import { ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE } from '../../apiErrorCodes';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
+import {
+  PUBLISH_POLICY_403_NOTE,
+  PUBLISH_POLICY_ERROR_CODES,
+  STALE_BILLING_ORGANIZATION_400,
+} from './publishPolicyResponses';
 
 /**
  * Published pages (a bundle published as a web page) for integrators. New `/api/v1` routes next to the
@@ -34,9 +39,14 @@ import { PaginationQuerySchema } from '../../schemas/pagination';
  * artifact. Share-link reads never return a token: the full URL is in the create response only.
  */
 const SCOPES = [ApiKeyScope.ARTIFACTS_PUBLISH];
-/** Scope and suspension refusals, plus the outbound-action trust refusal (`assertOutboundActionAllowed`). */
+/**
+ * Scope and suspension refusals, the outbound-action trust refusal (`assertOutboundActionAllowed`) and the
+ * organization sharing policy refusals (publishPolicyResponses.ts).
+ */
 const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
-  errorCode: z.enum([ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE]).optional(),
+  errorCode: z
+    .enum([ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ...PUBLISH_POLICY_ERROR_CODES])
+    .optional(),
   trustReason: z
     .enum(['email_unverified', 'not_yet_trusted', 'paid_standing_required'])
     .optional()
@@ -51,7 +61,12 @@ const PublishForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
 /** The upload and finalize 403: also refuses a `file_id` source when the key lacks `files:read`. */
 const PublishFileSourceForbiddenErrorSchema = PublishForbiddenErrorSchema.extend({
   errorCode: z
-    .enum([ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE, 'file_source_scope_required'])
+    .enum([
+      ACCOUNT_SUSPENDED_ERROR_CODE,
+      ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
+      ...PUBLISH_POLICY_ERROR_CODES,
+      'file_source_scope_required',
+    ])
     .optional(),
 });
 const TRUST_403 =
@@ -60,10 +75,8 @@ const TRUST_403 =
   'administrator restriction.';
 const FORBIDDEN = { description: 'The API key lacks `artifacts:publish`.', schema: ScopeForbiddenErrorSchema } as const;
 const FORBIDDEN_OR_TRUST = { description: TRUST_403, schema: PublishForbiddenErrorSchema } as const;
-const FORBIDDEN_PATCH = {
-  description:
-    TRUST_403 +
-    ' Making a page more visible can also be refused by an organization sharing policy, such as blocked public links.',
+const FORBIDDEN_OR_POLICY = {
+  description: TRUST_403 + PUBLISH_POLICY_403_NOTE,
   schema: PublishForbiddenErrorSchema,
 } as const;
 const RATE_LIMITED = { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema } as const;
@@ -144,9 +157,11 @@ export const createPublishedPageUploadContract = defineEndpoint({
         ],
       },
     },
+    400: STALE_BILLING_ORGANIZATION_400,
     403: {
       description:
         TRUST_403 +
+        PUBLISH_POLICY_403_NOTE +
         ' A `file_id` entry also needs `files:read` (`errorCode: file_source_scope_required`, with `required_scopes`).',
       schema: PublishFileSourceForbiddenErrorSchema,
     },
@@ -200,9 +215,11 @@ export const finalizePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The published page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    400: STALE_BILLING_ORGANIZATION_400,
     403: {
       description:
         TRUST_403 +
+        PUBLISH_POLICY_403_NOTE +
         ' A draft with `file_id` entries also needs `files:read` (`errorCode: file_source_scope_required`).',
       schema: PublishFileSourceForbiddenErrorSchema,
     },
@@ -288,7 +305,8 @@ export const updatePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The updated page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
-    403: FORBIDDEN_PATCH,
+    400: STALE_BILLING_ORGANIZATION_400,
+    403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
     422: {
       description:
@@ -378,7 +396,8 @@ export const createPublishedPageShareLinkContract = defineEndpoint({
       schema: CreatedPublishedPageShareLinkSchema,
       example: { id: '<linkId>', share_url: 'https://example.com/a/<token>', expires_at: null },
     },
-    403: FORBIDDEN_OR_TRUST,
+    400: STALE_BILLING_ORGANIZATION_400,
+    403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
     409: { description: 'A concurrent change raced this one. Retry.', schema: ApiErrorSchema },
     422: {

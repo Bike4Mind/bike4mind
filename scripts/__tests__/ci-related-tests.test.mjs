@@ -120,8 +120,14 @@ describe('related discovery', () => {
       else process.env.NODE_ENV = previous;
     }
   });
+  it('falls back to the full integration script with its shard', async () => {
+    const run = vi.fn().mockReturnValue({ status: 0 });
+    expect(await runRelated({ plan: null, script: 'test:integration', shard: '--shard=2/2', root, run })).toBe(0);
+    expect(run.mock.calls[0].slice(0, 2)).toEqual(['pnpm', ['--filter', '@bike4mind/client', 'test:integration', '--shard=2/2']]);
+  });
   it('rejects executable shard strings before invoking a command', async () => {
     await expect(runRelated({ script: 'test', shard: '--shard=1/3;echo bad' })).rejects.toThrow('invalid shard');
+    await expect(runRelated({ script: 'test:integration', shard: '--shard=3/2' })).rejects.toThrow('invalid shard');
   });
   it('probes the opposite lane before skipping an empty selection and closes both contexts', async () => {
     const file = 'apps/client/app/hooks/useDebouncedValue.ts';
@@ -262,6 +268,7 @@ describe('related CI workflow guard', () => {
     }
     expect(ci).toContain('run: pnpm --recursive --if-present --workspace-concurrency=1 run test:repo');
     expect(ci).toContain('SHARD_ARGS: ${{ matrix.shard.args }}');
+    expect(ci).toContain('SHARD_ARGS: ${{ matrix.shard.integration-args }}');
   });
 });
 

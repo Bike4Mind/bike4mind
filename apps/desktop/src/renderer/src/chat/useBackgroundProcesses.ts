@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BackgroundProcessInfo, ChatMoveToBackgroundResult } from '@shared/chat';
+import { hostChat } from '../host/hostChat';
 import { useSessionEvents } from '../host/useSessionEvents';
 
 /** Per process, in the panel. Live output is a view, not a record - main holds the real buffer. */
@@ -84,7 +85,10 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
 
   const stop = useCallback(
     (processId: string) => {
-      if (sessionId) void window.b4m.chat.stopBackgroundProcess(sessionId, processId);
+      if (!sessionId) return;
+      hostChat
+        .stopBackgroundProcess(sessionId, processId)
+        .catch(error => console.warn('Could not stop the background process', error));
     },
     [sessionId]
   );

@@ -12,7 +12,7 @@ export const GithubManagerAgent = (config?: ServerAgentConfig): ServerAgentDefin
     name: 'github_manager',
     description:
       'GitHub operations (issues, pull requests, code search, branches, workflows, reviews). ALWAYS delegate GitHub requests to this agent — you do not have direct access to these tools',
-    model: config?.model ?? ChatModels.CLAUDE_4_6_SONNET_BEDROCK,
+    model: config?.model ?? ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT4_1],
     defaultThoroughness: config?.defaultThoroughness ?? 'medium',
     maxIterations: { quick: 3, medium: 8, very_thorough: 15 },

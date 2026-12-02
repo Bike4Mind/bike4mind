@@ -1,7 +1,6 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +16,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +33,7 @@ import com.bike4mind.app.R
 import com.bike4mind.kit.networking.UpgradeRequiredException
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,22 +44,34 @@ data class SessionListState(
     val sessions: List<SessionSummary> = emptyList(),
     val nextCursor: String? = null,
     val loading: Boolean = false,
+    /** A load of the first page is in flight (a pull, or the first load); a next page is [loading] alone. */
+    val refreshing: Boolean = false,
     /** The server message of a failed load, if it sent one; the screen shows a generic one otherwise. */
     val error: String? = null,
     val loadFailed: Boolean = false,
     /** The user's default model from client-config; null until it loads (or when it could not). */
     val defaultModel: String? = null,
+    /** `features.artifacts` from client-config; false until it loads, so the entry never shows for a disabled feature. */
+    val artifactsEnabled: Boolean = false,
 )
 
 class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
     private val mutableState = MutableStateFlow(SessionListState())
     val state: StateFlow<SessionListState> = mutableState.asStateFlow()
 
+    private var configLoaded = false
+    private var configJob: Job? = null
+
     init {
         refresh()
-        viewModelScope.launch {
-            val model = try {
-                graph.clientConfig().models.defaultId
+    }
+
+    /** Client-config drives the Artifacts entry and the default model; refetched by [refresh] until one load succeeds. */
+    private fun loadConfig() {
+        if (configLoaded || configJob?.isActive == true) return
+        configJob = viewModelScope.launch {
+            val config = try {
+                graph.clientConfig()
             } catch (upgrade: UpgradeRequiredException) {
                 null
             } catch (cancelled: CancellationException) {
@@ -66,11 +79,15 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
             } catch (failure: Exception) {
                 null
             }
-            mutableState.update { it.copy(defaultModel = model) }
+            configLoaded = config != null
+            mutableState.update { it.copy(defaultModel = config?.models?.defaultId, artifactsEnabled = config?.features?.artifacts == true) }
         }
     }
 
-    fun refresh() = load(cursor = null)
+    fun refresh() {
+        loadConfig()
+        load(cursor = null)
+    }
 
     fun loadMore() {
         val cursor = state.value.nextCursor ?: return
@@ -79,7 +96,7 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun load(cursor: String?) {
         if (state.value.loading) return
-        mutableState.update { it.copy(loading = true, error = null, loadFailed = false) }
+        mutableState.update { it.copy(loading = true, refreshing = cursor == null, error = null, loadFailed = false) }
         viewModelScope.launch {
             try {
                 val page = graph.sessions.list(cursor)
@@ -88,14 +105,15 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
                         sessions = if (cursor == null) page.sessions else it.sessions + page.sessions,
                         nextCursor = page.nextCursor,
                         loading = false,
+                        refreshing = false,
                     )
                 }
             } catch (upgrade: UpgradeRequiredException) {
-                mutableState.update { it.copy(loading = false) }
+                mutableState.update { it.copy(loading = false, refreshing = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mutableState.update { it.copy(loading = false, error = failure.message, loadFailed = true) }
+                mutableState.update { it.copy(loading = false, refreshing = false, error = failure.message, loadFailed = true) }
             }
         }
     }
@@ -109,6 +127,7 @@ fun SessionListScreen(
     onNewChat: () -> Unit,
     onOpenBrief: () -> Unit,
     onOpenStudio: () -> Unit,
+    onOpenArtifacts: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     // Scoped by AppRoot's ScreenScope: a sign-out clears it, so the next account never sees this list.
@@ -121,8 +140,10 @@ fun SessionListScreen(
                 title = { Text(stringResource(R.string.sessions_title)) },
                 actions = {
                     TextButton(onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn")) { Text(stringResource(R.string.sessions_brief)) }
+                    if (state.artifactsEnabled) {
+                        TextButton(onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn")) { Text(stringResource(R.string.sessions_artifacts)) }
+                    }
                     TextButton(onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn")) { Text(stringResource(R.string.sessions_studio)) }
-                    TextButton(onClick = model::refresh) { Text(stringResource(R.string.action_refresh)) }
                     TextButton(onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn")) { Text(stringResource(R.string.sessions_settings)) }
                 },
             )
@@ -131,7 +152,12 @@ fun SessionListScreen(
             ExtendedFloatingActionButton(onClick = onNewChat, modifier = Modifier.testTag("sessions-new-conversation-btn")) { Text(stringResource(R.string.sessions_new_chat)) }
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // An empty list shows the centered spinner below instead of the pull indicator.
+        PullToRefreshBox(
+            isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
+            onRefresh = model::refresh,
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("sessions-pull-refresh"),
+        ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {
                 item(key = "pending-shares") { PendingShares(graph) }
                 state.defaultModel?.let { defaultModel ->

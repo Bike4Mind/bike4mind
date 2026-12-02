@@ -3,7 +3,7 @@ import {
   deleteRetiredPublishedIndex,
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
-import { assertPublicationPublicLink } from '@server/services/publish/organizationPolicy';
+import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -25,6 +25,9 @@ import {
   ALLOWED_MIME_EXACT,
   ArtifactTypeSchema,
   SLUG_OWNED_BY_OTHER,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
   normalizePublishTags,
   type ArtifactFile,
   type PublishResult,
@@ -112,6 +115,14 @@ const LEGACY_UNCODED = new Set<string>([
   PUBLISH_BUNDLE_ERROR_CODES.validationFailed,
 ]);
 
+// Organization policy refusals (organizationPolicy.ts) go to the shared error handler, whose body keeps
+// `errorCode` like every other route's, so the CLI shows the policy message rather than a key-scope hint.
+const SHARED_HANDLER_CODES = new Set<string>([
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
+  BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+]);
+
 /**
  * Maps an error thrown by this file's services to the legacy `{ error, code?, details?, violations? }`
  * response, or null for anything else (rate limits, organization policy, unexpected failures), which
@@ -124,7 +135,7 @@ export function toLegacyPublishErrorResponse(err: unknown): { status: number; bo
     details?: unknown;
     violations?: unknown;
   };
-  if (typeof errorCode !== 'string') return null;
+  if (typeof errorCode !== 'string' || SHARED_HANDLER_CODES.has(errorCode)) return null;
   return {
     status: err.statusCode,
     body: {
@@ -230,6 +241,7 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
   baseSha256Index?: string;
   /** Stored files copied in server-side at finalize, checked through `resolve` here and again there. */
   fileSources?: { resolve: PublishFileSourceResolver; entries: Array<{ path: string; fileId: string }> };
+  credential?: PublicationCredential;
 }
 
 /**
@@ -237,7 +249,7 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  * uploaded file. `keep` and `fileSources` entries get no upload target; finalize fills them in.
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
-  const { user, logger, keep = [], baseSha256Index, fileSources, ...body } = input;
+  const { user, logger, credential, keep = [], baseSha256Index, fileSources, ...body } = input;
   const sources = fileSources?.entries ?? [];
   const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
 
@@ -260,7 +272,6 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
 
   await assertScope(user, body.tier, body.scopeId);
   const viz = assertVisibility(body.tier, body.visibility);
-  if (viz.visibility === 'public') await assertPublicationPublicLink(body);
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -278,6 +289,8 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   if (existing && !mayRepublishSlug(existing.ownerId, user)) {
     throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
   }
+  if (viz.visibility === 'public')
+    await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
   // Early answer for a stale base; finalize checks again against the record it overwrites.
   if ((baseSha256Index !== undefined || keep.length > 0) && existing?.sha256Index !== baseSha256Index) {
@@ -435,11 +448,13 @@ export interface FinalizeBundleInput {
   draftId: string;
   /** Needed to finalize a draft with `fileSources`; the v1 finalize route passes it. */
   resolveFileSource?: PublishFileSourceResolver;
+  /** Judged per request: the draft never records how it was created. */
+  credential?: PublicationCredential;
 }
 
 /** Promotes a draft to its canonical key, upserts the PublishedArtifact record, and returns the page identity. */
 export async function finalizeBundle(input: FinalizeBundleInput): Promise<PublishResult> {
-  const { user, logger, draftId, resolveFileSource } = input;
+  const { user, logger, draftId, resolveFileSource, credential } = input;
   if (!UUID_V4.test(draftId)) {
     throw new BadRequestError('Invalid draftId format', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId });
   }
@@ -471,7 +486,6 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       errorCode: PUBLISH_BUNDLE_ERROR_CODES.draftVisibilityInvalid,
     });
   }
-  if (manifest.visibility === 'public') await assertPublicationPublicLink(manifest);
 
   // 3. Previous version (overwrite-in-place forensics). Read before the files so a stale base fails first.
   const previous = await PublishedArtifact.findOne({
@@ -503,8 +517,10 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   if (previous && !mayRepublishSlug(previous.ownerId, user)) {
     throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
   }
-  if (previous?.shareTokens?.length && liveShareTokens(previous).length > 0)
-    await assertPublicationPublicLink(manifest);
+  // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
+  // with live share links is publicly reachable whatever its visibility, so it is checked too.
+  if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
+    await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives

@@ -238,18 +238,14 @@ describe('atlasVectorSearch includeText', () => {
 
 describe('isAtlasVectorSearchAvailable', () => {
   const savedSelfHost = process.env.B4M_SELF_HOST;
-  const savedDocumentDb = process.env.USE_DOCUMENTDB_COMPATIBILITY;
   const both = { vectorSearch: vi.fn(), getAtlasIndexStatus: vi.fn() };
 
   beforeEach(() => {
     delete process.env.B4M_SELF_HOST;
-    delete process.env.USE_DOCUMENTDB_COMPATIBILITY;
   });
   afterEach(() => {
     if (savedSelfHost === undefined) delete process.env.B4M_SELF_HOST;
     else process.env.B4M_SELF_HOST = savedSelfHost;
-    if (savedDocumentDb === undefined) delete process.env.USE_DOCUMENTDB_COMPATIBILITY;
-    else process.env.USE_DOCUMENTDB_COMPATIBILITY = savedDocumentDb;
   });
 
   it('is true on Atlas with both ANN methods present', () => {

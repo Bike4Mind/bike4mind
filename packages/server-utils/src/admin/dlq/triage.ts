@@ -10,6 +10,7 @@ import { adminAiSuggestionRepository, adminSettingsRepository, dlqFailureReposit
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { getDlqByLabel, getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { resolveConsumerLogs, settleWithinBudget } from '@bike4mind/server-utils/utils/dlqConsumerLogs';
 import { getAdminAiClassReadiness } from '../ai/readiness';
 import { recordAdminAiAttempt } from '../ai/telemetry';
 import { DLQ_TRIAGE_POLICY_VERSION, recommendDlqAction } from './triagePolicy';
@@ -74,6 +75,27 @@ export async function visibleDlqSuggestion(
   return suggestion;
 }
 
+// Misses are routine: one logFallbackDeadline is shared across an alarm batch (dlqTriage.ts), so
+// later messages start with no budget. The lines below are local-only, since minLevel never leaves
+// 'info' on a deployed stage; the evidence record's runningCommit 'unknown' is the durable signal.
+async function runningConsumerCommit(sourceQueueUrl: string | null | undefined, failedAt: Date, deadline?: number) {
+  if (!sourceQueueUrl) return undefined;
+  const budgetMs = deadline === undefined ? 500 : Math.min(500, deadline - Date.now());
+  if (budgetMs <= 0) {
+    Logger.debug('[DLQ Triage] No time left to resolve the running consumer commit');
+    return undefined;
+  }
+  const [logs] = await settleWithinBudget([resolveConsumerLogs(sourceQueueUrl)], budgetMs).catch(error => {
+    Logger.debug('[DLQ Triage] Could not resolve the running consumer commit', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return [];
+  });
+  // A cached read from before the failure may predate a deploy, so it cannot say what is running now.
+  if (!logs || logs.resolvedAt < failedAt.getTime()) return undefined;
+  return logs.consumerCommit;
+}
+
 export async function triageDlqMessage(
   queueLabel: string,
   messageId: string,
@@ -132,6 +154,9 @@ export async function triageDlqMessage(
     ...facts,
     failure,
     owner: entry.owner,
+    runningCommit: failure
+      ? await runningConsumerCommit(facts.sourceQueueUrl, failure.failedAt, facts.logFallbackDeadline)
+      : undefined,
     logFallback: failure
       ? { status: 'not-needed', sampledEvents: 0 }
       : await sampleDlqConsumerLogs(facts.sourceQueueUrl, messageId, facts.sentTimestamp, facts.logFallbackDeadline),

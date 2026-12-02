@@ -249,7 +249,7 @@ export interface WorkspaceTurnContext extends WorkspaceSessionSettingsContext {
 
 /** A turn's answer written without a model. `replies` must hold at least one slot. */
 export type WorkspaceTurnReply = Required<Pick<IChatHistoryItem, 'replies'>> &
-  Pick<IChatHistoryItem, 'structuredReplies' | 'toolResults' | 'uiSideEffects'>;
+  Pick<IChatHistoryItem, 'structuredReplies' | 'toolResults' | 'uiSideEffects' | 'deepResearchState'>;
 
 export interface WorkspaceSessionSettingsEntry {
   ownedFields: readonly SurfaceOwnableSessionField[];

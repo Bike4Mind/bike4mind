@@ -72,7 +72,6 @@ export const DEFAULT_LAMBDA_ENVIRONMENT = {
   APP_NAME: process.env.APP_NAME || '',
   WEBSITE_URL: process.env.WEBSITE_URL || '',
   PLATFORM_EMAIL_DOMAIN: process.env.PLATFORM_EMAIL_DOMAIN || '',
-  USE_DOCUMENTDB_COMPATIBILITY: process.env.USE_DOCUMENTDB_COMPATIBILITY || '',
   // Account-tied Stripe price ids, externalized for open-core (issue #9306). `next build`
   // inlines the NEXT_PUBLIC_* values into the client bundle, but the Stripe fulfillment
   // handlers run as standalone event-bus Lambdas (infra/eventBus.ts) that read them from

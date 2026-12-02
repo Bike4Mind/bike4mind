@@ -9,5 +9,8 @@
  */
 export const SEND_REQUEST_TIMEOUT_MS = 60_000;
 
-/** Websocket connect-ticket mint. A rejection feeds react-use-websocket's getUrl retry/backoff. */
-export const WEBSOCKET_TICKET_TIMEOUT_MS = 10_000;
+/**
+ * Websocket connect-ticket mint. Must outlast a cold Next server start (observed up to ~16s)
+ * while staying well under the 60s server ceiling. A rejection feeds react-use-websocket's getUrl retry/backoff.
+ */
+export const WEBSOCKET_TICKET_TIMEOUT_MS = 20_000;

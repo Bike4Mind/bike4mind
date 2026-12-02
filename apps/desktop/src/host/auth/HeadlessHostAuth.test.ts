@@ -143,7 +143,11 @@ describe('createHeadlessHostAuth', () => {
     expect(auth.getApiClient()).toBeNull();
 
     approval.resolve(grant);
-    await vi.waitFor(() => expect(auth.status()).toEqual({ account: { userId: 'user-1', environmentUrl: HOSTED } }));
+    await vi.waitFor(() =>
+      expect(auth.status()).toEqual({
+        account: { userId: 'user-1', environmentUrl: HOSTED, email: 'rider@example.com' },
+      })
+    );
     expect(auth.getApiClient()).not.toBeNull();
     expect(auth.getState().storage).toBe(POSIX ? 'file-permissions' : 'unavailable');
 
@@ -204,7 +208,9 @@ describe('createHeadlessHostAuth', () => {
     const second = build(dataDirectory);
     await second.auth.initialize();
 
-    expect(second.auth.status()).toEqual({ account: { userId: 'user-1', environmentUrl: HOSTED } });
+    expect(second.auth.status()).toEqual({
+      account: { userId: 'user-1', environmentUrl: HOSTED, email: 'rider@example.com' },
+    });
     expect(second.device.initiateDeviceFlow).not.toHaveBeenCalled();
   });
 

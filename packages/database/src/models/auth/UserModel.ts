@@ -62,7 +62,6 @@ import { convertIds } from '../../utils/mongo';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
-import { executeFacetCompatible } from '../../utils/documentdb-compat';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
 import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
@@ -591,7 +590,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.existsOtherUserWithValue('username', username, excludeUserId);
   }
 
-  // A regex rather than .collation() for DocumentDB portability (see existsOtherUserWithValue).
+  // A regex rather than .collation(), for the reason given on existsOtherUserWithValue.
   // A null emailVerifiedAt is a legacy verified row from before the field was written.
   async existsVerifiedUserOnEmailDomain(domain: string, verifiedBefore: Date): Promise<boolean> {
     const normalized = domain.trim().toLowerCase();
@@ -607,9 +606,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return (await this.model.exists(filter)) !== null;
   }
 
-  // An anchored case-insensitive regex instead of .collation(): DocumentDB has no collation
-  // support (see documentdb-compat.ts), so this is the one form that matches the same rows on
-  // both engines. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
+  // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
+  // it into a collation lookup is a separate change. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
   private async existsOtherUserWithValue(
     field: 'email' | 'username',
     value: string,
@@ -1116,6 +1114,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     }));
   }
 
+  /** `lastCreditsPurchasedAt` per id (the purchase half of paid standing); ids that are not users are absent. */
+  async findCreditPurchaseStamps(ids: string[]): Promise<Map<string, Date | null>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return new Map();
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('lastCreditsPurchasedAt')
+      .lean();
+    return new Map(docs.map(doc => [String(doc._id), doc.lastCreditsPurchasedAt ?? null]));
+  }
+
   /** Who `ids` are and whether each is blocked, for the payment-risk linked-account checks. */
   async findLinkStatesByIds(ids: string[]): Promise<UserLinkState[]> {
     const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
@@ -1148,8 +1157,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { findSessionIdsByUserId: deps.findSessionIdsByUserId }
     );
 
-    // Execute with DocumentDB compatibility
-    const result = await executeFacetCompatible(this.model, pipeline, facetStages);
+    const result = await this.model.aggregate([...pipeline, { $facet: facetStages }] as unknown as PipelineStage[]);
 
     const totalCount = result[0]?.totalCount?.[0]?.count ?? 0;
     const totalPages = Math.ceil(totalCount / limit);
@@ -2504,6 +2512,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // security-relevant mutations (password reset, MFA change, OAuth unlink)
     // to invalidate every previously-issued token server-side.
     tokenVersion: { type: Number, default: 0 },
+    // Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts).
+    roleAssignmentVersion: { type: Number, select: false },
     // force password change on first login (admin-created users)
     forcePasswordChangeRequired: { type: Boolean, default: false },
 
@@ -3010,6 +3020,20 @@ UserSchema.index(
   { nextBlockBriefAt: 1 },
   { partialFilterExpression: { nextBlockBriefAt: { $type: 'date' } }, name: 'user_nextBlockBriefAt' }
 );
+// Serves the per-client sign-up counts and the admin users filter; partial because almost every user has no client.
+const SIGNUP_CLIENT_ID_INDEX_FILTER = { signupClientId: { $type: 'string' } } as const;
+UserSchema.index(
+  { signupClientId: 1, createdAt: -1 },
+  { partialFilterExpression: SIGNUP_CLIENT_ID_INDEX_FILTER, name: 'user_signupClientId_createdAt' }
+);
+
+/** Match on signupClientId that states the partial index's filter, which the planner needs to pick that index. */
+export const signupClientIdMatch = (value: string | { $in: string[] }) => ({
+  signupClientId: {
+    ...SIGNUP_CLIENT_ID_INDEX_FILTER.signupClientId,
+    ...(typeof value === 'string' ? { $eq: value } : value),
+  },
+});
 // platformEmailAddress index is already created by the 'unique: true' option in the schema definition
 UserSchema.index(
   { 'releasedPlatformEmailAddresses.address': 1 },

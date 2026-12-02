@@ -186,64 +186,33 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check for API files missing baseApi()
-        run: bash scripts/check-no-baseapi.sh
-
-      - name: Check v1 endpoints use the contract abstraction, non-v1 handlers are jwtOnly, and Function URL handlers are contract-routed
-        run: bash scripts/check-contract-gate.sh
-
-      - name: Check provider exception inventory does not grow
-        run: node scripts/check-provider-call-inventory.mjs
-
-      - name: Check user $lookup field projections
-        run: node scripts/check-user-lookup-projection.mjs
-
-      - name: Check tracked files against the overlay-literal allowlist
-        run: bash scripts/check-no-overlay-literals.sh
-
-      # Resolve what "added" means for the two ASCII checks below. Shared with the gitleaks range
-      # scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty means
-      # over-scan) lives in the script. Values arrive as env, never interpolated into the body.
-      - name: Resolve base for the ASCII checks
-        id: ascii-base
+      # Resolve what "added" means for the changed-lines checks below. Shared with the gitleaks
+      # range scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty
+      # means over-scan) lives in the script. Values arrive as env, never interpolated into the body.
+      - name: Resolve base for the changed-lines checks
+        id: guard-base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: echo "base=$(bash scripts/resolve-guard-base.sh)" >> "$GITHUB_OUTPUT"
 
-      # Mirrors the husky pre-commit guard so a `--no-verify` bypass is still caught.
-      - name: Check for raw control bytes in source files
-        run: bash scripts/check-no-control-bytes.sh --changed "$CONTROL_BYTES_BASE"
+      # The same script `pnpm verify` and the pre-push hook run. GUARD_HEAD is empty outside
+      # pull_request, which skips the migration-id check: on push the squash commit would make a
+      # long-lived PR's id look stale after it already passed. packages/scripts checks uniqueness.
+      - name: Run repo guards
+        run: bash scripts/repo-guards.sh --base "$GUARD_BASE" --head "$GUARD_HEAD"
         env:
-          CONTROL_BYTES_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # The other half of the ASCII-only rule. Scans ADDED lines only, so the pre-existing
-      # em-dashes in ~645 tracked files do not gate anything; same base resolution as above.
-      - name: Check for smart punctuation in added lines
-        run: bash scripts/check-no-smart-punctuation.sh --changed "$SMART_PUNCTUATION_BASE"
-        env:
-          SMART_PUNCTUATION_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # Added core migrations must carry a generator-made id (fresh UTC timestamp), so two PRs
-      # cannot pick the same one. PR-only: the PR head gives the real fork point, and on push the
-      # squash commit would make a long-lived PR's id look stale after it already passed here.
-      # The whole-directory uniqueness test in packages/scripts still runs on push.
-      - name: Check added core migration ids are generated
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-migration-ids.mjs --base "$MIGRATION_IDS_BASE" --head "$MIGRATION_IDS_HEAD"
-        env:
-          MIGRATION_IDS_BASE: ${{ steps.ascii-base.outputs.base }}
-          MIGRATION_IDS_HEAD: ${{ github.event.pull_request.head.sha }}
-
-      - name: Check deploy contract matches infra
-        run: python3 scripts/check-deploy-contract.py
-
-      - name: Check workflows pass values through env, not run-body interpolation
-        run: python3 scripts/check-no-run-interpolation.py
+          GUARD_BASE: ${{ steps.guard-base.outputs.base }}
+          GUARD_HEAD: ${{ github.event.pull_request.head.sha }}
+          # Real account IDs + brand domain live in CI config, not in the shipped
+          # script. Unset on a public fork, those two checks are skipped.
+          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
+          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
 
       # shellcheck and pyflakes stay off: the existing run bodies predate them. Bump the
       # version and checksum together (from the release's checksums.txt).
       - name: Lint workflows with actionlint
+        if: ${{ !cancelled() }}
         env:
           ACTIONLINT_VERSION: 1.7.7
           ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
@@ -255,41 +224,6 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -color
-
-      # ComposeIntegrationTests self-skips with a visible reason when docker is
-      # unavailable; the rest of the suite needs nothing but the stdlib.
-      - name: Run self-host production preflight tests
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_production_preflight.py' -v
-        env:
-          B4M_PREFLIGHT_COMPOSE_TESTS: '1'
-
-      - name: Test self-host backup and restore tool
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_backup.py' -v
-
-      - name: Run self-host chunk pipeline verifier tests
-        run: python3 -m unittest discover -s scripts -p 'test_verify_selfhost_chunk_pipeline.py' -v
-
-      - name: Test native OpenAPI drift check
-        run: python3 -m unittest discover -s scripts -p 'test_check_native_openapi_drift.py' -v
-
-      - name: Test Playwright install recovery
-        run: python3 -m unittest discover -s scripts -p 'test_install_playwright_chromium.py' -v
-
-      - name: Check for account-tied IDs in shippable code (open-core)
-        run: bash scripts/check-no-account-ids.sh
-        env:
-          # Real account IDs + brand domain live in CI config, not in the shipped
-          # script. Unset on a public fork → those two checks are skipped.
-          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
-          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
-
-      - name: Verify open-core snapshot export-ignore exclusions
-        run: |
-          if [ -f scripts/check-export-ignore.sh ]; then
-            bash scripts/check-export-ignore.sh
-          else
-            echo "check-export-ignore.sh absent (post-cut snapshot) — skipping"
-          fi
 
   # Blocking secret scan of the commits a change adds, so a `--no-verify` commit is still caught
   # before merge.
@@ -444,6 +378,7 @@ jobs:
 
       # Uncached on purpose: ESLint's cache keys on the linted file, not the core types the type-aware
       # b4m/no-raw-entity-response rule reads, and node_modules (cache dir included) is restored above.
+      # scripts/lint-ci.mjs runs it as two concurrent ESLint processes; see that file for the split.
       - name: Lint (errors only)
         run: pnpm lint:ci
 
@@ -512,23 +447,30 @@ jobs:
   #     point: vitest slices a hash-sorted list of the resolved file paths, so the
   #     legs tile the file set EXACTLY for any count - no hand-maintained bucket
   #     lists, and a newly added test file cannot land in two legs or in none. The
-  #     leg count is pinned by checkClientTestShards.test.ts.
+  #     leg count of every `--shard` set is pinned by checkClientTestShards.test.ts.
   #   - Integration lanes: a leg's `integration-filter` runs those packages' real-Mongo
   #     `*.e2e.test.ts` files (their `test:integration` script) on two workers, as a
   #     second step after the leg's own unit run. apps/client, apps/workers and
   #     packages/server-utils therefore each appear in two lanes; they are disjoint by
   #     construction (the unit lane excludes exactly the glob the integration lane
-  #     includes), so nothing runs twice and nothing is dropped. The integration lanes
-  #     ride on short unit legs instead of their own runners because each runner pays
-  #     ~2-3 min of fixed setup and runner slots are the queue's bottleneck.
-  #   - services-workers-integration: services, by far the heaviest remaining package
-  #     (test-file count and Mongo-backed setup cost), plus the apps/workers and
-  #     packages/server-utils integration lane.
+  #     includes), so nothing runs twice and nothing is dropped. The packages/server-utils
+  #     lane rides on its unit leg instead of a runner of its own, because each runner pays
+  #     ~1-3 min of fixed setup and runner slots are the queue's bottleneck.
+  #   - services, server-utils, scripts: one heavy unit suite each (services-core,
+  #     server-utils, scripts). A leg runs its packages one at a time (see the
+  #     workspace-concurrency note on the test step), each with the whole runner's pool, so
+  #     its runtime is the sum of its suites and two heavy suites never share a leg.
+  #     server-utils also carries its own integration lane.
+  #   - workers-integration: the apps/workers integration lane. It rode on the scripts leg,
+  #     which then ran both in series and set the matrix's floor; misc has no room either,
+  #     since its own unit run is uncached on exactly the core changes that select this lane.
+  #   - data 1/2, 2/2: packages/database and the small common package, both split by
+  #     `--shard=i/2` the same way as the client legs.
+  #   - client-integration 1/2, 2/2: the apps/client integration lane split by `--shard=i/2`,
+  #     with db-core on one leg's unit filter and core on the other's.
   #   - desktop: apps/desktop alone, the largest suite outside apps/client.
-  #   - data-client-integration, cli-workers: hand-grouped buckets of the
-  #     next-heaviest packages, the first also carrying the apps/client integration lane
-  #     and the second the workspace typecheck. Their packages run one at a time (see the
-  #     workspace-concurrency note on the test step), each with the whole runner's pool.
+  #   - cli-workers: a hand-grouped bucket of mid-sized packages, also carrying the
+  #     workspace typecheck.
   #   - misc: a NEGATION catch-all (every non-client package minus the ones
   #     explicitly placed above) instead of an explicit include list. This makes
   #     bucket coverage complete by construction: a package with a `test` script
@@ -631,13 +573,21 @@ jobs:
           # mongod ports, and createMongoServer's retry loop is the documented flake when too many
           # start at once. Same bare-token rule as `filter`.
           #
-          # apps/workers and packages/server-utils hold only a few integration files each; their
-          # unit lanes run in cli-workers and misc below.
-          - name: services-workers-integration
+          # One heavy suite per leg below: a leg's packages run in series, so two heavy suites in
+          # one leg make it the matrix's longest.
+          - name: services
             tier: medium
             filter: '--filter @bike4mind/services-core'
             workers: ''
-            integration-filter: '--filter @bike4mind/workers --filter @bike4mind/server-utils'
+          - name: server-utils
+            tier: medium
+            filter: '--filter @bike4mind/server-utils'
+            workers: ''
+            integration-filter: '--filter @bike4mind/server-utils'
+          - name: scripts
+            tier: medium
+            filter: '--filter @bike4mind/scripts'
+            workers: ''
           # apps/desktop has a leg of its own: 730+ files, 5-9 min on this runner, which made a
           # shared leg with cli and workers run 13-17 min with everything in series.
           - name: desktop
@@ -656,13 +606,44 @@ jobs:
             filter: '--filter @bike4mind/cli --filter @bike4mind/slack --filter @bike4mind/voice --filter @bike4mind/workers'
             workers: ''
             typecheck: 'true'
-          - name: data-client-integration
+          # packages/database's ~530 suites each boot a mongod (see TMPDIR on the test step) and ran
+          # 8-10 min alone. `args` reaches every package in the filter, so common is split too and
+          # the two legs must keep the same filter.
+          - name: data 1/2
             tier: medium
-            filter: '--filter @bike4mind/common --filter @bike4mind/database --filter @bike4mind/db-core --filter @bike4mind/core'
+            filter: '--filter @bike4mind/common --filter @bike4mind/database'
             workers: ''
-            # packages/database's ~160 suites each boot a mongod; see TMPDIR on the test step.
+            args: '--shard=1/2'
             tmpfs: 'true'
+          - name: data 2/2
+            tier: medium
+            filter: '--filter @bike4mind/common --filter @bike4mind/database'
+            workers: ''
+            args: '--shard=2/2'
+            tmpfs: 'true'
+          # `integration-args` is `args` for the integration lane, same bare-token rule. db-core and
+          # core (seconds each) are the unit `filter`s because checkClientTestShards.test.ts reads a
+          # block without one as no test leg at all.
+          - name: client-integration 1/2
+            tier: medium
+            filter: '--filter @bike4mind/db-core'
+            workers: ''
             integration-filter: '--filter @bike4mind/client'
+            integration-args: '--shard=1/2'
+          - name: client-integration 2/2
+            tier: medium
+            filter: '--filter @bike4mind/core'
+            workers: ''
+            integration-filter: '--filter @bike4mind/client'
+            integration-args: '--shard=2/2'
+          # apps/workers' integration lane; its unit lane is in cli-workers. observability (seconds) is
+          # the unit `filter` for the reason above, and workers depends on it, so it never starts this
+          # runner on its own. The DST verification step below is keyed on this leg's name.
+          - name: workers-integration
+            tier: medium
+            filter: '--filter @bike4mind/observability'
+            workers: ''
+            integration-filter: '--filter @bike4mind/workers'
           # The catch-all: every workspace package the buckets above do not name. A `filter`
           # value reaches the step as an env var and is split on whitespace into argv, so the
           # tokens here must be BARE. Quotes around a pattern are not shell quoting at this
@@ -670,7 +651,7 @@ jobs:
           # nothing. `!` needs no quoting either: history expansion is interactive-only.
           - name: misc
             tier: medium
-            filter: '--filter !@bike4mind/client --filter !@bike4mind/services-core --filter !@bike4mind/cli --filter !@bike4mind/slack --filter !@bike4mind/voice --filter !@bike4mind/desktop --filter !@bike4mind/workers --filter !@bike4mind/common --filter !@bike4mind/database --filter !@bike4mind/db-core --filter !@bike4mind/core'
+            filter: '--filter !@bike4mind/client --filter !@bike4mind/services-core --filter !@bike4mind/server-utils --filter !@bike4mind/scripts --filter !@bike4mind/cli --filter !@bike4mind/slack --filter !@bike4mind/voice --filter !@bike4mind/desktop --filter !@bike4mind/workers --filter !@bike4mind/common --filter !@bike4mind/database --filter !@bike4mind/db-core --filter !@bike4mind/core --filter !@bike4mind/observability'
             workers: ''
 
     steps:
@@ -817,9 +798,9 @@ jobs:
         run: echo "SHARD_START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
 
       # The unit `test` script; the real-Mongo `test:integration` lanes run in their own step
-      # below. `matrix.shard.args` is set only on the three client unit legs, where it carries
-      # `--shard=i/3`. It reaches vitest through turbo's own `--` (turbo then runs
-      # `pnpm run test --shard=i/3`, with no separator), never through a pnpm `--`: see the
+      # below. `matrix.shard.args` is set only on the client and data unit legs, where it carries
+      # `--shard=i/N`. It reaches vitest through turbo's own `--` (turbo then runs
+      # `pnpm run test --shard=i/N`, with no separator), never through a pnpm `--`: see the
       # matrix entries above for why that is load-bearing. Turbo hashes the args, so each shard
       # index has its own cache entry, and the file set it covers is a function of the hashed inputs.
       #
@@ -839,7 +820,7 @@ jobs:
           # disk that phase alone ran 5x long while CPU-bound import time did not move, and the
           # lane's timeouts followed it. mongodb-memory-server puts dbPath under os.tmpdir().
           # Scoped to the real-Mongo runs (the integration lane step below, plus `tmpfs: 'true'`,
-          # the data leg's packages/database suites) because unit suites write and exec scripts
+          # the data legs' packages/database suites) because unit suites write and exec scripts
           # under the tmpdir, and an empty value falls back to /tmp.
           TMPDIR: ${{ matrix.shard.tmpfs == 'true' && '/dev/shm' || '' }}
           SHARD_NAME: ${{ matrix.shard.name }}
@@ -890,7 +871,8 @@ jobs:
       # The leg's real-Mongo lane, from `integration-filter` (see the matrix). A step of its own
       # so its log and timing stay apart from the unit run; `!cancelled()` so a red unit run still
       # reports this lane, gated on codegen so a broken setup does not pile a second failure on.
-      # Same empty-match guard and one-package-at-a-time rule as the step above.
+      # Same empty-match guard, one-package-at-a-time rule and shard-args path as the step above,
+      # with `matrix.shard.integration-args` as the args.
       - name: Run integration lane (${{ matrix.shard.name }})
         if: ${{ !cancelled() && steps.select.outputs.integration-filter != '' && steps.codegen.outcome == 'success' }}
         env:
@@ -902,10 +884,12 @@ jobs:
           SHARD_FILTER: ${{ matrix.shard.integration-filter }}
           SELECTED_FILTER: ${{ steps.select.outputs.integration-filter }}
           SHARD_SCRIPT: 'test:integration'
+          SHARD_ARGS: ${{ matrix.shard.integration-args }}
           CLIENT_RELATED: ${{ steps.select.outputs.client-related }}
         run: |
           read -ra shard_filter_args <<< "$SHARD_FILTER"
           read -ra filter_args <<< "$SELECTED_FILTER"
+          read -ra script_args <<< "$SHARD_ARGS"
           matched=$(pnpm --recursive "${shard_filter_args[@]}" ls --depth -1 --parseable | grep -cvxF "$PWD" || true)
           echo "${SHARD_NAME} integration lane matches ${matched} package(s)"
           if [ "$matched" -eq 0 ]; then
@@ -918,14 +902,14 @@ jobs:
           fi
           node scripts/turbo-test-cache.mjs context "$SHARD_SCRIPT" "${filter_args[@]}"
           status=0
-          pnpm exec turbo run "$SHARD_SCRIPT" "${filter_args[@]}" --only --concurrency=1 --continue=always --env-mode=loose --ui=stream --cache-dir=.turbo/cache --summarize --output-logs=new-only || status=$?
+          pnpm exec turbo run "$SHARD_SCRIPT" "${filter_args[@]}" --only --concurrency=1 --continue=always --env-mode=loose --ui=stream --cache-dir=.turbo/cache --summarize --output-logs=new-only -- "${script_args[@]}" || status=$?
           node scripts/turbo-test-cache.mjs report .turbo/runs
           exit "$status"
 
       # The scheduler suite is a unit test, so it runs under `test` (the integration lane collects
       # only *.e2e.test.ts). It sets TZ itself at runtime; this step's TZ is for the retention file.
       - name: Verify telemetry retention and worker scheduling across DST
-        if: matrix.shard.name == 'services-workers-integration' && steps.select.outputs.integration-filter != ''
+        if: matrix.shard.name == 'workers-integration' && steps.select.outputs.integration-filter != ''
         env:
           TZ: America/New_York
           VITEST_MAX_WORKERS: '2'

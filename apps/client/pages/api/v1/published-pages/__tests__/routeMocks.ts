@@ -47,10 +47,15 @@ export const TEST_USER = { id: 'user-1', name: 'Ada', username: 'ada', isAdmin: 
 /** Runs a route handler with a mocked request as the test user; `query` carries path params and query string. */
 export async function callRoute(
   handler: unknown,
-  init: { method: string; query?: Record<string, string>; body?: Record<string, unknown> }
+  init: {
+    method: string;
+    query?: Record<string, string>;
+    body?: Record<string, unknown>;
+    apiKeyInfo?: Record<string, unknown>;
+  }
 ) {
   const { req, res } = createMocks({ method: init.method as 'GET', query: init.query, body: init.body });
-  Object.assign(req, { user: TEST_USER, logger: { info: () => {}, warn: () => {} } });
+  Object.assign(req, { user: TEST_USER, logger: { info: () => {}, warn: () => {} }, apiKeyInfo: init.apiKeyInfo });
   await (handler as (req: unknown, res: unknown) => Promise<void>)(req, res);
   const text = res._getData();
   return {
