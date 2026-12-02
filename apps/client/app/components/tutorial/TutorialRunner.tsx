@@ -31,6 +31,9 @@ export const LEFT_NOTICE =
 export const CHANGED_NOTICE = 'This tutorial was updated since you started it. Start it again from the beginning.';
 export const LANDED_EARLIER_NOTICE =
   'That step needs the page set up first, so the tutorial picks up at the step that does it.';
+// Raised as the card docks, and on a phone the card spans the bottom edge, where the Toaster's default spot covers
+// its buttons. The tour-time add toast in Files/Browser/Content.tsx goes to the top for the same reason.
+export const LANDED_EARLIER_TOAST = { position: 'top-center' } as const;
 export const PAUSED_NOTICE = 'Tutorial paused. Pick it up from the Tutorials panel.';
 export const JUMP_FAILED_NOTICE = "Couldn't move to that step - please try again.";
 export const SKIP_FAILED_NOTICE = "Couldn't skip that step - please try again.";
@@ -306,7 +309,7 @@ export function TutorialRunner({
         if (landing !== current.stepId) clearStalePrompt(script, sessionId);
         store.getState().goTo(landing);
         report(landing, 'in_progress');
-        if (landing !== jump.stepId) toast(LANDED_EARLIER_NOTICE);
+        if (landing !== jump.stepId) toast(LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST);
       } catch (error) {
         if (!isCurrent()) return;
         const change = moduleChangeOf(error);
