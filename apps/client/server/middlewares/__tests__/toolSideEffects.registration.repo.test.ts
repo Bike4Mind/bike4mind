@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const REGISTRATION_IMPORT =
   /^import '@bike4mind\/server-utils\/lib\/toolSideEffects\/registerContributedToolSideEffects';$/m;
 const repoRoot = join(__dirname, '..', '..', '..', '..', '..');
-const GATE_USE = /\b(classifyToolPermission\(|new ServerSubagentOrchestrator\()/;
+const GATE_USE = /\b(classifyToolPermission\(|getToolSideEffects\(|new ServerSubagentOrchestrator\()/;
 
 function trackedSources(dir: string): string[] {
   return execFileSync('git', ['ls-files', '-z', dir], { cwd: repoRoot, encoding: 'utf8' })
@@ -15,11 +15,13 @@ function trackedSources(dir: string): string[] {
 }
 
 // Registration is per process, so the agent executor entrypoint registers for everything it runs,
-// including the service modules below that build the subagent gate. A file here that is not
+// including the service modules below that build the subagent gate. generateAndSend.ts filters core
+// tools only, at module load, so its process needs no import. A file here that is not
 // listed is a new host: decide whether its process needs the import, then list it.
 const KNOWN_GATE_FILES = [
   'apps/workers/src/queueHandlers/agentExecutor.ts',
   'apps/workers/src/queueHandlers/agentExecutorUtils/toolPermissions.ts',
+  'b4m-core/services/src/agentProactiveMessagingService/generateAndSend.ts',
   'b4m-core/services/src/llm/agents/ServerSubagentOrchestrator.ts',
   'b4m-core/services/src/llm/tools/implementation/coordinateTask.ts',
   'b4m-core/services/src/llm/tools/implementation/delegateToAgent.ts',
