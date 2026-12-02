@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
+import { getWorkspaceSurface, OPTI_SURFACE } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   user: { currentUser: { id: 'user-1', tags: [] as string[] }, isAdmin: false } as Record<string, unknown>,
@@ -19,12 +20,18 @@ vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({
 
 import { useHideableWorkspaces, useWorkspaceTargets } from './useWorkspaceTargets';
 
+const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement ?? '';
+
 const ids = (surfaces: { id: string | null }[]) => surfaces.map(surface => surface.id);
 
 describe('useWorkspaceTargets', () => {
+  it('reads the entitlement from the real registry', () => {
+    expect(WORKSPACE_ENTITLEMENT).not.toBe('');
+  });
+
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
-    h.entitlements = ['optihashi:pro'];
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [{ path: '/opti' }];
   });
 
@@ -89,7 +96,7 @@ describe('useWorkspaceTargets', () => {
 describe('useWorkspaceTargets with a hidden workspace', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [], preferences: { hiddenSurfaces: ['opti'] } }, isAdmin: false };
-    h.entitlements = ['optihashi:pro'];
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [{ path: '/opti' }];
   });
 
@@ -119,7 +126,7 @@ describe('useWorkspaceTargets with a hidden workspace', () => {
 describe('useHideableWorkspaces', () => {
   beforeEach(() => {
     h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
-    h.entitlements = ['optihashi:pro'];
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [{ path: '/opti' }];
   });
 
@@ -138,7 +145,7 @@ describe('useHideableWorkspaces', () => {
   it('lists nothing without access or without the route', () => {
     h.entitlements = ['base'];
     expect(renderHook(() => useHideableWorkspaces()).result.current).toEqual([]);
-    h.entitlements = ['optihashi:pro'];
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [];
     expect(renderHook(() => useHideableWorkspaces()).result.current).toEqual([]);
   });

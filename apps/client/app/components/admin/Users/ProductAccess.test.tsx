@@ -4,7 +4,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import ProductAccess from './ProductAccess';
-import type { IUserDocument } from '@bike4mind/common';
+import { getWorkspaceSurface, OPTI_SURFACE, type IUserDocument } from '@bike4mind/common';
+
+const KEY = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement ?? '';
 
 const mockProductAccess = vi.fn();
 
@@ -44,49 +46,49 @@ describe('ProductAccess', () => {
     // Server resolver hasn't caught up (row.sources empty), but the live formState has the tag:
     // the panel must reflect the live grant immediately.
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: false, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: false, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
     render(<ProductAccess user={makeUser(['opti'])} onFieldChange={vi.fn()} />, { wrapper: TestWrapper });
     expect(screen.getByText('Held')).toBeInTheDocument();
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Revoke (opti)');
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Revoke (opti)');
   });
 
   it('shows Grant + None when the live user lacks the grant tag', () => {
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: false, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: false, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
     render(<ProductAccess user={makeUser([])} onFieldChange={vi.fn()} />, { wrapper: TestWrapper });
     expect(screen.getByText('None')).toBeInTheDocument();
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Grant (opti)');
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Grant (opti)');
   });
 
   it('staging a Grant calls onFieldChange with the tag appended (single batched-save source of truth)', () => {
     const onFieldChange = vi.fn();
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: false, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: false, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
     render(<ProductAccess user={makeUser(['existing-tag'])} onFieldChange={onFieldChange} />, { wrapper: TestWrapper });
-    fireEvent.click(screen.getByTestId('product-access-toggle-optihashi:pro'));
+    fireEvent.click(screen.getByTestId(`product-access-toggle-${KEY}`));
     expect(onFieldChange).toHaveBeenCalledWith('tags', ['existing-tag', 'opti']);
   });
 
   it('staging a Revoke removes the tag case-insensitively', () => {
     const onFieldChange = vi.fn();
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: true, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
     render(<ProductAccess user={makeUser(['Opti', 'keep-me'])} onFieldChange={onFieldChange} />, {
       wrapper: TestWrapper,
     });
-    fireEvent.click(screen.getByTestId('product-access-toggle-optihashi:pro'));
+    fireEvent.click(screen.getByTestId(`product-access-toggle-${KEY}`));
     expect(onFieldChange).toHaveBeenCalledWith('tags', ['keep-me']);
   });
 
@@ -95,13 +97,13 @@ describe('ProductAccess', () => {
     // Server row shows not-granted (stale), but the live user already has 'Opti'. The live
     // derivation renders Revoke, so clicking removes it - the duplicate-add path is never reached.
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: false, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: false, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
     render(<ProductAccess user={makeUser(['Opti'])} onFieldChange={onFieldChange} />, { wrapper: TestWrapper });
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Revoke (opti)');
-    fireEvent.click(screen.getByTestId('product-access-toggle-optihashi:pro'));
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Revoke (opti)');
+    fireEvent.click(screen.getByTestId(`product-access-toggle-${KEY}`));
     expect(onFieldChange).toHaveBeenCalledWith('tags', []);
   });
 
@@ -110,7 +112,7 @@ describe('ProductAccess', () => {
       data: {
         entitlements: [
           {
-            key: 'optihashi:pro',
+            key: `${KEY}`,
             held: true,
             grantTag: 'opti',
             sources: [
@@ -129,30 +131,30 @@ describe('ProductAccess', () => {
     expect(screen.getByText('Email domain')).toBeInTheDocument();
     expect(screen.getByText('Super Admin')).toBeInTheDocument();
     // No tag grant on the live user -> button offers to Grant.
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Grant (opti)');
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Grant (opti)');
   });
 
   it('counts a 1:1 key-name tag as a live source, not only the mapped grant tag', () => {
-    // A user tagged with the key name itself (`optihashi:pro`) holds the key through the
+    // A user tagged with the key name itself (the registry key) holds the key through the
     // 1:1 pass-through even though the comp grant tag (`opti`) is absent; the panel must
     // show it as held with a Tag source, and the implied row must follow from it.
     mockProductAccess.mockReturnValue({
       data: {
         entitlements: [
-          { key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [{ type: 'tag', detail: 'optihashi:pro' }] },
+          { key: `${KEY}`, held: true, grantTag: 'opti', sources: [{ type: 'tag', detail: `${KEY}` }] },
           {
             key: 'questmaster:pro',
             held: true,
             grantTag: 'questmaster-pro',
-            sources: [{ type: 'implied', detail: 'optihashi:pro' }],
+            sources: [{ type: 'implied', detail: `${KEY}` }],
           },
         ],
       },
       isLoading: false,
       error: null,
     });
-    render(<ProductAccess user={makeUser(['optihashi:pro'])} onFieldChange={vi.fn()} />, { wrapper: TestWrapper });
-    expect(screen.getByTestId('product-access-source-optihashi:pro-tag')).toHaveTextContent('Tag');
+    render(<ProductAccess user={makeUser([`${KEY}`])} onFieldChange={vi.fn()} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId(`product-access-source-${KEY}-tag`)).toHaveTextContent('Tag');
     expect(screen.getByTestId('product-access-source-questmaster:pro-implied')).toHaveTextContent('Implied');
     expect(screen.getAllByText('Held')).toHaveLength(2);
   });
@@ -162,7 +164,7 @@ describe('ProductAccess', () => {
       data: {
         entitlements: [
           {
-            key: 'optihashi:pro',
+            key: `${KEY}`,
             held: true,
             grantTag: 'opti',
             sources: [{ type: 'domain', detail: 'partner.example' }],
@@ -178,52 +180,50 @@ describe('ProductAccess', () => {
 
   it('warns that revoking the comp tag will not remove access when a second tag also grants the key', () => {
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: true, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
-    render(<ProductAccess user={makeUser(['opti', 'optihashi:pro'])} onFieldChange={vi.fn()} />, {
+    render(<ProductAccess user={makeUser(['opti', `${KEY}`])} onFieldChange={vi.fn()} />, {
       wrapper: TestWrapper,
     });
     // The button removes only the comp tag; the 1:1 tag keeps the row held, so say so.
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Revoke (opti)');
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Revoke (opti)');
     expect(
-      screen.getByText(/Also granted via tag optihashi:pro - revoking the opti tag alone will not remove access/)
+      screen.getByText(new RegExp(`Also granted via tag ${KEY} - revoking the opti tag alone will not remove access`))
     ).toBeInTheDocument();
   });
 
   it('reads Held via the 1:1 tag with a Grant button and no revoke-only warning', () => {
     const onFieldChange = vi.fn();
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: true, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
-    render(<ProductAccess user={makeUser(['optihashi:pro'])} onFieldChange={onFieldChange} />, {
+    render(<ProductAccess user={makeUser([`${KEY}`])} onFieldChange={onFieldChange} />, {
       wrapper: TestWrapper,
     });
     // No comp tag -> the button offers to add it, and nothing claims revoking a tag is the remedy.
-    expect(screen.getByTestId('product-access-toggle-optihashi:pro')).toHaveTextContent('Grant (opti)');
+    expect(screen.getByTestId(`product-access-toggle-${KEY}`)).toHaveTextContent('Grant (opti)');
     expect(screen.queryByText(/revoking the/)).not.toBeInTheDocument();
-    expect(screen.getByTestId('product-access-tag-hint-optihashi:pro')).toHaveTextContent(
-      'Held via tag optihashi:pro.'
-    );
+    expect(screen.getByTestId(`product-access-tag-hint-${KEY}`)).toHaveTextContent(`Held via tag ${KEY}.`);
     expect(screen.getByText('Held')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('product-access-toggle-optihashi:pro'));
-    expect(onFieldChange).toHaveBeenCalledWith('tags', ['optihashi:pro', 'opti']);
+    fireEvent.click(screen.getByTestId(`product-access-toggle-${KEY}`));
+    expect(onFieldChange).toHaveBeenCalledWith('tags', [`${KEY}`, 'opti']);
   });
 
   it('disambiguates the source-chip testid when two tags grant the same key', () => {
     mockProductAccess.mockReturnValue({
-      data: { entitlements: [{ key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [] }] },
+      data: { entitlements: [{ key: `${KEY}`, held: true, grantTag: 'opti', sources: [] }] },
       isLoading: false,
       error: null,
     });
-    render(<ProductAccess user={makeUser(['opti', 'optihashi:pro'])} onFieldChange={vi.fn()} />, {
+    render(<ProductAccess user={makeUser(['opti', `${KEY}`])} onFieldChange={vi.fn()} />, {
       wrapper: TestWrapper,
     });
-    expect(screen.getByTestId('product-access-source-optihashi:pro-tag')).toHaveTextContent('Tag');
-    expect(screen.getByTestId('product-access-source-optihashi:pro-tag-2')).toHaveTextContent('Tag');
+    expect(screen.getByTestId(`product-access-source-${KEY}-tag`)).toHaveTextContent('Tag');
+    expect(screen.getByTestId(`product-access-source-${KEY}-tag-2`)).toHaveTextContent('Tag');
   });
 
   it('shows a read-only note (no grant control) for a key with no tag-based grant path', () => {
@@ -240,7 +240,7 @@ describe('ProductAccess', () => {
     const rows = (questmasterSources: { type: string; detail: string }[] = []) => ({
       data: {
         entitlements: [
-          { key: 'optihashi:pro', held: true, grantTag: 'opti', sources: [{ type: 'tag', detail: 'opti' }] },
+          { key: `${KEY}`, held: true, grantTag: 'opti', sources: [{ type: 'tag', detail: 'opti' }] },
           { key: 'questmaster:pro', held: true, grantTag: 'questmaster-pro', sources: questmasterSources },
         ],
       },
@@ -250,11 +250,11 @@ describe('ProductAccess', () => {
 
     it('renders the Implied chip and an implied-only hint, with no Revoke for the implied key', () => {
       // The server's own `implied` source is ignored in favor of the live computation.
-      mockProductAccess.mockReturnValue(rows([{ type: 'implied', detail: 'optihashi:pro' }]));
+      mockProductAccess.mockReturnValue(rows([{ type: 'implied', detail: `${KEY}` }]));
       render(<ProductAccess user={makeUser(['opti'])} onFieldChange={vi.fn()} />, { wrapper: TestWrapper });
       expect(screen.getByTestId('product-access-source-questmaster:pro-implied')).toHaveTextContent('Implied');
       expect(screen.getByTestId('product-access-implied-hint-questmaster:pro')).toHaveTextContent(
-        'Implied by optihashi:pro - revoke that to remove.'
+        `Implied by ${KEY} - revoke that to remove.`
       );
       expect(screen.getByTestId('product-access-toggle-questmaster:pro')).toHaveTextContent('Grant (questmaster-pro)');
       expect(screen.getAllByText('Held')).toHaveLength(2);
@@ -263,7 +263,7 @@ describe('ProductAccess', () => {
     it('drops the implied hold as soon as the implying tag revoke is staged (before Save)', () => {
       // Server still reports the SAVED state (opti tag + implied questmaster); the live user no
       // longer has the opti tag.
-      mockProductAccess.mockReturnValue(rows([{ type: 'implied', detail: 'optihashi:pro' }]));
+      mockProductAccess.mockReturnValue(rows([{ type: 'implied', detail: `${KEY}` }]));
       const { rerender } = render(<ProductAccess user={makeUser(['opti'])} onFieldChange={vi.fn()} />, {
         wrapper: TestWrapper,
       });
@@ -279,7 +279,7 @@ describe('ProductAccess', () => {
       mockProductAccess.mockReturnValue({
         data: {
           entitlements: [
-            { key: 'optihashi:pro', held: false, grantTag: 'opti', sources: [] },
+            { key: `${KEY}`, held: false, grantTag: 'opti', sources: [] },
             { key: 'questmaster:pro', held: false, grantTag: 'questmaster-pro', sources: [] },
           ],
         },
@@ -295,7 +295,7 @@ describe('ProductAccess', () => {
         data: {
           entitlements: [
             {
-              key: 'optihashi:pro',
+              key: `${KEY}`,
               held: true,
               grantTag: 'opti',
               sources: [{ type: 'domain', detail: 'partner.example' }],
@@ -315,7 +315,7 @@ describe('ProductAccess', () => {
         data: {
           entitlements: [
             {
-              key: 'optihashi:pro',
+              key: `${KEY}`,
               held: true,
               grantTag: 'opti',
               sources: [{ type: 'admin-bypass', detail: 'Super Admin' }],
