@@ -151,10 +151,10 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'models:curate': { label: 'Curate models', description: 'Change which models are offered.' },
   'credits:self_grant': {
     label: 'Self-grant credits',
-    description: 'Add credits to their own account without a second admin approving. Never implied by Super Admin.',
+    description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',
   },
   'credits:approve_self_grant': {
     label: 'Approve self-grants',
-    description: 'Approve credits another admin adds to their own account. Never implied by Super Admin.',
+    description: 'Approve credits another admin adds to their own account. Super Admins hold it.',
   },
 };

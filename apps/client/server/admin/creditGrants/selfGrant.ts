@@ -4,7 +4,7 @@ import type { CreditActor } from './delegateTargets';
 
 /**
  * Whether an admin's credit increase to their own account or an org they belong to must wait for approval.
- * `credits:self_grant` exempts it and is not implied by full admin (EXPLICIT_ONLY_ADMIN_PERMISSIONS).
+ * `credits:self_grant` exempts it; full admins hold it.
  */
 export const isHeldSelfGrant = (actor: CreditActor, targetsSelf: boolean): boolean =>
   // Under impersonation `actor` is the impersonated account, whose exemption is not the impersonator's.
