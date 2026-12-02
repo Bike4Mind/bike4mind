@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostInstallError } from '../install/HostInstaller';
 import type { HostKeyConfig } from '../sshCommand';
 import {
   HostKeyInspector,
   HostKeyUnavailableError,
   offeredKey,
-  scannedKeys,
   type CommandRunner,
+  type RunResult,
 } from './hostKeyInspector';
 import { capturedLine, sha256Fingerprint } from './hostKeyCapture';
 
@@ -18,58 +21,74 @@ const OTHER = 'AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
 const CONFIG: HostKeyConfig = {
   hostname: 'example-host',
   port: 2222,
-  knownHostsName: '[example-host]:2222',
+  userKnownHostsFiles: ['/home/u/.ssh/known_hosts'],
   globalKnownHostsFiles: ['/etc/ssh/ssh_known_hosts'],
   proxy: undefined,
 };
 
-const UNKNOWN_STDERR = [
+// What OpenSSH prints when accept-new takes a new key and sign-in (turned off) then stops.
+const NEW_KEY_STDERR = [
   'debug1: Connecting to example-host [192.0.2.1] port 2222.',
   `debug1: Server host key: ssh-ed25519 ${FINGERPRINT}`,
-  'No ED25519 host key is known for [example-host]:2222 and you have requested strict checking.',
-  'Host key verification failed.',
+  "Warning: Permanently added '[example-host]:2222' (ED25519) to the list of known hosts.",
+  'debug1: No more authentication methods to try.',
+  'dev@example-host: Permission denied (publickey,password).',
 ].join('\n');
 
-function inspector(run: CommandRunner, config: HostKeyConfig = CONFIG) {
+let scratch: string;
+beforeEach(async () => {
+  scratch = await mkdtemp(join(tmpdir(), 'inspector-test-'));
+});
+afterEach(async () => {
+  await rm(scratch, { recursive: true, force: true });
+});
+
+/** The staging file the run was pointed at, from its UserKnownHostsFile option. */
+const stagingFileOf = (args: string[]): string => {
+  const option = args.find(arg => arg.startsWith('UserKnownHostsFile='));
+  const match = option && /^UserKnownHostsFile="([^"]+)"$/.exec(option);
+  if (!match) throw new Error('no staging file');
+  return match[1];
+};
+
+/** A fake ssh that writes `lines` where accept-new would, then answers with `result`. */
+const ssh = (lines: string[], result: RunResult) =>
+  vi.fn<CommandRunner>(async (_command, args) => {
+    if (lines.length > 0) await writeFile(stagingFileOf(args), `${lines.join('\n')}\n`);
+    return result;
+  });
+
+function inspector(run: CommandRunner) {
   return new HostKeyInspector({
     environment: async () => ({ ssh: '/usr/bin/ssh', env: { PATH: '/usr/bin' } }),
-    knownHostsFiles: () => ['/data/known_hosts'],
-    describe: async () => config,
+    knownHostsFiles: () => ['/data/App Support/known_hosts'],
+    describe: async () => CONFIG,
     run,
+    temporaryDirectory: scratch,
   });
 }
 
-describe('sha256Fingerprint', () => {
-  it("matches OpenSSH: unpadded base64 of the key blob's SHA-256", () => {
-    expect(FINGERPRINT).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/);
-    expect(sha256Fingerprint(OTHER)).not.toBe(FINGERPRINT);
-  });
+const capture = (run: CommandRunner, destination = 'example-host') =>
+  inspector(run)
+    .capture(destination, new AbortController().signal)
+    .catch((caught: unknown) => caught);
 
-  it('reads the key ssh was shown and the keys a scan returns', () => {
-    expect(offeredKey(UNKNOWN_STDERR)).toEqual({ keyType: 'ssh-ed25519', fingerprint: FINGERPRINT });
+describe('offeredKey', () => {
+  it('reads the key ssh was shown, and only from its own line', () => {
+    expect(sha256Fingerprint(OTHER)).not.toBe(FINGERPRINT);
+    expect(offeredKey(NEW_KEY_STDERR)).toEqual({ keyType: 'ssh-ed25519', fingerprint: FINGERPRINT });
     // A line the server sends before key exchange is printed with a prefix, so it cannot pose as ssh's.
     const posing = `debug1: kex_exchange_identification: banner line 0: debug1: Server host key: ssh-rsa ${sha256Fingerprint(OTHER)}`;
-    expect(offeredKey(`${posing}\r\n${UNKNOWN_STDERR.replace(/\n/g, '\r\n')}`)).toEqual({
+    expect(offeredKey(`${posing}\r\n${NEW_KEY_STDERR.replace(/\n/g, '\r\n')}`)).toEqual({
       keyType: 'ssh-ed25519',
       fingerprint: FINGERPRINT,
     });
-    expect(scannedKeys(`# example-host:2222 SSH-2.0-OpenSSH_9.6\n[example-host]:2222 ssh-ed25519 ${KEY}\n`)).toEqual([
-      { keyType: 'ssh-ed25519', publicKey: KEY },
-    ]);
   });
 });
 
 describe('HostKeyInspector', () => {
-  it('offers the scanned key whose fingerprint ssh was shown, asking ssh strictly with sign-in off', async () => {
-    const run = vi.fn<CommandRunner>(async command =>
-      command.endsWith('ssh-keyscan')
-        ? {
-            code: 0,
-            stdout: `[example-host]:2222 ssh-rsa ${OTHER}\n[example-host]:2222 ssh-ed25519 ${KEY}\n`,
-            stderr: '',
-          }
-        : { code: 255, stdout: '', stderr: UNKNOWN_STDERR }
-    );
+  it('offers the one key ssh wrote to the staging file, under the name ssh wrote', async () => {
+    const run = ssh([`[example-host]:2222 ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr: NEW_KEY_STDERR });
     const key = await inspector(run).capture('ssh://dev@example-host:2222', new AbortController().signal);
     expect(key).toEqual({
       host: 'example-host',
@@ -79,71 +98,93 @@ describe('HostKeyInspector', () => {
       knownHostsLine: `[example-host]:2222 ssh-ed25519 ${KEY}`,
     });
     expect(capturedLine(key)).toEqual({ name: '[example-host]:2222', keyType: 'ssh-ed25519', publicKey: KEY });
-    const [sshCall, scanCall] = run.mock.calls;
-    expect(sshCall[1]).toEqual(expect.arrayContaining(['StrictHostKeyChecking=yes', 'PubkeyAuthentication=no']));
-    expect(sshCall[1].slice(-3)).toEqual(['--', 'ssh://dev@example-host:2222', 'exit']);
-    expect(sshCall[1].join(' ')).not.toMatch(/accept-new|StrictHostKeyChecking=no|UserKnownHostsFile/);
-    expect(sshCall[2].env.LC_ALL).toBe('C');
-    expect(scanCall[0]).toBe('/usr/bin/ssh-keyscan');
-    expect(scanCall[1]).toEqual(['-T', '10', '-p', '2222', '--', 'example-host']);
   });
 
-  it('offers nothing when the scanned keys are not the one ssh was shown', async () => {
-    const run: CommandRunner = async command =>
-      command.endsWith('ssh-keyscan')
-        ? { code: 0, stdout: `example-host ssh-ed25519 ${OTHER}\n`, stderr: '' }
-        : { code: 255, stdout: '', stderr: UNKNOWN_STDERR };
-    await expect(inspector(run).capture('example-host', new AbortController().signal)).rejects.toMatchObject({
-      reason: 'mismatch',
-    });
+  it('runs ssh with sign-in off and accept-new pointed only at a staging file, then removes it', async () => {
+    const run = ssh([`example-alias ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr: NEW_KEY_STDERR });
+    const key = await inspector(run).capture('ssh://dev@example-host:2222', new AbortController().signal);
+    expect(key).toMatchObject({ knownHostsLine: `example-alias ssh-ed25519 ${KEY}` });
+    const [command, args, options] = run.mock.calls[0];
+    expect(command).toBe('/usr/bin/ssh');
+    expect(args).toEqual(
+      expect.arrayContaining([
+        'PreferredAuthentications=none',
+        'PubkeyAuthentication=no',
+        'IdentityFile=none',
+        'IdentityAgent=none',
+        'StrictHostKeyChecking=accept-new',
+        'HashKnownHosts=no',
+        'CheckHostIP=no',
+        'UpdateHostKeys=no',
+        // The user's own and global files are read as global ones, so a known key writes nothing.
+        'GlobalKnownHostsFile="/home/u/.ssh/known_hosts" "/etc/ssh/ssh_known_hosts" "/data/App Support/known_hosts"',
+      ])
+    );
+    expect(stagingFileOf(args).startsWith(scratch)).toBe(true);
+    expect(args.slice(-3)).toEqual(['--', 'ssh://dev@example-host:2222', 'exit']);
+    expect(args.join(' ')).not.toMatch(/StrictHostKeyChecking=(no|yes)/);
+    expect(options.env.LC_ALL).toBe('C');
+    expect(await readdir(scratch)).toEqual([]);
   });
 
-  it('reports the real failure when ssh stopped for another reason, and scans nothing', async () => {
-    const run = vi.fn<CommandRunner>(async () => ({
-      code: 255,
-      stdout: '',
-      stderr: 'ssh: connect to host example-host port 2222: Connection refused',
-    }));
-    const error = await inspector(run)
-      .capture('example-host', new AbortController().signal)
-      .catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(HostInstallError);
-    expect(error).toMatchObject({
-      failure: { kind: 'sshFailed', stderrTail: expect.stringContaining('Connection refused') },
-    });
-    expect(run).toHaveBeenCalledTimes(1);
+  it.each([
+    ['another key than the one reported', [`example-host ssh-ed25519 ${OTHER}`]],
+    ['two lines', [`example-host ssh-ed25519 ${KEY}`, `example-host ssh-ed25519 ${KEY}`]],
+    ['a hashed name', [`|1|abc=|def= ssh-ed25519 ${KEY}`]],
+    ['another key type', [`example-host ssh-rsa ${KEY}`]],
+  ])('offers nothing when ssh wrote %s', async (_case, lines) => {
+    const error = await capture(ssh(lines, { code: 255, stdout: '', stderr: NEW_KEY_STDERR }));
+    expect(error).toBeInstanceOf(HostKeyUnavailableError);
+    expect(error).toMatchObject({ reason: 'mismatch' });
+    expect(await readdir(scratch)).toEqual([]);
   });
 
-  it('never offers a scanned key when ssh did not say which key it was shown', async () => {
-    const withoutOfferLine = UNKNOWN_STDERR.split('\n')
+  it('offers nothing when ssh did not say which key it was shown', async () => {
+    const stderr = NEW_KEY_STDERR.split('\n')
       .filter(line => !line.includes('Server host key'))
       .join('\n');
-    const run = vi.fn<CommandRunner>(async command =>
-      command.endsWith('ssh-keyscan')
-        ? { code: 0, stdout: `[example-host]:2222 ssh-ed25519 ${KEY}\n`, stderr: '' }
-        : { code: 255, stdout: '', stderr: withoutOfferLine }
-    );
-    const error = await inspector(run)
-      .capture('example-host', new AbortController().signal)
-      .catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(HostKeyUnavailableError);
-    expect(error).toMatchObject({ reason: 'notOffered' });
-    expect(run).toHaveBeenCalledTimes(1);
+    const error = await capture(ssh([`example-host ssh-ed25519 ${KEY}`], { code: 255, stdout: '', stderr }));
+    expect(error).toMatchObject({ reason: 'mismatch' });
   });
 
-  it('does not try to read the key of a machine behind a proxy', async () => {
-    const run = vi.fn<CommandRunner>();
-    await expect(
-      inspector(run, { ...CONFIG, proxy: 'jump example-bastion' }).capture('example-host', new AbortController().signal)
-    ).rejects.toMatchObject({ reason: 'proxied' });
-    expect(run).not.toHaveBeenCalled();
+  it('reports a changed key or a refused connection as that failure', async () => {
+    const changed = await capture(
+      ssh([], {
+        code: 255,
+        stdout: '',
+        stderr: '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.',
+      })
+    );
+    expect(changed).toBeInstanceOf(HostInstallError);
+    expect(changed).toMatchObject({ failure: { kind: 'sshFailed', stderrTail: expect.stringContaining('CHANGED') } });
+    const refused = await capture(
+      ssh([], { code: 255, stdout: '', stderr: 'ssh: connect to host example-host port 2222: Connection refused' })
+    );
+    expect(refused).toMatchObject({ failure: { kind: 'sshFailed' } });
+  });
+
+  it('has no new key to offer when ssh reached sign-in without writing one', async () => {
+    const known = await capture(
+      ssh([], { code: 255, stdout: '', stderr: 'dev@example-host: Permission denied (publickey,password).' })
+    );
+    expect(known).toBeInstanceOf(HostKeyUnavailableError);
+    expect(known).toMatchObject({ reason: 'notOffered' });
+    // A jump host whose key is unknown: its own ssh checks it under the user's settings.
+    const jump = await capture(
+      ssh([], {
+        code: 255,
+        stdout: '',
+        stderr: 'No ED25519 host key is known for example-bastion and you have requested strict checking.',
+      })
+    );
+    expect(jump).toMatchObject({ reason: 'notOffered' });
   });
 
   it('refuses a destination that could read as an option before running anything', async () => {
     const run = vi.fn<CommandRunner>();
-    await expect(inspector(run).capture('-oProxyCommand=id', new AbortController().signal)).rejects.toThrow(
-      'Not an SSH destination'
-    );
+    expect(await capture(run, '-oProxyCommand=id')).toMatchObject({
+      message: expect.stringContaining('Not an SSH destination'),
+    });
     expect(run).not.toHaveBeenCalled();
   });
 });

@@ -490,13 +490,13 @@ describe('ManualHostAdder with the installer and a fake ssh', () => {
       const { adder } = await paused({
         hostKeyCapture: {
           capture: async () => {
-            throw new HostKeyUnavailableError('proxied', 'This machine is reached through another machine.');
+            throw new HostKeyUnavailableError('notOffered', 'ssh did not report a new host key to review.');
           },
         },
       });
       expect(adder.snapshot()).toMatchObject({
         status: 'failed',
-        failure: { kind: 'hostKeyUnavailable', detail: 'This machine is reached through another machine.' },
+        failure: { kind: 'hostKeyUnavailable', detail: 'ssh did not report a new host key to review.' },
       });
     });
 

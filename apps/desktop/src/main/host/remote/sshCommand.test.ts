@@ -233,29 +233,26 @@ describe('parseSshG', () => {
 
 describe('parseHostKeyConfig', () => {
   const output = (extra: string) =>
-    `hostname example-host\nport 2222\nglobalknownhostsfile /etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2\n${extra}`;
+    'hostname example-host\nport 2222\nuserknownhostsfile /home/u/.ssh/known_hosts /home/u/.ssh/known_hosts2\n' +
+    `globalknownhostsfile /etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2\n${extra}`;
 
-  it("names the key the way ssh looks it up, with the user's global files", () => {
-    expect(parseHostKeyConfig('devbox', output('hostkeyalias none\n'))).toEqual({
+  it("reads the machine and the user's own and global known_hosts files", () => {
+    expect(parseHostKeyConfig('devbox', output(''))).toEqual({
       hostname: 'example-host',
       port: 2222,
-      knownHostsName: '[example-host]:2222',
+      userKnownHostsFiles: ['/home/u/.ssh/known_hosts', '/home/u/.ssh/known_hosts2'],
       globalKnownHostsFiles: ['/etc/ssh/ssh_known_hosts', '/etc/ssh/ssh_known_hosts2'],
       proxy: undefined,
     });
   });
 
-  it('names a machine on port 22 by its host name alone, and one elsewhere as [host]:port', () => {
-    const at = (port: number) =>
-      parseHostKeyConfig('devbox', `hostname example-host\nport ${port}\nhostkeyalias none\n`).knownHostsName;
-    expect(at(22)).toBe('example-host');
-    expect(at(2222)).toBe('[example-host]:2222');
-  });
-
-  it('uses HostKeyAlias when the config sets one, and reports a hop', () => {
-    const config = parseHostKeyConfig('devbox', output('hostkeyalias example-alias\nproxyjump example-bastion\n'));
-    expect(config.knownHostsName).toBe('example-alias');
-    expect(config.hostname).toBe('example-host');
+  it('reads none as no file, and reports a hop', () => {
+    const config = parseHostKeyConfig(
+      'devbox',
+      'hostname example-host\nuserknownhostsfile none\nproxyjump example-bastion\n'
+    );
+    expect(config.userKnownHostsFiles).toEqual([]);
+    expect(config.globalKnownHostsFiles).toEqual([]);
     expect(config.proxy).toBe('jump example-bastion');
   });
 });

@@ -5,7 +5,6 @@ import type { SshAliasDescription } from '@shared/hostConnection';
 import { parseSshTargetInput, sshTargetDestination } from '@shared/sshTarget';
 import { ensurePrivateDirectory } from '../../../host/auth/privateDirectory';
 import { findOnPath, resolveUserPath } from '../../chat/tools/userPath';
-import { knownHostsName } from './hostKeys/hostKeyCapture';
 import type { ProcessSpec } from './processTransport';
 
 /**
@@ -108,18 +107,37 @@ export function hostKeyOptions(
   desktopFiles: string[],
   platform: NodeJS.Platform = process.platform
 ): string[] {
-  // ssh's option parser reads `\\` inside quotes as one backslash, which would break a UNC path;
-  // Windows OpenSSH takes forward slashes. The user's own paths go back exactly as ssh -G gave them.
-  const ownFiles = platform === 'win32' ? desktopFiles.map(file => file.replaceAll('\\', '/')) : desktopFiles;
-  const files = [...globalFiles, ...ownFiles].map(file => {
-    if (/["\0\n\r]/.test(file)) throw new Error(`Not a known_hosts path ssh can be given: ${JSON.stringify(file)}`);
-    return `"${file}"`;
-  });
   // CheckHostIP and UpdateHostKeys are the two ways ssh writes the user's known_hosts on its own.
   return [
     ...['-o', 'StrictHostKeyChecking=yes', '-o', 'CheckHostIP=no', '-o', 'UpdateHostKeys=no'],
-    ...['-o', `GlobalKnownHostsFile=${files.join(' ')}`],
+    ...['-o', globalKnownHostsOption(globalFiles, desktopFiles, platform)],
   ];
+}
+
+/** `GlobalKnownHostsFile=` with the user's files and then Desktop's own (knownHostsFileList). */
+export const globalKnownHostsOption = (
+  userFiles: string[],
+  desktopFiles: string[],
+  platform: NodeJS.Platform = process.platform
+): string => `GlobalKnownHostsFile=${knownHostsFileList(userFiles, desktopFiles, platform)}`;
+
+/**
+ * A known_hosts option value: the user's files (exactly as `ssh -G` gave them) and then Desktop's
+ * own, each quoted so a path with a space stays one file.
+ */
+export function knownHostsFileList(
+  userFiles: string[],
+  desktopFiles: string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  // ssh's option parser reads `\\` inside quotes as one backslash, which would break a UNC path;
+  // Windows OpenSSH takes forward slashes. The user's own paths go back exactly as ssh -G gave them.
+  const ownFiles = platform === 'win32' ? desktopFiles.map(file => file.replaceAll('\\', '/')) : desktopFiles;
+  const files = [...userFiles, ...ownFiles].map(file => {
+    if (/["\0\n\r]/.test(file)) throw new Error(`Not a known_hosts path ssh can be given: ${JSON.stringify(file)}`);
+    return `"${file}"`;
+  });
+  return files.join(' ');
 }
 
 /** Thrown when there is no ssh on the user's PATH. */
@@ -211,15 +229,15 @@ export function parseSshG(alias: string, output: string): SshAliasDescription {
 const DESCRIBE_TIMEOUT_MS = 10_000;
 
 /**
- * How ssh checks the host key of a destination: the name it looks the key up under (HostKeyAlias,
- * else the host name, bracketed with the port off 22), the global known_hosts files the user's
- * config gives, and whether a ProxyJump or ProxyCommand stands between (`ssh -G`'s proxy).
- * `ssh -G` prints paths unquoted, so a global file whose path has a space is not supported.
+ * How ssh checks the host key of a destination: the host and port it reaches, the user's own and
+ * global known_hosts files their config gives (`ssh -G` expands `~` and `%` tokens), and whether
+ * a ProxyJump or ProxyCommand stands between. `ssh -G` prints paths unquoted, so a known_hosts
+ * file whose path has a space is not supported.
  */
 export type HostKeyConfig = {
   hostname: string;
   port: number;
-  knownHostsName: string;
+  userKnownHostsFiles: string[];
   globalKnownHostsFiles: string[];
   proxy: string | undefined;
 };
@@ -227,15 +245,13 @@ export type HostKeyConfig = {
 export function parseHostKeyConfig(destination: string, output: string): HostKeyConfig {
   const values = sshGValues(output);
   const { hostname, port, proxy } = parseSshG(destination, output);
-  const alias = values.get('hostkeyalias');
-  const globalFiles = (values.get('globalknownhostsfile') ?? '')
-    .split(/\s+/)
-    .filter(file => file !== '' && file.toLowerCase() !== 'none');
+  const files = (keyword: string) =>
+    (values.get(keyword) ?? '').split(/\s+/).filter(file => file !== '' && file.toLowerCase() !== 'none');
   return {
     hostname,
     port,
-    knownHostsName: alias && alias.toLowerCase() !== 'none' ? alias : knownHostsName(hostname, port),
-    globalKnownHostsFiles: globalFiles,
+    userKnownHostsFiles: files('userknownhostsfile'),
+    globalKnownHostsFiles: files('globalknownhostsfile'),
     proxy,
   };
 }
