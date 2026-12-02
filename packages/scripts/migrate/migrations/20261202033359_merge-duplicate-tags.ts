@@ -48,7 +48,9 @@ const migration: MigrationFile = {
       const extraStrings = extraIds.map(String);
       const favorite = { 'preferences.favoriteTags': { $in: extraStrings } };
       // Add the keeper first so a crash between the two writes never loses a favorite.
+      // update-validators-off: re-pointing one stored tag id to another needs no validation
       await users.updateMany(favorite, { $addToSet: { 'preferences.favoriteTags': String(keeper._id) } });
+      // update-validators-off: removing a deleted tag id needs no validation
       await users.updateMany(favorite, { $pull: { 'preferences.favoriteTags': { $in: extraStrings } } } as never);
       await tags.deleteMany({ _id: { $in: extraIds } });
       merged += extraIds.length;
