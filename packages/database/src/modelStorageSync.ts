@@ -10,6 +10,7 @@ export interface IndexBuildFailure {
   collection: string;
   index: string;
   code?: number;
+  codeName?: string;
   message: string;
 }
 
@@ -26,6 +27,7 @@ const indexName = ([keys, options]: SchemaIndex): string =>
         .join('_');
 
 const NAMESPACE_NOT_FOUND = 26;
+const DUPLICATE_KEY = 11000;
 
 const indexNames = async (model: Pick<Model<unknown>, 'listIndexes'>): Promise<Set<string>> => {
   const indexes: { name: string }[] = await model.listIndexes().catch((error: unknown) => {
@@ -36,12 +38,13 @@ const indexNames = async (model: Pick<Model<unknown>, 'listIndexes'>): Promise<S
 };
 
 const failure = (model: string, collection: string, index: string, error: unknown): IndexBuildFailure => {
-  const { code } = (error ?? {}) as { code?: unknown };
+  const { code, codeName } = (error ?? {}) as { code?: unknown; codeName?: unknown };
   return {
     model,
     collection,
     index,
     ...(typeof code === 'number' && { code }),
+    ...(typeof codeName === 'string' && { codeName }),
     message: error instanceof Error ? error.message : String(error),
   };
 };
@@ -76,7 +79,9 @@ export async function createModelIndexes(odm: Mongoose, logger: SyncLogger): Pro
   const failed: IndexBuildFailure[] = [];
   const record = (entry: IndexBuildFailure) => {
     failed.push(entry);
-    logger.warn('Index build failed', entry);
+    // A duplicate key error (11000) message echoes the conflicting values, which can be user data.
+    const { message: _message, ...withoutMessage } = entry;
+    logger.warn('Index build failed', entry.code === DUPLICATE_KEY ? withoutMessage : entry);
   };
 
   for (const name of odm.modelNames()) {

@@ -330,7 +330,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   gap('function:infra/database.ts:DatabaseCleaner', 'e52f8c2f59b621e25176f06917724c82cd678c213de7325e2d9ad064c2971b70'),
   gap(
     'function:infra/database.ts:DatabaseMigrator',
-    'deaa5e5949f03f6a05443336a28fecd2d822df40c28258a52384de92a29b8d71'
+    '462c6f058dbb71387b5743c26322a4f3bcafec7040bf8eb2b68e1c437c30837c'
   ),
   gap('function:infra/database.ts:DatabaseSeeder', '6efe8fb05923a55b4e32d30847250969d87bd367292b12e893ba9fcd6c4aa7f4', [
     'ssm:GetParameter',
