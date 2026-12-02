@@ -83,4 +83,19 @@ describe('GET /api/admin/event-metrics', () => {
     expect('metadata' in fresh).toBe(false);
     expect(cached).toEqual(fresh);
   });
+
+  it('strips null metadata from cached rows and keeps real metadata untouched', async () => {
+    h.getCachedData.mockResolvedValueOnce([
+      { id: 'a', metadata: null },
+      { id: 'b', metadata: { k: 1 } },
+    ]);
+    const res = { json: vi.fn(), status: vi.fn() };
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(
+      { method: 'GET', query: {}, logger: { error: vi.fn() } },
+      res
+    );
+
+    expect(res.json).toHaveBeenCalledWith([{ id: 'a' }, { id: 'b', metadata: { k: 1 } }]);
+  });
 });
