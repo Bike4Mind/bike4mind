@@ -1076,13 +1076,27 @@ export function ChatShell({
 
   // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
   // back; Esc in an empty composer or a session switch tucks it again at the current request count.
-  // A held relay keeps it shown: its card lives in the composer region and nothing else signals it.
+  // Anything in the composer region that waits on the user keeps it shown, since nothing on the stage signals
+  // it: a held relay, a decision, a pending spawn suggestion, an error or notice. Must match what the region renders.
+  const composerRegionDecisions = agentDecisionsInScene
+    ? taskDecisions.filter(entry => entry.sessionId === persistedId)
+    : taskDecisions;
+  const composerRegionAsks =
+    heldRelays.held.length > 0 ||
+    decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
+    (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
+    !!conversation.sendError ||
+    !!conversation.notice ||
+    !!addFolderAlerts[activeId ?? NO_CHAT] ||
+    !!(defaultsReadError && defaultsSessionId) ||
+    !!codeError ||
+    sideChatError?.sessionId === activeId;
   const [composerTuck, setComposerTuck] = useState({ sessionId: activeId, at: composerFocus });
   if (composerTuck.sessionId !== activeId) setComposerTuck({ sessionId: activeId, at: composerFocus });
   const composerTucked =
     orchestrating &&
     orchestratorPrefs.hideComposer &&
-    heldRelays.held.length === 0 &&
+    !composerRegionAsks &&
     (composerTuck.sessionId !== activeId || composerFocus === composerTuck.at);
   const tuckComposer = useCallback(
     () => setComposerTuck({ sessionId: activeId, at: composerFocus }),
@@ -2715,11 +2729,7 @@ export function ChatShell({
 
                   <TaskDecisionCards
                     sessionId={persistedId}
-                    decisions={
-                      agentDecisionsInScene
-                        ? taskDecisions.filter(entry => entry.sessionId === persistedId)
-                        : taskDecisions
-                    }
+                    decisions={composerRegionDecisions}
                     onOpenSession={selectSession}
                   />
 

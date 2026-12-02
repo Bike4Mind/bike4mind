@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type {
   ChatHeldRelay,
+  ChatSpawnSuggestion,
   ChatMessage,
   ChatModelOption,
   ChatSession,
@@ -771,6 +772,36 @@ describe('orchestrate mode in the chat shell', () => {
     await act(async () => undefined);
     expect(query('held-relay-card')).not.toBeNull();
     expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it.each([
+    ['pending', false],
+    ['dismissed', true],
+  ] as const)('with Hide composer on, a %s spawn suggestion leaves the composer hidden: %s', async (status, tucked) => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const suggestion: ChatSpawnSuggestion = {
+      id: 'suggestion-1',
+      title: 'Check the README',
+      prompt: 'Check the README',
+      base: 'main',
+      branch: 'agent/check-readme',
+      status,
+      revision: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    // The test bridge serves sessions from chat (see beforeEach); the typed bridge has no getSession.
+    const chatBridge = window.b4m.chat as unknown as { getSession: (id: string) => Promise<ChatSession> };
+    const { getSession } = chatBridge;
+    Object.assign(chatBridge, {
+      getSession: async (id: string) => ({ ...(await getSession(id)), spawnSuggestions: [suggestion] }),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    // Its card lives in the composer region, so only a suggestion still waiting on Start keeps that shown.
+    expect(query('spawn-suggestion-tray') !== null).toBe(!tucked);
+    expect(getComputedStyle(el('chat-composer-region')).display === 'none').toBe(tucked);
   });
 
   it('keeps the ambient settle off while the window is filled', async () => {
