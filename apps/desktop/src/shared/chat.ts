@@ -2111,7 +2111,10 @@ export type ContinueAsLocalCopyResult = { ok: true; session: ChatSessionSummary 
  * `ok: true` carries the session as it now stands, so the window that asked draws the boundary
  * without a second read.
  */
-export type ContextBoundaryResult = { ok: true; session: ChatSession } | { ok: false; error: string };
+export type ContextBoundaryResult =
+  | { ok: true; session: ChatSession }
+  /** `localCopy`: refused because the session is a synced web chat; see SendMessageResult. */
+  | { ok: false; error: string; localCopy?: LocalCopyReason };
 
 /**
  * Folders the tools are allowed to touch.

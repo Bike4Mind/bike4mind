@@ -356,7 +356,7 @@ describe('ChatService linked web turns', () => {
     expect(stored?.importOrigin?.runningSince).toBeUndefined();
   });
 
-  it('hands back a relay queued during the turn rather than continuing the synced chat here', async () => {
+  it('refuses a relay that reached the queue anyway, leaving the synced chat as it was', async () => {
     await sendLinked();
     queue.enqueueRelay(SESSION_ID, 'relayed in', { fromSessionId: 'other', fromTitle: 'Other', hops: 1 });
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hello' }));
@@ -415,6 +415,35 @@ describe('ChatService linked web turns', () => {
       expect(await service.setSessionOrchestrate(SESSION_ID, true)).toBeNull();
       expect((await store.get(SESSION_ID))?.orchestrate).toBeFalsy();
     });
+  });
+
+  it('refuses a relay from another conversation up front, so the sender is told', async () => {
+    const from = await store.create('claude-sonnet', { mode: 'chat', title: 'Sender' });
+    const relay = (
+      service as unknown as {
+        relayMessage: (
+          from: ChatSession,
+          target: ChatSession | null,
+          targetId: string,
+          message: string
+        ) => Promise<{ ok: boolean; reason?: string }>;
+      }
+    ).relayMessage.bind(service);
+    const target = await store.get(SESSION_ID);
+    const sender = await store.get(from.id);
+    if (!sender) throw new Error('no sender');
+
+    expect(await relay(sender, target, SESSION_ID, 'hello')).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(queue.list(SESSION_ID)).toEqual([]);
+  });
+
+  it.each([
+    ['clear', () => service.clearContext(SESSION_ID)],
+    ['compact', () => service.compactContext(SESSION_ID)],
+  ])('refuses /%s with a local-copy offer instead of rewriting the synced history', async (_name, run) => {
+    const before = await store.get(SESSION_ID);
+    expect(await run()).toMatchObject({ ok: false, localCopy: 'context' });
+    expect(await store.get(SESSION_ID)).toEqual(before);
   });
 
   describe('continueAsLocalCopy', () => {

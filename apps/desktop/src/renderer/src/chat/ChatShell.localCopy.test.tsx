@@ -67,11 +67,13 @@ const summary = ({ messages, ...session }: ChatSession): ChatSessionSummary => (
   messageCount: messages.length,
 });
 const copy: ChatSession = { ...synced, id: COPY, title: 'Notebook (local copy)', importOrigin: undefined };
+const other: ChatSession = { ...copy, id: 'other-1', title: 'Other chat', messages: [] };
 
 let sessions: ChatSessionSummary[];
 const sendMessage = vi.fn();
 const continueAsLocalCopy = vi.fn();
 const addContextDirectory = vi.fn();
+const clearContext = vi.fn();
 let root: Root;
 let host: HTMLDivElement;
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
@@ -126,7 +128,7 @@ async function mount() {
         host: chatBackedHostBridge(),
         chat: bridge({
           listSessions: async () => sessions,
-          getSession: async (id: string) => (id === COPY ? copy : synced),
+          getSession: async (id: string) => (id === COPY ? copy : id === other.id ? other : synced),
           listModels: async () => ({ models: [] }),
           listWebChatModels: async () => [],
           getSessionStatuses: async () => [],
@@ -134,6 +136,8 @@ async function mount() {
           sendMessage,
           continueAsLocalCopy,
           addContextDirectory,
+          clearContext,
+          listSkills: async () => ({ skills: [] }),
           pickProjectDirectory: async () => '/notes',
         }),
         sidebar: bridge({ getSections: async () => ({ sections: [], assignments: {} }) }),
@@ -220,6 +224,45 @@ describe('a synced web chat asks before continuing as a local copy', () => {
 
     await act(async () => el('local-copy-dialog-continue-btn')?.click());
     expect(addContextDirectory).toHaveBeenCalledWith(COPY, undefined);
+  });
+});
+
+describe('a synced web chat and its history', () => {
+  it('asks before /clear and clears only the copy', async () => {
+    clearContext.mockImplementation(async (id: string) =>
+      id === SYNCED
+        ? { ok: false, error: 'Clearing or compacting the context rewrites the history.', localCopy: 'context' }
+        : { ok: true, session: copy }
+    );
+    await mount();
+    await send('/clear');
+
+    expect(el('local-copy-dialog-explanation')?.textContent).toContain('Clearing or compacting');
+    await act(async () => el('local-copy-dialog-continue-btn')?.click());
+    expect(clearContext.mock.calls.map(call => call[0])).toEqual([SYNCED, COPY]);
+  });
+
+  it('keeps the refused text for the synced chat when the user opens another chat instead', async () => {
+    sessions = [summary(synced), summary(other)];
+    await mount();
+    await send('/review this');
+    expect(el('local-copy-dialog')).not.toBeNull();
+
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')];
+    await act(async () =>
+      rows()
+        .find(row => row.textContent?.includes('Other chat'))
+        ?.click()
+    );
+    expect(el('local-copy-dialog')).toBeNull();
+    await act(async () =>
+      rows()
+        .find(row => row.textContent?.includes('Notebook'))
+        ?.click()
+    );
+
+    expect(el<HTMLTextAreaElement>('chat-composer-input')?.value).toBe('/review this');
+    expect(continueAsLocalCopy).not.toHaveBeenCalled();
   });
 });
 

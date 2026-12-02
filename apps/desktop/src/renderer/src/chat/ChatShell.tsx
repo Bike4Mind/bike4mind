@@ -1429,6 +1429,12 @@ export function ChatShell({
   );
 
   const continueAsLocalCopy = conversation.continueAsLocalCopy;
+  const keepConversationSynced = conversation.keepSynced;
+  const restoreAttachments = draft.restore;
+  const keepSynced = useCallback(
+    () => restoreAttachments(keepConversationSynced()),
+    [keepConversationSynced, restoreAttachments]
+  );
   // Resolves to why the copy could not be made, which the dialog shows; null once it is open.
   const openLocalCopy = useCallback(async (): Promise<string | null> => {
     const origin = activeId;
@@ -2039,7 +2045,7 @@ export function ChatShell({
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
           reason={conversation.localCopy.reason}
-          onCancel={conversation.keepSynced}
+          onCancel={keepSynced}
           onContinue={openLocalCopy}
         />
       )}

@@ -1044,8 +1044,12 @@ export interface ProjectBindingController {
 export interface LocalCopyRequest {
   sessionId: string;
   reason: LocalCopyReason;
-  /** The refused send's files, which belong to the synced chat until the copy is given its own. */
-  attachmentIds?: readonly string[];
+  /**
+   * The refused send's text and files. Cancel puts them back in the composer; Continue gives the
+   * copy its own copy of the files; leaving the chat stashes the text for when it is reopened.
+   */
+  prompt?: string;
+  attachments?: readonly ChatAttachment[];
   /** Redoes the action in the copy; resolves to what refused it there, or null. */
   replay?: (copyId: string) => Promise<string | null>;
   /** Puts back what the refusal took (the typed text) when the user keeps the synced chat. */
@@ -1058,8 +1062,11 @@ export interface ConversationController {
   localCopy: LocalCopyRequest | null;
   /** Ask about a local copy for something with nothing to redo in it, such as being offline. */
   offerLocalCopy: (reason: LocalCopyReason) => void;
-  /** Keep the synced chat: put back what the refusal took and close the question. */
-  keepSynced: () => void;
+  /**
+   * Keep the synced chat: put back the refused text and close the question. Returns the refused
+   * send's attachments, which the composer's draft owns, for the caller to put back.
+   */
+  keepSynced: () => readonly ChatAttachment[];
   /**
    * Make the local copy and redo the action in it. The copy to open, or why there is none; a
    * refusal of the redone action waits in the copy as a notice.
@@ -1187,6 +1194,8 @@ export function useConversation(
   const [queued, setQueued] = useState<ChatQueuedMessage[]>([]);
   const [returned, setReturned] = useState<{ id: number; messages: ChatQueuedMessage[] } | null>(null);
   const [localCopy, setLocalCopy] = useState<LocalCopyRequest | null>(null);
+  const localCopyRef = useRef(localCopy);
+  localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
   const [commandProgress, setCommandProgress] = useState<string | null>(null);
   /**
@@ -1266,6 +1275,14 @@ export function useConversation(
     const stashed = sessionId ? backgroundReturned.get(sessionId) : undefined;
     if (sessionId) backgroundReturned.delete(sessionId);
     setReturned(stashed ? { id: ++returnBatch.current, messages: stashed } : null);
+    // A question left open by switching away keeps its text for when that chat is reopened.
+    const unanswered = localCopyRef.current;
+    if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
+      backgroundReturned.set(unanswered.sessionId, [
+        ...(backgroundReturned.get(unanswered.sessionId) ?? []),
+        refusedPrompt(unanswered.sessionId, unanswered.prompt),
+      ]);
+    }
     setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
@@ -1773,7 +1790,8 @@ export function useConversation(
         setLocalCopy({
           sessionId,
           reason: result.localCopy,
-          ...(attachments.length > 0 ? { attachmentIds: attachments.map(attachment => attachment.id) } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           replay: async copyId => {
             const sent = await hostChat.sendMessage({ sessionId: copyId, ...turn });
             if (sent.ok) return null;
@@ -2037,6 +2055,20 @@ export function useConversation(
             ? await window.b4m.chat.compactContext(sessionId, args)
             : await window.b4m.chat.clearContext(sessionId);
         if (activeSessionId.current !== sessionId) return;
+        if (!result.ok && result.localCopy) {
+          setLocalCopy({
+            sessionId,
+            reason: result.localCopy,
+            replay: async copyId => {
+              const redone =
+                name === 'compact'
+                  ? await window.b4m.chat.compactContext(copyId, args)
+                  : await window.b4m.chat.clearContext(copyId);
+              return redone.ok ? null : redone.error;
+            },
+          });
+          return;
+        }
         if (!result.ok) {
           setSendError(result.error);
           return;
@@ -2224,14 +2256,18 @@ export function useConversation(
     [sessionId]
   );
 
-  const keepSynced = useCallback(() => {
+  const keepSynced = useCallback((): readonly ChatAttachment[] => {
     localCopy?.restore?.();
     setLocalCopy(null);
+    return localCopy?.attachments ?? [];
   }, [localCopy]);
 
   const continueAsLocalCopy = useCallback(async (): Promise<ContinueAsLocalCopyResult> => {
     if (!localCopy) return { ok: false, error: 'There is nothing to continue.' };
-    const copy = await window.b4m.chat.continueAsLocalCopy(localCopy.sessionId, localCopy.attachmentIds);
+    const copy = await window.b4m.chat.continueAsLocalCopy(
+      localCopy.sessionId,
+      localCopy.attachments?.map(attachment => attachment.id)
+    );
     if (!copy.ok) return copy;
     setLocalCopy(null);
     const refused = localCopy.replay ? await localCopy.replay(copy.session.id) : null;

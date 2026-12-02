@@ -69,6 +69,7 @@ export type LocalCopyReason =
   | 'automated'
   | 'folder'
   | 'orchestrate'
+  | 'context'
   | 'offline';
 
 /**
@@ -107,6 +108,7 @@ const LOCAL_COPY_WHY: Record<LocalCopyReason, string> = {
   automated: 'Only messages you type here can go to the web chat.',
   folder: "Shared folders only work on this computer, so the web chat can't use them.",
   orchestrate: "Orchestration runs on this computer, so the web chat can't use it.",
+  context: 'Clearing or compacting the context rewrites the history, which the web chat keeps as it is.',
   offline: "You're offline, so nothing can go to the web chat until you reconnect.",
 };
 

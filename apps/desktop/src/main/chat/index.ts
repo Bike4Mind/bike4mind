@@ -810,7 +810,9 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatContinueAsLocalCopy, (_event, sessionId: unknown, attachmentIds: unknown) => {
     if (typeof sessionId !== 'string') return { ok: false, error: 'That conversation no longer exists.' };
     const ids = attachmentIds ?? [];
-    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) throw new Error('Invalid attachment ids.');
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+      return { ok: false, error: 'Those attachments are no longer available.' };
+    }
     return service.continueAsLocalCopy(sessionId, ids);
   });
   registerOrchestrationIpc(ipcMain, service);

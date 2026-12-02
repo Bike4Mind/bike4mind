@@ -1633,18 +1633,28 @@ export class ChatService {
     attachmentIds: readonly string[] = []
   ): Promise<ContinueAsLocalCopyResult> {
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
+    const scope = this.deps.store.scopeKey();
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
     if (!isLinkedWebSession(session)) return { ok: false, error: 'This conversation is not synced with the web.' };
     if (isLinkedChatBusy(session, this.hasTurnInFlight(sessionId))) {
       return { ok: false, error: 'Wait for the reply to finish, then try again.' };
     }
+    // An account switch during the read would otherwise write this history into the other account.
+    if (this.deps.store.scopeKey() !== scope) return { ok: false, error: 'That conversation no longer exists.' };
     const copy = await this.deps.store.create(session.model, {
       mode: 'chat',
       title: localCopyTitle(session.title),
       messages: session.messages,
     });
-    await this.deps.attachments?.copyToSession(sessionId, copy.id, attachmentIds);
+    try {
+      await this.deps.attachments?.copyToSession(sessionId, copy.id, attachmentIds);
+    } catch (cause) {
+      // No half-made copy left behind for a retry to duplicate.
+      await this.deps.store.delete(copy.id, scope);
+      this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
+      return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
+    }
     return { ok: true, session: copy };
   }
 
@@ -3852,10 +3862,14 @@ export class ChatService {
     // the same relay/automatic exclusion as above applies for the same reason, and a spawn seed,
     // which the model wrote.
     let turnOptions = options;
+    let inlineSkill = false;
     if (this.deps.skills && !invocation && !released && options.seedHops === undefined) {
       const inline = await resolveInlineSkills(prompt, this.deps.skills, existing.project?.workingDirectory ?? null);
       if ('error' in inline) return { ok: false, error: inline.error };
-      if (inline.note) turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      if (inline.note) {
+        inlineSkill = true;
+        turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      }
     }
 
     // A synced web chat's plain message is a turn of the web session itself. Decided after the
@@ -3865,8 +3879,8 @@ export class ChatService {
       const localCopy = linkedSendBlocker(existing, {
         attachments: attachments.length,
         replaces: !!options.replaces,
-        skill: !!invocation,
-        notes: turnOptions.notes?.length ?? 0,
+        skill: !!invocation || inlineSkill,
+        notes: options.notes?.length ?? 0,
         automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
       });
       if (localCopy) return { ok: false, error: localCopyExplanation(localCopy), localCopy };
@@ -3979,8 +3993,8 @@ export class ChatService {
         this.active.delete(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
         this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
-        // The same end-of-turn hand-off as a local turn: a relay queued meanwhile is sent now (it
-        // is automated, so it runs locally), and a stopped or failed turn hands it back instead.
+        // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
+        // anything queued here is refused on release and handed back (see strandRelay).
         this.settleQueue(sessionId, outcome);
         this.loops.idle(sessionId);
       });
@@ -4579,6 +4593,7 @@ export class ChatService {
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+    if (isLinkedWebSession(session)) return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
     if (!hasClearableHistory(session.messages)) {
       return { ok: false, error: 'There is nothing in this conversation to clear yet.' };
     }
@@ -4608,6 +4623,9 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+      if (isLinkedWebSession(session)) {
+        return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
+      }
       const result = await this.compact(session, focus, false);
       if (!result.ok) this.loops.pauseWaiting(sessionId);
       return result;
@@ -7546,6 +7564,13 @@ export class ChatService {
       };
     }
     const title = !isLocalModel(from.model) && isLocalModel(target.model) ? 'Local conversation' : target.title;
+    if (isLinkedWebSession(target)) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: `"${title}" is synced with a web chat and only takes messages its user types. Choose a local conversation instead.`,
+      };
+    }
     if (target.archived === true) {
       return {
         ok: false,
@@ -7679,13 +7704,16 @@ export class ChatService {
 
     const target = await this.deps.store.get(sessionId);
     const title = mentionTitle(target?.title ?? 'That conversation');
-    if (deliver && target && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
+    const linked = !!target && isLinkedWebSession(target);
+    if (deliver && target && !linked && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
       this.deps.queue.enqueueRelay(sessionId, entry.text, entry.relay);
       this.flushQueue(sessionId);
       return;
     }
     const notice = deliver
-      ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
+      ? linked
+        ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is synced with a web chat and only takes messages its user types.]`
+        : `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
       : `[The user of "${title}" (${sessionId}) declined your message. It was not delivered and nothing ran there.]`;
     await this.deliverChildReport(entry.relay.fromSessionId, {
       localOnly: false,
