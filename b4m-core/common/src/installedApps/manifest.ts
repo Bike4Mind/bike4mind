@@ -20,7 +20,9 @@ export type AppBridgeApiVersion = z.infer<typeof AppBridgeApiVersionSchema>;
 export const APP_MANIFEST_VERSION = 1;
 
 const MAX_BUNDLE_PATH_LENGTH = 512;
-// Printable ASCII minus backslash and the URL-significant ?, # and %, so a path is its own URL path.
+// Printable ASCII minus backslash and the URL-significant ?, # and %. The URL parser still
+// percent-encodes some allowed characters (space, ", <, >, `, {, }, ^), so a host resolving a
+// request must percent-decode the URL pathname before looking the path up in the bundle.
 const BUNDLE_PATH_PATTERN = /^[\x20-\x22\x24\x26-\x3e\x40-\x5b\x5d-\x7e]+$/;
 
 /**
