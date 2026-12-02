@@ -23,7 +23,7 @@ describe('sharingService - createInvite (Space arm)', () => {
     db = {
       invites: { create: vi.fn(async (build: unknown) => ({ id: 'invite-1', ...(build as object) })) },
       users: {
-        findAllByEmailsOrUsernames: vi.fn(async () => [{ id: 'u9', email: 'x@y.com', username: 'x' }]),
+        findAllByEmailsOrUsernames: vi.fn(async () => [{ id: 'u9', email: 'X@y.com', username: 'x' }]),
         findByIds: vi.fn(async () => []),
       },
       fabFiles: { shareable: { findShareAccessById: vi.fn() } },
@@ -128,5 +128,15 @@ describe('sharingService - createInvite (Space arm)', () => {
     db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ id: 'owner', email: 'o@y.com', username: 'o' }]);
     await expect(named(asUser('admin'), 'o@y.com')).rejects.toThrow(BadRequestError);
     expect(db.invites.create).not.toHaveBeenCalled();
+  });
+
+  it('trims padded recipients before the member lookup', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    db.users.findAllByEmailsOrUsernames = vi.fn(async (list: string[]) =>
+      list.includes('member@x.com') ? [{ id: 'plain', email: 'member@x.com', username: 'm' }] : []
+    );
+    await expect(named(asUser('owner'), ' member@x.com ')).rejects.toThrow(
+      new BadRequestError('A recipient is already a member of this Space')
+    );
   });
 });

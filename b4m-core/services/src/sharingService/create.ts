@@ -197,7 +197,7 @@ export const createInvite = async (
     }
   }
 
-  const recipientsArray = recipients ?? [];
+  const recipientsArray = (recipients ?? []).map(r => r.trim());
   const users = await db.users.findAllByEmailsOrUsernames(recipientsArray, recipientsArray);
   const isLinkOnlyInvite = recipients?.length === 0;
   // Persisted so the view and accept gates can tell "names nobody by design" from "named somebody
