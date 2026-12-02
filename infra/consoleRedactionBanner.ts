@@ -31,6 +31,9 @@ export function consoleRedactionBanner(root: string): string {
  * every function SST bundles from source new bytes, so each is uploaded again even when its code
  * is unchanged since the last deploy. Prebuilt bundles (the Next.js site in infra/web.ts) and
  * container image functions (infra/callableFunctionRuntime.ts) never get the banner, so no mark.
+ * Set it as a variable on the deployer's GitHub Environment for one tier (a repo-level variable
+ * reaches every tier). Change the value to force again; leave it set, since removing it changes
+ * every bundle and uploads every function a second time.
  */
 export function withBundleMark(banner: string, mark = process.env.FUNCTION_BUNDLE_MARK): string {
   const safe = (mark ?? '').replace(/[^A-Za-z0-9._-]/g, '');
