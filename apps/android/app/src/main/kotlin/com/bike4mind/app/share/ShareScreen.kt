@@ -1,6 +1,5 @@
 package com.bike4mind.app.share
 
-import com.bike4mind.app.ui.TopBarIconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
 import com.bike4mind.app.ui.Spacing
+import com.bike4mind.app.ui.TopBarIconButton
 import com.bike4mind.kit.capture.CaptureDestination
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
