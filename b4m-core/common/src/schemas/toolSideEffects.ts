@@ -152,14 +152,28 @@ const TOOL_SIDE_EFFECTS: Readonly<Record<string, ToolSideEffects>> = {
 
 const SIDE_EFFECT_CLASSES: readonly ToolSideEffects[] = ['none', 'local', 'external'];
 
+const UNSAFE_TOOL_NAMES: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+
 let contributedSideEffects: Readonly<Record<string, ToolSideEffects>> | null = null;
+
+/** Why a contributed entry cannot be registered, or `null` when it can. Never throws. */
+export function describeInvalidContributedToolSideEffect(name: string, value: unknown): string | null {
+  if (name.length === 0) return 'empty tool name';
+  if (UNSAFE_TOOL_NAMES.includes(name)) return `unsafe tool name "${name}"`;
+  if (!SIDE_EFFECT_CLASSES.includes(value as ToolSideEffects)) return `invalid value for "${name}"`;
+  if (Object.hasOwn(TOOL_SIDE_EFFECTS, name) && TOOL_SIDE_EFFECTS[name] !== value) {
+    return `"${name}" conflicts with an existing classification`;
+  }
+  return null;
+}
 
 /**
  * Registers classifications for tools whose names live outside this package (the generated
  * glue passes the merged map from every contributing package). One-shot per process and frozen
  * afterwards: the permission gate must see the same table for the life of a run.
  *
- * - A value outside `none | local | external`, or an empty key, throws.
+ * - A value outside `none | local | external`, an empty or prototype-polluting key
+ *   (`__proto__`, `constructor`, `prototype`), throws.
  * - A key core already classifies with a DIFFERENT value throws; the same value is skipped, so a
  *   contribution can mirror a core entry while the two are migrated.
  * - A name nobody classifies stays `undefined` from `getToolSideEffects` (fails closed).
@@ -167,6 +181,7 @@ let contributedSideEffects: Readonly<Record<string, ToolSideEffects>> | null = n
 export function registerContributedToolSideEffects(map: Readonly<Record<string, ToolSideEffects>>): {
   registered: string[];
   skippedDuplicates: string[];
+  table: Readonly<Record<string, ToolSideEffects>>;
 } {
   if (contributedSideEffects !== null) {
     throw new Error('Contributed tool side effects are already registered');
@@ -177,16 +192,11 @@ export function registerContributedToolSideEffects(map: Readonly<Record<string, 
   const skippedDuplicates: string[] = [];
 
   for (const [name, value] of Object.entries(map)) {
-    if (name.length === 0) {
-      throw new Error('Contributed tool side effects: empty tool name');
-    }
-    if (!SIDE_EFFECT_CLASSES.includes(value)) {
-      throw new Error(`Contributed tool side effects: invalid value for "${name}"`);
+    const problem = describeInvalidContributedToolSideEffect(name, value);
+    if (problem !== null) {
+      throw new Error(`Contributed tool side effects: ${problem}`);
     }
     if (Object.hasOwn(TOOL_SIDE_EFFECTS, name)) {
-      if (TOOL_SIDE_EFFECTS[name] !== value) {
-        throw new Error(`Contributed tool side effects: "${name}" conflicts with an existing classification`);
-      }
       skippedDuplicates.push(name);
       continue;
     }
@@ -195,7 +205,7 @@ export function registerContributedToolSideEffects(map: Readonly<Record<string, 
   }
 
   contributedSideEffects = Object.freeze(accepted);
-  return { registered, skippedDuplicates };
+  return { registered, skippedDuplicates, table: contributedSideEffects };
 }
 
 /**

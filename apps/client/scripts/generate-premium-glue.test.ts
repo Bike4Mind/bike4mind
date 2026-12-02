@@ -203,6 +203,9 @@ describe('generate-premium-glue.mjs', () => {
       const out = read(root, TOOL_SIDE_EFFECTS);
       expect(out).toContain("import { toolSideEffects as sideEffects0 } from '../../../premium/fx/src/tools'");
       expect(out).toContain('  sideEffects0');
+      // The typed declaration is what makes a bad contributed value a typecheck error.
+      expect(out).toContain("import type { ToolSideEffects } from '@bike4mind/common';");
+      expect(out).toContain('premiumToolSideEffects: readonly Readonly<Record<string, ToolSideEffects>>[] = [');
     });
 
     it('rejects a malformed tool side-effects specifier', () => {

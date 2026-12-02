@@ -118,7 +118,7 @@ describe('contributed tool side effects registry', () => {
   it('skips an identical-value duplicate of a core entry', async () => {
     const m = await load();
     const result = m.registerContributedToolSideEffects({ web_search: 'none', fixture_tool: 'local' });
-    expect(result).toEqual({ registered: ['fixture_tool'], skippedDuplicates: ['web_search'] });
+    expect(result).toMatchObject({ registered: ['fixture_tool'], skippedDuplicates: ['web_search'] });
     expect(m.getToolSideEffects('web_search')).toBe('none');
   });
 
@@ -128,12 +128,34 @@ describe('contributed tool side effects registry', () => {
     expect(() => m.registerContributedToolSideEffects({ fixture_tool: 'local' })).toThrow(/already registered/);
   });
 
-  it('exposes a frozen contributed table through the listing without mutating core', async () => {
+  it('freezes the live contributed table', async () => {
     const m = await load();
-    m.registerContributedToolSideEffects({ fixture_tool: 'local' });
-    const listed = m.listDeclaredToolSideEffects();
-    expect(listed.fixture_tool).toBe('local');
-    (listed as Record<string, string>).fixture_tool = 'external';
+    const { table } = m.registerContributedToolSideEffects({ fixture_tool: 'local' });
+    expect(Object.isFrozen(table)).toBe(true);
+    expect(() => {
+      (table as Record<string, string>).fixture_tool = 'external';
+    }).toThrow(TypeError);
+    expect(() => {
+      (table as Record<string, string>).added_tool = 'none';
+    }).toThrow(TypeError);
     expect(m.getToolSideEffects('fixture_tool')).toBe('local');
+    expect(m.getToolSideEffects('added_tool')).toBeUndefined();
+  });
+
+  it('rejects prototype-polluting keys instead of dropping them silently', async () => {
+    const m = await load();
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const map = JSON.parse(`{"${key}": "none"}`) as Record<string, 'none'>;
+      expect(() => m.registerContributedToolSideEffects(map)).toThrow(/unsafe tool name/);
+    }
+  });
+
+  it('describes an invalid entry without throwing', async () => {
+    const m = await load();
+    expect(m.describeInvalidContributedToolSideEffect('fixture_tool', 'local')).toBeNull();
+    expect(m.describeInvalidContributedToolSideEffect('fixture_tool', 'safe')).toMatch(/invalid value/);
+    expect(m.describeInvalidContributedToolSideEffect('web_search', 'external')).toMatch(/conflicts/);
+    expect(m.describeInvalidContributedToolSideEffect('__proto__', 'none')).toMatch(/unsafe/);
+    expect(m.describeInvalidContributedToolSideEffect('web_search', 'none')).toBeNull();
   });
 });
