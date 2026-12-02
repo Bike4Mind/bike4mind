@@ -530,6 +530,9 @@ function reportedState(report: TaskReport): WorkerTask['state'] {
 const CANCELED_TASK_REFUSAL =
   'This task was canceled, so nothing automatic runs in it any more. Type a message in that conversation to follow up, or start a new task.';
 
+/** Refusal for a turn that reaches its start after ChatService.dispose(). */
+const DISPOSED_REFUSAL = 'The app is shutting down, so this message was not sent.';
+
 /** Rides with a follow-up the user sends after the task was canceled; see isUserFollowUp. */
 const CLOSED_TASK_NOTE =
   'The structured task in this conversation was canceled and is closed. This message is a follow-up from the user, not a new attempt at that task: answer it as an ordinary request. task_report is unavailable and nothing from this turn reports back to the orchestrator.';
@@ -1144,6 +1147,13 @@ export class ChatService {
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
+
+  /**
+   * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
+   * still being accepted (awaiting the store, a worktree, the model list) checks this before it
+   * becomes real; otherwise it would start after the abort sweep and nothing would ever stop it.
+   */
+  private disposed = false;
 
   /**
    * Sessions summarising themselves ahead of a turn - see autoCompact. Held apart from `active`
@@ -3783,6 +3793,7 @@ export class ChatService {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.studioDisposed?.();
     this.clearLoops();
     // Dropped BEFORE the aborts, so a promotion still in flight does not start a turn on the
@@ -3811,6 +3822,7 @@ export class ChatService {
     attachments: readonly ChatAttachment[] = [],
     options: SendOptions = {}
   ): Promise<SendMessageResult> {
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     this.sending.set(sessionId, (this.sending.get(sessionId) ?? 0) + 1);
     let result: SendMessageResult | undefined;
     try {
@@ -4002,6 +4014,7 @@ export class ChatService {
    */
   private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
     const sessionId = session.id;
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
     if (isLinkedReplyRunning(session.importOrigin)) {
       return { ok: false, busy: true, error: 'A reply in this chat is still being written on the web.' };
@@ -4284,6 +4297,9 @@ export class ChatService {
     // Last before the prompt is stored, so the boundary lands above it and the summary covers
     // everything the prompt follows on from. Every refusal above has already had its say: a
     // turn that will not go out must not cost a summary.
+    // Ahead of the task update, the edit's truncation and the summary: a quit must not rewrite
+    // the thread for a turn it then refuses.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     let taskClosed = reconciled.workerTask?.state.status === 'canceled';
     if (reconciled.workerTask && !options.spawnSeed && !taskClosed) {
       const updated = await this.updateTask(sessionId, task =>
@@ -4307,6 +4323,8 @@ export class ChatService {
       }
     }
     if (taskClosed) notes = [...(notes ?? []), CLOSED_TASK_NOTE];
+    // The task update above awaits a store write; a quit during it must not reach the truncation.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // An edit rewinds here: after every refusal (a refused edit leaves the thread as it was) and
     // before autoCompact, which must measure and summarise the thread the edited prompt follows.
     let compactable = reconciled;
@@ -4325,6 +4343,8 @@ export class ChatService {
     }
     if (options.loop && !(await options.loop.valid(reconciled)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // Before the prompt is stored, so a send cut off by quitting leaves no prompt without a reply.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
     // A relay carries `role: 'user'` because that is the only role out-of-band text can reach a
     // stateless completions endpoint under - the same compromise the spawned-session report
@@ -4367,6 +4387,8 @@ export class ChatService {
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
     if (options.loop && !(await options.loop.valid(session)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // The last await before startReply. The prompt stays stored, as a reply cut off by a quit does.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // A follow-up after a cancel (even one landing during the awaits above) reports nothing to
     // the parent and so never wakes it.
     const closedTask = session.workerTask?.state.status === 'canceled';
@@ -4467,6 +4489,7 @@ export class ChatService {
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
     // A reply stored before it was stamped still says what it started on in its context snapshot.
@@ -4605,6 +4628,8 @@ export class ChatService {
       }
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
+      // Before the truncation, so quitting never drops a reply it then does not regenerate.
+      if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
       const truncated = await this.deps.store.truncateFrom(
         sessionId,
@@ -6544,7 +6569,8 @@ export class ChatService {
     // A newer turn is already running or being accepted (the user sent one by hand in the gap):
     // its own ending, or its send settling, flushes this, so taking a message out now would only
     // put it behind that turn again.
-    if (!queue || this.hasTurnInFlight(sessionId)) return;
+    // Disposed, the message stays queued rather than being taken out for a send that is refused.
+    if (!queue || this.disposed || this.hasTurnInFlight(sessionId)) return;
 
     const next = queue.takeNext(sessionId);
     if (!next) return;
@@ -6571,7 +6597,9 @@ export class ChatService {
     const queue = this.deps.queue;
     if (!queue) return;
     void this.send(sessionId, next.text, next.attachments ?? [], { released: next }).then(result => {
-      if (result.ok) return;
+      // Refused by the quit: nothing is left to hand it back to, and stranding a relay would write
+      // a thread after dispose.
+      if (result.ok || this.disposed) return;
       // Its turn came and main refused it - signed out since, or a model reconciled to one that
       // cannot read the image it carries. It is out of the queue by now, so it is handed back
       // explicitly, ahead of anything still waiting behind it.
