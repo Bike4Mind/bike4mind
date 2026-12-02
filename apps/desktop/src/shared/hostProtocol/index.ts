@@ -11,4 +11,6 @@ export * from './payloads';
 export * from './sessionActions';
 export * from './sessionSettings';
 export * from './transport';
+export * from './turnCursor';
+export * from './usage';
 export * from './version';

@@ -29,6 +29,8 @@ export const hostMethodRequirements = {
   'session/setPinned': { capability: 'sessionActions', sinceMinor: 6 },
   'task/action': { capability: 'sessionActions', sinceMinor: 6 },
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
+  'session/turnCursor': { capability: 'turnCursor', sinceMinor: 6 },
+  'usage/local': { capability: 'localUsage', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 
 export type GatedHostMethod = keyof typeof hostMethodRequirements;

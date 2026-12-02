@@ -41,6 +41,7 @@ export type AppCollaborators = Pick<
   | 'artifacts'
   | 'spareWorktrees'
   | 'pullRequests'
+  | 'modelServerNames'
 >;
 
 /**

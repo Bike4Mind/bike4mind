@@ -15,7 +15,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import type { TutorialCardSide } from '@bike4mind/common';
 import { a11y, a11yAttr } from './a11y';
 import { COACH_ABOVE_SELECTOR, COACH_COVER_ATTR, COACH_COVER_SELECTOR, COACH_TOP_BAR_SELECTOR } from './coachCover';
-import { FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
+import { CLOSED_MODAL_ROOT, FOCUSABLE, bridgeDialogFocus, topModalDialog } from './dialogFocus';
 
 const CARD_WIDTH = 340;
 // Joy's `sm` breakpoint. Below it a card beside its anchor leaves no room for either, so it docks to an edge.
@@ -60,6 +60,9 @@ export const PILL_AVOID_SELECTOR = `${TOAST_SELECTOR}, [data-testid="voice-recor
  */
 export const LATEST_ANSWER_SELECTOR =
   '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response-root-container"]';
+
+/** The account-menu button at the foot of the nav drawer, matched only while the drawer is open over the page. */
+export const DRAWER_ACCOUNT_SELECTOR = `${COACH_COVER_SELECTOR} [data-testid="profile-menu-card"]`;
 
 /**
  * The stack of account notes over the composer (SessionBottom), such as the low-balance offer with its Get Pro,
@@ -214,8 +217,11 @@ function useAnchorRect(anchor: string | undefined, scope: string | undefined, st
   return { element, rect, scopeRect };
 }
 
-/** The rects of what `selector` matches, kept current as those elements come, go, move and resize. */
-function useRects(selector: string | undefined) {
+/**
+ * The rects of what `selector` matches, kept current as those elements come, go, move and resize. With `within`,
+ * only the matches inside it count.
+ */
+function useRects(selector: string | undefined, within?: HTMLElement | null) {
   const [rects, setRects] = useState<readonly Rect[]>([]);
   useEffect(() => {
     if (!selector) {
@@ -227,7 +233,9 @@ function useRects(selector: string | undefined) {
     const measure = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const elements = Array.from(document.querySelectorAll<HTMLElement>(selector));
+        const elements = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+          el => !within || within.contains(el)
+        );
         elements.forEach(el => resize.observe(el));
         const next = elements
           .map(el => toRect(el.getBoundingClientRect()))
@@ -237,7 +245,13 @@ function useRects(selector: string | undefined) {
     };
     measure();
     const observer = new MutationObserver(measure);
-    observer.observe(document.body, { childList: true, subtree: true });
+    // A nav drawer opening or closing only flips its cover attribute, which can bring a match in or out.
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [COACH_COVER_ATTR],
+    });
     // A toast slides in and out, so its resting place is known only once its transition ends.
     document.addEventListener('transitionend', measure, true);
     window.addEventListener('resize', measure);
@@ -248,7 +262,7 @@ function useRects(selector: string | undefined) {
       document.removeEventListener('transitionend', measure, true);
       window.removeEventListener('resize', measure);
     };
-  }, [selector]);
+  }, [selector, within]);
   return rects;
 }
 
@@ -264,8 +278,6 @@ function bodyChildOf(node: HTMLElement | null): HTMLElement | null {
 const COVERS_CARD = [COACH_COVER_SELECTOR, COACH_ABOVE_SELECTOR];
 const coversCard = (root: Element) =>
   COVERS_CARD.some(selector => root.matches(selector) || root.querySelector(selector) !== null);
-// Joy keeps a Drawer, and a Modal kept mounted, in the page while closed, and such a root can lose aria-hidden.
-const CLOSED_MODAL_ROOT = '.MuiModal-hidden, .MuiDrawer-hidden';
 
 /** The root of the topmost open modal dialog the card can move into: not closed, hidden, or covering the card. */
 function modalRootForCard(): HTMLElement | null {
@@ -279,15 +291,19 @@ function modalRootForCard(): HTMLElement | null {
 
 /**
  * `covered`: an overlay marked with `coachCover` is open over the page, and the anchor is not inside it.
+ * `holder`: the open `coachCover` overlay the anchor is inside, if any.
  * `modalRoot`: see modalRootForCard.
  */
 function useOverlays(element: HTMLElement | null) {
   const [covered, setCovered] = useState(false);
+  const [holder, setHolder] = useState<HTMLElement | null>(null);
   const [modalRoot, setModalRoot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const sync = () => {
-      const covers = Array.from(document.querySelectorAll(COACH_COVER_SELECTOR));
-      setCovered(covers.length > 0 && !covers.some(cover => !!element && cover.contains(element)));
+      const covers = Array.from(document.querySelectorAll<HTMLElement>(COACH_COVER_SELECTOR));
+      const around = covers.find(cover => !!element && cover.contains(element)) ?? null;
+      setCovered(covers.length > 0 && !around);
+      setHolder(around);
       setModalRoot(modalRootForCard());
     };
     sync();
@@ -301,7 +317,7 @@ function useOverlays(element: HTMLElement | null) {
     });
     return () => observer.disconnect();
   }, [element]);
-  return { covered, modalRoot };
+  return { covered, holder, modalRoot };
 }
 
 // What the card keeps off in an open dialog it does not point into: first its footer of action buttons, then
@@ -358,9 +374,7 @@ function useDialogObstacles(enabled: boolean) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const top = topModalDialog();
-        // A modal kept mounted while closed can lose aria-hidden; its buttons are not there to keep clear of.
-        const closed = !!bodyChildOf(top)?.matches(CLOSED_MODAL_ROOT);
-        const dialog = top && !top.classList.contains('MuiDrawer-content') && !closed ? top : null;
+        const dialog = top && !top.classList.contains('MuiDrawer-content') ? top : null;
         const clips = new Map<HTMLElement, Rect | null>();
         const rectsOf = (selector: string) =>
           dialog
@@ -618,8 +632,10 @@ export function phoneCardTop(
 }
 
 /**
- * Which edge a full-width card docks to on a phone. It keeps its edge while that stays clear of the target, else
- * moves to a clear edge, preferring the bottom and one clear of the obstacles too. When each clear edge covers an
+ * Which edge a full-width card docks to on a phone. It keeps its edge while that stays clear of the target and of
+ * the obstacles, or while it stays clear of the target and no other spot is clear of both (so it does not jump as
+ * the user scrolls). Else it moves to a clear edge, preferring the bottom and one clear of the obstacles too, such as
+ * the top when an opened nav drawer brings its account button up under a bottom card. When each clear edge covers an
  * obstacle, such as the answer above a short conversation's composer, it docks beside the target if that spot is
  * on screen and clear of both. With neither edge clear (an answer taller than the screen) it stays put, so it does
  * not jump as the user scrolls the target under it.
@@ -633,11 +649,14 @@ export function dockPhoneCard(input: DockPhoneCardInput): PhoneEdge {
   const fitsOn = (edge: PhoneEdge) => at(edge).top >= topInset + EDGE && at(edge).bottom <= viewport.height - EDGE;
   const onTarget = (edge: PhoneEdge) => overlap(at(edge), target);
   const onObstacles = (edge: PhoneEdge) => obstacles.some(obstacle => overlap(at(edge), obstacle) > 0);
-  if (current && onTarget(current) === 0 && (current !== 'beside' || fitsOn(current))) return current;
   const clear = (['bottom', 'top'] as const).filter(edge => onTarget(edge) === 0);
   const clean = clear.find(edge => !onObstacles(edge));
+  const besideClean = fitsOn('beside') && onTarget('beside') === 0 && !onObstacles('beside');
+  if (current && onTarget(current) === 0 && (current !== 'beside' || fitsOn(current))) {
+    if (!onObstacles(current) || (!clean && !besideClean)) return current;
+  }
   if (clean) return clean;
-  if (fitsOn('beside') && onTarget('beside') === 0 && !onObstacles('beside')) return 'beside';
+  if (besideClean) return 'beside';
   if (clear.length > 0) return clear[0];
   return current === 'top' || current === 'bottom' ? current : onTarget('top') < onTarget('bottom') ? 'top' : 'bottom';
 }
@@ -739,8 +758,9 @@ export function CoachMark({
   const cardRef = useRef<HTMLDivElement>(null);
   const { element, rect: anchorRect, scopeRect } = useAnchorRect(panel ? undefined : anchor, anchorScope, stepKey);
   const rect = anchorRect && onScreen(anchorRect) ? anchorRect : null;
-  const avoided = useRects(avoid);
-  const { covered, modalRoot } = useOverlays(element);
+  const { covered, holder, modalRoot } = useOverlays(element);
+  // With the anchor in an open nav drawer, what the drawer hides (the chat's answer) is no obstacle to the card.
+  const avoided = useRects(avoid, holder);
   // The card and pill render into `layer`, which sits in `home` (where the card renders) or, while a modal dialog
   // is open, in that modal's root: a Joy Modal hides its siblings from assistive tech, so the card has to move in.
   // Moving the node, not the portal's target, keeps the step inside the card from remounting.
@@ -778,8 +798,9 @@ export function CoachMark({
   // An open nav drawer over the page covers the card, unless the step points into it.
   const veiled = covered && !panel;
   const toasts = useRects(rect ? TOAST_SELECTOR : undefined);
-  const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined);
-  const notes = useRects(rect ? COMPOSER_NOTE_SELECTOR : undefined);
+  const answers = useRects(rect ? LATEST_ANSWER_SELECTOR : undefined, holder);
+  const notes = useRects(rect ? COMPOSER_NOTE_SELECTOR : undefined, holder);
+  const drawerAccount = useRects(rect ? DRAWER_ACCOUNT_SELECTOR : undefined);
   // Measured before the card hides, so the pill's first frame already sits clear of them.
   const pillAvoided = useRects(panel ? undefined : PILL_AVOID_SELECTOR);
   const topBars = useRects(panel ? undefined : COACH_TOP_BAR_SELECTOR);
@@ -900,7 +921,7 @@ export function CoachMark({
     docked.side === 'left' ? { left: DOCK, bottom } : { right: DOCK, bottom };
   const phone = viewport.width < PHONE_WIDTH;
   const target = rect ? union(pad(rect, RING_PAD), scopeRect) : null;
-  const obstacles = [...toasts, ...avoided, ...answers, ...notes];
+  const obstacles = [...toasts, ...avoided, ...answers, ...notes, ...drawerAccount];
   // Kept per step and anchor, so dockPhoneCard can hold the card on its edge while the user scrolls.
   const [phoneDock, setPhoneDock] = useState<{ key: string; edge: PhoneEdge } | null>(null);
   const currentEdge = phoneDock?.key === pulseKey ? phoneDock.edge : undefined;
@@ -921,7 +942,8 @@ export function CoachMark({
   // reads it from the top and their own scrolling afterwards is left alone.
   const nudgedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (currentEdge !== 'top' || hidden || veiled || nudgedFor.current === pulseKey) return;
+    // Not under an open nav drawer the anchor is in: the answer is hidden there, and scrolling it is no help.
+    if (currentEdge !== 'top' || hidden || veiled || holder || nudgedFor.current === pulseKey) return;
     const cardBox = cardRef.current?.getBoundingClientRect();
     const answer = document.querySelector<HTMLElement>(LATEST_ANSWER_SELECTOR);
     if (!cardBox || !answer) return;
@@ -929,7 +951,7 @@ export function CoachMark({
     if (answerBox.bottom <= cardBox.top || answerBox.top >= cardBox.bottom + GAP) return;
     nudgedFor.current = pulseKey;
     scrollParent(answer)?.scrollBy({ top: answerBox.top - cardBox.bottom - GAP });
-  }, [currentEdge, hidden, veiled, pulseKey, answers]);
+  }, [currentEdge, hidden, veiled, holder, pulseKey, answers]);
   if (edge && target) {
     position =
       edge === 'bottom'

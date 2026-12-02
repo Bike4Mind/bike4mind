@@ -24,7 +24,6 @@ import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
   ChatArtifactPublishRequest,
-  ChatSessionStatusEvent,
   ChatStreamEvent,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
@@ -348,9 +347,6 @@ export function registerChat(
   /** What the local host reports as its version and how it hears of Desktop's sign-in changes. */
   localHost: { version: string; onAuthStateChanged(listener: (state: AuthState) => void): () => void },
   hooks: Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-    observeStream?(event: ChatStreamEvent): void;
-    /** Every session status push, as the renderers get it; main's needs-you watch reads these. */
-    observeSessionStatus?(event: ChatSessionStatusEvent): void;
     /** Revoking a model-pull grant in Settings stops that download; true once it no longer runs. */
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
@@ -562,7 +558,6 @@ export function registerChat(
     sessionSummary: summary => logDownstream('session/summaryChanged', summary),
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
-      hooks.observeSessionStatus?.(event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
       // starting or ending re-sends 'done' without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
@@ -615,9 +610,9 @@ export function registerChat(
       pullRequests: () => pullRequests,
       local,
       artifacts,
+      modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
     },
     hooks: {
-      observeStream: hooks.observeStream,
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },

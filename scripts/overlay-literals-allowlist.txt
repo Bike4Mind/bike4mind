@@ -3,7 +3,6 @@
 # may only shrink; follow-on removals delete entries here.
 # Paths whose own name carries the literal use a re: entry with a [x] character
 # class so this file does not.
-.env.selfhost.example
 .gitattributes
 .gitignore
 apps/client/__tests__/api/oauth/ai-token.test.ts
@@ -83,7 +82,6 @@ b4m-core/common/src/types/entities/UserApiKeyTypes.test.ts
 b4m-core/common/src/types/entities/UserApiKeyTypes.ts
 b4m-core/infra/CHANGELOG.md
 b4m-core/llm-adapters/src/openaiBackend.responsesRouting.test.ts
-b4m-core/resource/src/manifest.ts
 b4m-core/resource/src/manifestCoverage.repo.test.ts
 b4m-core/services/src/dataLakeService/dataLakeService.test.ts
 b4m-core/services/src/llm/evals/groundedNoInvention/cases.ts
@@ -124,15 +122,11 @@ packages/database/src/models/infra/integrations/IntegrationAuditLogModel.ts
 packages/scripts/help/__tests__/ingestHelpDatalake.test.ts
 packages/scripts/src/selfhostParityPolicy.ts
 packages/server-utils/src/dataLakes/grantingLakes.test.ts
-packages/server-utils/src/lib/secretRotation/constants.ts
-packages/server-utils/src/utils/config.test.ts
-packages/server-utils/src/utils/config.ts
 packages/server-utils/src/utils/dlqRegistry.test.ts
 packages/server-utils/src/utils/dlqRegistry.ts
 pnpm-lock.yaml
 pnpm-workspace.yaml
 scripts/codemods/__tests__/move-to-server-utils.test.ts
-sst-env.d.ts
 sst.config.ts
 vitest.shared.ts
 apps/client/app/components/admin/__tests__/adminSettingsGrouping.test.ts
