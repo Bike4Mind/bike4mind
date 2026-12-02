@@ -209,6 +209,20 @@ describe('GET /api/v1/sessions/{id}/quests', () => {
     expect(asc.data.map((q: { id: string }) => q.id)).toEqual(QUESTS.map(q => q.id));
   });
 
+  it('accepts a hand-built oldest-first cursor, pinning the scope string already handed out to clients', async () => {
+    // The scope is a literal on purpose: a handler-minted cursor would follow a rename of the constant.
+    const after = `${QUESTS[1].timestamp.toISOString()}|${QUESTS[1].id}`;
+    const cursor = Buffer.from(JSON.stringify({ v: 1, s: 'v1.session-quests', after })).toString('base64url');
+    const res = await run({ query: { cursor } });
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().data.map((q: { id: string }) => q.id)).toEqual([QUESTS[2].id]);
+    expect(mockFindPageAfter).toHaveBeenLastCalledWith(SESSION_ID, {
+      limit: 26,
+      after: { timestamp: QUESTS[1].timestamp, id: QUESTS[1].id },
+      order: 'asc',
+    });
+  });
+
   it('rejects an unknown order, and a cursor issued for the other order, with a 422', async () => {
     expect((await errorOf({ query: { order: 'sideways' } })).name).toBe('ZodError');
     const ascCursor = (await run({ query: { limit: '1' } }))._getJSONData().next_cursor;
