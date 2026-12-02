@@ -9318,7 +9318,10 @@ export class ChatService {
     // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
     // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
     // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
-    const judgeEligible = mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible;
+    // A call the user must answer in the full app (a signed-in site's) is no verdict's to give; an
+    // unchecked command that merely asks in every mode is the judge's own case.
+    const inAppOnly = prompt.askInFull && !prompt.unchecked;
+    const judgeEligible = mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !inAppOnly;
     const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
     const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
     let judge: JudgeRecord | undefined;
@@ -9333,7 +9336,7 @@ export class ChatService {
         const decidedBy = judge
           ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
           : null;
-        if (judge && decidedBy) {
+        if (judge && decidedBy && !signal.aborted) {
           if (epoch !== null) this.judgeBreaker.recordAllow(sessionId, epoch);
           return {
             input: applyOption(call.input, runnable[0]),

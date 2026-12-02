@@ -1369,6 +1369,26 @@ describe('the batched approval card', () => {
     expect(query('chat-tool-approval-batch-allow-all')[0].textContent).toBe('Allow the other 3');
   });
 
+  it('keeps a hard-floor stop on its own card', () => {
+    render([shell('a'), shell('b', { approvalWhy: { by: 'floor', reason: 'Publishes a package.' } })]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(0);
+    expect(query('chat-tool-approval')).toHaveLength(2);
+  });
+
+  it('keeps a call with a broad-access warning on its own card', () => {
+    render([shell('a'), shell('b', { approvalWarning: 'Reads every file on this computer.' })]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(0);
+    expect(query('chat-tool-approval')).toHaveLength(2);
+  });
+
+  it('shows the extra paragraphs of a batched row as notes', () => {
+    render([shell('a', { approvalDetail: '$ cmd\n\nWrites in a folder outside the project.' }), shell('b')]);
+    expect(query('chat-tool-approval-batch')).toHaveLength(1);
+    const notes = query('chat-tool-approval-batch-note');
+    expect(notes).toHaveLength(1);
+    expect(notes[0].textContent).toBe('Writes in a folder outside the project.');
+  });
+
   it('falls back to the single card when one call is left', () => {
     render([shell('a'), shell('b', { status: 'done' })]);
     expect(query('chat-tool-approval-batch')).toHaveLength(0);

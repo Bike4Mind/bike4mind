@@ -525,9 +525,9 @@ function hasOwnCard(call: ChatToolCall): boolean {
 
 /**
  * Whether a waiting call can share the batched card. Only a plain yes/no about a command does:
- * an irreversible call keeps its red card so "Allow all" never covers it, a diff does not fit in
- * a row, a choice or a chain's parts need their own controls, and an in-app-only call acts as
- * the signed-in user, which is worth its own card.
+ * an irreversible or hard-floor call keeps its own card so "Allow all" never covers it, a diff
+ * does not fit in a row, a choice or a chain's parts need their own controls, an in-app-only call
+ * acts as the signed-in user, and a broad-access warning is worth its own card.
  */
 function isBatchable(call: ChatToolCall): boolean {
   return (
@@ -539,6 +539,8 @@ function isBatchable(call: ChatToolCall): boolean {
     !call.approvalChoice &&
     !call.approvalInAppOnly &&
     !call.approvalParts?.length &&
+    !call.approvalWarning &&
+    call.approvalWhy?.by !== 'floor' &&
     !hasOwnCard(call)
   );
 }
@@ -548,6 +550,15 @@ function batchLine(call: ChatToolCall): string {
   const argument = summarizeInput(call);
   if (SHELL_TOOLS.has(call.name) && argument) return `$ ${argument}`;
   return (shownApprovalDetail(call) ?? '').split('\n\n')[0] || argument || call.name;
+}
+
+/** The card's paragraphs after its first (why it asks, folders outside the project), so a row drops none of them. */
+function batchNotes(call: ChatToolCall): string[] {
+  return (shownApprovalDetail(call) ?? '')
+    .split('\n\n')
+    .slice(1)
+    .map(paragraph => paragraph.trim())
+    .filter(Boolean);
 }
 
 function newBatchId(): string {
@@ -632,6 +643,17 @@ function ApprovalBatchCard({
             </Stack>
           </Stack>
           {call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
+          {batchNotes(call).map(note => (
+            <Typography
+              key={note}
+              level="body-xs"
+              textColor="text.secondary"
+              sx={{ mt: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+              data-testid="chat-tool-approval-batch-note"
+            >
+              {note}
+            </Typography>
+          ))}
         </Box>
       ))}
       <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>

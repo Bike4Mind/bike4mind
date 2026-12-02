@@ -358,6 +358,16 @@ describe('ChatService approval judge', () => {
       expect(entry).not.toHaveProperty('judge');
     });
 
+    it('never judges a call only the full app may answer, and shows its card', async () => {
+      // Cloning into the project folder itself asks in every mode (askInFull) and is not an unreadable command.
+      await run('auto', 'git fetch origin main && git clone https://example.invalid/repo.git .');
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalInAppOnly).toBe(true);
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+      expect(bashExecute.run).not.toHaveBeenCalled();
+    });
+
     it('never judges a call a deny rule refuses', async () => {
       rules = ruleSet({ deny: ['Bash(git frobnicate)'] });
       await run('auto', UNCHECKED);
