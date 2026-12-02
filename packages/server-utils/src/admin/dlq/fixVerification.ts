@@ -11,6 +11,10 @@ const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]
 // An unverified result is rechecked at most this often: GitHub's unauthenticated limit is 60 calls an hour.
 const RECHECK_MS = 15 * 60_000;
 const REQUEST_TIMEOUT_MS = 2_000;
+// After an 'error', same-PR checks return 'error' for this long instead of each waiting out the timeout
+// again inside the queue's triage deadline. In memory only, per warm Lambda.
+const UNAVAILABLE_BACKOFF_MS = 60_000;
+const unavailableUntil = new Map<string, number>();
 
 export function parseFixPrUrl(url: string): FixPr | null {
   const match = PR_URL_RE.exec(url.trim());
@@ -101,8 +105,11 @@ export async function verifyFixLink(
     (previous.status === 'verified' || now - new Date(previous.checkedAt).getTime() < RECHECK_MS)
   )
     return previous.status;
+  const prKey = `${link.repository}#${link.pullNumber}`;
+  if ((unavailableUntil.get(prKey) ?? 0) > now) return 'error';
   const result = await checkFixPr(link, running, options.fetchImpl);
   if (result.status === 'error') {
+    unavailableUntil.set(prKey, now + UNAVAILABLE_BACKOFF_MS);
     Logger.warn('[DLQ Triage] GitHub unavailable for fix verification', {
       repository: link.repository,
       pullNumber: link.pullNumber,

@@ -142,6 +142,14 @@ describe('verifyFixLink', () => {
     expect(await verifyFixLink(link, running, { now, fetchImpl })).toBe('error');
     expect(h.recordCheck).not.toHaveBeenCalled();
   });
+  it('does not wait on GitHub again for the same PR right after an error', async () => {
+    const other = { ...link, repository: 'owner/hangs' };
+    const fetchImpl = vi.fn().mockRejectedValue(new Error('timeout'));
+    for (let i = 0; i < 3; i++) expect(await verifyFixLink(other, running, { now, fetchImpl })).toBe('error');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const recovered = githubReturning({ merged: true, merge_commit_sha: running });
+    expect(await verifyFixLink(other, running, { now: now + 61_000, fetchImpl: recovered })).toBe('verified');
+  });
   it('rechecks an unverified result only after the backoff', async () => {
     const recent = {
       ...link,
