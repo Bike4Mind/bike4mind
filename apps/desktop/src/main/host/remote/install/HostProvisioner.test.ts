@@ -532,13 +532,17 @@ describe('HostProvisioner relates builds as relateHostBuild does', () => {
     machine({ installedVersions: [installed], launcher: { state: 'works', version: installed }, daemon });
 
   it.each([
-    ['the same build', DESKTOP],
-    ['a later canary', '0.309.0-canary.20261203000000.0f9e8d7c6b5a'],
-    ['a higher core of any channel', '0.310.0-dev.g1a2b3c4.dirty'],
-    ['a different build of this release', DEV],
-    ['a release of this core', '0.309.0'],
-  ])('connects to %s as it is, never replacing it quietly', async (_name, installed) => {
-    const { provisioner, installer } = setup(at(installed), { consent: true, version: DESKTOP });
+    ['the same build', DESKTOP, DESKTOP],
+    ['a later canary', '0.309.0-canary.20261203000000.0f9e8d7c6b5a', DESKTOP],
+    ['a higher core of any channel', '0.310.0-dev.g1a2b3c4.dirty', DESKTOP],
+    ['a source run, from a canary Desktop', DEV, DESKTOP],
+    ['a release of this core, from a canary Desktop', '0.309.0', DESKTOP],
+    // The directions the core-only and SemVer orderings used to replace quietly.
+    ['a canary, from a source run', DESKTOP, DEV],
+    ['a canary, from a release Desktop', DESKTOP, '0.309.0'],
+    ['a release, from a local package', '0.309.0', '0.309.0-local.1a2b3c4'],
+  ])('connects to %s as it is, never replacing it quietly', async (_name, installed, desktop) => {
+    const { provisioner, installer } = setup(at(installed), { consent: true, version: desktop });
     await provisioner.beforeConnect('h1', 'box');
     expect(installer.install).not.toHaveBeenCalled();
     expect(installer.stopDaemon).not.toHaveBeenCalled();
@@ -594,13 +598,16 @@ describe('HostProvisioner relates builds as relateHostBuild does', () => {
     expect(installer.stopDaemon).toHaveBeenCalledWith('box');
   });
 
-  it('never replaces a different build on an update the app started', async () => {
-    const { provisioner, installer, runningWork } = setup(at(DEV, { state: 'running', version: DEV }), {
-      version: DESKTOP,
+  it.each([
+    ['a source run, from a canary Desktop', DEV, DESKTOP],
+    ['a canary, from a source run', DESKTOP, DEV],
+  ])('never replaces %s on an update the app started', async (_name, installed, desktop) => {
+    const { provisioner, installer, runningWork } = setup(at(installed, { state: 'running', version: installed }), {
+      version: desktop,
     });
     await expect(provisioner.update('h1', { force: false, startedBy: 'app' })).resolves.toEqual({
       status: 'upToDate',
-      version: DEV,
+      version: installed,
     });
     expect(installer.install).not.toHaveBeenCalled();
     expect(installer.stopDaemon).not.toHaveBeenCalled();

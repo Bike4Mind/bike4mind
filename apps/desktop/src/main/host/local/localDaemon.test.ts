@@ -114,23 +114,32 @@ describe('the local daemon host', () => {
     const SOURCE_RUN = '1.1.0-dev.g1a2b3c4.dirty';
     const CANARY = '1.1.0-canary.20261202093015.1a2b3c4d5e6f';
 
-    it('keeps it at startup, without the quiet replacement an older install gets', async () => {
-      await host(SOURCE_RUN).connector.prepare?.();
-      progress = [];
-      await host(CANARY).connector.prepare?.();
-      expect(await active()).toBe(SOURCE_RUN);
-      expect(progress).toEqual([]);
-    });
+    // Both directions: a source run used to replace a canary here on its own (cores only).
+    const pairs = [
+      ['a source run, from a canary Desktop', SOURCE_RUN, CANARY],
+      ['a canary, from a source run', CANARY, SOURCE_RUN],
+    ] as const;
 
-    it('never updates it on its own when connected to it', async () => {
-      await host(SOURCE_RUN).connector.prepare?.();
-      const daemon = await fakeDaemon(fixture.root, SOURCE_RUN);
+    it.each(pairs)(
+      'keeps %s at startup, without the quiet replacement an older install gets',
+      async (_name, installed, desktop) => {
+        await host(installed).connector.prepare?.();
+        progress = [];
+        await host(desktop).connector.prepare?.();
+        expect(await active()).toBe(installed);
+        expect(progress).toEqual([]);
+      }
+    );
+
+    it.each(pairs)('never updates %s on its own when connected to it', async (_name, installed, desktop) => {
+      await host(installed).connector.prepare?.();
+      const daemon = await fakeDaemon(fixture.root, installed);
       try {
         const runningWork = vi.fn(async () => IDLE);
-        host(CANARY, runningWork).observe([connected(SOURCE_RUN)]);
+        host(desktop, runningWork).observe([connected(installed)]);
         await new Promise(resolve => setTimeout(resolve, 50));
         expect(runningWork).not.toHaveBeenCalled();
-        expect(await active()).toBe(SOURCE_RUN);
+        expect(await active()).toBe(installed);
       } finally {
         await daemon.close();
       }

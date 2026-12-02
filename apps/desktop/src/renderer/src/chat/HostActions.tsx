@@ -30,7 +30,6 @@ const ACTION_LABEL: Record<HostAction, string> = {
 /** Actions that stop something are never the highlighted one. */
 const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
 
-/** The update-like actions, which replace the host program and so ask before interrupting work. */
 type ReplaceAction = 'update' | 'installDesktopBuild';
 
 const REPLACE_WORDS: Record<ReplaceAction, { title: string; confirm: string; unlisted: string; stops: string }> = {
@@ -194,7 +193,7 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
     void hostOperations.install(entry.hostId);
   }, [entry.hostId]);
 
-  /** An update, or this Desktop's build over a different one: the same path in main, asking before it interrupts work. */
+  // Both run main's update path, so a different build is replaced under the same work check as an update.
   const replace = useCallback(
     async (action: ReplaceAction, force: boolean) => {
       setDialog(action);

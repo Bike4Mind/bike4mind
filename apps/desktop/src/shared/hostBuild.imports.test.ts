@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SOURCE = join(__dirname, '..');
@@ -11,7 +11,7 @@ const HOST_UI_FILE = /^renderer\/src\/chat\/(Host[A-Za-z]*|ConnectionsSettings)\
 function sourceFiles(directory: string): string[] {
   return readdirSync(join(SOURCE, directory), { recursive: true, encoding: 'utf8' })
     .filter(file => /\.tsx?$/.test(file))
-    .map(file => join(directory, file));
+    .map(file => join(directory, file).split(sep).join('/'));
 }
 
 const hostFiles = (): string[] => [
@@ -19,10 +19,12 @@ const hostFiles = (): string[] => [
   ...sourceFiles('renderer/src/chat').filter(file => HOST_UI_FILE.test(file)),
 ];
 
-// The app updater's orderings (compareVersions, isNewerRelease) rank prerelease channels
-// alphabetically, so a source run reads as newer than a canary of its release. Host code relates
-// builds through relateHostBuild only, so main and the renderer cannot disagree about a host.
-const UPDATER_IMPORT = /from\s+['"](?:@shared|(?:\.\.?\/)+(?:[\w-]+\/)*shared)\/update['"]/;
+// The app updater's orderings (compareVersions, isNewerRelease, and the semver.ts parts they are
+// built from) rank prerelease channels alphabetically, so a source run reads as newer than a
+// canary of its release. Host code relates builds through relateHostBuild only, so main and the
+// renderer cannot disagree about a host.
+const UPDATER_IMPORT =
+  /(?:from|import\(|require\()\s*['"](?:@shared|(?:\.\.?\/)+(?:[\w-]+\/)*shared)\/(?:update|semver)['"]/;
 
 describe('host code relates builds through relateHostBuild only', () => {
   it('finds the host code it guards', () => {
@@ -40,6 +42,8 @@ describe('host code relates builds through relateHostBuild only', () => {
   it('recognises an import of the updater module', () => {
     expect(UPDATER_IMPORT.test("import { compareVersions } from '@shared/update';")).toBe(true);
     expect(UPDATER_IMPORT.test("import { isNewerRelease } from '../../../shared/update';")).toBe(true);
+    expect(UPDATER_IMPORT.test("const { compareVersions } = await import('@shared/update');")).toBe(true);
+    expect(UPDATER_IMPORT.test("import { compareIdentifiers } from '@shared/semver';")).toBe(true);
     expect(UPDATER_IMPORT.test("import { relateHostBuild } from '@shared/hostBuild';")).toBe(false);
   });
 });
