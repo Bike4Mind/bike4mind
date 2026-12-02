@@ -64,7 +64,7 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.SlackMetrics]: 'support:read',
   [AdminTab.Revenue]: 'support:read',
 
-  // Every read declares support:read; the scan, schedule, issue-filing and mapping writes need settings:manage
+  // Every read declares support:read; the scan, schedule and mapping writes need settings:manage
   // and gate themselves inside the tab (AdminPermissionAction).
   [AdminTab.SecurityDashboard]: 'support:read',
   [AdminTab.RapidReply]: 'support:read',
