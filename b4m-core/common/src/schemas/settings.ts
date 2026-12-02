@@ -4568,6 +4568,7 @@ export const settingsMap = {
   oauthAbuseBlockEscalationMinutes: withSchema(
     makeStringSetting({
       key: 'oauthAbuseBlockEscalationMinutes',
+      abuseControl: 'traffic',
       name: 'OAuth Abuse Block Escalation (minutes)',
       defaultValue: '10,60,1440',
       description:

@@ -195,6 +195,7 @@ describe('abuseControl', () => {
       'maxActiveKeysUntrusted',
       'oauthAbuseAttemptThreshold',
       'oauthAbuseAutoBlockEnabled',
+      'oauthAbuseBlockEscalationMinutes',
       'oauthAbuseLookbackHours',
       'oauthAbuseWindowMinutes',
       'oauthRateLimitPerIp',

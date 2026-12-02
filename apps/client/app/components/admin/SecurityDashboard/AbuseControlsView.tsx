@@ -211,6 +211,7 @@ export function AbuseControlsView() {
             index={index}
             setting={settingsMap[key]}
             storedValue={storedValue}
+            hideAbuseBadge
           />
         );
       }
@@ -223,6 +224,7 @@ export function AbuseControlsView() {
             setting={settingsMap[key]}
             structured={structured}
             storedValue={storedValue}
+            hideAbuseBadge
           />
         );
       }
