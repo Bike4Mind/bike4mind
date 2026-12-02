@@ -30,6 +30,7 @@
  *   premiumSystemPrompts.generated.ts - system prompt contributions
  *   premiumNavigableViews.generated.ts - navigation view registry contributions
  *   premiumAgentExtensions.generated.ts - agent surface profiles + tool-map guards
+ *   premiumToolSideEffects.generated.ts - tool side-effect classifications
  *   premiumAdminSettings.generated.ts - contributed admin setting definitions
  *   premiumTutorialOwners.generated.ts - tutorial owner contributions
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
@@ -1863,6 +1864,38 @@ function generateAgentExtensions(packages) {
   );
 }
 
+// Premium packages can contribute tool side-effect classifications
+// (b4mContributions.toolSideEffectsExport -> a module exporting `toolSideEffects:
+// Record<string, 'none' | 'local' | 'external'>`). server-utils' lib/toolSideEffects/
+// registerContributedToolSideEffects.ts imports this file; with no contributor it is an empty map.
+function generateToolSideEffects(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumToolSideEffects.generated.ts');
+  const typeImport = `import type { ToolSideEffects } from '@bike4mind/common';`;
+  const decl = 'export const premiumToolSideEffects: readonly Readonly<Record<string, ToolSideEffects>>[]';
+
+  const contributors = packages.filter(p => p.contributions.toolSideEffectsExport);
+
+  if (contributors.length === 0) {
+    writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\n${decl} = [];\n`);
+    return;
+  }
+
+  contributors.forEach(p =>
+    assertModuleSpecifier(p.contributions.toolSideEffectsExport, p.name, 'toolSideEffectsExport')
+  );
+
+  const imports = contributors
+    .map((p, i) => {
+      const spec = relativeOverlayImport(p, p.contributions.toolSideEffectsExport, 'toolSideEffectsExport', outPath);
+      return `import { toolSideEffects as sideEffects${i} } from '${spec}';`;
+    })
+    .join('\n');
+
+  const items = contributors.map((_, i) => `  sideEffects${i}`).join(',\n');
+
+  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${decl} = [\n${items}\n];\n`);
+}
+
 // --- Generate admin setting contributions ---
 //
 // Premium packages can contribute admin setting definitions (b4mContributions.adminSettingsExport ->
@@ -2586,6 +2619,7 @@ generateLlmTools(linkedPackages);
 generateSystemPrompts(linkedPackages);
 generateNavigableViews(linkedPackages);
 generateAgentExtensions(linkedPackages);
+generateToolSideEffects(linkedPackages);
 generateAdminSettings(linkedPackages);
 generateDataSubjectRegistry(linkedPackages);
 generateTutorialOwners(linkedPackages);

@@ -12,6 +12,7 @@ const SCRIPT_SOURCE = fs.readFileSync(SCRIPT, 'utf8');
 const GENERATED = 'apps/client/app/premium-generated';
 const LLM_TOOLS = 'packages/server-utils/src/premium-generated/premiumLlmTools.generated.ts';
 const NAVIGABLE_VIEWS = 'packages/server-utils/src/premium-generated/premiumNavigableViews.generated.ts';
+const TOOL_SIDE_EFFECTS = 'packages/server-utils/src/premium-generated/premiumToolSideEffects.generated.ts';
 const SLACK_ACTIONS = 'packages/server-utils/src/premium-generated/premiumSlackInteractiveActions.generated.ts';
 const LS_KEYS = `${GENERATED}/premiumLocalStorageKeys.generated.ts`;
 const ROUTES = `${GENERATED}/premiumRoutes.generated.ts`;
@@ -73,6 +74,7 @@ describe('generate-premium-glue.mjs', () => {
       expect(read(root, LLM_TOOLS)).toContain('premiumLlmTools: Record<string, ToolDefinition> = {};');
       expect(read(root, NAVIGABLE_VIEWS)).toContain('premiumNavigableViews: NavigableView[] = [];');
       expect(read(root, SLACK_ACTIONS)).toContain('readonly SlackInteractiveActionHandler[] = [];');
+      expect(read(root, TOOL_SIDE_EFFECTS)).toMatch(/premiumToolSideEffects: .* = \[\];/);
       expect(read(root, LS_KEYS)).toContain('[]');
       expect(exists(root, 'apps/client/pages/api')).toBe(false);
     });
@@ -190,6 +192,25 @@ describe('generate-premium-glue.mjs', () => {
 
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('expected an array of key prefixes');
+    });
+
+    it('imports a contributed tool side-effects module relative to the generated file', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { toolSideEffectsExport: '@fixture/fx/tools' } }],
+      });
+      expect(run(root).status).toBe(0);
+      const out = read(root, TOOL_SIDE_EFFECTS);
+      expect(out).toContain("import { toolSideEffects as sideEffects0 } from '../../../premium/fx/src/tools'");
+      expect(out).toContain('  sideEffects0');
+    });
+
+    it('rejects a malformed tool side-effects specifier', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { toolSideEffectsExport: 42 } }],
+      });
+      expect(run(root).status).not.toBe(0);
     });
 
     it('removes stale generated stubs once the overlay is gone', () => {

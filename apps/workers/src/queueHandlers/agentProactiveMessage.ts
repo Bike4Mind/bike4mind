@@ -1,3 +1,4 @@
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import { z } from 'zod';
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';

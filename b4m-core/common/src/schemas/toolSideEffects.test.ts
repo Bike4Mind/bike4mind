@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { B4MLLMToolsList } from './llm';
 import { getToolSideEffects, listDeclaredToolSideEffects } from './toolSideEffects';
 
@@ -72,5 +72,68 @@ describe('tool side-effect declarations', () => {
   it('declares nothing for names it has never heard of', () => {
     expect(getToolSideEffects('mcp__github__get_issue')).toBeUndefined();
     expect(getToolSideEffects('totally_unknown_tool')).toBeUndefined();
+  });
+});
+
+describe('contributed tool side effects registry', () => {
+  const load = async () => {
+    vi.resetModules();
+    return import('./toolSideEffects');
+  };
+
+  it('classifies a contributed tool and leaves unknown names undefined', async () => {
+    const m = await load();
+    expect(m.getToolSideEffects('fixture_tool')).toBeUndefined();
+    m.registerContributedToolSideEffects({ fixture_tool: 'local', fixture_writer: 'external' });
+    expect(m.getToolSideEffects('fixture_tool')).toBe('local');
+    expect(m.getToolSideEffects('fixture_writer')).toBe('external');
+    expect(m.getToolSideEffects('fixture_unlisted')).toBeUndefined();
+    expect(m.getToolSideEffects('constructor')).toBeUndefined();
+    expect(m.classifyToolPermission('fixture_tool', [], [])).toBe('allowed');
+    expect(m.classifyToolPermission('fixture_writer', [], [])).toBe('needs_approval');
+    expect(m.classifyToolPermission('fixture_unlisted', [], [])).toBe('needs_approval');
+  });
+
+  it('keeps mcp tools gated even when a contribution names one', async () => {
+    const m = await load();
+    m.registerContributedToolSideEffects({ mcp__fixture__read: 'none' });
+    expect(m.classifyToolPermission('mcp__fixture__read', [], [])).toBe('needs_approval');
+  });
+
+  it('rejects an invalid value or an empty name', async () => {
+    const m = await load();
+    expect(() => m.registerContributedToolSideEffects({ fixture_tool: 'safe' as never })).toThrow(/invalid value/);
+    expect(() => m.registerContributedToolSideEffects({ '': 'none' })).toThrow(/empty tool name/);
+  });
+
+  it('rejects a conflicting override of a core entry and does not apply the map', async () => {
+    const m = await load();
+    expect(() => m.registerContributedToolSideEffects({ fixture_tool: 'none', web_search: 'external' })).toThrow(
+      /conflicts/
+    );
+    expect(m.getToolSideEffects('web_search')).toBe('none');
+    expect(m.getToolSideEffects('fixture_tool')).toBeUndefined();
+  });
+
+  it('skips an identical-value duplicate of a core entry', async () => {
+    const m = await load();
+    const result = m.registerContributedToolSideEffects({ web_search: 'none', fixture_tool: 'local' });
+    expect(result).toEqual({ registered: ['fixture_tool'], skippedDuplicates: ['web_search'] });
+    expect(m.getToolSideEffects('web_search')).toBe('none');
+  });
+
+  it('is one-shot', async () => {
+    const m = await load();
+    m.registerContributedToolSideEffects({});
+    expect(() => m.registerContributedToolSideEffects({ fixture_tool: 'local' })).toThrow(/already registered/);
+  });
+
+  it('exposes a frozen contributed table through the listing without mutating core', async () => {
+    const m = await load();
+    m.registerContributedToolSideEffects({ fixture_tool: 'local' });
+    const listed = m.listDeclaredToolSideEffects();
+    expect(listed.fixture_tool).toBe('local');
+    (listed as Record<string, string>).fixture_tool = 'external';
+    expect(m.getToolSideEffects('fixture_tool')).toBe('local');
   });
 });
