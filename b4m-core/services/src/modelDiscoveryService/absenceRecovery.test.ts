@@ -170,9 +170,25 @@ describe('planAbsenceRecovery', () => {
 
   it('leaves a graduation folded into a row whose sunset a source reported', async () => {
     const catalog = new FakeCatalogRepository();
-    await lifecycleRow(catalog, '2026-08-03', GRADUATED, 'models.dev', 'discovery:absence@2026-08-03T06:00:00.000Z');
+    await lifecycleRow(
+      catalog,
+      '2026-08-03',
+      GRADUATED,
+      'models.dev',
+      'discovery:models.dev@2026-08-03T06:00:00.000Z+discovery:absence@2026-08-03T06:00:00.000Z'
+    );
 
     expect(await recover(catalog, { status: 'active' })).toBeNull();
+  });
+
+  it.each(['discovery', 'litellm'])('recovers a pure graduation whose lifecycle credit is %s', async source => {
+    const catalog = new FakeCatalogRepository();
+    await lifecycleRow(catalog, '2026-07-20', { status: 'active', deprecationDate: '2027-06-01' }, 'litellm');
+    await lifecycleRow(catalog, '2026-08-03', GRADUATED, source, 'discovery:absence@2026-08-03T06:00:00.000Z');
+
+    const recovery = await recover(catalog, { status: 'active' });
+
+    expect(recovery?.row.patch.lifecycle).toEqual({ status: 'active', deprecationDate: '2027-06-01' });
   });
 
   it('leaves a deprecation with no graduation in its history', async () => {
