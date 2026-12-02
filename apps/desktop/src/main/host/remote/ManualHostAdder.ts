@@ -236,7 +236,11 @@ export class ManualHostAdder {
       error instanceof HostInstallError
         ? error.failure
         : error instanceof HostKeyUnavailableError
-          ? { kind: 'hostKeyUnavailable', detail: error.message, stderrTail: error.stderr }
+          ? {
+              kind: error.reason === 'sshTooOld' ? 'sshTooOldForHostKeys' : 'hostKeyUnavailable',
+              detail: error.message,
+              stderrTail: error.stderr,
+            }
           : { kind: 'sshFailed', detail: errorMessage(error), stderrTail: '' };
     this.options.log(`HOST: adding ${sshRouteLabel(route)} failed: ${failure.detail}`);
     this.finish(signal, { status: 'failed', input, route, failure });

@@ -486,6 +486,20 @@ describe('ManualHostAdder with the installer and a fake ssh', () => {
       expect(recordHostKey).not.toHaveBeenCalled();
     });
 
+    it("names this computer's ssh as too old when it cannot read the key", async () => {
+      const { adder } = await paused({
+        hostKeyCapture: {
+          capture: async () => {
+            throw new HostKeyUnavailableError('sshTooOld', 'too old', 'unsupported option "accept-new".');
+          },
+        },
+      });
+      expect(adder.snapshot()).toMatchObject({
+        status: 'failed',
+        failure: { kind: 'sshTooOldForHostKeys', stderrTail: 'unsupported option "accept-new".' },
+      });
+    });
+
     it('says so when the key cannot be read to show it', async () => {
       const { adder } = await paused({
         hostKeyCapture: {

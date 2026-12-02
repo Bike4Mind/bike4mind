@@ -110,6 +110,7 @@ export function failureTitle(
   if (failure.kind === 'hashMismatch') return "The host program did not match this app's copy";
   if (failure.kind === 'diskFull') return 'The disk is full';
   if (failure.kind === 'hostKeyUnavailable') return "Desktop could not show this machine's host key";
+  if (failure.kind === 'sshTooOldForHostKeys') return "This computer's ssh is too old for Desktop to check host keys";
   if (failure.kind === 'hostKeyMismatch') return 'The machine presented a different host key';
   return 'Installing the host program failed';
 }
@@ -133,6 +134,9 @@ export const HOST_KEY_OUTSIDE_STEP =
 /** The one step after an ssh or host key failure, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
 export function failureNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
   if (failure.kind === 'hostKeyUnavailable') return HOST_KEY_OUTSIDE_STEP;
+  if (failure.kind === 'sshTooOldForHostKeys') {
+    return 'Update OpenSSH on this computer to 7.6 or newer and try again. Or connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes".';
+  }
   if (failure.kind === 'hostKeyMismatch') {
     return 'Another machine may be answering at this address. Check the fingerprint with whoever runs the machine, then try again: Desktop shows the key it presents now.';
   }

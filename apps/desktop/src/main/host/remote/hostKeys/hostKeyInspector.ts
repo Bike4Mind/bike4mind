@@ -18,12 +18,13 @@ import {
 /**
  * Why Desktop could not read a machine's host key to show it: the step stays outside the app.
  * `notOffered`: ssh did not take one new key off the machine (its own message says why, e.g. a
- * jump host whose key is unknown). `mismatch`: the key ssh wrote is not the one it reported in
- * the key exchange, so it is not offered.
+ * jump host whose key is unknown). `mismatch`: what ssh wrote is not exactly the one key it
+ * reported in the key exchange, so nothing is offered. `sshTooOld`: this computer's ssh refused
+ * an option the run needs (accept-new is OpenSSH 7.6+).
  */
 export class HostKeyUnavailableError extends Error {
   constructor(
-    readonly reason: 'notOffered' | 'mismatch',
+    readonly reason: 'notOffered' | 'mismatch' | 'sshTooOld',
     message: string,
     readonly stderr = ''
   ) {
@@ -68,6 +69,8 @@ const runCommand: CommandRunner = (command, args, options) =>
   });
 
 const STEP_TIMEOUT_MS = 20_000;
+/** How ssh says it does not know an option: OpenSSH's "Bad configuration option", Windows builds' "Unsupported option". */
+const OPTION_REFUSED = /Bad configuration option|unsupported option|command-line line \d+:/i;
 const STOPPED_PAST_KEY_EXCHANGE = new Set<SshFailureReason>(['authFailed', 'passwordOnly', 'hostKeyUnknown']);
 
 /** The key ssh was shown, from its `-v` output: "debug1: Server host key: <type> SHA256:<hash>". */
@@ -127,7 +130,7 @@ export class HostKeyInspector implements HostKeyCapture {
       });
       signal.throwIfAborted();
       const written = (await readStaging(stagingFile)).split(/\r?\n/).filter(line => line.trim() !== '');
-      if (written.length === 0) throw this.nothingWritten(look);
+      if (written.length === 0) throw nothingWritten(look);
       const line = written.length === 1 ? parseKnownHostsLine(written[0]) : null;
       const offered = offeredKey(look.stderr);
       if (
@@ -158,8 +161,12 @@ export class HostKeyInspector implements HostKeyCapture {
     const knownFiles = [...config.userKnownHostsFiles, ...config.globalKnownHostsFiles];
     return [
       '-v',
+      // -N: nothing runs on the machine even if it lets the run in without signing in.
+      '-N',
       '-T',
       ...['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ControlMaster=no', '-o', 'ControlPath=none'],
+      ...['-o', 'RemoteCommand=none', '-o', 'PermitLocalCommand=no', '-o', 'ClearAllForwardings=yes'],
+      ...['-o', 'ForwardAgent=no', '-o', 'ForwardX11=no'],
       // Sign-in off, and no key file or agent touched: the run only needs the key exchange.
       ...['-o', 'PreferredAuthentications=none', '-o', 'PubkeyAuthentication=no', '-o', 'IdentitiesOnly=yes'],
       ...['-o', 'IdentityFile=none', '-o', 'IdentityAgent=none'],
@@ -172,27 +179,31 @@ export class HostKeyInspector implements HostKeyCapture {
       ...['-o', globalKnownHostsOption(knownFiles, this.options.knownHostsFiles())],
       '--',
       destination,
-      'exit',
     ];
   }
+}
 
-  /**
-   * Why ssh wrote no key. Stopping at sign-in means the key exchange passed, so the key was known
-   * already; an unknown key here is a jump host's, checked under the user's own settings. Any
-   * other stop (a changed key, refused, timed out) is that failure.
-   */
-  private nothingWritten(look: RunResult): Error {
-    if (look.code !== 0 && !STOPPED_PAST_KEY_EXCHANGE.has(classifySshFailure(look.stderr))) {
-      return new HostInstallError({
-        kind: 'sshFailed',
-        detail: `ssh exited with code ${look.code}`,
-        stderrTail: sshMessageForDisplay(look.stderr),
-      });
-    }
+/**
+ * Why ssh wrote no key. An option this ssh does not know means it is too old for the run.
+ * Stopping at sign-in means the key exchange passed, so the key was known already; an unknown
+ * key here is a jump host's, checked under the user's own settings. Any other stop (a changed
+ * key, refused, timed out) is that failure.
+ */
+function nothingWritten(look: RunResult): Error {
+  const stderr = sshMessageForDisplay(look.stderr);
+  if (OPTION_REFUSED.test(look.stderr)) {
     return new HostKeyUnavailableError(
-      'notOffered',
-      'ssh did not report a new host key to review.',
-      sshMessageForDisplay(look.stderr)
+      'sshTooOld',
+      "This computer's ssh does not support reading a new host key for Desktop to show.",
+      stderr
     );
   }
+  if (look.code !== 0 && !STOPPED_PAST_KEY_EXCHANGE.has(classifySshFailure(look.stderr))) {
+    return new HostInstallError({
+      kind: 'sshFailed',
+      detail: look.code === null ? 'ssh did not finish in time' : `ssh exited with code ${look.code}`,
+      stderrTail: stderr,
+    });
+  }
+  return new HostKeyUnavailableError('notOffered', 'ssh did not report a new host key to review.', stderr);
 }

@@ -167,6 +167,12 @@ describe('failure text', () => {
     expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
   });
 
+  it('names an old ssh on this computer, with an update or a terminal as the next step', () => {
+    const tooOld = { kind: 'sshTooOldForHostKeys' as const, detail: 'too old', stderrTail: '' };
+    expect(failureTitle(tooOld)).toBe("This computer's ssh is too old for Desktop to check host keys");
+    expect(failureNextStep(tooOld)).toMatch(/^Update OpenSSH on this computer to 7\.6 or newer.*ssh in a terminal/);
+  });
+
   it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
     const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
     expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');

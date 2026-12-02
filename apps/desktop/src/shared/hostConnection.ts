@@ -156,7 +156,8 @@ export type HostConnectionsApi = {
  *
  * `hostKeyUnavailable`: Desktop could not read the machine's host key to show it (ssh took no
  * new key off it, e.g. a jump host's key is unknown, or the key read is not the one ssh
- * reported); `detail` says which. `hostKeyMismatch`: the
+ * reported); `detail` says which. `sshTooOldForHostKeys`: this computer's ssh refused an option
+ * reading the key needs (accept-new, OpenSSH 7.6+). `hostKeyMismatch`: the
  * user trusted the key shown, then the machine presented another one, so nothing was trusted.
  */
 export type HostInstallFailureKind =
@@ -169,6 +170,7 @@ export type HostInstallFailureKind =
   | 'hashMismatch'
   | 'diskFull'
   | 'hostKeyUnavailable'
+  | 'sshTooOldForHostKeys'
   | 'hostKeyMismatch';
 export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string; stderrTail: string };
 
