@@ -16,6 +16,7 @@ import {
   filterInviteRecipientsToSelf,
   toSharerInviteViews,
   isDisabledSpaceInviteKey,
+  getSpaceInvitePreview,
 } from '@server/managers/inviteManager';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -61,7 +62,11 @@ const handler = baseApi()
 
       // Invitee-facing view: strip other recipients' emails, keep the caller's own.
       const details = await getInviteDetails(invite, true);
-      return res.json(filterInviteRecipientsToSelf(details, req.user.email));
+      const view = filterInviteRecipientsToSelf(details, req.user.email);
+      if (invite.type === InviteType.Space) {
+        view.spacePreview = await getSpaceInvitePreview(invite.documentId, req.user.id);
+      }
+      return res.json(view);
     })
   )
   /**

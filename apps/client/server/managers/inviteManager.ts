@@ -7,6 +7,7 @@ import {
   InviteType,
   IUserDocument,
   isLinkOnlyInvite,
+  SpaceInvitePreview,
 } from '@bike4mind/common';
 import {
   FabFile,
@@ -75,6 +76,23 @@ export const getInviteDetails = async (invite: IInviteDocument, includeUser?: bo
 
   return inviteWithDetails;
 };
+
+/**
+ * What the join landing shows for a Space invite. Call only after canViewInvite allowed the caller.
+ * Exposes no email; `ownerName` is the owner's display name, falling back to their username.
+ */
+export async function getSpaceInvitePreview(documentId: string, viewerId: string): Promise<SpaceInvitePreview | null> {
+  const space = await spaceRepository.findLiveById(documentId);
+  if (!space) return null;
+  const owner = await User.findById(space.ownerUserId);
+  return {
+    name: space.name,
+    description: space.description || null,
+    ownerName: owner?.name || owner?.username || null,
+    memberCount: space.members.length + 1,
+    viewerIsMember: space.ownerUserId === viewerId || space.members.some(m => m.userId === viewerId),
+  };
+}
 
 /** Space invites are invisible while EnableSpaces is off; other invites pass through without a flag read. */
 export async function withoutDisabledSpaceInvites<T extends { type?: string }>(invites: T[]): Promise<T[]> {
