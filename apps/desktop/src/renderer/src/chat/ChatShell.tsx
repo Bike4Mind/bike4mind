@@ -65,7 +65,13 @@ import { ModelPane, type PartEditTurn } from './ModelPane';
 import { useModelBackgroundBuilds } from './model3d/useModelBackgroundBuilds';
 import { useModelEngine } from './model3d/useModelEngine';
 import { useSimulatorView } from './useSimulatorView';
-import { readBrowserPaneOpen, writeBrowserPaneOpen } from './agentBrowser';
+import {
+  BROWSER_PANE_SESSIONS_KEY,
+  MODEL_PANE_SESSIONS_KEY,
+  readPaneSessions,
+  withPaneOpen,
+  writePaneSessions,
+} from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { useLoop } from './LoopBar';
@@ -515,16 +521,18 @@ export function ChatShell({
   // persistence - see backgroundTasks.ts for the keys and the blocked-storage fallback.
   const [tasksOpen, setTasksOpen] = useState(() => readPanelFlag('open'));
   const [tasksWide, setTasksWide] = useState(() => readPanelFlag('wide'));
-  const [browserOpen, setBrowserOpen] = useState(() => readBrowserPaneOpen());
+  // Per conversation, like the terminal: see paneSessions.ts.
+  const [browserSessions, setBrowserSessions] = useState(() => readPaneSessions(BROWSER_PANE_SESSIONS_KEY));
   const simulatorView = useSimulatorView();
-  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  // The one conversation the simulator pane is open in: main streams a single device for the app.
+  const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
   const darkMode = useTheme().palette.mode === 'dark';
   // Mounted here rather than in the pane so builds, GLB writes and screenshots keep working while it
   // is closed. Each conversation has its own model: the pane follows this one, and the background
   // builds keep every other conversation's model tools working.
   const modelEngine = useModelEngine(darkMode, ipcSessionId);
   useModelBackgroundBuilds(ipcSessionId, darkMode);
-  const [modelOpen, setModelOpen] = useState(false);
+  const [modelSessions, setModelSessions] = useState(() => readPaneSessions(MODEL_PANE_SESSIONS_KEY));
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioArea, setStudioArea] = useState<StudioArea>(placeMemory?.studio ?? 'create');
   const [studioKind, setStudioKind] = useState<StudioMediaKind | null>(null);
@@ -630,27 +638,41 @@ export function ChatShell({
   }, []);
   // The agent attaching a device (simulator_view) is the user asking to watch, so it opens the pane.
   const simulatorAttached = simulatorView.status !== 'idle';
+  // Read through a ref so a session switch alone never moves the pane; only a new attach does.
+  const simulatorAttachSession = useRef(activeId);
+  simulatorAttachSession.current = activeId;
   useEffect(() => {
-    if (simulatorAttached) setSimulatorOpen(true);
+    if (simulatorAttached) setSimulatorFor(simulatorAttachSession.current);
   }, [simulatorAttached]);
+  const simulatorOpen = !!activeId && simulatorFor === activeId;
   // Closing stops the stream: nothing should keep capturing a screen nobody is looking at.
   const toggleSimulator = useCallback(() => {
-    setSimulatorOpen(current => {
-      if (current) void window.b4m.simulator.detach();
-      return !current;
+    if (simulatorOpen) {
+      void window.b4m.simulator.detach();
+      setSimulatorFor(null);
+    } else if (activeId) setSimulatorFor(activeId);
+  }, [activeId, simulatorOpen]);
+  const modelOpen = !!activeId && modelSessions.includes(activeId);
+  const setModelPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setModelSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(MODEL_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
-  // The agent opening a model (model_view) is the user asking to see it, so a new path opens the pane;
-  // a conversation opens with its pane showing its own model, or closed when it has none.
+  // The agent opening a model (model_view) is the user asking to see it, so a path the conversation
+  // has not shown yet opens its pane. Remembering the path keeps a pane the user closed closed when
+  // they come back to the conversation.
   const modelPath = modelEngine.state.path;
-  const modelPaneFor = useRef(activeId);
+  const modelPathsShown = useRef(new Map<string, string>());
   useEffect(() => {
-    if (modelPaneFor.current !== activeId) {
-      modelPaneFor.current = activeId;
-      setModelOpen(modelPath !== null);
-    } else if (modelPath) setModelOpen(true);
-  }, [activeId, modelPath]);
-  const toggleModel = useCallback(() => setModelOpen(current => !current), []);
+    if (!activeId || !modelPath || modelPathsShown.current.get(activeId) === modelPath) return;
+    modelPathsShown.current.set(activeId, modelPath);
+    setModelPaneOpen(activeId, true);
+  }, [activeId, modelPath, setModelPaneOpen]);
+  const toggleModel = useCallback(() => {
+    if (activeId) setModelPaneOpen(activeId, !modelOpen);
+  }, [activeId, modelOpen, setModelPaneOpen]);
   // The file a link opened, held for the conversation it was opened in so it never follows the
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
@@ -672,12 +694,17 @@ export function ChatShell({
         : Promise.resolve({ ok: false as const, error: 'No conversation is open.' }),
     [activeId]
   );
-  const toggleBrowser = useCallback(() => {
-    setBrowserOpen(current => {
-      writeBrowserPaneOpen(!current);
-      return !current;
+  const browserOpen = !!activeId && browserSessions.includes(activeId);
+  const setBrowserPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setBrowserSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(BROWSER_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
+  const toggleBrowser = useCallback(() => {
+    if (activeId) setBrowserPaneOpen(activeId, !browserOpen);
+  }, [activeId, browserOpen, setBrowserPaneOpen]);
 
   const selectSession = useCallback(
     (sessionId: string) => {
@@ -734,9 +761,8 @@ export function ChatShell({
   }, []);
 
   const showBrowserPane = useCallback(() => {
-    setBrowserOpen(true);
-    writeBrowserPaneOpen(true);
-  }, []);
+    if (activeId) setBrowserPaneOpen(activeId, true);
+  }, [activeId, setBrowserPaneOpen]);
   const setHistory = conversation.setHistory;
   const onHistory = useCallback((enabled: boolean) => void setHistory(enabled), [setHistory]);
   const openInBrowserPane = useCallback(
