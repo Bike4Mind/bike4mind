@@ -80,6 +80,7 @@ import type {
   ToolAccessState,
   UpdateProjectRequest,
   UpdateProjectResult,
+  ContinueAsLocalCopyResult,
 } from './chat';
 import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './modelSettings';
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
@@ -270,6 +271,7 @@ export const IPC_CHANNELS = {
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
   chatLaunchSignals: 'chat:launch-signals',
@@ -1037,6 +1039,8 @@ export interface DesktopApi {
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /** Copy a synced web chat into a new local conversation, leaving the synced one as it is. */
+    continueAsLocalCopy(sessionId: string): Promise<ContinueAsLocalCopyResult>;
     /**
      * Ground a Code session that already exists: its first directory, or a different directory,
      * branch or workspace choice. Refused while the session is busy - see UpdateProjectResult.

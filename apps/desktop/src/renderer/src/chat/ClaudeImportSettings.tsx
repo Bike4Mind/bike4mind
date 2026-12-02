@@ -551,8 +551,8 @@ export function ClaudeImportSettings({
           <Typography level="body-xs" textColor="text.tertiary">
             Your notebooks on Bike4Mind web, for the account you are signed in with, synced when you sign in, when you
             come back to this app, and when you press Sync now. Prompts and replies come over; agent steps, images and
-            files stay on the web. Sending with files attached, editing a message or regenerating a reply makes the
-            conversation your own copy here, and it stops syncing.
+            files stay on the web. Sending files or a skill, editing a message, regenerating a reply or sharing a folder
+            asks first, then continues in a new local copy; the synced chat keeps syncing.
           </Typography>
         </HowItWorks>
         <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }} data-testid="claude-import-web-counts">

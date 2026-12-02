@@ -24,6 +24,7 @@ import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
+import type { LocalCopyReason } from './webLinkedChat';
 
 export {
   localModelId,
@@ -2090,7 +2091,15 @@ export type SendMessageResult =
        * started by the same click on another surface; a card can drop itself rather than alarm.
        */
       busy?: true;
+      /**
+       * A synced web chat cannot take this turn on the server (see linkedSendBlocker). Nothing
+       * was stored; the renderer offers to continue in a local copy instead.
+       */
+      localCopy?: LocalCopyReason;
     };
+
+/** A synced web chat copied into a new local conversation; the synced one is left as it was. */
+export type ContinueAsLocalCopyResult = { ok: true; session: ChatSessionSummary } | { ok: false; error: string };
 
 /**
  * The answer to `/clear` and `/compact`.

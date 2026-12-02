@@ -807,6 +807,11 @@ export function registerChat(
     return service.setSessionOrchestratorLabel(sessionId, label);
   });
   registerSessionOrchestrateIpc(ipcMain, service);
+  ipcMain.handle(IPC_CHANNELS.chatContinueAsLocalCopy, (_event, sessionId: unknown) =>
+    typeof sessionId === 'string'
+      ? service.continueAsLocalCopy(sessionId)
+      : { ok: false, error: 'That conversation no longer exists.' }
+  );
   registerOrchestrationIpc(ipcMain, service);
   // Decisions asked before a restart badge the dock and notify even before a window asks for them.
   void service.listTaskDecisions();
