@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isPreviewStageName } from '@bike4mind/infra';
 import { PREVIEW_SKIPPED_QUEUE_CONSUMERS, subscribeUnlessPreview } from '../previewQueueConsumers';
 
 const INFRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,7 +19,6 @@ const infraSources = readdirSync(INFRA)
   .map(file => ({ file, source: read(file) }));
 
 // Mirrors the isPreviewStage expression in infra/constants.ts, minus the IS_PREVIEW env override.
-const isPreviewStageName = (stage: string) => /^pr\d+$/.test(stage);
 
 describe('subscribeUnlessPreview', () => {
   it.each(['production', 'dev', 'personal-stage'])('creates every consumer on stage %s', stage => {
@@ -41,8 +41,18 @@ describe('subscribeUnlessPreview', () => {
     }
   });
 
+  it('treats a tagged preview stage as a preview', () => {
+    for (const queue of PREVIEW_SKIPPED_QUEUE_CONSUMERS) {
+      const subscribe = vi.fn();
+      expect(
+        subscribeUnlessPreview(isPreviewStageName('pr-demo-123'), queue, { subscribe }, 'handler')
+      ).toBeUndefined();
+      expect(subscribe).not.toHaveBeenCalled();
+    }
+  });
+
   it('keys off the same preview test as infra/constants.ts', () => {
-    expect(read('constants.ts')).toContain('/^pr\\d+$/.test($app.stage)');
+    expect(read('constants.ts')).toContain('isPreviewStageName($app.stage)');
   });
 });
 
