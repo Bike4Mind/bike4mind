@@ -9,7 +9,8 @@ const byOldest = (a: Candidate, b: Candidate) => {
   return at - bt || String(a._id).localeCompare(String(b._id));
 };
 
-// The only stored tag id is ResearchTask.fileTagId; file and session tags are held by name.
+// Tag ids are stored in ResearchTask.fileTagId and users.preferences.favoriteTags; file and session
+// tags are held by name. Tags created by a racing upsert after this runs are not merged here.
 const migration: MigrationFile = {
   id: 20261202033359,
   name: 'merge-duplicate-tags',
@@ -19,6 +20,7 @@ const migration: MigrationFile = {
   up: async () => {
     const tags = mongoose.connection.collection('tags');
     const researchTasks = mongoose.connection.collection('researchtasks');
+    const users = mongoose.connection.collection('users');
 
     const groups = await tags
       .aggregate<{ docs: Candidate[] }>([
@@ -43,6 +45,11 @@ const migration: MigrationFile = {
         { $set: { fileTagId: String(keeper._id) } }
       );
       repointed += res.modifiedCount;
+      const extraStrings = extraIds.map(String);
+      const favorite = { 'preferences.favoriteTags': { $in: extraStrings } };
+      // Add the keeper first so a crash between the two writes never loses a favorite.
+      await users.updateMany(favorite, { $addToSet: { 'preferences.favoriteTags': String(keeper._id) } });
+      await users.updateMany(favorite, { $pull: { 'preferences.favoriteTags': { $in: extraStrings } } } as never);
       await tags.deleteMany({ _id: { $in: extraIds } });
       merged += extraIds.length;
     }

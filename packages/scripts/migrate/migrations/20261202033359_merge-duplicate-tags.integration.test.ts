@@ -8,6 +8,7 @@ let server: Awaited<ReturnType<typeof createMongoServer>>;
 
 const tags = () => mongoose.connection.collection('tags');
 const tasks = () => mongoose.connection.collection('researchtasks');
+const users = () => mongoose.connection.collection('users');
 
 beforeAll(async () => {
   server = await createMongoServer();
@@ -21,6 +22,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await tags().deleteMany({});
   await tasks().deleteMany({});
+  await users().deleteMany({});
   await tags()
     .dropIndexes()
     .catch(() => undefined);
@@ -71,6 +73,30 @@ it('merges each duplicate group into its oldest tag, re-points references and le
   expect(after).toBe(before);
 
   await expect(tags().createIndex({ userId: 1, name: 1 }, { unique: true })).resolves.toBe('userId_1_name_1');
+});
+
+it('moves favorites on a deleted duplicate to the surviving tag exactly once', async () => {
+  const keeper = (await tag('u1', 'dup', new Date('2025-08-01T00:00:00Z'))).insertedId;
+  const extra = (await tag('u1', 'dup', new Date('2025-08-02T00:00:00Z'))).insertedId;
+  const solo = (await tag('u1', 'solo', new Date('2025-08-02T00:00:00Z'))).insertedId;
+  await users().insertMany([
+    { username: 'on-extra', preferences: { favoriteTags: [String(extra), String(solo)] } },
+    { username: 'on-both', preferences: { favoriteTags: [String(keeper), String(extra)] } },
+    { username: 'on-keeper', preferences: { favoriteTags: [String(keeper)] } },
+    { username: 'none' },
+  ] as never);
+
+  await migration.up({ startedAt: new Date() });
+
+  const favs = Object.fromEntries(
+    (await users().find({}).toArray()).map(u => [u.username, u.preferences?.favoriteTags?.map(String).sort()])
+  );
+  expect(favs).toEqual({
+    'on-extra': [String(solo), String(keeper)].sort(),
+    'on-both': [String(keeper)],
+    'on-keeper': [String(keeper)],
+    none: undefined,
+  });
 });
 
 it('is a no-op on an empty database', async () => {
