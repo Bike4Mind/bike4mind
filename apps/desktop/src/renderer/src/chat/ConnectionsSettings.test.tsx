@@ -216,6 +216,73 @@ describe('Connections page', () => {
     expect(bridge.management.added).toEqual(['gpu']);
   });
 
+  it('lists an alias added to the SSH config while the page was open once the window regains focus', async () => {
+    const bridge = await mountWith(null, {
+      aliases: [{ alias: 'gpu', hostId: null }],
+      descriptions: {
+        gpu: { alias: 'gpu', hostname: 'gpu.example.com', user: 'sam', port: 22 },
+        'qa-refresh-test': { alias: 'qa-refresh-test', hostname: '127.0.0.1', user: 'sam', port: 22 },
+      },
+    });
+    const aliasesShown = () => allByTestId('connections-alias').map(row => row.dataset.alias);
+    expect(aliasesShown()).toEqual(['gpu']);
+
+    vi.spyOn(bridge, 'sshAliases').mockResolvedValue([
+      { alias: 'gpu', hostId: null },
+      { alias: 'qa-refresh-test', hostId: null },
+    ]);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await settle();
+
+    expect(aliasesShown()).toEqual(['gpu', 'qa-refresh-test']);
+    const added = allByTestId('connections-alias').find(row => row.dataset.alias === 'qa-refresh-test');
+    expect(added?.querySelector('[data-testid="connections-host-endpoint"]')?.textContent).toBe('sam@127.0.0.1');
+  });
+
+  it('drops an alias removed from the SSH config once the window regains focus', async () => {
+    const bridge = await mountWith(null, {
+      aliases: [
+        { alias: 'gpu', hostId: null },
+        { alias: 'qa-refresh-test', hostId: null },
+      ],
+    });
+    const aliasesShown = () => allByTestId('connections-alias').map(row => row.dataset.alias);
+    expect(aliasesShown()).toEqual(['gpu', 'qa-refresh-test']);
+
+    vi.spyOn(bridge, 'sshAliases').mockResolvedValue([{ alias: 'gpu', hostId: null }]);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await settle();
+
+    expect(aliasesShown()).toEqual(['gpu']);
+  });
+
+  it("shows an alias's edited endpoint once the window regains focus", async () => {
+    const bridge = await mountWith(null, {
+      aliases: [{ alias: 'gpu', hostId: null }],
+      descriptions: { gpu: { alias: 'gpu', hostname: 'gpu.example.com', user: 'sam', port: 22 } },
+    });
+    expect(textOf('connections-host-endpoint')).toBe('sam@gpu.example.com');
+
+    vi.spyOn(bridge, 'describeSshAliases').mockResolvedValue([
+      { alias: 'gpu', hostname: 'gpu2.example.com', user: 'ops', port: 2200 },
+    ]);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await settle();
+
+    expect(textOf('connections-host-endpoint')).toBe('ops@gpu2.example.com:2200');
+  });
+
+  it("clears a saved host's endpoint when every alias is removed and the window regains focus", async () => {
+    const bridge = await mountWith(current);
+    expect(textOf('connections-host-endpoint')).toBe('sam@dev.example.com:2222');
+
+    vi.spyOn(bridge, 'sshAliases').mockResolvedValue([]);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await settle();
+
+    expect(byTestId('connections-host-endpoint')).toBeNull();
+  });
+
   it('resolves every alias in one call to main', async () => {
     const bridge = chatBackedHostBridge({
       aliases: [
