@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrBarState, PrBinding, PrSnapshot, PrBarSnapshot, PrSummary } from '@shared/pullRequest';
 import { describe, expect, it, vi } from 'vitest';
-import { PrStatusBar } from './PrStatusBar';
+import { PrHeadline, PrStatusBar, viewerReviewChip } from './PrStatusBar';
+import { autoReviewDescription } from './PrAutomations';
 import { timeAgo } from './prBarModel';
 import type { PrAttention } from '@shared/prAttention';
 import {
@@ -74,6 +75,7 @@ describe('PrStatusBar', () => {
       refreshing,
       autoMerge,
       autoFix,
+      autoReview: { status: 'off', attempts: 0, max: 5 },
     };
     return renderToStaticMarkup(
       <PrStatusBar
@@ -431,6 +433,127 @@ describe('prLinks', () => {
       expect(isBrowsableUrl('http://localhost:3000')).toBe(true);
       expect(isBrowsableUrl('file:///tmp/x')).toBe(false);
     });
+  });
+});
+
+describe('PrStatusBar as a reviewer', () => {
+  const REVIEWING: PrBinding = {
+    owner: 'example-org',
+    repo: 'widgets',
+    number: 611,
+    url: 'https://github.com/example-org/widgets/pull/611',
+    source: 'review',
+    boundAt: '',
+    role: 'reviewer',
+    autoReview: true,
+  };
+
+  function state(overrides: Partial<PrBarSnapshot> = {}, binding: PrBinding = REVIEWING): PrBarState {
+    return {
+      sessionId: 'session-1',
+      binding,
+      snapshot: {
+        owner: 'example-org',
+        repo: 'widgets',
+        number: 611,
+        url: REVIEWING.url,
+        title: 'feat: ladder',
+        author: 'octo-author',
+        state: 'OPEN',
+        isDraft: false,
+        headRefName: 'feat/widget-ladder',
+        headSha: 'sha-2',
+        baseRefName: 'main',
+        baseSha: 'base-1',
+        additions: 10,
+        deletions: 2,
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'BLOCKED',
+        reviewDecision: 'CHANGES_REQUESTED',
+        autoMergeArmed: false,
+        checks: [],
+        repoSettings: { autoMergeAllowed: false, allowedMethods: ['squash'] },
+        viewer: 'octo-dev',
+        viewerReview: { state: 'CHANGES_REQUESTED', commitSha: 'sha-1', submittedAt: '2026-01-01T00:00:00Z', url: 'r' },
+        fetchedAt: 0,
+        ...overrides,
+      },
+      gh: 'ok',
+      refreshing: false,
+      autoMerge: { mode: null },
+      autoFix: { status: 'off', attempts: 0, max: 5 },
+      autoReview: { status: 'watching', attempts: 1, max: 5 },
+    };
+  }
+
+  const render = (value: PrBarState) =>
+    renderToStaticMarkup(
+      <PrStatusBar
+        state={value}
+        onDismiss={async () => ({ ok: true })}
+        onRefresh={() => {}}
+        onSetOption={async () => ({ ok: true })}
+      />
+    );
+
+  it('draws the review icon and names the PR as one being reviewed', () => {
+    const html = render(state());
+    expect(html).toContain('data-pr-reviewing="true"');
+    expect(html).toContain('Reviewing PR #611 - Open');
+    const own = render(state({ author: 'octo-dev' }, { ...REVIEWING, role: 'author', autoReview: false }));
+    expect(own).not.toContain('data-pr-reviewing');
+  });
+
+  it('leaves the branch and diff off a review bar but keeps them on an author bar', () => {
+    const html = render(state());
+    expect(html).not.toContain('data-testid="pr-bar-branch"');
+    expect(html).not.toContain('data-testid="pr-bar-diff"');
+    expect(html).not.toContain('feat/widget-ladder');
+    const headline = renderToStaticMarkup(<PrHeadline state={state()} />);
+    expect(headline).not.toContain('data-testid="pr-bar-headline-diff"');
+
+    const ownState = state({ author: 'octo-dev' }, { ...REVIEWING, role: 'author', autoReview: false });
+    const own = render(ownState);
+    expect(own).toContain('data-testid="pr-bar-branch"');
+    expect(own).toContain('data-testid="pr-bar-diff"');
+    expect(renderToStaticMarkup(<PrHeadline state={ownState} />)).toContain('data-testid="pr-bar-headline-diff"');
+  });
+
+  it('shows the author, your review and the auto review chip', () => {
+    const html = render(state());
+    expect(html).toContain('data-role="reviewer"');
+    expect(html).toContain('data-testid="pr-review-author"');
+    expect(html).toContain('by @octo-author');
+    expect(html).toContain('data-testid="pr-review-status"');
+    expect(html).toContain('You requested changes (new commits since)');
+    expect(html).toContain('data-testid="pr-bar-autoreview-status"');
+    expect(html).toContain('Auto review 1/5');
+    expect(html).not.toContain('data-testid="pr-bar-autofix-status"');
+  });
+
+  it('draws an author bar without any review pieces', () => {
+    const html = render(
+      state({ author: 'octo-dev' }, { ...REVIEWING, source: 'shell', role: 'author', autoReview: false })
+    );
+    expect(html).toContain('data-role="author"');
+    expect(html).not.toContain('data-testid="pr-review-status"');
+    expect(html).not.toContain('data-testid="pr-bar-autoreview-status"');
+  });
+
+  it('labels each review state and notices a moved head', () => {
+    const review = { commitSha: 'sha-1', submittedAt: '', url: '' };
+    expect(viewerReviewChip({ ...review, state: 'APPROVED' }, 'sha-1')).toMatchObject({
+      label: 'You approved',
+      stale: false,
+    });
+    expect(viewerReviewChip({ ...review, state: 'DISMISSED' }, 'sha-1')).toMatchObject({ color: 'danger' });
+    expect(viewerReviewChip({ ...review, state: 'COMMENTED' }, 'sha-2').stale).toBe(true);
+  });
+
+  it('describes what auto review is watching for, and when it stopped', () => {
+    expect(autoReviewDescription(state())).toContain('1 of 5 reviews used');
+    const stopped = { ...state(), autoReview: { status: 'exhausted' as const, attempts: 5, max: 5 } };
+    expect(autoReviewDescription(stopped)).toContain('Stopped after 5 reviews');
   });
 });
 

@@ -10,7 +10,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostRunningWork } from '@shared/hostConnection';
 import { hostCommands, useHostCommandError } from '../host/hostCommands';
-import { hostActions, type HostAction } from '../host/hostPresentation';
+import { hostActions, primaryHostAction, type HostAction } from '../host/hostPresentation';
 import { hostOperations, installsStartedByApp, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { SavedHostKeyReview } from './HostKeyDialog';
@@ -29,9 +29,6 @@ const ACTION_LABEL: Record<HostAction, string> = {
   uninstall: 'Uninstall...',
   remove: 'Remove',
 };
-
-/** Actions that stop something are never the highlighted one. */
-const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'uninstall', 'remove']);
 
 type ReplaceAction = 'update' | 'installDesktopBuild';
 
@@ -226,6 +223,7 @@ type Dialog = 'consent' | 'signIn' | 'remove' | ReplaceAction | 'uninstall' | 'h
 
 export type HostActionsController = {
   actions: readonly HostAction[];
+  primary: HostAction | null;
   busy: boolean;
   error: string | null;
   run: (action: HostAction) => void;
@@ -347,7 +345,14 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
         )}
     </>
   );
-  return { actions, busy: operation.status === 'running', error, run, dialogs };
+  return {
+    actions,
+    primary: primaryHostAction(entry.state, actions),
+    busy: operation.status === 'running',
+    error,
+    run,
+    dialogs,
+  };
 }
 
 export function HostActionButtons({
@@ -359,24 +364,27 @@ export function HostActionButtons({
   size?: 'sm' | 'md';
   testIdPrefix?: string;
 }) {
-  const { actions, busy, error, run } = controller;
+  const { actions, primary, busy, error, run } = controller;
   return (
     <>
-      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-        {actions.map((action, index) => (
-          <Button
-            key={action}
-            size={size}
-            variant={index === 0 && !QUIET.has(action) ? 'solid' : 'outlined'}
-            color={action === 'remove' || action === 'uninstall' ? 'danger' : 'primary'}
-            disabled={busy}
-            onClick={() => run(action)}
-            data-testid={`${testIdPrefix}-${action}-btn`}
-          >
-            {ACTION_LABEL[action]}
-          </Button>
-        ))}
-      </Stack>
+      {/* The running install or update shows its own progress beside these, so none of them is offered meanwhile. */}
+      {!busy && (
+        <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          {actions.map(action => (
+            <Button
+              key={action}
+              size={size}
+              variant={action === primary ? 'solid' : 'outlined'}
+              color={action === 'remove' || action === 'uninstall' ? 'danger' : 'primary'}
+              onClick={() => run(action)}
+              data-primary={action === primary || undefined}
+              data-testid={`${testIdPrefix}-${action}-btn`}
+            >
+              {ACTION_LABEL[action]}
+            </Button>
+          ))}
+        </Stack>
+      )}
       {error && (
         <Alert color="danger" size="sm" sx={{ mt: 0.75 }} data-testid={`${testIdPrefix}-error`}>
           {error}

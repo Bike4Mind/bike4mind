@@ -76,12 +76,14 @@ const CombinedNotebooks = () => {
     fetchNextPage: fetchNextOwn,
     hasNextPage: hasNextOwn,
     isFetching: isFetchingOwn,
+    isError: isOwnError,
   } = useGetOwnSessions(search, undefined, listFilters);
   const {
     data: sharedData,
     fetchNextPage: fetchNextShared,
     hasNextPage: hasNextShared,
     isFetching: isFetchingShared,
+    isError: isSharedError,
   } = useGetSharedSessions(search, listFilters);
   // Use the same hook as the projects page to ensure we get all projects
   const { data: projectsResponse, isLoading: isLoadingProjects } = useSearchProjects(
@@ -253,6 +255,8 @@ const CombinedNotebooks = () => {
   // directly to avoid duplicating the predicate. The spread preserves all IProjectDocument
   // fields so the cast is safe.
   const displayProjects = processedProjects as unknown as IProjectDocument[];
+  const projectsVisible =
+    displayProjects.length > 0 && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
 
   // Session IDs that belong to a *currently visible* (search-matching) project.
   // Built from processedProjects (search-filtered) so sessions of non-matching projects
@@ -341,11 +345,10 @@ const CombinedNotebooks = () => {
   // when typeFilter='notebooks' the Projects section is hidden, so those sessions must remain
   // in the loose list or they become unreachable in both panels.
   const looseFilteredItems = useMemo(() => {
-    const projectsVisible = !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
     return filteredItems.filter(
       item => !('isProject' in item && item.isProject) && (!projectsVisible || !projectSessionIds.has(item.id))
     );
-  }, [filteredItems, projectSessionIds, typeFilter, onlyNotebooks]);
+  }, [filteredItems, projectSessionIds, projectsVisible]);
 
   // Bulk actions target only the sessions that are actually rendered with checkboxes -
   // i.e. the loose date-grouped list (looseFilteredItems), excluding agents. Project-member
@@ -438,6 +441,18 @@ const CombinedNotebooks = () => {
     sidenavRef,
     closeFilters: () => setFiltersOpen(false),
   });
+
+  const isLoadingList =
+    isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents;
+  const trimmedSearch = search.trim();
+  const showSearchEmptyState =
+    trimmedSearch.length > 0 &&
+    !isLoadingList &&
+    !isOwnError &&
+    !isSharedError &&
+    filteredFavoriteSession.length === 0 &&
+    !projectsVisible &&
+    looseFilteredItems.length === 0;
 
   // Visibility options for the filters popover (order matches the design: Show All, Notebooks,
   // Agents, Projects). Agents only appears when the feature is enabled.
@@ -671,7 +686,7 @@ const CombinedNotebooks = () => {
           )}
 
           {/* Projects section — collapsible nodes with lazy-loaded nested notebooks */}
-          {displayProjects.length > 0 && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects') && (
+          {projectsVisible && (
             <div>
               <Typography
                 className="notebook-sidenav-section-title"
@@ -719,10 +734,22 @@ const CombinedNotebooks = () => {
             onToggle={handleToggleItemSelection}
           />
 
+          {showSearchEmptyState && (
+            <Typography
+              data-testid="notebook-search-empty-state"
+              level="body-sm"
+              sx={{ color: 'text.tertiary', textAlign: 'center', py: 2, wordBreak: 'break-word' }}
+            >
+              {t('notebooks.search_no_results', {
+                query: trimmedSearch,
+                defaultValue: 'No results for "{{query}}"',
+                interpolation: { escapeValue: false },
+              })}
+            </Typography>
+          )}
+
           <Stack className="notebook-sidenav-loading-indicator" alignItems={'center'} justifyContent="center">
-            {(isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents) && (
-              <CircularProgress size="sm" />
-            )}
+            {isLoadingList && <CircularProgress size="sm" />}
           </Stack>
         </Stack>
       </Stack>
