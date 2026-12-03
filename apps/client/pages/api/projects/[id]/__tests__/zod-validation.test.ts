@@ -66,6 +66,21 @@ describe('PUT /api/projects/[id] -- Zod validation', () => {
     expect(body).not.toHaveProperty('$where');
   });
 
+  it.each([
+    ['empty', ''],
+    ['spaces', '  '],
+  ])('rejects a rename to an %s name before reaching the service', async (_label, name) => {
+    const { req, res } = makeReq({ name, description: 'd' });
+    await expect(mockRefs.putHandler!(req, res)).rejects.toThrow(ZodError);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('accepts a description-only update with no name', async () => {
+    const { req, res } = makeReq({ description: 'New desc' });
+    await mockRefs.putHandler!(req, res);
+    expect(update).toHaveBeenCalledOnce();
+  });
+
   it('rejects a non-string name', async () => {
     const { req, res } = makeReq({ name: 42 });
     await expect(mockRefs.putHandler!(req, res)).rejects.toThrow(ZodError);

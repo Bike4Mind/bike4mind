@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import ProjectAddSessionsModal from './AddSessionsModal';
 import ProjectAddFilesModal from './AddFilesModal';
 import { useForm } from 'react-hook-form';
-import { IProjectDocument } from '@bike4mind/common';
+import { IProjectDocument, ProjectNameSchema } from '@bike4mind/common';
 import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -36,7 +36,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
     defaultValues: defaultValues,
     resolver: zodResolver(
       z.object({
-        name: z.string().min(1, 'Project name is required.'),
+        name: ProjectNameSchema,
         description: z.string(),
       }) as any
     ),
