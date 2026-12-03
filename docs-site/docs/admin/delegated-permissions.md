@@ -18,7 +18,7 @@ The table gives examples of current route coverage. A permission does not automa
 | Permission | Current coverage |
 |------------|------------------|
 | `support:read` | Read admin reporting, audit, approval, security, and settings pages, and internal notes (see [Support reads](#support-reads)) |
-| `logs:read_restricted` | Open a model log's full content, view a moderation incident's image (step-up verification required), and read the bodies of dead-letter messages on restricted queues. Also lets you browse the model log list and the moderation incident list and summary. Marked Sensitive |
+| `logs:read_restricted` | Open a model log's full content, view a moderation incident's image (step-up verification required), and read the bodies of dead-letter messages on restricted queues (the dead-letter page itself also needs `support:read`). Also lets you browse the model log list and the moderation incident list and summary. Marked Sensitive |
 | `credits:adjust` | Manage signup grants, credit grants, organization credits and seats, and subscriptions, including Stripe cancel and resume; reset a data lake's embedding spend meter |
 | `users:moderate` | Suspend, restrict, and limit regular accounts; edit a regular account's name and username (changing its email also needs `users:impersonate`), and sign it out of a single session; manage abuse response, email verification, signup risk, published pages, internal notes, and organization membership |
 | `users:impersonate` | Start Login as User (MFA required), change a regular account's email together with `users:moderate`, and view a user's support access history |
