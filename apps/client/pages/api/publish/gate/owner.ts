@@ -1,5 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { optionalAuth } from '@server/middlewares/optionalAuth';
+import { createOptionalAuth } from '@server/middlewares/optionalAuth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { z } from 'zod';
 import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database';
@@ -41,7 +42,7 @@ type GatedLean = {
 } | null;
 
 const handler = baseApi({ auth: false })
-  .use(optionalAuth)
+  .use(createOptionalAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], { grandfatherLegacyKeys: true }))
   // Abuse bound only - a caller who is not the owner learns nothing and gets nothing. Generous
   // because a legitimate owner may open several of their own artifacts in quick succession.
   .use(rateLimit({ limit: 60, windowMs: 60_000, bucket: 'publish-gate-owner' }))

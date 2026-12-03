@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 // packages/server/api/prompts/index.ts
 
 import { Prompt, promptRepository } from '@bike4mind/database';
@@ -26,7 +27,10 @@ const CreatePromptRequestSchema = z.object({
   tags: z.array(z.string()).optional(),
 });
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   /**
    * GET /api/prompts
    * Get prompts

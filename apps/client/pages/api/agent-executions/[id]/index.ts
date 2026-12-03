@@ -1,3 +1,5 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 /**
  * GET /api/agent-executions/[id] - return the iteration trace for an agent run.
  *
@@ -18,7 +20,11 @@ import { BadRequestError, NotFoundError, UnauthorizedError } from '@bike4mind/se
 import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
 
-const handler = baseApi().get(async (req: Request<{ id: string }>, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req: Request<{ id: string }>, res) => {
+  if (refuseExchangeKey(req, res)) return;
   const { id } = req.query as { id: string };
   const userId = req.user?.id;
 

@@ -19,8 +19,20 @@ export const UNCLASSIFIED_REASONS = {
   routerUnion: 'several baseApi routers in one file; scopes are read as their union',
 } as const;
 
-/** A route can install the API-key shim itself (e.g. under `auth: false`); its scope argument is not read. */
+/** A route can install the API-key shim itself (e.g. under `auth: false`). */
 const DIRECT_KEY_SHIM = /\bapiKeyAuth\s*\(/;
+
+/**
+ * A hand-mounted shim built with a literal scope list gates keys like a baseApi door. Mirrors the
+ * client's apiKeyScopePostureCoverage.test.ts: one unscoped shim (`apiKeyAuth()`, a bare
+ * `optionalAuth`) anywhere in the file leaves the route unscoped.
+ */
+const SCOPED_KEY_SHIM = /\b(?:apiKeyAuth|createOptionalAuth)\s*\(\s*\[/;
+const UNSCOPED_KEY_SHIM = /\b(?:apiKeyAuth|createOptionalAuth)\s*\(\s*\)|\.use\(\s*optionalAuth\s*\)/;
+
+function hasOnlyScopedKeyShims(source: string): boolean {
+  return SCOPED_KEY_SHIM.test(source) && !UNSCOPED_KEY_SHIM.test(source);
+}
 
 function hasSeveralRouters(source: string): boolean {
   const file = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
@@ -44,7 +56,7 @@ export function classifyScopePosture(analysis: RouteAnalysis, source: string): S
   const acceptsKey =
     analysis.auth.some(mode => mode === 'jwt+key' || mode === 'optional') || DIRECT_KEY_SHIM.test(source);
   if (!acceptsKey) return { kind: 'no-key' };
-  if (!analysis.auth.includes('jwt+key')) return { kind: 'unscoped' };
+  if (!analysis.auth.includes('jwt+key')) return { kind: hasOnlyScopedKeyShims(source) ? 'scoped' : 'unscoped' };
   if (analysis.scopes.length === 0) return { kind: 'unscoped' };
   const verbs = analysis.methodScopes?.filter(group => group.scopes.length === 0).flatMap(group => group.methods);
   if (verbs?.length) return { kind: 'unscoped', verbs };

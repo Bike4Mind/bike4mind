@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import {
   currentPublishedIndexKey,
@@ -198,7 +199,9 @@ function replyBodyForExport(artifact: PublishedArtifactLean): string {
 // Bearer-JWT first (browser/client loader), then X-API-Key (programmatic). apiKeyAuth
 // early-returns when req.user is already set, so the order lets Bearer win.
 const optionalJwtShim = optionalJwtAuth();
-const optionalAuthShim = apiKeyAuth();
+const optionalAuthShim = apiKeyAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], undefined, {
+  grandfatherLegacyKeys: true,
+});
 
 // Anonymous `/a/<shareToken>` requests are the abuse/DoS surface for share links.
 // Bound them per client (keyed by IP for anonymous viewers); a bundle load fans out

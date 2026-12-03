@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { RegInviteEvents, escapeSlackLine, escapeSlackText, inboxAliasKey, requireEnv } from '@bike4mind/common';
 import { IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
@@ -34,7 +35,10 @@ const observeOperation = async (operation: Promise<unknown>): Promise<PromiseSet
   return outcome;
 };
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .use(
     rateLimit({
       limit: 10,
