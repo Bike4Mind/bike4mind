@@ -571,6 +571,16 @@ function buildToolMeta({
   return undefined;
 }
 
+/** The wait=true pipeline and its tools, loaded only on that path so the wait=false hand-off never pays for them. */
+async function loadInlinePipeline() {
+  const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
+    import('@bike4mind/services/llm'),
+    import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
+    import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
+  ]);
+  return { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs };
+}
+
 /**
  * Resolve the notebook/session this turn is recorded in.
  *
@@ -583,16 +593,6 @@ function buildToolMeta({
  * `createdNotebook` is true only when this call opened the notebook, so the caller can discard it if
  * a later validation rejects the turn (see the invoke try/catch).
  */
-/** The wait=true pipeline and its tools, loaded only on that path so the wait=false hand-off never pays for them. */
-async function loadInlinePipeline() {
-  const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
-    import('@bike4mind/services/llm'),
-    import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
-    import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
-  ]);
-  return { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs };
-}
-
 async function resolveChatSessionId(
   req: Request,
   request: SimplifiedChatRequest
