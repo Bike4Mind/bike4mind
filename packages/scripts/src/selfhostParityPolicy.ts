@@ -791,7 +791,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   // The erasure also deletes callable function data: the data bucket when hosted, the files bucket on self-host.
   wired(
     'queue:infra/queues.ts:accountErasureQueue',
-    '6592ca979ba828be45ab32a65f80719b001971c31f416d43c2f2d19e7f7f1c5e',
+    '5530bbf74df029a5a6885064ac889e83be76dd01fce79b0e717a62f495363b6e',
     {
       source: 'apps/workers/src/selfhost/accountErasureQueue.ts',
       symbol: 'registerAccountErasureQueue',
@@ -1286,7 +1286,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   // The sweep also deletes callable function data: the data bucket when hosted, the files bucket on self-host.
   wired(
     'schedule:infra/cron.ts:accountDeletionSweep',
-    '60041a506a3635faff73c64ca1d3182a92f9cf61ebf8c3bac1fad2427e1d9ea1',
+    '18a752bc6029ff78241932b13edc0cd1fde29e633432aa0c6d71ade4149abb53',
     {
       source: 'apps/workers/src/selfhost/accountDeletionSweep.ts',
       symbol: 'registerAccountDeletionSweep',

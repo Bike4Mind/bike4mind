@@ -855,6 +855,15 @@ const questExportQueueSubscription = questExportQueue.subscribe(
   SINGLE_RECORD_BATCH
 );
 
+// Billing emits that the ingest endpoint still refused after retries land here as raw events (see
+// packages/server-utils/src/analytics/emitDeadLetter.ts). No consumer: an operator replays them into
+// overwatchAnalyticsQueue from the admin Dead letters page, safe because that consumer dedups on eventId.
+const overwatchAnalyticsEmitDLQ = new sst.aws.Queue('overwatchAnalyticsEmitDLQ', {
+  transform: {
+    queue: { messageRetentionSeconds: 1209600, kmsMasterKeyId: 'alias/aws/sqs' }, // 14 days, KMS encrypted
+  },
+});
+
 // Account Erasure Queue
 // Admin data subject erasure: runs the account purge at once instead of waiting for the daily sweep.
 const accountErasureQueueDLQ = new sst.aws.Queue('accountErasureQueueDLQ', {});
@@ -880,6 +889,7 @@ const accountErasureQueueSubscription = accountErasureQueue.subscribe(
       historyImportBucket,
       publishedArtifactsBucket,
       routerDistributionId,
+      overwatchAnalyticsEmitDLQ,
     ],
     permissions: [
       {
@@ -1577,15 +1587,6 @@ const overwatchAnalyticsQueue = new sst.aws.Queue('overwatchAnalyticsQueue', {
     // SSE-SQS, not SSE-KMS: the AWS-managed alias/aws/sqs key policy cannot be edited, so keep this as is.
     // The DLQ stays on KMS.
     queue: { sqsManagedSseEnabled: true },
-  },
-});
-
-// Billing emits that the ingest endpoint still refused after retries land here as raw events (see
-// packages/server-utils/src/analytics/emitDeadLetter.ts). No consumer: an operator replays them into
-// overwatchAnalyticsQueue from the admin Dead letters page, safe because that consumer dedups on eventId.
-const overwatchAnalyticsEmitDLQ = new sst.aws.Queue('overwatchAnalyticsEmitDLQ', {
-  transform: {
-    queue: { messageRetentionSeconds: 1209600, kmsMasterKeyId: 'alias/aws/sqs' }, // 14 days, KMS encrypted
   },
 });
 
