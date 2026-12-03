@@ -262,6 +262,26 @@ export function AttachStep({ step, sessionId, complete, setAnchor, sheetFileId }
   );
 }
 
+// ms after a step mounts that a route change's heading focus still counts as part of reaching it.
+const ROUTE_FOCUS_SETTLE_MS = 1000;
+
+const NATIVE_CONTROL =
+  'button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable="false"])';
+
+/**
+ * Whether focus sits where the user did not put it: nowhere, or on an element only a script can focus, such as the
+ * heading the notebook layout focuses after a route change (layouts/Notebook/index.tsx). A dialog's focus trap
+ * parks focus on its content the same way, and that stays with the dialog unless it is the one holding `next`.
+ */
+function focusUnclaimed(next: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  if (!(active instanceof HTMLElement) || !active.hasAttribute('tabindex') || active.tabIndex >= 0) return false;
+  if (active.matches(NATIVE_CONTROL)) return false;
+  const dialog = active.closest('[role="dialog"]');
+  return !dialog || Boolean(next && dialog.contains(next));
+}
+
 /**
  * Explains what is on screen; the user moves on when ready. Next waits while a dialog is open that the next step
  * does not point into, so the tour cannot get ahead of it; Skip and Leave on the card still work.
@@ -296,11 +316,39 @@ export function PointStep({ step, next, complete }: TutorialStepProps) {
   // Closing the dialog can drop focus to the page (its opener was replaced), so Next picks it up from there.
   const wasBlocked = useRef(blocked);
   useEffect(() => {
-    if (wasBlocked.current && !blocked && (!document.activeElement || document.activeElement === document.body)) {
+    if (wasBlocked.current && !blocked && focusUnclaimed(nextRef.current)) {
       nextRef.current?.focus({ preventScroll: true });
     }
     wasBlocked.current = blocked;
   }, [blocked]);
+
+  // A step reached by a route change mounts around when the notebook layout focuses the new page's heading, a frame
+  // after the path changes (layouts/Notebook/index.tsx). Next takes focus from that heading, at mount or while the
+  // page settles. The body alone is no sign of a route change, so a step mounting with nothing focused leaves it.
+  useEffect(() => {
+    const handOff = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && focusUnclaimed(nextRef.current)) {
+        nextRef.current?.focus({ preventScroll: true });
+      }
+    };
+    // The user's own click or key ends the wait early: a click on page text focuses the layout's tabindex="-1"
+    // <main>, and arrow keys move a menu's tabindex="-1" rows, and neither is the layout's heading focus.
+    const stop = () => {
+      document.removeEventListener('focusin', handOff);
+      document.removeEventListener('pointerdown', stop, true);
+      document.removeEventListener('keydown', stop, true);
+    };
+    handOff();
+    document.addEventListener('focusin', handOff);
+    document.addEventListener('pointerdown', stop, true);
+    document.addEventListener('keydown', stop, true);
+    const settled = setTimeout(stop, ROUTE_FOCUS_SETTLE_MS);
+    return () => {
+      clearTimeout(settled);
+      stop();
+    };
+  }, []);
 
   return (
     <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={1}>
