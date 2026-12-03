@@ -1,5 +1,11 @@
 import { CreditHolderType, ORG_CREDIT_BALANCE_CAP, USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
-import { Organization, User, creditTransactionRepository, withTransaction } from '@bike4mind/database';
+import {
+  CreditTransaction,
+  Organization,
+  User,
+  creditTransactionRepository,
+  withTransaction,
+} from '@bike4mind/database';
 
 /**
  * Lowers every balance above the credit balance cap (b4m-core/common/src/creditBalanceCap.ts) to the
@@ -24,8 +30,11 @@ export type OverCapAccount = {
 };
 
 export type CleanupOutcome = OverCapAccount & {
-  /** 'lowered' wrote the deduction; 'not_over_cap' found the balance already at or under the cap. */
-  status: 'lowered' | 'not_over_cap';
+  /**
+   * 'lowered' wrote the deduction; 'not_over_cap' found the balance already at or under the cap;
+   * 'already_cleaned' skipped an account an earlier run lowered, so credits bought since are kept.
+   */
+  status: 'lowered' | 'not_over_cap' | 'already_cleaned';
   /** The credits actually removed, from the balance read by the atomic update. */
   creditsRemoved: number;
 };
@@ -88,6 +97,8 @@ export async function findOverCapAccounts(): Promise<OverCapAccount[]> {
 export async function lowerToCap(account: OverCapAccount): Promise<CleanupOutcome> {
   const cap = CAPS[account.ownerType];
   const removed = await withTransaction(async () => {
+    // Once per account: purchases land past the cap by design, so a rerun must not take them back.
+    if (await CreditTransaction.exists({ ownerId: account.id, reason: BALANCE_CAP_CLEANUP_REASON })) return null;
     const balanceBefore = await lowerBalance(account.ownerType, account.id, cap);
     if (balanceBefore === null) return 0;
     const creditsRemoved = balanceBefore - cap;
@@ -107,6 +118,7 @@ export async function lowerToCap(account: OverCapAccount): Promise<CleanupOutcom
     if (!row) throw new Error(`Ledger row for ${account.ownerType} ${account.id} was not written`);
     return creditsRemoved;
   });
+  if (removed === null) return { ...account, status: 'already_cleaned', creditsRemoved: 0 };
   return { ...account, status: removed > 0 ? 'lowered' : 'not_over_cap', creditsRemoved: removed };
 }
 

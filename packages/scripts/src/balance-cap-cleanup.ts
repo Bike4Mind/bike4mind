@@ -7,14 +7,15 @@
  * Dry run by default: prints the affected accounts as CSV (type, id, email or org name, balance,
  * credits to remove), largest balance first, then the totals. Review the dry run before --apply.
  * --apply lowers each account in its own transaction, conditioned on the balance still being over the
- * cap, with one balance_cap_cleanup ledger deduction per account. A rerun skips accounts already at the
- * cap, but lowers again any account a purchase has since taken over it.
+ * cap, with one balance_cap_cleanup ledger deduction per account. Each account is lowered at most once:
+ * a rerun skips any account with an earlier balance_cap_cleanup row, so credits bought after the cap
+ * ships are never taken.
  *
  * Flags:
  *   --apply    write the deductions
  *
  * Usage (inside an SST shell so the Mongo URI resolves; MONGODB_URI in the environment overrides it):
- *   npx sst shell --stage <stage> pnpm --filter @bike4mind/scripts balance-cap:cleanup [--apply]
+ *   npx sst shell --stage <stage> -- sh -c 'cd packages/scripts && npx tsx src/balance-cap-cleanup.ts [--apply]'
  */
 
 import { parseArgs } from 'node:util';
@@ -71,11 +72,13 @@ async function main() {
 
   const lowered: { ownerType: OverCapAccount['ownerType']; credits: number }[] = [];
   let unchanged = 0;
+  let alreadyCleaned = 0;
   let failed = 0;
   for (const account of accounts) {
     try {
       const outcome = await lowerToCap(account);
       if (outcome.status === 'lowered') lowered.push({ ownerType: outcome.ownerType, credits: outcome.creditsRemoved });
+      else if (outcome.status === 'already_cleaned') alreadyCleaned += 1;
       else unchanged += 1;
     } catch (error) {
       failed += 1;
@@ -86,6 +89,7 @@ async function main() {
   }
   console.log(formatTotals('Lowered', totalsOf(lowered)));
   console.log(`Already at or under the cap: ${unchanged}`);
+  console.log(`Skipped, lowered by an earlier run: ${alreadyCleaned}`);
   console.log(`Failed: ${failed}`);
   return failed > 0 ? 1 : 0;
 }

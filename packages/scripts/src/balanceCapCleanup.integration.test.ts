@@ -155,9 +155,25 @@ describe('balance cap cleanup on a real replica set', () => {
     await lowerToCap(stale);
 
     expect(await findOverCapAccounts()).toEqual([]);
-    expect(await lowerToCap(stale)).toMatchObject({ status: 'not_over_cap', creditsRemoved: 0 });
+    expect(await lowerToCap(stale)).toMatchObject({ status: 'already_cleaned', creditsRemoved: 0 });
     expect(await cleanupRows(userId)).toHaveLength(1);
     expect(await balanceOf(User, userId)).toBe(USER_CREDIT_BALANCE_CAP);
+  });
+
+  it('never lowers an account twice, so credits bought after a run are kept', async () => {
+    const userId = await seedUser('big@example.com', 2_000_000);
+    const [listed] = await findOverCapAccounts();
+    await lowerToCap(listed);
+    // A purchase lands past the cap by design.
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(userId) },
+      { $inc: { currentCredits: 500_000 } }
+    );
+
+    const [relisted] = await findOverCapAccounts();
+    expect(await lowerToCap(relisted)).toMatchObject({ status: 'already_cleaned', creditsRemoved: 0 });
+    expect(await balanceOf(User, userId)).toBe(USER_CREDIT_BALANCE_CAP + 500_000);
+    expect(await cleanupRows(userId)).toHaveLength(1);
   });
 
   it('removes what is over the cap at apply time, not what the dry run read', async () => {
@@ -195,7 +211,7 @@ describe('balance cap cleanup on a real replica set', () => {
 
     const outcomes = await Promise.all([lowerToCap(listed), lowerToCap(listed)]);
 
-    expect(outcomes.map(outcome => outcome.status).sort()).toEqual(['lowered', 'not_over_cap']);
+    expect(outcomes.filter(outcome => outcome.status === 'lowered')).toHaveLength(1);
     expect(await cleanupRows(userId)).toHaveLength(1);
     expect(await balanceOf(User, userId)).toBe(USER_CREDIT_BALANCE_CAP);
   });
