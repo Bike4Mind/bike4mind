@@ -31,7 +31,11 @@ export const IncidentListQuerySchema = z
     beforeId: z.string().regex(PUBLIC_INCIDENT_ID_PATTERN).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
-  .strict();
+  .strict()
+  .refine(query => !query.beforeId || query.before !== undefined, {
+    message: 'beforeId needs before',
+    path: ['beforeId'],
+  });
 
 export const IncidentCreateSchema = z
   .object({

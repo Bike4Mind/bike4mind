@@ -269,8 +269,9 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
     if (recovered && marker === 'recovered') {
       const since = recoveredAt(incident);
       if (since && now.getTime() - since.getTime() >= AUTO_DRAFT_DISCARD_AFTER_RECOVERY_MS) {
+        // Version 1 means no admin has edited the draft; an edited one is theirs to publish or retract.
         const discarded = await StatusIncident.updateOne(
-          { _id: incident._id, published: false, retracted: { $exists: false } },
+          { _id: incident._id, published: false, retracted: { $exists: false }, version: 1 },
           {
             $set: {
               retracted: { at: now, by: SYSTEM_AUTHOR_ID, reason: 'Recovered with no update published; discarded.' },

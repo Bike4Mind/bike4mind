@@ -2,7 +2,7 @@ import { STATUS_PAGE_READ } from '@bike4mind/common';
 import { getProbe } from '@server/admin/statusPage/reads';
 import { adminApi } from '@server/middlewares/adminApi';
 
-/** One probe's state and its recent results, raw errors included: admin tier only. */
+/** One probe's state and its recent results with capped, scrubbed error detail, for any status reader. */
 const handler = adminApi({
   auth: 'jwtOnly',
   maxBodySize: 64 * 1024,

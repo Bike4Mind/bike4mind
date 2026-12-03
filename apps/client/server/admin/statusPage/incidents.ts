@@ -64,9 +64,11 @@ export function incidentView(req: StatusRequest, doc: StatusIncidentDoc) {
   const visible = withoutStorageFields(doc);
   if (!isSecurity(doc) || canSeeSecurityDetail(req)) return visible;
   const { detection: _detection, ...rest } = visible;
-  // Corrected-away update text stays admin-only, like the notes.
-  const updates = rest.updates.map(({ editHistory: _editHistory, ...update }) => update);
-  return { ...rest, updates, internalNotes: [] };
+  // Corrected-away update text stays admin-only, like the notes. List rows are loaded without updates.
+  const updates = (rest.updates as typeof rest.updates | undefined)?.map(
+    ({ editHistory: _editHistory, ...update }) => update
+  );
+  return { ...rest, ...(updates ? { updates } : {}), internalNotes: [] };
 }
 
 async function loadVisible(req: StatusRequest, publicId: string): Promise<StatusIncidentDoc> {

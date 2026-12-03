@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { ConflictError } from '@bike4mind/common';
+import { MAX_INCIDENT_UPDATES } from '@bike4mind/common/status';
 import {
   StatusComponent,
   StatusIncident,
@@ -15,6 +16,7 @@ import {
   correctUpdate,
   createIncident,
   findIncident,
+  mintUpdateId,
   markIncidentDaysDirty,
   postUpdate,
   publishIncident,
@@ -244,6 +246,44 @@ describe('incident write paths against a real database', () => {
     await publishIncident(second.publicId, 1, now);
     const cancelled = await resolveIncident(second.publicId, 2, { body: 'Cancelled.', outcome: 'cancelled' }, 'a', now);
     expect(cancelled.after).toMatchObject({ status: 'cancelled', cancelledAt: now });
+  });
+
+  it('refuses to complete a maintenance before its window starts, and still cancels it', async () => {
+    const start = new Date(T0.getTime() + 3_600_000);
+    const planned = await draft({
+      kind: 'maintenance',
+      scheduledStartAt: start,
+      scheduledEndAt: new Date(start.getTime() + 60_000),
+    });
+    await publishIncident(planned.publicId, 1, now);
+    await expect(resolveIncident(planned.publicId, 2, { body: 'Done.' }, 'a', now)).rejects.toThrow(
+      /can only be cancelled/
+    );
+    const cancelled = await resolveIncident(planned.publicId, 2, { body: 'Off.', outcome: 'cancelled' }, 'a', now);
+    expect(cancelled.after).toMatchObject({ status: 'cancelled', cancelledAt: now });
+    expect(cancelled.after.completedEarlyAt).toBeUndefined();
+  });
+
+  it('keeps the last update slot free so a full incident can still be resolved', async () => {
+    const { publicId } = await draft();
+    const published = await publishIncident(publicId, 1, now);
+    const filler = Array.from({ length: MAX_INCIDENT_UPDATES - 1 - published.after.updates.length }, () => ({
+      updateId: mintUpdateId(),
+      at: now,
+      status: 'investigating',
+      body: 'Still looking.',
+      authorId: 'a',
+    }));
+    await StatusIncident.updateOne({ publicId }, { $push: { updates: { $each: filler } } }, { runValidators: true });
+    expect((await findIncident(publicId))?.updates).toHaveLength(MAX_INCIDENT_UPDATES - 1);
+
+    await expect(postUpdate(publicId, 2, { status: 'monitoring', body: 'One more.' }, 'a', now)).rejects.toThrow(
+      /at most/
+    );
+    const resolved = await resolveIncident(publicId, 2, { body: 'Fixed.' }, 'a', now);
+    expect(resolved.after.status).toBe('resolved');
+    expect(resolved.after.updates).toHaveLength(MAX_INCIDENT_UPDATES);
+    await expect(reopenIncident(publicId, 3, { body: 'Back.' }, 'a', now)).rejects.toThrow(/at most/);
   });
 
   it('keeps internal notes out of the public files and needs no version', async () => {

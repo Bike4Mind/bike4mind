@@ -79,7 +79,12 @@ async function bumpVersion(
 ): Promise<StatusComponentDoc> {
   const current = component.version ?? 1;
   const after = await StatusComponent.findOneAndUpdate(
-    { key: component.key, version: current === 1 ? { $in: [1, null] } : current },
+    // Retirement does not bump the version, so it is part of the guard for the writes that refuse a retired row.
+    {
+      key: component.key,
+      version: current === 1 ? { $in: [1, null] } : current,
+      ...(component.retiredAt ? {} : { retiredAt: { $exists: false } }),
+    },
     { ...update, $set: { ...(update.$set as object | undefined), version: current + 1 } },
     { new: true, runValidators: true }
   ).lean<StatusComponentDoc>();

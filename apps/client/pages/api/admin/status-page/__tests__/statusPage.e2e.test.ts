@@ -562,6 +562,21 @@ describe('the status page admin API', () => {
       expect(h.audit[1]).toMatchObject({ action: 'status.incident.note_added', details: { note: { length: 26 } } });
     });
 
+    it('lists a published security incident to a support:read reader, without its notes', async () => {
+      const { publicId } = await publishedIncident(DELEGATE, { classification: 'security' });
+      await call(notesRoute, 'POST', DELEGATE, { query: idQuery(publicId), body: { body: 'Private detail' } });
+      const listed = await call(incidentsRoute, 'GET', SUPPORT);
+      expect(listed.status).toBe(200);
+      expect(listed.body.incidents).toHaveLength(1);
+      expect(listed.body.incidents[0]).toMatchObject({ publicId, classification: 'security', internalNotes: [] });
+      expect(listed.body.incidents[0].updates).toBeUndefined();
+    });
+
+    it('refuses a list cursor id sent without its timestamp', async () => {
+      const lone = await call(incidentsRoute, 'GET', SUPPORT, { query: { beforeId: 'abcdefghij' } });
+      expect(lone.status).toBe(400);
+    });
+
     it('hides a security draft, its notes and detection evidence from a support:read reader', async () => {
       const created = await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody({ classification: 'security' }) });
       const publicId = id(created);

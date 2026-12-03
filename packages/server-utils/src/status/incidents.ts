@@ -118,13 +118,18 @@ function assertNotRetracted(doc: StatusIncidentDoc): void {
   if (doc.retracted) throw new BadRequestError('This incident was retracted');
 }
 
-function assertPublishedOpen(doc: StatusIncidentDoc): void {
+/** An update that leaves the incident open keeps the last slot free, so it can always be closed. */
+function assertRoomForUpdate(doc: StatusIncidentDoc, closes: boolean): void {
+  if (doc.updates.length + (closes ? 1 : 2) > MAX_INCIDENT_UPDATES) {
+    throw new BadRequestError(`An incident holds at most ${MAX_INCIDENT_UPDATES} updates`);
+  }
+}
+
+function assertPublishedOpen(doc: StatusIncidentDoc, closes = false): void {
   assertNotRetracted(doc);
   if (!doc.published) throw new BadRequestError('Draft incidents change through the incident edit route');
   if (TERMINAL_STATUSES.includes(doc.status)) throw new BadRequestError('This incident is closed');
-  if (doc.updates.length >= MAX_INCIDENT_UPDATES) {
-    throw new BadRequestError(`An incident holds at most ${MAX_INCIDENT_UPDATES} updates`);
-  }
+  assertRoomForUpdate(doc, closes);
 }
 
 function newUpdate(
@@ -408,10 +413,13 @@ export async function resolveIncident(
   now: Date
 ): Promise<IncidentChange> {
   const doc = await loadIncident(publicId, version);
-  assertPublishedOpen(doc);
+  assertPublishedOpen(doc, true);
   const maintenance = doc.kind === 'maintenance';
   if (!maintenance && input.outcome) throw new BadRequestError('Only a maintenance has an outcome');
   const status: IncidentStatus = maintenance ? (input.outcome ?? 'completed') : 'resolved';
+  if (status === 'completed' && doc.scheduledStartAt && now < doc.scheduledStartAt) {
+    throw new BadRequestError('A maintenance that has not started can only be cancelled');
+  }
   const set: Record<string, unknown> = { status };
   if (!maintenance) {
     set.resolvedAt = now;
@@ -446,9 +454,7 @@ export async function reopenIncident(
   if (now.getTime() - doc.resolvedAt.getTime() > REOPEN_WINDOW_MS) {
     throw new BadRequestError('An incident can be reopened within 24 hours of its resolution');
   }
-  if (doc.updates.length >= MAX_INCIDENT_UPDATES) {
-    throw new BadRequestError(`An incident holds at most ${MAX_INCIDENT_UPDATES} updates`);
-  }
+  assertRoomForUpdate(doc, false);
   const status = input.status ?? 'investigating';
   return writeGuarded(doc, {
     $set: { status },
