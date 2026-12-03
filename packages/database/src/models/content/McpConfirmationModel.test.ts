@@ -141,18 +141,28 @@ describe('mcpConfirmationRepository', () => {
     expect((await mcpConfirmationRepository.findById(_id))?.status).toBe('failed');
   });
 
+  it('reports an allowance entry in use while a live pending sibling holds it', async () => {
+    const c1 = await create();
+    const c2 = await create();
+    const inUse = (at: Date) => mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c2._id, at);
+    expect(await inUse(NOW)).toBe(true);
+    expect(await inUse(LATER)).toBe(false);
+    await mcpConfirmationRepository.decline(c1._id, 'owner', NOW);
+    expect(await inUse(NOW)).toBe(false);
+  });
+
   it('reports an allowance entry in use while a sibling holding it ran, runs or may have run', async () => {
     const c1 = await create();
     const c2 = await create();
-    const inUse = () => mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c2._id);
-    expect(await inUse()).toBe(false);
+    await mcpConfirmationRepository.withdraw(c2._id, { credentialKeyId: 'key-1' }, NOW);
+    const inUse = () => mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c2._id, LATER);
     await mcpConfirmationRepository.claim(c1._id, 'owner', NOW);
     expect(await inUse()).toBe(true);
     await mcpConfirmationRepository.settle(c1._id, { status: 'approved', result: {} });
     expect(await inUse()).toBe(true);
-    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c1._id)).toBe(false);
-    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-2', c2._id)).toBe(false);
-    expect(await mcpConfirmationRepository.allowanceInUse('someone-else', 'action-1', c2._id)).toBe(false);
+    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c1._id, LATER)).toBe(false);
+    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-2', c2._id, LATER)).toBe(false);
+    expect(await mcpConfirmationRepository.allowanceInUse('someone-else', 'action-1', c2._id, LATER)).toBe(false);
 
     await McpConfirmationModel.updateOne(
       { _id: c1._id },

@@ -188,14 +188,20 @@ export const mcpConfirmationRepository = {
   },
 
   /**
-   * True when another of the user's actions holding the same allowance entry ran, is running or may have
-   * run, so that entry now pays for it and must not be handed back.
+   * True when another of the user's actions holding the same allowance entry may still run, runs, ran or may
+   * have run, so that entry pays for it and must not be handed back. Whichever sibling settles last without
+   * running returns it.
    */
-  async allowanceInUse(userId: string, allowanceActionId: string, exceptId: string): Promise<boolean> {
+  async allowanceInUse(
+    userId: string,
+    allowanceActionId: string,
+    exceptId: string,
+    now: Date = new Date()
+  ): Promise<boolean> {
     const used = await McpConfirmationModel.exists({
       userId,
       allowanceActionId,
-      $or: [{ status: { $in: ['executing', 'approved'] } }, { errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN }],
+      $or: [live(now), { status: { $in: ['executing', 'approved'] } }, { errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN }],
       _id: { $ne: exceptId },
     });
     return used !== null;
