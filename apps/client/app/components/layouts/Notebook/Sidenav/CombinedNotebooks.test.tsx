@@ -13,13 +13,18 @@ vi.mock('@tanstack/react-router', () => ({
   useLocation: () => ({ pathname: '/' }),
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (_k: string, opts?: string | { query?: string; defaultValue?: string }) =>
-      typeof opts === 'object' ? (opts.defaultValue ?? _k).replace('{{query}}', opts.query ?? '') : (opts ?? _k),
-  }),
-  initReactI18next: { type: '3rdParty', init: vi.fn() },
-}));
+// Object options go through a real i18next instance so its interpolation (and HTML escaping) is exercised.
+vi.mock('react-i18next', async () => {
+  const i18n = (await import('i18next')).default.createInstance();
+  await i18n.init({ lng: 'en', resources: {} });
+  return {
+    useTranslation: () => ({
+      t: (_k: string, opts?: string | Record<string, unknown>) =>
+        typeof opts === 'object' ? i18n.t(_k, opts) : (opts ?? _k),
+    }),
+    initReactI18next: { type: '3rdParty', init: vi.fn() },
+  };
+});
 
 vi.mock('@client/config/general', () => ({ APP_NAME: 'TestApp' }));
 
@@ -281,6 +286,22 @@ describe('CombinedNotebooks - search empty state', () => {
     search('zzqx');
 
     expect(await screen.findByTestId('notebook-search-empty-state')).toHaveTextContent('No results for "zzqx"');
+  });
+
+  it('shows the query as typed, without HTML escapes', async () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+
+    search(`it's Q&A "a/b"`);
+
+    expect(await screen.findByTestId('notebook-search-empty-state')).toHaveTextContent(
+      `No results for "it's Q&A "a/b""`
+    );
   });
 
   it('does not show it when the query has results', () => {

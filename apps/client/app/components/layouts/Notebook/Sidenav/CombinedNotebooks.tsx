@@ -737,7 +737,11 @@ const CombinedNotebooks = () => {
               level="body-sm"
               sx={{ color: 'text.tertiary', textAlign: 'center', py: 2, wordBreak: 'break-word' }}
             >
-              {t('notebooks.search_no_results', { query: trimmedSearch, defaultValue: 'No results for "{{query}}"' })}
+              {t('notebooks.search_no_results', {
+                query: trimmedSearch,
+                defaultValue: 'No results for "{{query}}"',
+                interpolation: { escapeValue: false },
+              })}
             </Typography>
           )}
 
