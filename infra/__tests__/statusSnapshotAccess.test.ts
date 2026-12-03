@@ -33,12 +33,17 @@ describe('status snapshot access', () => {
     for (const stage of ['dev', 'production', 'pr12']) {
       const access = await load(stage, {});
       expect(access.statusSnapshotAccess.environment).toEqual({});
+      expect(access.statusSiteWebEnvironment).toEqual({ STATUS_PAGE_URL: '', NEXT_PUBLIC_STATUS_PAGE_URL: '' });
     }
   });
 
   it('passes the status site env through on production', async () => {
     const access = await load('production', SITE_ENV);
     expect(access.statusSnapshotAccess.environment).toEqual(SITE_ENV);
+    expect(access.statusSiteWebEnvironment).toEqual({
+      STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL,
+      NEXT_PUBLIC_STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL,
+    });
   });
 
   it('fails the deploy when a bucket or region is set without the URL', async () => {

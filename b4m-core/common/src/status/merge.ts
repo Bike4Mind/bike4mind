@@ -23,7 +23,7 @@ export const EXTERNAL_MAX_AGE_SECONDS = 180;
 const BREAKGLASS_BACKWARD_MS = 15 * 60 * 1000;
 const BREAKGLASS_FORWARD_MS = 60 * 1000;
 // Clock skew allowed before a timestamp in the future stops counting as recent.
-const FUTURE_TOLERANCE_MS = 60 * 1000;
+export const FUTURE_TOLERANCE_MS = 60 * 1000;
 const BREAKGLASS_START_FLOOR_MS = 24 * 60 * 60 * 1000;
 const EXTERNAL_OVERRIDE_MAX_MS = 24 * 60 * 60 * 1000;
 const BREAKGLASS_SCHEDULE_MAX_AHEAD_MS = 30 * 24 * 60 * 60 * 1000;

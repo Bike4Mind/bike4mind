@@ -132,30 +132,34 @@ function withDeadline<T>(work: Promise<T>): Promise<T> {
 const errorClass = (error: unknown) => (error instanceof Error ? error.name : 'unknown');
 
 async function refreshEnabled(): Promise<boolean> {
-  const now = Date.now();
-  try {
-    await connect();
-    const settings = await getSettingsMap(
-      { adminSettings: adminSettingsRepository },
-      { names: ['statusPagePublicEnabled'], skipCache: true }
-    );
-    publicEnabled = { value: getSettingsValue('statusPagePublicEnabled', settings, false) === true, checkedAt: now };
-    return publicEnabled.value;
-  } catch (error) {
-    logger.warn('status public setting read failed', { errorClass: errorClass(error) });
-    if (publicEnabled) publicEnabled.checkedAt = now;
-    throw error;
-  }
+  await connect();
+  const settings = await getSettingsMap(
+    { adminSettings: adminSettingsRepository },
+    { names: ['statusPagePublicEnabled'], skipCache: true }
+  );
+  return getSettingsValue('statusPagePublicEnabled', settings, false) === true;
 }
 
 /** True or false from the setting, the last known value when the read fails, null when neither exists. */
 async function readEnabled(): Promise<boolean | null> {
   if (publicEnabled && Date.now() - publicEnabled.checkedAt < REFRESH_MS) return publicEnabled.value;
-  enabledRead ??= refreshEnabled().finally(() => {
-    enabledRead = null;
-  });
+  if (!enabledRead) {
+    const attempt: Promise<boolean> = withDeadline(refreshEnabled())
+      .then(value => {
+        publicEnabled = { value, checkedAt: Date.now() };
+        return value;
+      })
+      .catch(error => {
+        logger.warn('status public setting read failed', { errorClass: errorClass(error) });
+        throw error;
+      })
+      .finally(() => {
+        if (enabledRead === attempt) enabledRead = null;
+      });
+    enabledRead = attempt;
+  }
   try {
-    return await withDeadline(enabledRead);
+    return await enabledRead;
   } catch {
     if (publicEnabled) publicEnabled.checkedAt = Date.now();
     return publicEnabled ? publicEnabled.value : null;
@@ -174,30 +178,13 @@ function fallback(key: string, fixed: boolean): Cached {
 
 /** Reads one stored file, re-parsed with the lenient schema so only known fields are ever served. */
 async function fetchStored(key: string, kind: StoredKind, fixed: boolean): Promise<Cached | null> {
+  await connect();
+  const doc = await StatusSnapshot.findOne({ key }).select('body etag').lean<{ body: string; etag: string } | null>();
   const now = Date.now();
-  try {
-    await connect();
-    const doc = await StatusSnapshot.findOne({ key }).select('body etag').lean<{ body: string; etag: string } | null>();
-    if (!doc) {
-      if (!fixed) {
-        files.delete(key);
-        rememberMiss(key, now);
-        return null;
-      }
-      const missing: Cached = { body: null, etag: null, checkedAt: now, verifiedAt: now };
-      remember(key, fixed, missing);
-      return missing;
-    }
-    const parsed = parsePublicFile(kind, JSON.parse(doc.body), 'lenient');
-    if (!parsed.ok) throw new Error('stored file failed its schema');
-    const entry: Cached = { body: JSON.stringify(parsed.data), etag: doc.etag, checkedAt: now, verifiedAt: now };
-    remember(key, fixed, entry);
-    misses.delete(key);
-    return entry;
-  } catch (error) {
-    logger.warn('status public file read failed', { key, errorClass: errorClass(error) });
-    return fallback(key, fixed);
-  }
+  if (!doc) return fixed ? { body: null, etag: null, checkedAt: now, verifiedAt: now } : null;
+  const parsed = parsePublicFile(kind, JSON.parse(doc.body), 'lenient');
+  if (!parsed.ok) throw new Error('stored file failed its schema');
+  return { body: JSON.stringify(parsed.data), etag: doc.etag, checkedAt: now, verifiedAt: now };
 }
 
 async function load(key: string, kind: StoredKind, fixed: boolean): Promise<Cached | null> {
@@ -206,17 +193,30 @@ async function load(key: string, kind: StoredKind, fixed: boolean): Promise<Cach
   if (hit && now - hit.checkedAt < REFRESH_MS) return hit;
   const missedAt = misses.get(key);
   if (!fixed && missedAt !== undefined && now - missedAt < MISS_TTL_MS) return null;
-  let pending = inflight.get(key);
-  if (!pending) {
-    pending = fetchStored(key, kind, fixed).finally(() => inflight.delete(key));
-    inflight.set(key, pending);
-  }
-  try {
-    return await withDeadline(pending);
-  } catch (error) {
-    if ((error as Error).message === 'deadline') return fallback(key, fixed);
-    throw error;
-  }
+  const pending = inflight.get(key);
+  if (pending) return pending;
+
+  // The shared attempt owns the deadline. Late database replies cannot publish into the cache.
+  const attempt: Promise<Cached | null> = withDeadline(fetchStored(key, kind, fixed))
+    .then(entry => {
+      if (entry === null) {
+        files.delete(key);
+        rememberMiss(key, Date.now());
+      } else {
+        remember(key, fixed, entry);
+        misses.delete(key);
+      }
+      return entry;
+    })
+    .catch(error => {
+      logger.warn('status public file read failed', { key, errorClass: errorClass(error) });
+      return fallback(key, fixed);
+    })
+    .finally(() => {
+      if (inflight.get(key) === attempt) inflight.delete(key);
+    });
+  inflight.set(key, attempt);
+  return attempt;
 }
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');

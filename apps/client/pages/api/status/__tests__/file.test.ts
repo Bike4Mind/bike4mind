@@ -364,6 +364,43 @@ describe('memory copy and database errors', () => {
       fixedBody(reply, 'unavailable');
     });
 
+    it('retries a timed-out setting read and ignores its late value', async () => {
+      const delayed = Promise.withResolvers<{ statusPagePublicEnabled: string }>();
+      mocks.getSettingsMap.mockReturnValueOnce(delayed.promise);
+      try {
+        expect((await settle(call(handler, 'summary.json'))).status).toBe(503);
+        expect((await settle(call(handler, 'summary.json'))).status).toBe(200);
+        expect(mocks.getSettingsMap).toHaveBeenCalledTimes(2);
+        delayed.resolve({ statusPagePublicEnabled: 'false' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await call(handler, 'summary.json')).status).toBe(200);
+        expect(mocks.getSettingsMap).toHaveBeenCalledTimes(2);
+      } finally {
+        delayed.resolve({ statusPagePublicEnabled: 'false' });
+      }
+    });
+
+    it('retries a timed-out file read and ignores its late content', async () => {
+      const delayed = Promise.withResolvers<ReturnType<typeof snapshotDoc> | null>();
+      mocks.findOne.mockReturnValueOnce(delayed.promise);
+      const current = snapshotDoc('summary.json', summaryBody(), 'current');
+      mocks.docs.set('summary.json', current);
+      try {
+        expect((await settle(call(handler, 'summary.json'))).status).toBe(503);
+        const recovered = await settle(call(handler, 'summary.json'));
+        expect(recovered.status).toBe(200);
+        expect(recovered.headers.etag).toBe('"current"');
+        expect(mocks.findOne).toHaveBeenCalledTimes(2);
+        delayed.resolve(snapshotDoc('summary.json', summaryBody(), 'expired-read'));
+        await vi.advanceTimersByTimeAsync(0);
+        const afterLateRead = await call(handler, 'summary.json');
+        expect(afterLateRead.headers.etag).toBe('"current"');
+        expect(mocks.findOne).toHaveBeenCalledTimes(2);
+      } finally {
+        delayed.resolve(null);
+      }
+    });
+
     it('keeps serving on the last known setting when the setting read hangs', async () => {
       expect((await call(handler, 'summary.json')).status).toBe(200);
       mocks.getSettingsMap.mockImplementation(hang);
@@ -436,7 +473,9 @@ describe('what is served', () => {
       expect(doc.documentElement.localName).toBe(root);
       expect(reply.text).toContain(`https://app.example.com/status/incidents/${INCIDENT_ID}`);
       expect(reply.text).toContain('https://app.example.com/api/status/' + name);
-      expect(reply.text).toContain(`${INCIDENT_ID}#u_one`);
+      const entry = doc.getElementsByTagName(root === 'feed' ? 'entry' : 'item')[0];
+      const id = entry.getElementsByTagName(root === 'feed' ? 'id' : 'guid')[0].textContent;
+      expect(id).toBe(`https://app.example.com/status/incidents/${INCIDENT_ID}#u_one`);
       expect(reply.text).toContain('[major] Chat responses are slow: Resolved (2026-11-23 19:40 UTC)');
     }
   });

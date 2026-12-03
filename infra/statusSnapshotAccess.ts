@@ -56,6 +56,12 @@ for (const [key, raw] of Object.entries(deployEnv)) {
   if (value) environment[key] = value;
 }
 
+/** The API and browser must agree with the tick about which status site owns this stage. */
+export const statusSiteWebEnvironment = {
+  STATUS_PAGE_URL: environment.STATUS_PAGE_URL ?? '',
+  NEXT_PUBLIC_STATUS_PAGE_URL: environment.STATUS_PAGE_URL ?? '',
+};
+
 export const statusSnapshotAccess = {
   environment,
   tick: [

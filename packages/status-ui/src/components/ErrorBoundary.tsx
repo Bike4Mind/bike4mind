@@ -1,4 +1,5 @@
 import { Component, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { FUTURE_TOLERANCE_MS } from '@bike4mind/common/status';
 import { sharedStatusStore, type StatusDataSource } from '../dataSource';
 import { formatWithUtc } from '../format';
 import { RECOMPUTE_MS } from '../useStatusData';
@@ -42,7 +43,8 @@ function Fallback({ source }: { source: StatusDataSource }) {
   const now = store.serverNow();
   // The page's own rule: past staleAfterSeconds the data is not current, so nothing reads as operational.
   const asOf = summary ? Date.parse(summary.probesAsOf) : Number.NaN;
-  const stale = summary !== null && !(Number.isFinite(asOf) && (now - asOf) / 1000 <= summary.staleAfterSeconds);
+  const ageMs = now - asOf;
+  const stale = summary !== null && !(ageMs >= -FUTURE_TOLERANCE_MS && ageMs <= summary.staleAfterSeconds * 1000);
   const label = (state: keyof typeof STATE_LABEL) =>
     stale && state === 'operational' ? NOT_CONFIRMED : STATE_LABEL[state];
   return (

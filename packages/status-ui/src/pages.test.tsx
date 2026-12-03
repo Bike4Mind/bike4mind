@@ -185,6 +185,12 @@ describe('error boundary', () => {
     expect(screen.getByText('Chat responses are slow')).toBeInTheDocument();
   });
 
+  it('never words a future-dated raw summary as operational', async () => {
+    render(await boundaryElement(-5));
+    expect(screen.queryByText('File uploads: Operational')).not.toBeInTheDocument();
+    expect(screen.getByText('File uploads: Not confirmed (data out of date)')).toBeInTheDocument();
+  });
+
   it('never words stale data as operational', async () => {
     const { container } = render(await boundaryElement(30));
     expect(container.textContent).toContain('out of date');
