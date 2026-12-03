@@ -58,6 +58,8 @@ export const KNOWN_HOST_CAPABILITIES = [
   'sessionActions',
   // skills/list and skills/setProjectTrusted, gated by the capability alone like sessionActions.
   'skills',
+  // fs/createDirectory, gated by the capability alone like sessionActions.
+  'folderCreate',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

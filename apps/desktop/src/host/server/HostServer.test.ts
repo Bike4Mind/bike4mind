@@ -73,6 +73,11 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
         ? { ok: true as const, process: { id: 'p1', sessionId, status: 'killed' } }
         : { ok: false as const, reason: 'notFound' as const }
     ),
+    createDirectory: vi.fn(async (parent: string, name: string) =>
+      name.trim() === 'app'
+        ? { ok: false as const, reason: 'exists' as const, path: `${parent}/app` }
+        : { ok: true as const, path: `${parent}/${name.trim()}` }
+    ),
     browseDirectory: vi.fn(async (path?: string) =>
       path === '/gone'
         ? { ok: false as const, reason: 'notFound' as const, path: '/gone' }
@@ -182,6 +187,8 @@ describe('HostServer', () => {
     ['request/respond', { kind: 'taskDecision', requestId: 'r1', answer: { decision: 'once' } }],
     ['background/stop', { sessionId: 's1' }],
     ['fs/browse', { path: 3 }],
+    ['fs/createDirectory', { parent: '/home/dev' }],
+    ['fs/createDirectory', { parent: '/home/dev', name: '' }],
     ['project/recent', 'all'],
     ['session/subscribe', { sessionId: 's1', after: { epoch: '', seq: 0 } }],
     ['session/unsubscribe', {}],
@@ -556,6 +563,21 @@ describe('HostServer', () => {
       data: { path: '/gone', reason: 'notFound' },
     });
     expect(hostErrorData.pathUnavailable.safeParse(error.data).success).toBe(true);
+  });
+
+  it('creates a folder, and answers a refusal with pathUnavailable and a readable message', async () => {
+    const { client, runtime } = serve();
+    const { call } = client();
+    expect(resultOf(await call('fs/createDirectory', { parent: '/home/dev', name: 'notes' }))).toEqual({
+      path: '/home/dev/notes',
+    });
+    expect(runtime.createDirectory).toHaveBeenCalledWith('/home/dev', 'notes');
+    const error = errorOf(await call('fs/createDirectory', { parent: '/home/dev', name: ' app ' }));
+    expect(error).toMatchObject({
+      code: HOST_ERROR_CODES.pathUnavailable,
+      message: '/home/dev/app already exists',
+      data: { path: '/home/dev/app', reason: 'exists' },
+    });
   });
 
   it('serves project/recent from the runtime', async () => {

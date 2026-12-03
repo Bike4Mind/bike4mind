@@ -303,6 +303,19 @@ describe('HostRuntime projects without Electron', () => {
     expect(result.ok && result.listing.entries.map(entry => entry.name)).toEqual(['code']);
     await expect(runtime.browseDirectory('~/missing')).resolves.toMatchObject({ ok: false, reason: 'notFound' });
   });
+
+  it('creates a folder in the home directory and answers in the fs/createDirectory shape', async () => {
+    const { runtime, dataDirectory } = await headlessRuntime();
+    const home = join(dataDirectory, 'home');
+    await mkdir(home, { recursive: true });
+
+    const created = await runtime.createDirectory('~', 'fresh');
+
+    if (!created.ok) throw new Error(`unexpected ${created.reason}`);
+    expect(created.path).toBe(join(await realpath(home), 'fresh'));
+    expect(hostMethods['fs/createDirectory'].result.safeParse({ path: created.path }).success).toBe(true);
+    await expect(runtime.createDirectory('~', 'fresh')).resolves.toMatchObject({ ok: false, reason: 'exists' });
+  });
 });
 
 describe('HostRuntime readAttachment', () => {

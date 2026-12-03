@@ -4,6 +4,7 @@ import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
 import { attachmentMethods } from './attachments';
 import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
+import { folderMethods } from './folders';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { skillsMethods } from './skills';
@@ -262,6 +263,7 @@ export const hostMethods = {
   ...usageMethods,
   ...sessionActionsMethods,
   ...skillsMethods,
+  ...folderMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */

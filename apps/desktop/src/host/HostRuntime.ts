@@ -51,6 +51,7 @@ import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandR
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
 import { LocalUsageService } from '../main/usage/LocalUsageService';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
+import { createDirectory, type CreateDirectoryResult } from './fs/createDirectory';
 import { startupSweep } from './recovery/startupSweep';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
 import {
@@ -428,6 +429,10 @@ export class HostRuntime {
 
   browseDirectory(path?: string): Promise<BrowseDirectoryResult> {
     return browseDirectory(path, { homeDirectory: this.homeDirectory });
+  }
+
+  createDirectory(parent: string, name: string): Promise<CreateDirectoryResult> {
+    return createDirectory(parent, name, { homeDirectory: this.homeDirectory });
   }
 
   renameSession(sessionId: string, title: string) {

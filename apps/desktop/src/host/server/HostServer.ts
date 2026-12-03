@@ -21,6 +21,7 @@ import { taskDecisionReplySchema } from '@shared/orchestration';
 import { sessionForRenderer } from '../../main/chat/ChatService';
 import { isValidSessionId } from '../../main/chat/SessionStore';
 import type { HostRuntime } from '../HostRuntime';
+import type { CreateDirectoryFailureReason } from '../fs/createDirectory';
 import { ClientRequestRouter, type ClientPeer } from './ClientRequestRouter';
 import type { HostEventSink } from '../ports';
 import type { HostEventSource } from './HostEventRelay';
@@ -56,6 +57,7 @@ export type HostServerRuntime = Pick<
   | 'listTaskDecisions'
   | 'stopBackgroundProcess'
   | 'browseDirectory'
+  | 'createDirectory'
   | 'listRecentFolders'
   | 'sendMessage'
   | 'stopReply'
@@ -138,6 +140,22 @@ function requireIds(...ids: string[]): void {
 }
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The fs/createDirectory refusal a person reads in the folder picker. */
+function createDirectoryMessage(failure: { reason: CreateDirectoryFailureReason; path: string }, name: string): string {
+  switch (failure.reason) {
+    case 'invalidName':
+      return `"${name}" is not a valid folder name`;
+    case 'exists':
+      return `${failure.path} already exists`;
+    case 'notFound':
+      return `Cannot find ${failure.path}`;
+    case 'notDirectory':
+      return `${failure.path} is not a folder`;
+    case 'permissionDenied':
+      return `No permission to create ${failure.path}`;
+  }
+}
 
 function notification<N extends HostNotificationName>(name: N, params: HostNotificationParams<N>): HostNotification {
   return hostNotification(name, params);
@@ -322,6 +340,16 @@ export class HostServer {
           } satisfies HostErrorData<'pathUnavailable'>);
         }
         return browsed.listing;
+      },
+      'fs/createDirectory': async ({ parent, name }) => {
+        const created = await runtime.createDirectory(parent, name);
+        if (!created.ok) {
+          throw new HostMethodError(HOST_ERROR_CODES.pathUnavailable, createDirectoryMessage(created, name.trim()), {
+            path: created.path,
+            reason: created.reason,
+          } satisfies HostErrorData<'pathUnavailable'>);
+        }
+        return { path: created.path };
       },
       'project/recent': async () => ({ folders: await runtime.listRecentFolders() }),
       'queue/list': async ({ sessionId }) => ({ queued: await runtime.queuedMessages(sessionId) }),
