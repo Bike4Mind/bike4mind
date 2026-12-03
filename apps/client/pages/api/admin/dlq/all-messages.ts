@@ -1,5 +1,6 @@
-import { ApiKeyScope, hasAdminPermission } from '@bike4mind/common';
+import { ApiKeyScope, type AdminIdentity } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
+import { readableRestrictedDlqBodies } from '@server/utils/restrictedDlqBodies';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { getDlqRegistry, getDlqUrl, type RegisteredDlqDescriptor } from '@bike4mind/server-utils/utils/dlqRegistry';
 import {
@@ -53,7 +54,8 @@ async function listQueue(
   { entry, dlqUrl, depth }: BrowsableQueue,
   logsLookup: Promise<ConsumerLogs | null>,
   deadline: number,
-  revealRestrictedBody: boolean
+  actor: AdminIdentity | undefined,
+  viaApiKey: boolean
 ) {
   const received = await browseDlqMessages(dlqUrl, { limit: PER_QUEUE_LIMIT, maxReceives: MAX_RECEIVES_PER_QUEUE });
   const ids = received.flatMap(message => (message.MessageId ? [message.MessageId] : []));
@@ -64,6 +66,9 @@ async function listQueue(
     resolveDlqScheduleFacts(entry, received, depth, deadline),
     resolveDlqTargetLogs(received, deadline),
   ]);
+  const readableBodies = entry.restrictedBody
+    ? await readableRestrictedDlqBodies(actor, received, { viaApiKey })
+    : new Set<string>();
   const failureById = new Map(failures.map(failure => [failure.messageId, failure]));
   return received.map(message =>
     toDlqMessageRow(entry, message, {
@@ -73,7 +78,7 @@ async function listQueue(
       replayAttempts: attempts?.get(message.MessageId!),
       schedule: schedules.get(message.MessageId!),
       targetLogs: targetLogs.get(message.MessageId!),
-      revealRestrictedBody,
+      revealRestrictedBody: readableBodies.has(message.MessageId!),
     })
   );
 }
@@ -134,7 +139,8 @@ const handler = adminApi({
         queue,
         logsLookup.then(logs => logs[index] ?? null),
         enrichmentDeadline,
-        hasAdminPermission(req.user, 'logs:read_restricted')
+        req.user,
+        Boolean(req.apiKeyInfo)
       );
       return { label, messages, failed: false };
     } catch (error) {

@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   resolveConsumerLogsForSourceQueue: vi.fn(),
   findForMessages: vi.fn(),
   countAttempts: vi.fn(),
+  findUsersByEmail: vi.fn(),
   sourceQueue: 'webhookDeliveryQueue' as string | null,
   replaySafety: 'unsafe',
   staleWhen: undefined as string | undefined,
@@ -48,6 +49,7 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({
 vi.mock('@bike4mind/database', () => ({
   dlqFailureRepository: { findForMessages: h.findForMessages },
   dlqReplayLogRepository: { countAttemptsByMessage: h.countAttempts },
+  userRepository: { findAllByEmailsOrUsernames: h.findUsersByEmail },
 }));
 vi.mock('@aws-sdk/client-eventbridge', () => ({
   EventBridgeClient: vi.fn().mockImplementation(function () {
@@ -330,7 +332,10 @@ describe('GET /api/admin/dlq/messages', () => {
   });
 
   it('withholds a restricted queue body without logs:read_restricted and shows it to a holder or full admin', async () => {
-    h.receiveFromQueue.mockResolvedValue([{ ...message, Body: '{"to":"a@example.com","body":"code 123456"}' }]);
+    h.findUsersByEmail.mockResolvedValue([{ email: 'A@example.com' }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
     for (const adminPermissions of [['support:read'], ['support:read', 'settings:manage']]) {
       const row = (await peek(adminPermissions, 'restricted')).messages[0];
       expect(row).toMatchObject({ body: '', bodyWithheld: true });
@@ -346,6 +351,50 @@ describe('GET /api/admin/dlq/messages', () => {
     const delegateRow = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
     expect(delegateRow.body).toContain('123456');
     expect(delegateRow).not.toHaveProperty('bodyWithheld');
+  });
+
+  it.each([
+    ['addressed to an account with admin access', [{ email: 'a@example.com', adminPermissions: ['support:read'] }]],
+    ['addressed to a full admin', [{ email: 'a@example.com', isAdmin: true }]],
+    [
+      'addressed to an account scheduled for deletion',
+      [{ email: 'a@example.com', deletion: { requestedAt: new Date() } }],
+    ],
+  ])('withholds a restricted body %s from a logs:read_restricted delegate', async (_label, users) => {
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"b@example.com, a@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+  });
+
+  it('withholds a restricted body from a delegate calling with an API key, but not from a full admin', async () => {
+    h.findUsersByEmail.mockResolvedValue([]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
+    const viaKey = async (user: Record<string, unknown>) => {
+      const res = { json: vi.fn() };
+      await h.handler!({ query: { queue: 'restricted' }, user, apiKeyInfo: { keyId: 'k1', scopes: [] } }, res);
+      return res.json.mock.calls[0][0].messages[0];
+    };
+    expect(await viaKey({ id: 'u1', isAdmin: false, adminPermissions: ['logs:read_restricted'] })).toMatchObject({
+      bodyWithheld: true,
+    });
+    expect((await viaKey({ id: 'u1', isAdmin: true })).body).toContain('123456');
+  });
+
+  it('withholds a restricted body naming no recipient, or when recipients cannot be resolved', async () => {
+    h.receiveFromQueue.mockResolvedValue([{ ...message, Body: '{"detail":{"body":"code 123456"}}' }]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+
+    h.findUsersByEmail.mockRejectedValue(new Error('db down'));
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
   });
 
   it('returns one row per message id, keeping the copy with the highest receive count', async () => {

@@ -373,6 +373,25 @@ describe('GET /api/admin/model-logs', () => {
     await expect(handler(search.req, search.res)).rejects.toMatchObject({ name: 'ZodError' });
   });
 
+  it('does not match prompt text for a support:read delegate, who still searches by model name', async () => {
+    const asSupport = (query: Record<string, string | null>) => {
+      const call = run(query);
+      (call.req as Record<string, unknown>).user = {
+        id: 'support1',
+        isAdmin: false,
+        adminPermissions: ['support:read'],
+      };
+      return call;
+    };
+    const byPrompt = asSupport({ search: 'golden retriever companion' });
+    await handler(byPrompt.req, byPrompt.res);
+    expect(byPrompt.res._getJSONData().total).toBe(0);
+
+    const byModel = asSupport({ search: 'gemini-2.5-flash' });
+    await handler(byModel.req, byModel.res);
+    expect(byModel.res._getJSONData().total).toBe(1);
+  });
+
   it('answers an empty page and a zero total when nothing matches', async () => {
     const { req, res } = run({ model: 'no-such-model' });
     await handler(req, res);

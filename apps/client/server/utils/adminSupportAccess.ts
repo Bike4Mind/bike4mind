@@ -21,7 +21,8 @@ import { SUPPORT_CASE_MAX_LENGTH, SUPPORT_CASE_MIN_LENGTH } from '@client/shared
  * These are admin reads of customer content with a MANDATORY reason code and a
  * blocking audit write, so the rules live in one place:
  *
- * - full admins and `support:read` delegates only;
+ * - full admins and delegates holding the route's permission only (`support:read`
+ *   for notebooks; `logs:read_restricted` for a model log's content);
  * - a `supportCase` reference is required, so the audit log says *why* the read
  *   happened without needing a second system to cross-reference;
  * - every read is recorded, and the audit write is awaited before the content is
@@ -35,8 +36,9 @@ import { SUPPORT_CASE_MAX_LENGTH, SUPPORT_CASE_MIN_LENGTH } from '@client/shared
  * Read-only by construction: nothing here grants an admin write path. Support
  * remediation needs a separate, consent-aware mechanism (see the sibling issue).
  *
- * Gated on the `support:read` admin permission, the same one the routes declare
- * through `adminApi`; checked here too so this helper stays a gate on its own.
+ * Gated on the admin permission the route declares through `adminApi` (`support:read`
+ * by default, passed as `requirement` otherwise); checked here too so this helper stays
+ * a gate on its own.
  * (`User.role` and `InternalTeamMember.role` are NOT authz sources - neither is
  * read by any access check.)
  *

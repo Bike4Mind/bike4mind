@@ -40,7 +40,7 @@ Legacy user profile edits and balance adjustments require full admin access. The
 
 `support:read` is read-only. Routes declare it on `GET` only, with two reviewed exceptions whose handlers make their own check: deciding an approval also needs the permission the approval names, and signing off an audit entry needs full admin access.
 
-`support:read` alone does not open a model log's content or show a restricted dead-letter message body; both need `logs:read_restricted`.
+`support:read` alone does not open a model log's content or show a restricted dead-letter message body; both need `logs:read_restricted`. A model log search without `logs:read_restricted` matches model and tool names, not prompt text. A delegate calling with an API key never sees a restricted dead-letter message body.
 
 It covers the read side of:
 
@@ -96,8 +96,9 @@ Organization and user-profile tabs still require full admin access. Their delega
 | Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
 | Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |
 | Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                                                 | `support:read` or `users:moderate`  |
+| Model logs, Moderation review                                                                                                                                                                                             | `logs:read_restricted`              |
 
-Other tabs require full admin access. Moderation review and Spaces stay full-admin even for `users:moderate`, because the incident view shows the flagged images and Spaces lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
+Other tabs require full admin access. Moderation review needs `logs:read_restricted`, not `users:moderate`, because the incident view shows the flagged images; recording a verdict inside it still needs `users:moderate`. A delegate cannot open an incident, a model log, or a restricted dead-letter message body that belongs to an account with admin access or one scheduled for deletion. Spaces stays full-admin even for `users:moderate`, because it lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
 ## Full-admin-only actions
 

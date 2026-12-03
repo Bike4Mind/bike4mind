@@ -212,7 +212,35 @@ describe('admin/moderation-incidents/[id]/view', () => {
       res
     );
     expect(m.requireStepUp).toHaveBeenCalled();
-    expect(m.order.slice(0, 2)).toEqual(['audit', 'sign']);
+    expect(m.order.slice(0, 3)).toEqual(['user', 'audit', 'sign']);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it.each([
+    ['has admin access', { id: USER_ID, email: 'flagged@example.com', adminPermissions: ['support:read'] }],
+    ['is a full admin', { id: USER_ID, email: 'flagged@example.com', isAdmin: true }],
+    ['is scheduled for deletion', { id: USER_ID, email: 'flagged@example.com', deletion: { requestedAt: new Date() } }],
+  ])('refuses a delegate an incident whose flagged user %s, before auditing or signing', async (_label, owner) => {
+    m.findUserById.mockResolvedValue(owner);
+    const res = makeRes();
+    await expect(
+      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }), res)
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.record).not.toHaveBeenCalled();
+    expect(m.sign).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin open an incident whose flagged user is an admin or scheduled for deletion', async () => {
+    m.findUserById.mockResolvedValue({
+      id: USER_ID,
+      email: 'flagged@example.com',
+      isAdmin: true,
+      deletion: { requestedAt: new Date() },
+    });
+    const res = makeRes();
+    await runHandler(makeReq(), res);
+    expect(m.sign).toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(200);
   });
 

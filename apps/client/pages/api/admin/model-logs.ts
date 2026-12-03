@@ -2,7 +2,13 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { Quest, User } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { AdminSupportAccessAction, ApiKeyScope, isFullAdmin, MODEL_LOGS_READ } from '@bike4mind/common';
+import {
+  AdminSupportAccessAction,
+  ApiKeyScope,
+  hasAdminPermission,
+  isFullAdmin,
+  MODEL_LOGS_READ,
+} from '@bike4mind/common';
 import type { PipelineStage, Types } from 'mongoose';
 import { z } from 'zod';
 import { dateParam } from '@server/utils/dateParam';
@@ -125,7 +131,10 @@ const handler = adminApi({ adminPermissions: { GET: MODEL_LOGS_READ }, requiredS
         const escapedSearch = escapeRegex(search);
         query.$or = [
           { 'promptMeta.model.name': { $regex: escapedSearch, $options: 'i' } },
-          { 'promptMeta.prompt': { $regex: escapedSearch, $options: 'i' } },
+          // Matching on prompt text discloses content, so it needs the permission that opens a log's content.
+          ...(hasAdminPermission(req.user, 'logs:read_restricted')
+            ? [{ 'promptMeta.prompt': { $regex: escapedSearch, $options: 'i' } }]
+            : []),
           {
             'promptMeta.executionTracking.steps': {
               $elemMatch: { name: { $regex: escapedSearch, $options: 'i' } },

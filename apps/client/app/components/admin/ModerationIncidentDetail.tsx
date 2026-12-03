@@ -36,6 +36,8 @@ import {
   useModerationIncidentView,
 } from '@client/app/hooks/data/moderationIncidents';
 import { getErrorMessage } from '@client/app/utils/error';
+import { AdminTabAction } from './Models/AdminTabAction';
+import { AdminTab } from './adminSidebarConfig';
 import { isStepUpCancelled } from '@client/app/utils/stepUpInterceptor';
 
 // The id the external reporting form returns; mirrors what the verdict route accepts.
@@ -321,16 +323,24 @@ export const ModerationIncidentDetail: React.FC<Props> = ({ incidentId, onBack }
             <Stack gap={2}>
               <SectionCard title="Flagged user" data-testid="moderation-incident-user">
                 <Fact label="Account">
-                  <Link
-                    to="/admin/users/$userId"
-                    params={{ userId: data.user.id }}
-                    data-testid="moderation-incident-user-link"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <Typography level="body-sm" sx={{ color: 'admin.link' }}>
-                      {data.user.email ?? 'Account no longer exists'}
-                    </Typography>
-                  </Link>
+                  <AdminTabAction tab={AdminTab.Users} testId="moderation-incident-user-blocked-action">
+                    {disabled =>
+                      disabled ? (
+                        <Typography level="body-sm">{data.user.email ?? 'Account no longer exists'}</Typography>
+                      ) : (
+                        <Link
+                          to="/admin/users/$userId"
+                          params={{ userId: data.user.id }}
+                          data-testid="moderation-incident-user-link"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          <Typography level="body-sm" sx={{ color: 'admin.link' }}>
+                            {data.user.email ?? 'Account no longer exists'}
+                          </Typography>
+                        </Link>
+                      )
+                    }
+                  </AdminTabAction>
                 </Fact>
                 <Fact label="User id">
                   <Mono testId="moderation-incident-user-id">{data.user.id}</Mono>

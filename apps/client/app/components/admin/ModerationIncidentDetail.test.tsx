@@ -167,6 +167,13 @@ describe('ModerationIncidentDetail', () => {
     expect(screen.getAllByTestId('admin-missing-permission-action')).toHaveLength(4);
   });
 
+  it('shows a delegate the flagged user without a link into the full-admin user profile', () => {
+    m.currentUser = { isAdmin: false, adminPermissions: ['logs:read_restricted'] };
+    renderDetail();
+    expect(screen.queryByTestId('moderation-incident-user-link')).toBeNull();
+    expect(screen.getByTestId('moderation-incident-user-blocked-action')).toBeInTheDocument();
+  });
+
   it('enables the verdicts and escalation for a delegate who can also moderate', () => {
     m.currentUser = { isAdmin: false, adminPermissions: ['logs:read_restricted', 'users:moderate'] };
     renderDetail();
