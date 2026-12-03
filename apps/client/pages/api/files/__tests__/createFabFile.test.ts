@@ -51,7 +51,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: h.getSettingsValue },
 }));
-// Scoped-override store the admission contract's lever (#1680) resolves through.
+// Scoped-override store the admission contract's lever resolves through.
 vi.mock('@bike4mind/database/models/infra/ops/ScopedSettingModel', () => ({
   scopedSettingsRepository: { findOverrides: h.findOverrides },
 }));
