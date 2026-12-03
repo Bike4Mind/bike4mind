@@ -3,8 +3,7 @@ import { creditTransactionRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
   CreditHolderType,
-  ANALYTICS_PAGE_READ,
-  meetsAdminPermissionRequirement,
+  hasAdminPermission,
   COMPLETION_SOURCES,
   CREDIT_ADD_TRANSACTION_TYPES,
   CREDIT_DEDUCT_TRANSACTION_TYPES,
@@ -72,7 +71,10 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(async (req,
 
   const { organizationId, page = 1, limit = 25, days, type, source, model } = QuerySchema.parse(req.query);
   await verifyOrgPermission(
-    { id: req.user.id, isAdmin: meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ) },
+    {
+      id: req.user.id,
+      isAdmin: hasAdminPermission(req.user, 'support:read') || hasAdminPermission(req.user, 'analytics:read'),
+    },
     organizationId,
     'viewUsage'
   );
