@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// The link needs a router context these tests do not mount; its own behaviour is tested with the lake page.
+vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
+  default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
+}));
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -1558,6 +1562,8 @@ describe('DataLakeSettingsModal - Research tab', () => {
       </Wrapper>
     );
     expect(useDataLakeResearchConfigsMock).toHaveBeenCalledWith('lake-res-1', { enabled: false });
+    expect(useDataLakeResearchConfigsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
+    expect(useDataLakeResearchRunsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
 
     await userEvent.setup({ delay: null }).click(screen.getByTestId('datalake-settings-tab-research'));
 
