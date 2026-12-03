@@ -4,8 +4,10 @@ import {
   IOrganizationRepository,
   IRealtimeConnectionRepository,
   IUserApiKeyRepository,
+  ForbiddenError,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { KEY_PREFIX_LENGTH } from './constants';

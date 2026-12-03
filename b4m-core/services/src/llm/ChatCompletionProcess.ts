@@ -342,7 +342,12 @@ import {
   performanceFromPromptMeta,
   buildToolInvocationTelemetry,
 } from '../telemetry';
-import type { SystemPromptDetail, DataLakeGroundingMode, IAttachmentDelivery } from '@bike4mind/common';
+import type {
+  SystemPromptDetail,
+  DataLakeGroundingMode,
+  IAttachmentDelivery,
+  PublicLakeScope,
+} from '@bike4mind/common';
 import {
   buildAlwaysOnFloorDetails,
   buildInjectedBlockDetails,
@@ -1380,6 +1385,8 @@ export class ChatCompletionProcess {
   private turnCreditLimiter: TurnCreditLimiter | null = null;
   // The UserApiKey that authenticated the current turn (parsedBody.apiKeyId), stamped on its ledger rows.
   private turnApiKeyId: string | undefined;
+  /** The turn's QuestStartBodySchema.publicLakeScope, read by resolveFollowedLakeIds. */
+  private turnPublicLakeScope: PublicLakeScope | undefined;
   private turnProjectId: string | undefined;
   // What the reservation was priced on: a turn that ends on a thrown abort settles the tokens it
   // streamed against it (settleAbortedReservation) instead of refunding the whole hold.
@@ -1511,9 +1518,11 @@ export class ChatCompletionProcess {
   /**
    * The caller's followed lake ids for this turn, or undefined while EnableLakeFollow is off (see
    * resolveFollowedLakeIds). Read by every ambient lake surface: the knowledge tools, forced
-   * retrieval, the lake-memory card and the promptMeta lake-scope seed.
+   * retrieval, the lake-memory card and the promptMeta lake-scope seed. Undefined too when the turn's
+   * `publicLakeScope` is `all` (an API-key caller that did not ask for `public_lakes: 'followed'`).
    */
   public resolveFollowedLakeIds(): Promise<string[] | undefined> {
+    if (this.turnPublicLakeScope === 'all') return Promise.resolve(undefined);
     this.followedLakeIdsPromise ??= resolveFollowedLakeIds(this.db, this.user?.id, this.logger);
     return this.followedLakeIdsPromise;
   }
@@ -2294,6 +2303,7 @@ export class ChatCompletionProcess {
     void this.resolveThinkingVisibility();
     const initContext = await this.initializeProcessContext(body, logger, processStartTime, prefetchedQuest);
     this.turnApiKeyId = initContext.parsedBody.apiKeyId;
+    this.turnPublicLakeScope = initContext.parsedBody.publicLakeScope;
     this.turnProjectId = undefined;
     const {
       parsedBody,

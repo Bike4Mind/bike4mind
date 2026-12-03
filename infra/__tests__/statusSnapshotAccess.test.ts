@@ -1,0 +1,67 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@bike4mind/infra', async () => ({
+  ...(await import('../../b4m-core/infra/src/stageGating')),
+  ...(await import('../../b4m-core/infra/src/statusPageMetricSpecs')),
+}));
+
+const SITE_ENV = {
+  STATUS_PAGE_URL: 'https://status.example.com',
+  STATUS_SNAPSHOT_BUCKET: 'snapshots',
+  STATUS_PRIVATE_BUCKET: 'private',
+  STATUS_SNAPSHOT_REGION: 'us-east-2',
+};
+
+async function load(stage: string, env: Record<string, string | undefined>) {
+  vi.resetModules();
+  vi.stubGlobal('$app', { name: 'test-app', stage });
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  return import('../statusSnapshotAccess');
+}
+
+beforeEach(() => {
+  for (const key of Object.keys(SITE_ENV)) vi.stubEnv(key, undefined);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe('status snapshot access', () => {
+  it('is empty when nothing is set, on any stage', async () => {
+    for (const stage of ['dev', 'production', 'pr12']) {
+      const access = await load(stage, {});
+      expect(access.statusSnapshotAccess.environment).toEqual({});
+    }
+  });
+
+  it('passes the status site env through on production', async () => {
+    const access = await load('production', SITE_ENV);
+    expect(access.statusSnapshotAccess.environment).toEqual(SITE_ENV);
+  });
+
+  it('fails the deploy when a bucket or region is set without the URL', async () => {
+    await expect(load('production', { STATUS_SNAPSHOT_BUCKET: 'snapshots' })).rejects.toThrow(
+      'require STATUS_PAGE_URL'
+    );
+    await expect(load('dev', { STATUS_SNAPSHOT_REGION: 'us-east-2' })).rejects.toThrow('require STATUS_PAGE_URL');
+  });
+
+  it('fails the deploy when the URL is set without the bucket and region env', async () => {
+    await expect(load('production', { STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL })).rejects.toThrow(
+      'STATUS_PAGE_URL requires STATUS_SNAPSHOT_BUCKET, STATUS_PRIVATE_BUCKET, STATUS_SNAPSHOT_REGION'
+    );
+  });
+
+  it('fails the deploy when the URL is not a bare https origin', async () => {
+    for (const url of ['https://status.example.com/page', 'http://status.example.com', 'status.example.com']) {
+      await expect(load('production', { ...SITE_ENV, STATUS_PAGE_URL: url })).rejects.toThrow('bare https origin');
+    }
+  });
+
+  it('fails the deploy when the URL is set on a stage outside the status site stages', async () => {
+    await expect(load('dev', SITE_ENV)).rejects.toThrow('not one of: production');
+    await expect(load('pr12', SITE_ENV)).rejects.toThrow('not one of: production');
+  });
+});

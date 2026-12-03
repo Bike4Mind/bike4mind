@@ -55,6 +55,9 @@ vi.mock('@bike4mind/database', async () => ({
   organizationRepository: {},
   userRepository: {},
 }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
+  agentRepository: { countByUserId: vi.fn().mockResolvedValue(0), create: m.agentCreate },
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap: async () => ({}),

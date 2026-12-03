@@ -57,6 +57,7 @@ function harness(users: BulkUser[], balances: Record<string, number> = {}) {
     blockEmailDomains: vi.fn(),
     endRealtimeConnections: vi.fn(),
     cancelSubscriptions: vi.fn(),
+    gradeDetections: vi.fn(),
     capCreditGrant,
   };
   const run = (action: AdminUsersBulkAction) =>

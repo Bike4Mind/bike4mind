@@ -90,6 +90,9 @@ const mockGetSettingsValue = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
+}));
 
 const mockSessionsCreate = vi.fn();
 const mockCreateCustomer = vi.fn();

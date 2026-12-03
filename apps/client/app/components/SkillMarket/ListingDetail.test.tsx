@@ -102,6 +102,20 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 });
 
+describe('ListingDetail header', () => {
+  it('names the page after the listing and pluralizes the import count', () => {
+    const base = makeData();
+    renderListing({ ...base, listing: { ...base.listing, importCount: 1 } });
+    expect(document.title).toBe('review-pr | Skill Market');
+    expect(screen.getByText(/1 import$/)).toBeInTheDocument();
+  });
+
+  it('keeps the plural for other counts', () => {
+    renderListing(makeData());
+    expect(screen.getByText(/2 imports$/)).toBeInTheDocument();
+  });
+});
+
 describe('ListingDetail Claude Code tools card', () => {
   it('lists the Claude Code tools the skill declares', () => {
     const version = {

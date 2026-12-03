@@ -56,6 +56,8 @@ export const KNOWN_HOST_CAPABILITIES = [
   // The session/clearContext, session/compact, session/setPinned and task/action methods. A surface
   // is gated by this capability alone, so it adds no minor; the next one is the first cutover's.
   'sessionActions',
+  // skills/list and skills/setProjectTrusted, gated by the capability alone like sessionActions.
+  'skills',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

@@ -21,16 +21,20 @@ vi.mock('@client/server/middlewares/baseApi', () => ({
   }),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findById: h.findById, incrementCredits: h.incrementCredits },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   agentRepository: { countByUserId: h.countByUserId, create: h.agentCreate },
-  creditTransactionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({ creditTransactionRepository: {} }));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 
-vi.mock('@bike4mind/services', () => ({
-  creditService: { subtractCredits: h.subtractCredits, addCredits: h.addCredits },
-}));
+vi.mock('@bike4mind/services/creditService/subtractCredits', () => ({ subtractCredits: h.subtractCredits }));
+vi.mock('@bike4mind/services/creditService/addCredits', () => ({ addCredits: h.addCredits }));
 
 const getCallerModelList = vi.hoisted(() => vi.fn());
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));

@@ -43,7 +43,7 @@ import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
-import { useHostEntries } from '../host/hostRegistry';
+import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
 import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
@@ -182,7 +182,7 @@ import { useWebChatModelCatalog } from './useWebChatModelCatalog';
 import { useSidebarSections } from './useSidebarSections';
 import { usePromptSuggestion } from './usePromptSuggestion';
 import { useFileDrop } from './useFileDrop';
-import { useSkills } from './useSkills';
+import { skillsSourceFor, useSkills } from './useSkills';
 import { useSessionStartTiming } from './useSessionStartTiming';
 import { SpawnFailureToast } from './SpawnFailureToast';
 import { useCreationTools } from './useCreationTools';
@@ -398,7 +398,8 @@ export function ChatShell({
     if (session) setActiveId(session.id);
   }, []);
   const rememberedHost = useSessionHost(remembered?.id);
-  const hostsListed = useHostEntries().length > 0;
+  const hostEntries = useHostEntries();
+  const hostsListed = hostEntries.length > 0;
   const gate = restoreGate({
     rememberedHost,
     listing: hostListings.get(rememberedHost),
@@ -475,14 +476,15 @@ export function ChatShell({
   const loop = useLoop(capabilities.loops ? persistedId : null);
   const videoJobs = useVideoJobs(ipcSessionId);
   const draftSession = draftActive ? sessionDraft.session : null;
-  const skillsScope: SkillsScope | null = !capabilities.desktopChat
-    ? null
-    : persistedId
-      ? { sessionId: persistedId }
-      : draftActive
-        ? { draftDirectory: draftSession?.mode === 'code' ? (draftSession.project?.directory ?? null) : null }
-        : null;
-  const skills = useSkills(skillsScope);
+  const skillsScope: SkillsScope | null = persistedId
+    ? { sessionId: persistedId }
+    : draftActive
+      ? { draftDirectory: draftSession?.mode === 'code' ? (draftSession.project?.directory ?? null) : null }
+      : null;
+  const skills = useSkills(
+    skillsScope,
+    skillsSourceFor(activeHost, capabilities, servingHostIds(hostEntries).includes(activeHost))
+  );
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const noLocal = localMode ? noLocalModels(catalog) : null;
@@ -2832,7 +2834,6 @@ export function ChatShell({
                     suggestions={spawnSuggestions.suggestions}
                     onStart={onStartSuggestion}
                     onDismiss={spawnSuggestions.dismiss}
-                    onOpenSession={selectSession}
                     location={spawnLocation}
                   />
 

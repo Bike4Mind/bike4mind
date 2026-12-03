@@ -48,7 +48,7 @@ export async function runStatusTickCron(options: { emitMetrics: boolean; now?: D
   );
 }
 
-/** Hosted cron handler, meant for rate(1 minute); nothing schedules it yet. A failed tick throws. */
+/** Hosted cron handler, scheduled at rate(1 minute) in infra/statusPage.ts. A failed tick throws. */
 export async function handler(event?: { time?: string }) {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), undefined, {
     autoIndex: false,
