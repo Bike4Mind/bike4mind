@@ -72,7 +72,7 @@ function renderStep(step: TutorialStep = STEP) {
     sheetFileId: vi.fn(),
   } satisfies TutorialStepProps;
   const view = render(<ToolToggleStep {...props} />);
-  return { ...props, ...view, props };
+  return { ...props, ...view };
 }
 
 const setup = () => {
@@ -127,10 +127,10 @@ describe('ToolToggleStep', () => {
 
   it('never enables Next while the model list is loading, then opens it once the load fails', () => {
     config.modelInfo = undefined;
-    const { rerender, props } = renderStep();
+    const first = renderStep();
     expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
     config.modelInfoFailed = true;
-    rerender(<ToolToggleStep {...props} />);
+    first.rerender(<ToolToggleStep {...first} />);
     expect(screen.getByTestId('tutorial-step-next')).toBeEnabled();
   });
 
