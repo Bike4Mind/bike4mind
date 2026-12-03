@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { createMongoReplSet, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
+import { createMongoReplSet, settleAutoIndexBuilds, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
 import { Session } from '../auth/SessionModel';
 import { Artifact } from './ArtifactModel';
 
@@ -10,6 +10,7 @@ let database: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
   database = await createMongoReplSet();
   await mongoose.connect(database.getUri(), { autoIndex: false });
+  await settleAutoIndexBuilds(mongoose);
   await Session.createCollection();
   await Artifact.createCollection();
 });
