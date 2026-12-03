@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { createMocks, type RequestMethod } from 'node-mocks-http';
-import { UnauthorizedError, ForbiddenError, ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
+import { UnauthorizedError, ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
 import { STATUS_STEP_UP_WINDOW_MS } from '@bike4mind/common/status';
 import {
   Organization,
@@ -10,6 +10,8 @@ import {
   StatusHistoryCorrection,
   StatusIncident,
   StatusOverride,
+  StatusProbeResult,
+  StatusProbeState,
   StatusRunState,
   StatusSnapshot,
   STATUS_RUN_STATE_ID,
@@ -33,6 +35,7 @@ const h = vi.hoisted(() => ({
   clockStepMs: 0,
   clockNow: 0,
   rateLimits: [] as unknown[],
+  csrfWired: 0,
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -59,7 +62,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({
-  csrfProtection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  csrfProtection: () => {
+    h.csrfWired += 1;
+    return (_req: unknown, _res: unknown, next: () => void) => next();
+  },
 }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: (options: unknown) => {
@@ -164,7 +170,7 @@ const COMPONENT_WRITES = [componentRoute, overrideRoute, correctionRoute];
 type Route = (req: unknown, res: unknown) => Promise<unknown>;
 interface Reply {
   status: number;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any: route bodies differ per endpoint and tests index them freely
   body: Record<string, any>;
 }
 
@@ -1123,9 +1129,174 @@ describe('the status page admin API', () => {
     });
   });
 
-  it('refuses a ForbiddenError shape for a non-admin the same way every other admin route does', async () => {
+  it('refuses a non-admin the same way every other admin route does', async () => {
     const reply = await call(overviewRoute, 'GET', ORG_ADMIN);
     expect(reply.body.message).toMatch(/Missing permission/);
-    expect(ForbiddenError).toBeDefined();
+  });
+
+  it('mounts CSRF protection on each of the 13 routes that write', () => {
+    expect(h.csrfWired).toBe(13);
+  });
+
+  describe('probe detail', () => {
+    it('returns the probe state and its newest 50 results without storage ids', async () => {
+      const base = Date.now() - 3_600_000;
+      await StatusProbeState.create({
+        probeKey: 'web.check',
+        componentKey: 'web-app',
+        state: 'operational',
+        lastResultAt: new Date(base),
+        lastRunScheduledAt: new Date(base),
+        lastChangeAt: new Date(base),
+      });
+      await StatusProbeResult.insertMany(
+        Array.from({ length: 51 }, (_, index) => ({
+          probeKey: 'web.check',
+          componentKey: 'web-app',
+          tier: 'synthetic',
+          at: new Date(base + index * 60_000),
+          scheduledAt: new Date(base + index * 60_000),
+          outcome: 'pass',
+          expiresAt: new Date(Date.now() + 86_400_000),
+        }))
+      );
+      const reply = await call(probeRoute, 'GET', SUPPORT, { query: { probeKey: 'web.check' } });
+      expect(reply.status).toBe(200);
+      expect(reply.body.state).toMatchObject({ probeKey: 'web.check', state: 'operational' });
+      expect(reply.body.state).not.toHaveProperty('_id');
+      expect(reply.body.results).toHaveLength(50);
+      expect(reply.body.results[0]).not.toHaveProperty('_id');
+      const times = reply.body.results.map((row: { at: string }) => new Date(row.at).getTime());
+      expect(times).toEqual([...times].sort((a, b) => b - a));
+      expect(times[0]).toBe(base + 50 * 60_000);
+    });
+  });
+
+  describe('overrides and component refusals', () => {
+    it('suppresses for a bounded time, keeps the automatic state public and audits it', async () => {
+      const suppressed = await call(overrideRoute, 'POST', DELEGATE, {
+        query: { slug: 'web-app' },
+        body: { kind: 'suppress', durationMinutes: 60, reason: 'Known false alarm' },
+      });
+      expect(suppressed.status).toBe(201);
+      expect(suppressed.body).toMatchObject({ published: true, override: { kind: 'suppress' } });
+      expect(h.audit.at(-1)).toMatchObject({ action: 'status.component.suppressed', reason: 'Known false alarm' });
+      expect((await storedSummary())?.components.find(row => row.slug === 'web-app')?.state).toBe('operational');
+      const cleared = await call(overrideRoute, 'DELETE', DELEGATE, {
+        query: { slug: 'web-app' },
+        body: { reason: 'Alarm resolved' },
+      });
+      expect(cleared.body).toMatchObject({ cleared: 1 });
+      expect(h.audit.at(-1)?.action).toBe('status.component.unpinned');
+    });
+
+    it('refuses to edit or override a retired component and a correction ending in the future', async () => {
+      await StatusComponent.updateOne({ key: 'files' }, { $set: { retiredAt: new Date() } }, { runValidators: true });
+      const slug = { slug: 'files' };
+      const edit = await call(componentRoute, 'PATCH', DELEGATE, {
+        query: slug,
+        body: { reason: 'Rename', name: 'X' },
+      });
+      expect(edit).toMatchObject({ status: 400, body: { message: expect.stringMatching(/retired/) } });
+      const pin = await call(overrideRoute, 'POST', DELEGATE, {
+        query: slug,
+        body: { kind: 'pin', state: 'degraded', durationMinutes: 30, reason: 'Hold the state' },
+      });
+      expect(pin.status).toBe(400);
+      const future = await call(correctionRoute, 'POST', FULL_ADMIN, {
+        query: { slug: 'web-app' },
+        body: {
+          from: new Date(Date.now() + 3_600_000).toISOString(),
+          to: new Date(Date.now() + 7_200_000).toISOString(),
+          reason: 'Probe outage was ours',
+        },
+      });
+      expect(future.status).toBe(400);
+      expect(await StatusHistoryCorrection.countDocuments()).toBe(0);
+      expect(h.audit).toEqual([]);
+    });
+  });
+
+  describe('incident refusals and redaction', () => {
+    it('refuses a patch that changes nothing', async () => {
+      const created = await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody() });
+      const same = await call(incidentRoute, 'PATCH', DELEGATE, {
+        query: idQuery(id(created)),
+        body: { version: 1, classification: 'standard' },
+      });
+      expect(same).toMatchObject({ status: 400, body: { message: 'Nothing to change' } });
+    });
+
+    it('counts a security draft in the overview only for a reader who may see it', async () => {
+      await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody({ classification: 'security' }) });
+      expect((await call(overviewRoute, 'GET', SUPPORT)).body.incidents).toMatchObject({ drafts: 0, autoDrafts: 0 });
+      expect((await call(overviewRoute, 'GET', DELEGATE)).body.incidents).toMatchObject({ drafts: 1 });
+    });
+
+    it('keeps the text an update was corrected away from out of a support:read view', async () => {
+      const { publicId, version } = await publishedIncident(DELEGATE, { classification: 'security' });
+      const stored = await StatusIncident.findOne({ publicId }).lean();
+      const fixed = await call(updatesRoute, 'PATCH', FULL_ADMIN, {
+        query: idQuery(publicId),
+        body: { version, updateId: stored!.updates[0].updateId, body: 'Corrected wording.' },
+      });
+      expect(fixed.status).toBe(200);
+      const asSupport = await call(incidentRoute, 'GET', SUPPORT, { query: idQuery(publicId) });
+      expect(asSupport.body.incident.updates[0].body).toBe('Corrected wording.');
+      expect(JSON.stringify(asSupport.body)).not.toContain('We are looking into it');
+      const asDelegate = await call(incidentRoute, 'GET', DELEGATE, { query: idQuery(publicId) });
+      expect(JSON.stringify(asDelegate.body)).toContain('We are looking into it');
+    });
+  });
+
+  describe('maintenance through the API', () => {
+    const maintenance = (overrides: Record<string, unknown> = {}) => ({
+      kind: 'maintenance',
+      title: 'Planned database maintenance',
+      body: 'We will upgrade the database.',
+      components: [{ slug: 'web-app', impact: 'degraded' }],
+      scheduledStartAt: new Date(Date.now() + 86_400_000).toISOString(),
+      scheduledEndAt: new Date(Date.now() + 90_000_000).toISOString(),
+      plannedMessages: { start: 'Maintenance has started.', end: 'Maintenance is complete.' },
+      ...overrides,
+    });
+
+    it('creates, edits one planned message without dropping the other, and publishes as scheduled', async () => {
+      const created = await call(incidentsRoute, 'POST', DELEGATE, { body: maintenance() });
+      expect(created).toMatchObject({ status: 201, body: { incident: { kind: 'maintenance', status: 'scheduled' } } });
+      const publicId = id(created);
+      const edited = await call(incidentRoute, 'PATCH', DELEGATE, {
+        query: idQuery(publicId),
+        body: { version: 1, plannedMessages: { start: 'The upgrade is under way.' } },
+      });
+      expect(edited.body.incident.plannedMessages).toEqual({
+        start: 'The upgrade is under way.',
+        end: 'Maintenance is complete.',
+      });
+      const published = await call(publishDraftRoute, 'POST', FULL_ADMIN, {
+        query: idQuery(publicId),
+        body: { version: 2 },
+      });
+      expect(published.status).toBe(200);
+      const overview = await call(overviewRoute, 'GET', SUPPORT);
+      expect(overview.body.incidents).toMatchObject({ drafts: 0, scheduledMaintenance: 1 });
+    });
+
+    it('applies the text policy to planned messages and refuses a schedule on an incident', async () => {
+      const bad = await call(incidentsRoute, 'POST', DELEGATE, {
+        body: maintenance({ plannedMessages: { start: 'Affecting {component} today.' } }),
+      });
+      expect(bad).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+      const plain = await call(incidentsRoute, 'POST', DELEGATE, {
+        body: draftBody({ plannedMessages: { start: 'Not a maintenance.' } }),
+      });
+      expect(plain.status).toBe(400);
+      const created = await call(incidentsRoute, 'POST', DELEGATE, { body: maintenance() });
+      const patched = await call(incidentRoute, 'PATCH', DELEGATE, {
+        query: idQuery(id(created)),
+        body: { version: 1, plannedMessages: { end: 'Affecting {component} today.' } },
+      });
+      expect(patched).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+    });
   });
 });
