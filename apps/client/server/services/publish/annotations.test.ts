@@ -177,6 +177,22 @@ describe('toAnnotationDto', () => {
     expect(Object.keys(dto)).not.toContain('authorId');
   });
 
+  it('carries a stored updatedAt rather than createdAt', () => {
+    const dto = toAnnotationDto({
+      _id: { toString: () => 'a3' },
+      publicId: 'pub1',
+      kind: 'comment',
+      authorId: 'u1',
+      authorDisplayName: 'Bob',
+      body: 'edited',
+      threadRootId: null,
+      createdAt: new Date('2026-06-16T12:00:00.000Z'),
+      updatedAt: new Date('2026-06-17T08:00:00.000Z'),
+      resolvedAt: null,
+    });
+    expect(dto.updatedAt).toBe('2026-06-17T08:00:00.000Z');
+  });
+
   it('returns anchor.elementText when stored and an anchor without it for a legacy row', () => {
     const base: AnnotationLean = {
       _id: { toString: () => 'a2' },

@@ -62,20 +62,23 @@ describe('GET /api/v1/published-pages/comments', () => {
     });
   });
 
-  it('passes status and since through, and round-trips the (updated_at, id) keyset in the cursor', async () => {
+  it('passes status and since through, and builds the cursor from the last item', async () => {
     mocks.inbox.mockResolvedValue({
-      items: [item('5b1f6a0e00000000000000a1', '2026-10-03T00:00:00.000Z')],
+      items: [
+        item('5b1f6a0e00000000000000a0', '2026-10-02T00:00:00.000Z'),
+        item('5b1f6a0e00000000000000a1', '2026-10-03T00:00:00.000Z'),
+      ],
       hasMore: true,
     });
     const first = await callRoute(inbox, {
       method: 'GET',
-      query: { status: 'all', since: '2026-10-01T00:00:00Z', limit: '1' },
+      query: { status: 'all', since: '2026-10-01T02:00:00+02:00', limit: '2' },
     });
     expect(mocks.inbox).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'all',
-        since: new Date('2026-10-01T00:00:00Z'),
-        page: { limit: 1, after: undefined },
+        since: new Date('2026-10-01T00:00:00.000Z'),
+        page: { limit: 2, after: undefined },
       })
     );
     const cursor = (first.json as unknown as { next_cursor: string }).next_cursor;

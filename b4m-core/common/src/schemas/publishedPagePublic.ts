@@ -263,9 +263,12 @@ export const ListPublishedPageCommentInboxQuerySchema = PaginationQuerySchema.ex
     .default('open')
     .describe('`open` (default) returns unresolved comments only; `all` includes resolved ones.'),
   since: z.iso
-    .datetime()
+    .datetime({ offset: true })
     .optional()
-    .describe('Only comments created or changed at or after this ISO 8601 time. Dedupe by `id`.'),
+    .describe(
+      'Only comments created or changed at or after this ISO 8601 time. Pass the largest `updated_at` you have ' +
+        'seen and dedupe by `id`. Resolved comments need `status=all`.'
+    ),
 });
 
 export const PublishedPageCommentInboxItemSchema = PublishedPageCommentSchema.extend({

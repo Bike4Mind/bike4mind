@@ -120,6 +120,8 @@ describe('listCommentInbox (real database)', () => {
     const atBoundary = await comment('mine', { createdAt: T(10), updatedAt: T(10) });
 
     expect(ids(await inbox({ status: 'all', since: T(10) }))).toEqual([atBoundary, edited, resolved, fresh]);
+    // The documented contract: a resolve after `since` is only visible with status=all.
+    expect(ids(await inbox({ since: T(10) }))).toEqual([atBoundary, edited, fresh]);
   });
 
   it('pages on (updatedAt, _id) so tied rows across pages each appear exactly once', async () => {
