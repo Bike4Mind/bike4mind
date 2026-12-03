@@ -2174,7 +2174,7 @@ export function ChatShell({
 
   return (
     <Box
-      sx={[chatShellRootSx, glow && { backgroundImage: AMBIENT_WASH }]}
+      sx={{ ...chatShellRootSx, ...(glow && { backgroundImage: AMBIENT_WASH }) }}
       {...drop.handlers}
       data-testid="chat-shell"
       onFocusCapture={event => {
