@@ -77,9 +77,17 @@ export const OPERATIONS = {
     path: `${PAGE}/files/download`,
     sdkOperationId: 'downloadPublishedPageFile',
   },
-  // No contract yet: the pending-action API lands separately, so path and id shape here are provisional.
-  getMcpConfirmation: { method: 'GET', path: '/api/v1/mcp-confirmations/{id}' },
-  withdrawMcpConfirmation: { method: 'DELETE', path: '/api/v1/mcp-confirmations/{id}' },
+  // A publish above the key's exposure ceiling, waiting for its owner (the `confirmation` job kind).
+  getMcpConfirmation: {
+    method: 'GET',
+    path: '/api/v1/mcp-confirmations/{id}',
+    sdkOperationId: 'getMcpConfirmation',
+  },
+  withdrawMcpConfirmation: {
+    method: 'DELETE',
+    path: '/api/v1/mcp-confirmations/{id}',
+    sdkOperationId: 'withdrawMcpConfirmation',
+  },
 } as const satisfies Record<string, OperationDef>;
 
 export type OperationName = keyof typeof OPERATIONS;

@@ -1,10 +1,12 @@
-import { objectIdSchema } from '../ids';
+import { uuidSchema } from '../ids';
 import type { JobKind, JobStatus } from './types';
 
-// The pending-action API is not built yet; this reads the assumed `{ status }` body and treats anything else as pending.
+// GET /api/v1/mcp-confirmations/{id} (mcpConfirmations.contract.ts in @bike4mind/common). `executing`, and any
+// status this build does not know, stay pending.
 const STATE: Record<string, JobStatus['state']> = {
   pending: 'pending',
   approved: 'done',
+  failed: 'failed',
   declined: 'failed',
   expired: 'failed',
   withdrawn: 'cancelled',
@@ -15,7 +17,7 @@ const TRANSIENT = new Set([408, 425, 429]);
 
 export const confirmationJob: JobKind = {
   kind: 'confirmation',
-  idSchema: objectIdSchema,
+  idSchema: uuidSchema,
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getMcpConfirmation', { params: { id }, signal });

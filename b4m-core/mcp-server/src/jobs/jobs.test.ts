@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, makeCtx, mockTransport } from '../testUtils';
 import { budgetSeconds, stopJob, waitForJob } from './tools';
 
-const ID = '0123456789abcdef01234567';
+const ID = '6f1c2a9e-3b7d-4c1e-9a0f-2d5b8e7c4a11';
 const JOB = `confirmation:${ID}`;
 
 beforeEach(() => vi.useFakeTimers());
@@ -135,6 +135,26 @@ describe('wait_for_job', () => {
     expect(res.structuredContent).toMatchObject({ status: 'done', result: { jobs: [{ state: 'failed' }] } });
   });
 
+  it.each([
+    ['failed', 'failed'],
+    ['declined', 'failed'],
+    ['expired', 'failed'],
+    ['withdrawn', 'cancelled'],
+    ['approved', 'done'],
+  ])('maps a %s confirmation to %s', async (status, state) => {
+    const transport = mockTransport(async () => json(200, { status }));
+    const res = await run(waitForJob, { jobs: [JOB] }, makeCtx({ transport }));
+    expect(res.structuredContent).toMatchObject({ result: { jobs: [{ job: JOB, state }] } });
+  });
+
+  it('keeps an executing confirmation pending', async () => {
+    const transport = mockTransport(async () => json(200, { status: 'executing' }));
+    const p = run(waitForJob, { jobs: [JOB], max_wait_seconds: 2 }, makeCtx({ transport }));
+    await vi.advanceTimersByTimeAsync(3000);
+    const res = await p;
+    expect(res.structuredContent).toMatchObject({ status: 'pending', result: { jobs: [{ state: 'pending' }] } });
+  });
+
   it('reports an unknown kind as an error', async () => {
     const res = await run(waitForJob, { jobs: ['image_job:abc'] });
     expect(res.isError).toBe(true);
@@ -149,7 +169,14 @@ describe('wait_for_job', () => {
 
   it('never calls the transport for a malformed id', async () => {
     const transport = mockTransport();
-    for (const bad of ['confirmation:..', 'confirmation:', 'confirmation:xyz', 'confirmation', ':abc']) {
+    for (const bad of [
+      'confirmation:..',
+      'confirmation:',
+      'confirmation:xyz',
+      'confirmation:0123456789abcdef01234567',
+      'confirmation',
+      ':abc',
+    ]) {
       const res = await run(waitForJob, { jobs: [JOB, bad] }, makeCtx({ transport }));
       expect(res.isError).toBe(true);
     }
