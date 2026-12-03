@@ -1690,7 +1690,7 @@ function markup(attachments: readonly ChatAttachment[]): string {
 
 describe('AttachmentRow', () => {
   it("shows a sent file's web upload state, but never on a tile still in the composer", () => {
-    const uploads = { [TEXT.id]: 'scanning' as const, [PDF.id]: 'failed' as const };
+    const uploads = { [TEXT.id]: 'scanning' as const, [PDF.id]: 'sent' as const };
     const sent = renderToStaticMarkup(
       <WebUploadsContext.Provider value={uploads}>
         <AttachmentRow sessionId="s1" attachments={[TEXT, PDF, IMAGE]} />
@@ -1699,7 +1699,7 @@ describe('AttachmentRow', () => {
     expect(sent.match(/data-testid="attachment-web-upload-state"/g)).toHaveLength(2);
     expect(sent).toContain('data-state="scanning"');
     expect(sent).toContain('Checking...');
-    expect(sent).toContain('Not uploaded');
+    expect(sent).toContain('Sent');
     const drafting = renderToStaticMarkup(
       <WebUploadsContext.Provider value={uploads}>
         <AttachmentRow sessionId="s1" attachments={[TEXT]} onRemove={() => {}} />
