@@ -13,17 +13,33 @@ import {
  * instructions enter the recipient's chats.
  */
 export default function LakeGrantOffersBanner() {
-  const { data } = useOwnLakeGrantOffers();
+  const { data, isError, isFetching, refetch } = useOwnLakeGrantOffers();
   const accept = useAcceptLakeGrantOffer();
   const decline = useDeclineLakeGrantOffer();
   const answer = useAnswerLakeGrantNotice();
 
   const offers = data?.offers ?? [];
   const notices = data?.notices ?? [];
-  if (offers.length === 0 && notices.length === 0) return null;
+  if (!isError && offers.length === 0 && notices.length === 0) return null;
 
   return (
     <Stack gap={1} sx={{ mb: 1.5 }} data-testid="lake-grant-offers-banner">
+      {isError && (
+        <Alert color="warning" variant="soft" data-testid="lake-grant-offers-error">
+          <Typography level="body-sm">Could not load access offers. Try again.</Typography>
+          <Button
+            size="sm"
+            variant="outlined"
+            color="warning"
+            loading={isFetching}
+            onClick={() => {
+              void refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </Alert>
+      )}
       {offers.map(offer => (
         <Alert key={offer.id} color="primary" variant="soft" data-testid={`lake-grant-offer-${offer.id}`}>
           <Stack gap={0.75} sx={{ width: '100%' }}>

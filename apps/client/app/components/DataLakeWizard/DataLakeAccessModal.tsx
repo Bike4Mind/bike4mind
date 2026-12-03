@@ -780,15 +780,23 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
 
 /** Access offers sent to people outside the lake's organization that they have not answered yet. */
 function PendingGrantOffers({ lakeId }: { lakeId: string }) {
-  const { data: offers } = useLakePendingGrantOffers(lakeId);
+  const { data: offers, isError, isFetching, refetch } = useLakePendingGrantOffers(lakeId);
   const cancel = useCancelLakeGrantOffer();
-  if (!offers || offers.length === 0) return null;
+  if (!isError && (!offers || offers.length === 0)) return null;
   return (
     <Stack gap={0.5} sx={{ mt: 1.5 }} data-testid="datalake-access-pending-offers">
+      {isError && (
+        <Alert color="warning" variant="soft" data-testid="datalake-access-pending-offers-error">
+          Could not load pending access offers. Try again.
+          <Button size="sm" variant="plain" loading={isFetching} onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Alert>
+      )}
       <Typography level="body-sm" fontWeight="md">
         Waiting for a reply
       </Typography>
-      {offers.map(offer => (
+      {offers?.map(offer => (
         <Box
           key={offer.id}
           sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}

@@ -237,7 +237,7 @@ export async function grantLakeAccess(
     nextExpiresAt
   );
 
-  await cancelPendingOffer(lake.id, input.principalType, principalId, db);
+  const cancelledPendingOffer = await cancelPendingOffer(lake.id, input.principalType, principalId, db);
   await db.dataLakeAccessGrants.upsertGrant({
     dataLakeId: lake.id,
     principalType: input.principalType,
@@ -247,8 +247,8 @@ export async function grantLakeAccess(
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(input.principalType === 'user' && principalId === actor.userId ? { recipientAcknowledgedAt: new Date() } : {}),
   });
-  // A no-op re-grant changed nothing, so it needs no serialization and should not move the last-editor.
-  if (change) await stampLake(lake, actor, adapters);
+  // Cancelling a pending offer is a manage write too, even when the grant itself stays unchanged.
+  if (change || cancelledPendingOffer) await stampLake(lake, actor, adapters);
 
   await recordLakeConfigChange(
     {
@@ -287,7 +287,8 @@ export async function revokeLakeAccess(
 
   const existing = await db.dataLakeAccessGrants.findGrant(lake.id, input.principalType, input.principalId);
   if (!existing) {
-    await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
+    const cancelledPendingOffer = await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
+    if (cancelledPendingOffer) await stampLake(lake, actor, adapters);
     return { revoked: false };
   }
 
@@ -296,10 +297,10 @@ export async function revokeLakeAccess(
     throw new BadRequestError(refusal);
   }
 
-  await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
+  const cancelledPendingOffer = await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
   const revoked = await db.dataLakeAccessGrants.removeGrant(lake.id, input.principalType, input.principalId);
+  if (revoked || cancelledPendingOffer) await stampLake(lake, actor, adapters);
   if (!revoked) return { revoked: false };
-  await stampLake(lake, actor, adapters);
 
   await recordLakeConfigChange(
     {
@@ -326,10 +327,11 @@ async function cancelPendingOffer(
   principalType: DataLakePrincipalType,
   principalId: string,
   db: ManageLakeGrantAdapters['db']
-): Promise<void> {
-  if (principalType !== 'user') return;
+): Promise<boolean> {
+  if (principalType !== 'user') return false;
   const live = await db.grantOffers.findPendingFor(dataLakeId, principalId);
-  if (live) await db.grantOffers.resolve(live.id, 'cancelled');
+  if (!live) return false;
+  return (await db.grantOffers.resolve(live.id, 'cancelled')) !== null;
 }
 
 /**

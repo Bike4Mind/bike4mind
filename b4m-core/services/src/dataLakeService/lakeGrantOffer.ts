@@ -251,14 +251,15 @@ export async function cancelLakeGrantOffer(
     throw new NotFoundError(OFFER_NOT_FOUND);
   }
   const isOfferer = !!actor.userId && actor.userId === offer.offeredByUserId;
-  if (!isOfferer) {
-    const { lake, grants } = await loadLake();
-    if (!canManageLake(lake, actor, grants)) {
-      throw new ForbiddenError('You do not have permission to manage access to this data lake');
-    }
+  const access = isOfferer ? undefined : await loadLake();
+  if (access && !canManageLake(access.lake, actor, access.grants)) {
+    throw new ForbiddenError('You do not have permission to manage access to this data lake');
   }
   const cancelled = await db.grantOffers.resolve(offer.id, 'cancelled');
   if (!cancelled) throw new BadRequestError(OFFER_CLOSED);
+  // A manager's lake write conflicts with a concurrent authority revoke, forcing the gate to retry.
+  // The offerer needs no current lake authority to withdraw their own offer.
+  if (access) await stampLake(access.lake, actor, db);
   return cancelled;
 }
 
@@ -269,7 +270,7 @@ export async function listPendingLakeGrantOffers(
 ): Promise<LakePendingGrantOffer[]> {
   const offers = await db.grantOffers.listPendingForLake(dataLakeId, new Date());
   if (offers.length === 0) return [];
-  const recipients = await db.users.findByIds(Array.from(new Set(offers.map(o => o.recipientUserId)))).catch(() => []);
+  const recipients = await db.users.findByIds(Array.from(new Set(offers.map(o => o.recipientUserId))));
   const names = new Map(recipients.map(u => [u.id, u.name || u.username]));
   return offers.map(o => {
     const recipientName = names.get(o.recipientUserId);
@@ -293,8 +294,8 @@ export async function listLakeGrantOffersForRecipient(
 ): Promise<LakeGrantOfferSummary[]> {
   const offers = await db.grantOffers.listPendingForRecipient(recipientUserId, new Date());
   if (offers.length === 0) return [];
-  const lakes = await Promise.all(offers.map(o => loadLiveLake(o.dataLakeId, db).catch(() => null)));
-  const offerers = await db.users.findByIds(Array.from(new Set(offers.map(o => o.offeredByUserId)))).catch(() => []);
+  const lakes = await Promise.all(offers.map(o => loadLiveLake(o.dataLakeId, db)));
+  const offerers = await db.users.findByIds(Array.from(new Set(offers.map(o => o.offeredByUserId))));
   const names = new Map(offerers.map(u => [u.id, u.name || u.username]));
 
   return offers.flatMap((offer, i) => {
@@ -329,8 +330,8 @@ export async function listLakeGrantNoticesForRecipient(
   if (rows.length === 0) return [];
 
   const memberships = new Set(await db.organizations.findMembershipOrgIds(userId));
-  const lakes = await Promise.all(rows.map(g => loadLiveLake(g.dataLakeId, db).catch(() => null)));
-  const granters = await db.users.findByIds(Array.from(new Set(rows.map(g => g.grantedByUserId)))).catch(() => []);
+  const lakes = await Promise.all(rows.map(g => loadLiveLake(g.dataLakeId, db)));
+  const granters = await db.users.findByIds(Array.from(new Set(rows.map(g => g.grantedByUserId))));
   const names = new Map(granters.map(u => [u.id, u.name || u.username]));
 
   return rows.flatMap((grant, i) => {

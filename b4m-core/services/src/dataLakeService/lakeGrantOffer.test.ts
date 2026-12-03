@@ -320,6 +320,26 @@ describe('listLakeGrantNoticesForRecipient', () => {
   });
 });
 
+describe('grant offer read failures', () => {
+  it.each([
+    ['offers', 'lake'],
+    ['offers', 'user'],
+    ['notices', 'lake'],
+    ['notices', 'user'],
+  ] as const)(
+    'propagates a failed %s %s lookup instead of reporting an empty or incomplete list',
+    async (kind, lookup) => {
+      const { adapters } = makeAdapters({ pendingForRecipient: [offerRow()], principalGrants: [grant({})] });
+      const db = (adapters as Parameters<typeof listLakeGrantOffersForRecipient>[1]).db;
+      const failure = new Error('database unavailable');
+      if (lookup === 'lake') vi.spyOn(db.dataLakes, 'findById').mockRejectedValueOnce(failure);
+      else vi.spyOn(db.users, 'findByIds').mockRejectedValueOnce(failure);
+      const read = kind === 'offers' ? listLakeGrantOffersForRecipient : listLakeGrantNoticesForRecipient;
+      await expect(read('recipient', adapters)).rejects.toBe(failure);
+    }
+  );
+});
+
 describe('keepLakeGrant / leaveLakeGrant', () => {
   it('keep stamps the acknowledgement', async () => {
     const { adapters, acknowledgeGrant } = makeAdapters();

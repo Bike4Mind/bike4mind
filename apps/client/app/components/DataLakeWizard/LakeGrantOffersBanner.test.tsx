@@ -9,10 +9,11 @@ import LakeGrantOffersBanner from './LakeGrantOffersBanner';
 const acceptMutate = vi.fn();
 const declineMutate = vi.fn();
 const answerMutate = vi.fn();
-let state: { data?: { offers: unknown[]; notices: unknown[] } };
+const refetch = vi.fn();
+let state: { data?: { offers: unknown[]; notices: unknown[] }; isError?: boolean };
 
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
-  useOwnLakeGrantOffers: () => state,
+  useOwnLakeGrantOffers: () => ({ ...state, refetch }),
   useAcceptLakeGrantOffer: () => ({ mutate: acceptMutate, isPending: false }),
   useDeclineLakeGrantOffer: () => ({ mutate: declineMutate, isPending: false }),
   useAnswerLakeGrantNotice: () => ({ mutate: answerMutate, isPending: false }),
@@ -42,6 +43,22 @@ describe('LakeGrantOffersBanner', () => {
   it('renders nothing with no offers and no notices', () => {
     render(<LakeGrantOffersBanner />, { wrapper: Wrapper });
     expect(screen.queryByTestId('lake-grant-offers-banner')).toBeNull();
+  });
+
+  it('shows a retryable error when the initial access-offer read fails', async () => {
+    state = { isError: true };
+    const user = userEvent.setup();
+    render(<LakeGrantOffersBanner />, { wrapper: Wrapper });
+    expect(screen.getByTestId('lake-grant-offers-error')).toHaveTextContent('Could not load access offers');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps previously loaded offers visible beside a refresh error', () => {
+    state = { data: { offers: [OFFER], notices: [] }, isError: true };
+    render(<LakeGrantOffersBanner />, { wrapper: Wrapper });
+    expect(screen.getByTestId('lake-grant-offers-error')).toBeInTheDocument();
+    expect(screen.getByTestId('lake-grant-offer-offer1')).toBeInTheDocument();
   });
 
   it('states what a curator offer means and accepts or declines it', async () => {
