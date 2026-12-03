@@ -442,6 +442,7 @@
   "a11y": {
     "advanced_search": "Advanced search and actions",
     "collapse_sidebar": "Collapse sidebar",
+    "expand_sidebar": "Expand sidebar",
     "close_files": "Close files",
     "change_profile_photo": "Change profile photo",
     "clear_type_filter": "Clear type filter",
