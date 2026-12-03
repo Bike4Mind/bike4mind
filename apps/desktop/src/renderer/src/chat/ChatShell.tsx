@@ -456,11 +456,11 @@ export function ChatShell({
   // A conversation picked before its transcript has been read would otherwise show the empty
   // thread's "send a message" line for a frame - or, on a switch, the PREVIOUS conversation's
   // transcript under this one's id until the read lands.
-  const opening =
-    settling || (!!activeId && conversation.session?.id !== activeId && conversation.openFailedFor !== activeId);
-  // The composer's per-chat settings show conversation.session: the previous chat's while opening, none after a failed open.
-  const chatSettingsLocked = !activeId || settling || conversation.session?.id !== activeId;
-  const openFailed = !!activeId && conversation.openFailedFor === activeId && conversation.session?.id !== activeId;
+  const openFailed = !!activeId && conversation.openFailure?.sessionId === activeId;
+  const opening = settling || (!!activeId && conversation.session?.id !== activeId && !openFailed);
+  // The composer's per-chat settings show conversation.session: the previous chat's while opening, and
+  // after a failed open none or the copy last seen, which is read-only.
+  const chatSettingsLocked = !activeId || settling || conversation.session?.id !== activeId || openFailed;
   const spawnSuggestions = useSpawnSuggestions(capabilities.desktopChat ? conversation.session : null);
   const [spawnLocation] = useSpawnLocation();
   const heldRelays = useHeldRelays(ipcSessionId);
@@ -902,7 +902,10 @@ export function ChatShell({
       ? `${modelOption.name} cannot read images. Pick a model that can, or remove the image before sending.`
       : null
   );
-  const hostBlock = useHostSendBlock(activeHost);
+  // The registry alone says whether the host is connected, for this banner and for the open error.
+  const hostBlock = useHostSendBlock(activeHost, openFailed ? 'open' : 'send');
+  const openError =
+    openFailed && !hostBlock.reason ? `Could not open this conversation. ${conversation.openFailure?.detail}` : null;
   const blockedReason = block.reason ?? hostBlock.reason ?? (linkedOffline ? LINKED_OFFLINE_REASON : null);
   const offerLocalCopy = conversation.offerLocalCopy;
   const blockedAction =
@@ -1401,6 +1404,7 @@ export function ChatShell({
     decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
     (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
     !!conversation.sendError ||
+    !!openError ||
     !!conversation.notice ||
     !!conversation.commandProgress ||
     showSessionChips ||
@@ -1519,7 +1523,9 @@ export function ChatShell({
   const disabledPlaceholder = settling
     ? ''
     : openFailed
-      ? 'This conversation could not be opened'
+      ? hostBlock.reason
+        ? 'Read-only until its host is connected'
+        : 'This conversation could not be opened'
       : creatingCode
         ? 'Starting a session...'
         : mode === 'code'
@@ -2051,7 +2057,11 @@ export function ChatShell({
                       )
                     }
                     emptySession={
-                      initialCodeSetup ? (
+                      openFailed && hostBlock.reason ? (
+                        <Typography level="body-sm" textColor="text.tertiary" data-testid="chat-thread-host-offline">
+                          This conversation's messages show here once its host is connected again.
+                        </Typography>
+                      ) : initialCodeSetup ? (
                         <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
@@ -2398,7 +2408,12 @@ export function ChatShell({
             >
               <Box sx={{ ...contentColumnSx, py: 1.25, display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  {conversation.session ? (
+                  {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
+                  {openFailed && activeSummary ? (
+                    <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                      {activeSummary.title}
+                    </Typography>
+                  ) : conversation.session ? (
                     presentingStage ? (
                       <Typography level="title-sm" noWrap data-testid="chat-session-title">
                         Orchestrator
@@ -2754,6 +2769,14 @@ export function ChatShell({
                 </Box>
               )}
 
+              {openError && (
+                <Box sx={contentColumnSx}>
+                  <Alert size="sm" color="danger" variant="soft" data-testid="chat-open-error">
+                    {openError}
+                  </Alert>
+                </Box>
+              )}
+
               {conversation.notice && (
                 <Box sx={contentColumnSx}>
                   <Alert
@@ -2880,7 +2903,7 @@ export function ChatShell({
                   preparing={conversation.preparing !== null}
                 />
               )}
-              {conversation.session && conversation.session.mode !== 'code' && (
+              {conversation.session && !openFailed && conversation.session.mode !== 'code' && (
                 <GrantedFolderChips
                   directories={conversation.session.grantedDirectories ?? []}
                   onRemove={conversation.project.removeContextDirectory}

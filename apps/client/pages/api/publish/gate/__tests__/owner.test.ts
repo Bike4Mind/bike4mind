@@ -40,7 +40,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_r: unknown, _s: unknown, n: () => void) => n(),
 }));
-vi.mock('@server/middlewares/optionalAuth', () => ({ optionalAuth: (_r: unknown, _s: unknown, n: () => void) => n() }));
+vi.mock('@server/middlewares/optionalAuth', () => ({
+  createOptionalAuth: () => (_r: unknown, _s: unknown, n: () => void) => n(),
+}));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 
 vi.mock('@bike4mind/database', () => ({

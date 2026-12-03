@@ -95,11 +95,6 @@ const EXECUTED_MODEL_FIELDS = {
   executedModel: '$_id.executedModel',
 } as const;
 
-/**
- * One row per provider API call: provider-side quantities and
- * frozen USD cost next to the credits actually debited. Dual-written at
- * settlement via UsageEventRepository.record(); never part of the billing path.
- */
 const nativeCounterSchema = new Schema(
   { provenance: { type: String, enum: ['reported', 'not_reported', 'invalid'], required: true }, value: Number },
   { _id: false }
@@ -161,6 +156,11 @@ const nativeUsageObservationsSchema = new Schema(
   { _id: false }
 );
 
+/**
+ * One row per provider API call: provider-side quantities and
+ * frozen USD cost next to the credits actually debited. Dual-written at
+ * settlement via UsageEventRepository.record(); never part of the billing path.
+ */
 const UsageEventSchema = new Schema<IUsageEventDocument>(
   {
     requestId: { type: String, required: true },

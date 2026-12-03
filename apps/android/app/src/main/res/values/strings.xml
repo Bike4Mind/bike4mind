@@ -136,6 +136,18 @@
     <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
     <string name="media_export_dismiss">Dismiss</string>
 
+    <!-- Studio region edit -->
+    <string name="region_edit_title">Edit regions</string>
+    <string name="region_edit_cancel">Cancel</string>
+    <string name="region_edit_submit">Edit</string>
+    <string name="region_edit_hint">Drag on the image to mark an area to change. Drag a box to move it.</string>
+    <string name="region_edit_limit">You can mark up to %1$d areas.</string>
+    <string name="region_edit_prompt">What should change here?</string>
+    <string name="region_edit_region">Region %1$d</string>
+    <string name="region_edit_remove">Remove region %1$d</string>
+    <string name="region_edit_canvas">Image. Drag to mark an area to change.</string>
+    <string name="region_edit_load_failed">Couldn\'t load this image</string>
+
     <!-- Studio create bar, settings and generation tiles -->
     <string name="studio_kind_image">Image</string>
     <string name="studio_kind_video">Video</string>
