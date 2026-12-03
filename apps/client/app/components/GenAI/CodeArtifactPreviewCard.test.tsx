@@ -67,3 +67,26 @@ describe('CodeArtifactPreviewCard actions', () => {
     );
   });
 });
+
+describe('CodeArtifactPreviewCard show-more label', () => {
+  const renderWithLines = (lineCount: number) => {
+    const code = Array.from({ length: lineCount }, (_, line) => `x = ${line}`).join('\n');
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <CodeArtifactPreviewCard
+          data={{ title: 'script', description: '', language: 'python', code, lineCount }}
+          artifactId={`code-python-${lineCount}`}
+        />
+      </CssVarsProvider>
+    );
+    return screen.getByTestId('code-artifact-show-more-btn');
+  };
+
+  it('says "line" when exactly one line is hidden', () => {
+    expect(renderWithLines(6).textContent).toBe('Show 1 more line');
+  });
+
+  it('says "lines" when several are hidden', () => {
+    expect(renderWithLines(8).textContent).toBe('Show 3 more lines');
+  });
+});
