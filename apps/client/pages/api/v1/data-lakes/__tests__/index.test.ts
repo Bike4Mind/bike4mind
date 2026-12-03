@@ -263,6 +263,17 @@ describe('GET /api/v1/data-lakes', () => {
       });
     });
 
+    it("drops an unfollowed public lake before paging, so a 'followed' page is full", async () => {
+      const resolved = callerFollowing([ID(9)]);
+      mockResolveCaller.mockResolvedValue({
+        ...resolved,
+        caller: { ...resolved.caller, organizationIds: ['org1'], grantedLakeIds: [ID(4)], userTags: ['vip'] },
+      });
+      const body = (await run({ public_lakes: 'followed', limit: '2' }))._getJSONData();
+      expect(body.data.map((lake: { id: string }) => lake.id)).toEqual([ID(1), ID(3)]);
+      expect(body.next_cursor).toEqual(expect.any(String));
+    });
+
     it("keeps every public lake with 'followed' while EnableLakeFollow is off", async () => {
       mockResolveCaller.mockResolvedValue({ ...followingTwo(), followedLakeIds: undefined });
       const body = (await run({ public_lakes: 'followed' }))._getJSONData();
