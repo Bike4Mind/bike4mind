@@ -799,6 +799,56 @@
         "types": "./dist/userService/signupRisk.d.cts",
         "default": "./dist/userService/signupRisk.cjs"
       }
+    },
+    "./fabFileService/get": {
+      "import": {
+        "types": "./dist/fabFileService/get.d.mts",
+        "default": "./dist/fabFileService/get.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/get.d.cts",
+        "default": "./dist/fabFileService/get.cjs"
+      }
+    },
+    "./fabFileService/resolveOwnerOrganization": {
+      "import": {
+        "types": "./dist/fabFileService/resolveOwnerOrganization.d.mts",
+        "default": "./dist/fabFileService/resolveOwnerOrganization.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/resolveOwnerOrganization.d.cts",
+        "default": "./dist/fabFileService/resolveOwnerOrganization.cjs"
+      }
+    },
+    "./dataLakeService/authorizeLakeWrite": {
+      "import": {
+        "types": "./dist/dataLakeService/authorizeLakeWrite.d.mts",
+        "default": "./dist/dataLakeService/authorizeLakeWrite.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/authorizeLakeWrite.d.cts",
+        "default": "./dist/dataLakeService/authorizeLakeWrite.cjs"
+      }
+    },
+    "./dataLakeService/authorizeBatchAccess": {
+      "import": {
+        "types": "./dist/dataLakeService/authorizeBatchAccess.d.mts",
+        "default": "./dist/dataLakeService/authorizeBatchAccess.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/authorizeBatchAccess.d.cts",
+        "default": "./dist/dataLakeService/authorizeBatchAccess.cjs"
+      }
+    },
+    "./dataLakeService/prefixArmMembership": {
+      "import": {
+        "types": "./dist/dataLakeService/prefixArmMembership.d.mts",
+        "default": "./dist/dataLakeService/prefixArmMembership.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/prefixArmMembership.d.cts",
+        "default": "./dist/dataLakeService/prefixArmMembership.cjs"
+      }
     }
   },
   "files": [

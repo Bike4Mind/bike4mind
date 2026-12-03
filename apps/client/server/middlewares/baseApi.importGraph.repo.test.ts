@@ -303,6 +303,7 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/sessions/favorites.ts', []],
   ['apps/client/pages/api/sessions/[id]/index.ts', []],
   ['apps/client/pages/api/files/index.ts', []],
+  ['apps/client/pages/api/files/createFabFile.ts', []],
   ['apps/client/pages/api/agents/index.ts', []],
   ['apps/client/pages/api/help/recently-viewed.ts', []],
   ['apps/client/pages/api/organizations/index.ts', []],
