@@ -40,13 +40,15 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
     }
   }, [signedIn]);
   // Held from this mount, since the shell mounts only once auth resolves; dropped from the URL so
-  // a reload does not replay it.
+  // a reload does not replay it. Only the first shell honors it: one remounted for another account
+  // opens as that account's own launch setting says.
   const [launchRequest] = useState(launch);
   const launchRequested = launch.place !== undefined || launch.screen !== undefined;
   useEffect(() => {
     if (launchRequested) void navigate({ to: '/', search: {}, replace: true });
   }, [launchRequested, navigate]);
   const chatScope = useRef('device-local');
+  const launchScope = useRef<string | null>(null);
   if (state && state.status !== 'initializing' && !state.reauthRequired) {
     chatScope.current = `${state.environment.url}:${state.user?.id ?? 'device-local'}`;
   }
@@ -55,12 +57,13 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
   // session that expired under the user keeps it too, mounted in the same place so nothing in it
   // (the composer's draft above all) is torn down while they sign in again.
   if (showsShell(state, localChat)) {
+    launchScope.current ??= chatScope.current;
     return (
       <>
         <ChatShell
           key={chatScope.current}
           auth={state}
-          launch={launchRequest}
+          launch={launchScope.current === chatScope.current ? launchRequest : undefined}
           updateNotice={<AppUpdateNotice controller={update} contained />}
           onOpenModelServers={() =>
             void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })

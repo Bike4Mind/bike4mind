@@ -262,6 +262,15 @@ describe("Home opened with a launch request (Settings' rail)", () => {
     expect(shellLaunches.at(-1)).toEqual({ screen: 'models' });
   });
 
+  it('does not replay the request in a shell remounted for another account', async () => {
+    await mount({ place: 'code' });
+    expect(shellLaunches.at(-1)).toEqual({ place: 'code' });
+
+    act(() => push({ ...base, user: { id: 'u2' } }));
+
+    expect(shellLaunches.at(-1)).toBeUndefined();
+  });
+
   it('leaves the URL alone without one', async () => {
     await mount();
 
