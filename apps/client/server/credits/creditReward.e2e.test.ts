@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { creditService, userService } from '@bike4mind/services';
-import type { SignupProtection } from '@bike4mind/common';
+import { USER_CREDIT_BALANCE_CAP, type SignupProtection } from '@bike4mind/common';
 import {
   mongoose,
   User,
@@ -84,6 +84,15 @@ describe('payCreditReward', () => {
     const row = await CreditTransaction.findOne({ transactionId: `gear-unlock:${user.id}:projects` }).lean();
     expect(row).toMatchObject({ reason: 'gear unlock: projects', metadata: { rewardSource: 'gear' } });
     expect(await signupGrantBudgetRepository.getSpent(`trickle:${new Date().toISOString().slice(0, 10)}`)).toBe(100);
+  });
+
+  it('reports the credits that landed when the balance cap clamps the reward', async () => {
+    const user = await makeUser({ currentCredits: USER_CREDIT_BALANCE_CAP - 30 });
+    const result = await creditService.payCreditReward(reward(user.id, 'projects'), adapters);
+    expect(result).toMatchObject({ outcome: 'paid', creditsAdded: 30 });
+    expect(await balance(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    const row = await CreditTransaction.findOne({ transactionId: `gear-unlock:${user.id}:projects` }).lean();
+    expect(row).toMatchObject({ credits: 30, metadata: { requestedCredits: 100, capped: true } });
   });
 
   it('queues on a dry pool, keeps one row on a repeat claim, and releases oldest first on refill', async () => {

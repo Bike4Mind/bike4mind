@@ -23,6 +23,8 @@ import {
 } from '@bike4mind/database';
 import { creditService } from '@bike4mind/services';
 import { grantCreditPurchase } from './grantCreditPurchase';
+import { deleteAgent } from '../agents/deleteAgent';
+import { transferCreditsToAgent } from '../agents/transferCreditsToAgent';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
@@ -346,5 +348,79 @@ describe('the credit balance cap on a real replica set', () => {
       credits: 10_000,
       status: CreditPurchaseStatus.Completed,
     });
+  });
+});
+
+describe("the credit balance cap counts credits held by the user's agents", () => {
+  const PARKED = 1_000_000;
+  const enforced = {
+    db: { creditTransactions: creditTransactionRepository },
+    creditHolderMethods: userRepository,
+    balanceCap: 'enforce' as const,
+  };
+  const reward = (ownerId: string, id: string, credits: number) =>
+    ({
+      type: 'generic_add',
+      ownerId,
+      ownerType: CreditHolderType.User,
+      credits,
+      reason: 'referral_reward',
+      description: 'Test reward',
+      transactionId: id,
+    }) as const;
+  const seedUserAt = async (currentCredits: number) => {
+    const user = await seedUser();
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits } });
+    return user.id;
+  };
+  const seedAgent = async (userId: string) =>
+    (await Agent.create({ name: 'Parking agent', description: 'Cap fixture', userId, currentCredits: 0 })).id;
+  const agentBalance = async (id: string) => (await Agent.findById(id).lean())?.currentCredits;
+
+  it('does not let a user at the cap park credits in an agent, refill, and take them back past it', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+    const agentId = await seedAgent(userId);
+
+    await transferCreditsToAgent(agentId, userId, PARKED);
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP - PARKED);
+
+    // The room the move opened on the user is not real room: the agent still holds those credits.
+    const refill = await creditService.addCreditsWithLedgerRow(reward(userId, 'park:refill', PARKED), enforced);
+    expect(refill.creditsAdded).toBe(0);
+    await expect(
+      creditService.addCreditsWithLedgerRow(reward(userId, 'park:admin', PARKED), {
+        ...enforced,
+        onBalanceCapExceeded: 'refuse',
+      })
+    ).rejects.toThrow(
+      `This user's balance is ${(USER_CREDIT_BALANCE_CAP - PARKED).toLocaleString('en-US')}, plus 1,000,000 held by their agents. The maximum is 1,666,667, so you can grant up to 0.`
+    );
+
+    await deleteAgent({ id: agentId }, userId);
+
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP);
+  });
+
+  it('clamps a grant to the room left once the balance and the agents are counted together', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP - 300_000);
+    const agentId = await seedAgent(userId);
+    await transferCreditsToAgent(agentId, userId, 100_000);
+
+    const write = await creditService.addCreditsWithLedgerRow(reward(userId, 'park:partial', 500_000), enforced);
+
+    expect(write.creditsAdded).toBe(300_000);
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP - 100_000);
+    expect(await agentBalance(agentId)).toBe(100_000);
+  });
+
+  it('ignores the agents of other users and behaves as before for a user with none', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP - 30);
+    const otherId = await seedUserAt(0);
+    await Agent.updateOne({ _id: await seedAgent(otherId) }, { $set: { currentCredits: PARKED } });
+
+    const write = await creditService.addCreditsWithLedgerRow(reward(userId, 'park:none', 100), enforced);
+
+    expect(write.creditsAdded).toBe(30);
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP);
   });
 });

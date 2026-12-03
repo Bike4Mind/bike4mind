@@ -430,9 +430,10 @@ async function releaseStage(
             db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
             creditHolderMethods: db.users,
             duplicateTransactionId: 'throw',
-            // Signup credits are never paid for. An admin release clamps too: the tranche amount is
-            // fixed, so there is no smaller amount for the admin to re-enter.
+            // Signup credits are never paid for, so they clamp at the cap. An admin release sets 'refuse'
+            // instead, so the tranche stays unpaid rather than losing the part past the cap.
             balanceCap: 'enforce',
+            onBalanceCapExceeded: adapters.onBalanceCapExceeded,
           }
         );
         balance = result.creditHolder.currentCredits;
@@ -490,7 +491,12 @@ async function releaseStage(
       });
       if (!updated) throw new Error('Staged grant account update failed');
       await audit?.({ userId, credits: creditsAdded, creditTransactionId });
-      return { creditsGranted: creditsAdded, currentCredits: balance, assessedBand };
+      return {
+        creditsGranted: creditsAdded,
+        currentCredits: balance,
+        assessedBand,
+        ...(creditsAdded < amount ? { clampedFrom: amount } : {}),
+      };
     });
     const { assessedBand, ...grantResult } = result;
     if (result.creditsGranted === 0) await releaseReservations();

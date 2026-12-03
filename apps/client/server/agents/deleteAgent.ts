@@ -29,7 +29,8 @@ export async function deleteAgent(agent: { id: string }, userId: string): Promis
           senderType: CreditHolderType.Agent,
           description: 'Credits returned from deleted agent',
         },
-        // The owner's own credits coming back from the agent.
+        // The owner's own credits coming back. The agent's balance already counted toward the owner's cap
+        // (IUserOwnedAgentCredits), and claimCredits zeroed it above, so the total is unchanged.
         {
           db: { creditTransactions: creditTransactionRepository },
           creditHolderMethods: userRepository,

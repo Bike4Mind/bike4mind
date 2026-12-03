@@ -66,7 +66,8 @@ export async function transferCreditsToAgent(
         senderId: userId,
         senderType: CreditHolderType.User,
       },
-      // Moved from the owner's own balance, and agents have no cap.
+      // Moved from the owner's own balance, and agents have no cap. The owner's cap counts the agent's
+      // balance (IUserOwnedAgentCredits), so the move does not free room.
       {
         db: { creditTransactions: creditTransactionRepository },
         creditHolderMethods: agentRepository,

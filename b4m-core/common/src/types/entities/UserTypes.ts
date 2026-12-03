@@ -10,6 +10,7 @@ import { IMementoDocument } from './MementoTypes';
 import {
   ICreditHolder,
   ICreditHolderCappedIncrement,
+  IUserOwnedAgentCredits,
   ICreditHolderFlooredDebit,
   ICreditHolderMethods,
 } from './CreditHolderTypes';
@@ -1171,7 +1172,8 @@ export interface IUserRepository
     IBaseRepository<IUserDocument>,
     ICreditHolderMethods,
     ICreditHolderFlooredDebit,
-    ICreditHolderCappedIncrement {
+    ICreditHolderCappedIncrement,
+    IUserOwnedAgentCredits {
   findByUsernameOrEmail: (username: string, email?: string | null) => Promise<IUserDocument | null>;
   findByEmail: (email: string) => Promise<IUserDocument | null>;
   /**

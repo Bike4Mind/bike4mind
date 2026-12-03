@@ -2,11 +2,13 @@ import {
   CreditBalanceCapExceededError,
   type CreditBalanceCapMode,
   creditBalanceCapFor,
+  creditBalanceCapNetOfHeld,
   CreditHolderType,
   GenericCreditAddTransaction,
   ICreditHolder,
   type ICreditHolderCappedIncrement,
   ICreditHolderMethods,
+  type IUserOwnedAgentCredits,
   ICreditLotRepository,
   ICreditTransactionRepository,
   PurchaseTransaction,
@@ -41,12 +43,16 @@ export interface AddCreditsAdapters {
      */
     creditLots?: ICreditLotRepository;
   };
-  /** incrementCreditsCapped is required for an enforced addition; the User and Organization repositories have it. */
-  creditHolderMethods: ICreditHolderMethods & Partial<ICreditHolderCappedIncrement>;
+  /**
+   * incrementCreditsCapped is required for an enforced addition; the User and Organization repositories
+   * have it. An enforced addition to a User also counts ownedAgentCredits (the User repository has it).
+   */
+  creditHolderMethods: ICreditHolderMethods & Partial<ICreditHolderCappedIncrement> & Partial<IUserOwnedAgentCredits>;
   /**
    * Required so every caller declares whether the account paid for these credits; see
    * CreditBalanceCapMode. An enforced addition never takes the balance past USER_CREDIT_BALANCE_CAP
-   * or ORG_CREDIT_BALANCE_CAP. Agents have no cap, so an Agent owner must be 'exempt'.
+   * or ORG_CREDIT_BALANCE_CAP; a user's cap also covers the credits their agents hold. Agents have no
+   * cap, so an Agent owner must be 'exempt'.
    */
   balanceCap: CreditBalanceCapMode;
   /**
@@ -98,8 +104,14 @@ export type AddCreditsParameters = z.infer<typeof AddCreditsSchema>;
 /** `creditsAdded` is what reached the balance: less than requested when the balance cap clamped it, 0 on a replay. */
 export type CreditGrantWrite = CreditLedgerWrite & { creditsAdded: number };
 
-/** The cap and the atomic writer for an enforced addition, or null when the addition is uncapped. */
-function enforcedCap(
+/**
+ * The cap, the agent credits counted against it and the atomic writer for an enforced addition, or null
+ * when the addition is uncapped. `holderCap` is what the holder's own balance may reach: the cap less
+ * what a user's agents hold. The sum is read here, before the write, in the grant's transaction, so a
+ * concurrent agent funding conflicts with the write and retries.
+ */
+async function enforcedCap(
+  ownerId: string,
   ownerType: CreditHolderType,
   { balanceCap, creditHolderMethods }: Pick<AddCreditsAdapters, 'balanceCap' | 'creditHolderMethods'>
 ) {
@@ -107,7 +119,14 @@ function enforcedCap(
   const cap = creditBalanceCapFor(ownerType);
   if (cap === null) throw new Error(`${ownerType} balances have no cap; declare the addition exempt`);
   if (!creditHolderMethods.incrementCreditsCapped) throw new Error('An enforced addition needs incrementCreditsCapped');
-  return { cap, incrementCreditsCapped: creditHolderMethods.incrementCreditsCapped.bind(creditHolderMethods) };
+  const heldCredits =
+    ownerType === CreditHolderType.User ? ((await creditHolderMethods.ownedAgentCredits?.(ownerId)) ?? 0) : 0;
+  return {
+    cap,
+    heldCredits,
+    holderCap: creditBalanceCapNetOfHeld(cap, heldCredits),
+    incrementCreditsCapped: creditHolderMethods.incrementCreditsCapped.bind(creditHolderMethods),
+  };
 }
 
 async function writeCreditGrant(
@@ -168,7 +187,7 @@ async function writeCreditGrant(
   if (tx === null) throw new DuplicateCreditTransactionError();
 
   const updateLastCreditsPurchasedAt = type === 'purchase';
-  const capped = credits > 0 ? enforcedCap(ownerType, { balanceCap, creditHolderMethods }) : null;
+  const capped = credits > 0 ? await enforcedCap(ownerId, ownerType, { balanceCap, creditHolderMethods }) : null;
   if (!capped) {
     const updatedEntity = await creditHolderMethods.incrementCredits(ownerId, credits, {
       updateLastCreditsPurchasedAt,
@@ -179,8 +198,8 @@ async function writeCreditGrant(
     return { creditHolder: updatedEntity, creditTransactionId: tx.id, creditsAdded: credits };
   }
 
-  const { cap } = capped;
-  const result = await capped.incrementCreditsCapped(ownerId, credits, cap, {
+  const { cap, heldCredits, holderCap } = capped;
+  const result = await capped.incrementCreditsCapped(ownerId, credits, holderCap, {
     mode: onBalanceCapExceeded,
     updateLastCreditsPurchasedAt,
   });
@@ -193,6 +212,7 @@ async function writeCreditGrant(
         ownerType,
         ownerId,
         balance: balanceBefore,
+        heldCredits,
         cap,
         requestedCredits: credits,
       });
@@ -210,6 +230,7 @@ async function writeCreditGrant(
       requestedCredits: credits,
       creditsAdded,
       balanceBefore,
+      heldCredits,
       cap,
     });
   }

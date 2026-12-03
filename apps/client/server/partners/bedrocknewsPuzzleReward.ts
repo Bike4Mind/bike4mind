@@ -202,7 +202,7 @@ export async function grantPuzzleReward({
       },
       LEDGER_ADAPTERS
     );
-    if (bonusWrite.creditTransactionId) firstSolveCredits = bonus;
+    if (bonusWrite.creditTransactionId) firstSolveCredits = bonusWrite.creditsAdded;
   }
 
   const puzzleWrite = await creditService.addCreditsWithLedgerRow(
@@ -228,7 +228,13 @@ export async function grantPuzzleReward({
     };
   }
 
-  return { ok: true, granted: true, credits: amount, balance: await currentBalance(userId), firstSolveCredits };
+  return {
+    ok: true,
+    granted: true,
+    credits: puzzleWrite.creditsAdded,
+    balance: await currentBalance(userId),
+    firstSolveCredits,
+  };
 }
 
 /**

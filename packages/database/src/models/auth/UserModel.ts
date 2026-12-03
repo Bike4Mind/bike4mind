@@ -1202,6 +1202,15 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   /**
+   * See IUserOwnedAgentCredits. Loaded on first use, so importing this model does not compile the
+   * Agent model.
+   */
+  async ownedAgentCredits(userId: string): Promise<number> {
+    const { agentRepository } = await import('../ai/AgentModel');
+    return agentRepository.sumCreditsByUserId(userId);
+  }
+
+  /**
    * Clears lastCreditsPurchasedAt only while it still equals `stamp`, so a purchase landing after the
    * caller read it (which rewrites the stamp) survives. Resolves whether the stamp was cleared.
    */

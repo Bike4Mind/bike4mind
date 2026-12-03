@@ -214,7 +214,7 @@ export async function applySignupDomainGrant(params: {
         });
         // Null means a cap refused it: withheld on purpose, so not a failed core step.
         if (releaseRedemption) {
-          const holder = await creditService.addCredits(
+          const { creditHolder, creditsAdded } = await creditService.addCreditsWithLedgerRow(
             {
               ownerId: userId,
               ownerType: CreditHolderType.User,
@@ -230,10 +230,11 @@ export async function applySignupDomainGrant(params: {
               balanceCap: 'enforce',
             }
           );
-          result.creditsGranted = signupCredits;
-          result.currentCredits = holder?.currentCredits ?? null;
+          // What landed: less than signupCredits when the balance cap clamped it.
+          result.creditsGranted = creditsAdded;
+          result.currentCredits = creditHolder?.currentCredits ?? null;
           if (grantPackageId) await stampGrantPackage(userId, grantPackageId, trigger, logger);
-          logger.info(`Granted ${signupCredits} one-time domain-grant signup credits to user ${userId} (${trigger})`);
+          logger.info(`Granted ${creditsAdded} one-time domain-grant signup credits to user ${userId} (${trigger})`);
         }
       }
     } catch (grantError) {

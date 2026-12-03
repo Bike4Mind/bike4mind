@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import mongoose from 'mongoose';
 import { ORG_CREDIT_BALANCE_CAP, USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../__test__/createMongoServer';
+import { Agent } from '../models/ai/AgentModel';
 import { User, userRepository } from '../models/auth/UserModel';
 import { Organization, organizationRepository } from '../models/infra/admin/OrganizationModel';
 
@@ -162,5 +163,36 @@ describe('OrganizationRepository.incrementCreditsCapped', () => {
     );
     expect(results.reduce((sum, result) => sum + (result?.creditsAdded ?? 0), 0)).toBe(500);
     expect(await orgBalance(id)).toBe(ORG_CREDIT_BALANCE_CAP);
+  });
+});
+
+describe('UserRepository.ownedAgentCredits', () => {
+  const seedAgent = (userId: string, currentCredits: number | null, extra: Record<string, unknown> = {}) =>
+    Agent.create({
+      name: `agent-${new mongoose.Types.ObjectId()}`,
+      description: 'Cap fixture',
+      userId,
+      ...(currentCredits === null ? {} : { currentCredits }),
+      ...extra,
+    });
+
+  beforeEach(async () => {
+    await Agent.deleteMany({}, { hardDelete: true });
+  });
+
+  it('is 0 for a user with no agents', async () => {
+    expect(await userRepository.ownedAgentCredits(await seedUser(100))).toBe(0);
+  });
+
+  it("sums the balances of the user's live agents only", async () => {
+    const id = await seedUser(0);
+    const other = await seedUser(0);
+    await seedAgent(id, 400);
+    await seedAgent(id, 250);
+    await seedAgent(id, null);
+    await seedAgent(id, 9_999, { deletedAt: new Date() });
+    await seedAgent(other, 7_777);
+
+    expect(await userRepository.ownedAgentCredits(id)).toBe(650);
   });
 });

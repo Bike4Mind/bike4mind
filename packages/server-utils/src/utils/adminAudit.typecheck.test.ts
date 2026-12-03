@@ -81,6 +81,7 @@ declare module '@bike4mind/common' {
     ownerType: CreditHolderType;
     ownerId: string | null;
     balance: number;
+    heldCredits: number;
     cap: number;
     requestedCredits: number;
   };

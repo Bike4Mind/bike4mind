@@ -11,6 +11,7 @@ import {
   ICreditHolder,
   ICreditHolderCappedIncrement,
   ICreditHolderMethods,
+  IUserOwnedAgentCredits,
   CreditHolderType,
   CreditPurchaseStatus,
   USER_CREDIT_BALANCE_CAP,
@@ -682,10 +683,11 @@ describe('creditService - addCredits', () => {
       description: 'Referral reward',
       transactionId: 'referral:1',
     };
-    let capped: MockedObject<ICreditHolderMethods & ICreditHolderCappedIncrement>;
+    let capped: MockedObject<ICreditHolderMethods & ICreditHolderCappedIncrement & IUserOwnedAgentCredits>;
 
     beforeEach(() => {
-      capped = vi.mocked({ incrementCredits: vi.fn(), incrementCreditsCapped: vi.fn() });
+      capped = vi.mocked({ incrementCredits: vi.fn(), incrementCreditsCapped: vi.fn(), ownedAgentCredits: vi.fn() });
+      capped.ownedAgentCredits.mockResolvedValue(0);
     });
 
     const enforced = (onBalanceCapExceeded?: 'clamp' | 'refuse'): AddCreditsAdapters => ({
@@ -789,12 +791,81 @@ describe('creditService - addCredits', () => {
       expect(mockCreditTransactionRepo.update).not.toHaveBeenCalled();
     });
 
+    it('lowers a user cap by the credits their agents hold', async () => {
+      capped.ownedAgentCredits.mockResolvedValue(1_000_000);
+      capped.incrementCreditsCapped.mockResolvedValue({ holder: mockUser, creditsAdded: 100, balanceBefore: 100 });
+
+      await addCreditsWithLedgerRow(grant, enforced());
+
+      expect(capped.ownedAgentCredits).toHaveBeenCalledWith('user1');
+      expect(capped.incrementCreditsCapped).toHaveBeenCalledWith(
+        'user1',
+        100,
+        USER_CREDIT_BALANCE_CAP - 1_000_000,
+        expect.objectContaining({ mode: 'clamp' })
+      );
+    });
+
+    it('floors the cap at zero when agents hold more than the cap, so a clamped grant adds nothing', async () => {
+      capped.ownedAgentCredits.mockResolvedValue(USER_CREDIT_BALANCE_CAP + 5_000);
+      capped.incrementCreditsCapped.mockResolvedValue({ holder: mockUser, creditsAdded: 0, balanceBefore: 0 });
+
+      const result = await addCreditsWithLedgerRow(grant, enforced());
+
+      expect(capped.incrementCreditsCapped).toHaveBeenCalledWith('user1', 100, 0, expect.anything());
+      expect(result.creditsAdded).toBe(0);
+      expect(mockCreditTransactionRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ credits: 0, 'metadata.capped': true })
+      );
+    });
+
+    it('refuses against balance plus agent credits and says what the agents hold', async () => {
+      capped.ownedAgentCredits.mockResolvedValue(1_000_000);
+      capped.incrementCreditsCapped.mockResolvedValue({ holder: mockUser, creditsAdded: 0, balanceBefore: 600_000 });
+
+      const refusal = addCreditsWithLedgerRow({ ...grant, credits: 100_000 }, enforced('refuse'));
+
+      await expect(refusal).rejects.toMatchObject({ balance: 600_000, heldCredits: 1_000_000 });
+      await expect(refusal).rejects.toThrow(
+        "This user's balance is 600,000, plus 1,000,000 held by their agents. The maximum is 1,666,667, so you can grant up to 66,667."
+      );
+    });
+
+    it('behaves as before for a user with no agents', async () => {
+      capped.incrementCreditsCapped.mockResolvedValue({ holder: mockUser, creditsAdded: 100, balanceBefore: 100 });
+
+      await addCreditsWithLedgerRow(grant, enforced());
+
+      expect(capped.incrementCreditsCapped).toHaveBeenCalledWith('user1', 100, USER_CREDIT_BALANCE_CAP, {
+        mode: 'clamp',
+        updateLastCreditsPurchasedAt: false,
+      });
+    });
+
+    it('does not look up agent credits for an organization', async () => {
+      capped.incrementCreditsCapped.mockResolvedValue({ holder: mockUser, creditsAdded: 100, balanceBefore: 100 });
+
+      await addCreditsWithLedgerRow(
+        { ...grant, ownerId: 'org1', ownerType: CreditHolderType.Organization },
+        enforced()
+      );
+
+      expect(capped.ownedAgentCredits).not.toHaveBeenCalled();
+      expect(capped.incrementCreditsCapped).toHaveBeenCalledWith(
+        'org1',
+        100,
+        ORG_CREDIT_BALANCE_CAP,
+        expect.anything()
+      );
+    });
+
     it('never caps an exempt addition', async () => {
       capped.incrementCredits.mockResolvedValue(mockUser);
 
       const result = await addCreditsWithLedgerRow(grant, { ...enforced(), balanceCap: 'exempt' });
 
       expect(capped.incrementCreditsCapped).not.toHaveBeenCalled();
+      expect(capped.ownedAgentCredits).not.toHaveBeenCalled();
       expect(capped.incrementCredits).toHaveBeenCalledWith('user1', 100, { updateLastCreditsPurchasedAt: false });
       expect(result.creditsAdded).toBe(100);
     });

@@ -299,6 +299,7 @@ export const auditBalanceCapRefusal = async (
         attemptedAction: attempted,
         requestedCredits: error.requestedCredits,
         balance: error.balance,
+        ...(error.heldCredits > 0 ? { heldCredits: error.heldCredits } : {}),
         cap: error.cap,
       },
     });

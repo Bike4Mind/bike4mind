@@ -99,8 +99,8 @@ export async function topUpOrg(req: Request, params: TopUpParams, approval?: Adm
           db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
           creditHolderMethods: organizationRepository,
           lotFundingSource: 'granted',
-          // A refund returns credits the org already spent; a top-up is an unpaid grant.
-          balanceCap: isRefund ? 'exempt' : 'enforce',
+          // A refund is free-form admin input, not a verified return of paid credits, so it is capped too.
+          balanceCap: 'enforce',
           onBalanceCapExceeded: 'refuse',
           // A refund dedupes on transactionId, which createTransaction swallows. Inside the
           // transaction the duplicate write has already aborted the session, so the duplicate
@@ -135,7 +135,7 @@ export async function topUpOrg(req: Request, params: TopUpParams, approval?: Adm
       req.logger.info(`Top-up dedup hit for ${dedupeKey}, treating as success`);
       return idempotentResponse();
     }
-    await auditBalanceCapRefusal(req, err, 'org.credits.topped_up');
+    await auditBalanceCapRefusal(req, err, isRefund ? 'org.credits.refunded' : 'org.credits.topped_up');
     throw err;
   }
 

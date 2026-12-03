@@ -321,6 +321,7 @@ export const createMockUserRepository = (): MockedObject<IUserRepository> =>
     incrementCredits: vi.fn(),
     decrementCreditsFloored: vi.fn(),
     incrementCreditsCapped: vi.fn(),
+    ownedAgentCredits: vi.fn().mockResolvedValue(0),
     incrementCurrentStorage: vi.fn(),
     setCurrentStorageIfUnchanged: vi.fn(),
     setPlanStorageLimit: vi.fn(),

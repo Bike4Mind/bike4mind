@@ -52,6 +52,15 @@ export interface ICreditHolderCappedIncrement {
   ): Promise<{ holder: ICreditHolder; creditsAdded: number; balanceBefore: number } | null>;
 }
 
+/**
+ * Credits held by the agents a user owns. They count against the owner's balance cap, so moving credits
+ * into an agent and back cannot park them outside it (agent funding and the return on delete are exempt).
+ */
+export interface IUserOwnedAgentCredits {
+  /** Sum of the live agents' balances owned by `userId`; 0 for none. */
+  ownedAgentCredits(userId: string): Promise<number>;
+}
+
 export enum CreditHolderType {
   User = 'User',
   Organization = 'Organization',

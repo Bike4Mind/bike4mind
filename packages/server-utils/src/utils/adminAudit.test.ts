@@ -397,6 +397,23 @@ describe('auditBalanceCapRefusal', () => {
     });
     // A positive `credits` would count the refused grant toward the grant thresholds.
     expect(appended().details).not.toHaveProperty('credits');
+    expect(appended().details).not.toHaveProperty('heldCredits');
+  });
+
+  it("records the credits the user's agents hold when they counted toward the refusal", async () => {
+    h.findById.mockResolvedValueOnce({ email: 'target@example.com' });
+    const withAgents = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.User,
+      ownerId: 'u1',
+      balance: 600_000,
+      heldCredits: 1_000_000,
+      cap: USER_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+
+    await auditBalanceCapRefusal(buildRequest(), withAgents, 'user.credits.adjusted');
+
+    expect(appended().details).toMatchObject({ balance: 600_000, heldCredits: 1_000_000 });
   });
 
   it('targets the organization for a refused org grant', async () => {

@@ -4,6 +4,7 @@ import {
   cappedCreditAddition,
   CreditBalanceCapExceededError,
   creditBalanceCapFor,
+  creditBalanceCapNetOfHeld,
   isCreditBalanceCapExceededError,
   ORG_CREDIT_BALANCE_CAP,
   USER_CREDIT_BALANCE_CAP,
@@ -66,6 +67,26 @@ describe('CreditBalanceCapExceededError', () => {
     expect(error.additionalInfo).toEqual({ balance: 1_600_000, cap: USER_CREDIT_BALANCE_CAP, maxGrant: 66_667 });
   });
 
+  it("counts what the user's agents hold toward the balance and the room left", () => {
+    const error = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.User,
+      ownerId: 'user-1',
+      balance: 600_000,
+      heldCredits: 1_000_000,
+      cap: USER_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+    expect(error.message).toBe(
+      "This user's balance is 600,000, plus 1,000,000 held by their agents. The maximum is 1,666,667, so you can grant up to 66,667."
+    );
+    expect(error.additionalInfo).toEqual({
+      balance: 600_000,
+      cap: USER_CREDIT_BALANCE_CAP,
+      maxGrant: 66_667,
+      heldCredits: 1_000_000,
+    });
+  });
+
   it('names an organization and reports no room for a balance over the cap', () => {
     const error = new CreditBalanceCapExceededError({
       ownerType: CreditHolderType.Organization,
@@ -86,6 +107,14 @@ describe('CreditBalanceCapExceededError', () => {
   });
 });
 
+describe('creditBalanceCapNetOfHeld', () => {
+  it('lowers the cap by what agents hold and never below zero', () => {
+    expect(creditBalanceCapNetOfHeld(1_000, 0)).toBe(1_000);
+    expect(creditBalanceCapNetOfHeld(1_000, 400)).toBe(600);
+    expect(creditBalanceCapNetOfHeld(1_000, 5_000)).toBe(0);
+  });
+});
+
 describe('assertWithinCreditBalanceCap', () => {
   const user = { ownerType: CreditHolderType.User, ownerId: 'user-1' };
 
@@ -96,6 +125,14 @@ describe('assertWithinCreditBalanceCap', () => {
   it('refuses a grant that crosses the cap', () => {
     expect(() => assertWithinCreditBalanceCap({ ...user, balance: 1_600_000, credits: 66_668 })).toThrow(
       CreditBalanceCapExceededError
+    );
+  });
+
+  it('counts agent-held credits: the same grant fits with no agents and is refused with them', () => {
+    const fits = { ...user, balance: 600_000, credits: 1_000_000 };
+    expect(() => assertWithinCreditBalanceCap(fits)).not.toThrow();
+    expect(() => assertWithinCreditBalanceCap({ ...fits, heldCredits: 1_000_000 })).toThrow(
+      "This user's balance is 600,000, plus 1,000,000 held by their agents. The maximum is 1,666,667, so you can grant up to 66,667."
     );
   });
 

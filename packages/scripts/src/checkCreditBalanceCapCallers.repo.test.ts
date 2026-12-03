@@ -56,9 +56,9 @@ const EXPECTED: Record<string, Classification> = {
     why: "the owner's own credits returned from a deleted agent",
   },
   'apps/client/server/admin/creditGrants/topUpOrg.ts': {
-    balanceCap: ["isRefund ? 'exempt' : 'enforce'"],
+    balanceCap: ["'enforce'"],
     onBalanceCapExceeded: ["'refuse'"],
-    why: 'admin org top-up is an unpaid grant (refused past the cap); an admin refund returns spent credits',
+    why: 'admin org top-up and refund: free-form admin credits, refused past the cap',
   },
   'apps/client/server/admin/creditGrants/grantOrg.ts': {
     balanceCap: ["'enforce'"],
@@ -105,11 +105,12 @@ const EXPECTED: Record<string, Classification> = {
   },
   'b4m-core/services/src/userService/freeCredits.ts': {
     balanceCap: ["'enforce'"],
-    why: 'flat signup grant (verify link, OTC, OAuth, invite-code and grant-package amounts)',
+    why: 'flat signup grant (verify link, OTC, OAuth, invite-code and grant-package amounts); an admin held release refuses',
   },
   'b4m-core/services/src/userService/stagedSignupGrant.ts': {
     balanceCap: ["'enforce'"],
-    why: 'staged signup tranches, unlocks and drip, including admin and held releases',
+    onBalanceCapExceeded: ['adapters.onBalanceCapExceeded'],
+    why: 'staged signup tranches, unlocks and drip: clamps, except an admin release (held or remaining), which refuses',
   },
   'b4m-core/services/src/userService/inviteBonus.ts': {
     balanceCap: ["'enforce'"],
@@ -174,7 +175,6 @@ describe('credit balance cap classification', () => {
         'apps/client/server/agents/createAgent.ts',
         'apps/client/server/agents/transferCreditsToAgent.ts',
         'apps/client/server/agents/deleteAgent.ts',
-        'apps/client/server/admin/creditGrants/topUpOrg.ts',
       ].sort()
     );
   });

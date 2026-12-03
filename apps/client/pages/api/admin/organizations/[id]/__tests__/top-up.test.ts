@@ -275,8 +275,9 @@ describe('POST /api/admin/organizations/[id]/top-up credit kind', () => {
     expect(adapters.db).toEqual({ creditTransactions: creditTransactionRepository, creditLots: creditLotRepository });
     // A refund must not re-read the aborted session after the swallowed duplicate.
     expect(adapters.duplicateTransactionId).toBe('throw');
-    // A refund returns credits the org already spent, so it lands past the balance cap.
-    expect(adapters.balanceCap).toBe('exempt');
+    // A refund is free-form admin input, so it is capped and refused like a top-up.
+    expect(adapters.balanceCap).toBe('enforce');
+    expect(adapters.onBalanceCapExceeded).toBe('refuse');
     expect(res._getJSONData()).toEqual({ organizationId: 'org-1', creditsAdded: 100 });
   });
 
@@ -303,6 +304,27 @@ describe('POST /api/admin/organizations/[id]/top-up credit kind', () => {
       "This organization's balance is 16,600,000. The maximum is 16,670,000, so you can grant up to 70,000."
     );
     expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'org.credits.topped_up');
+    expect(insideTransactionAtAudit).toBe(false);
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
+  });
+
+  it('refuses a refund past the cap and audits it as a refund outside the transaction', async () => {
+    const refusal = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.Organization,
+      ownerId: 'org-1',
+      balance: 16_600_000,
+      cap: ORG_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+    mockAddCredits.mockRejectedValueOnce(refusal);
+    insideTransactionAtAudit = undefined;
+
+    const { run } = call({ body: { ...body, kind: 'refund', credits: 100_000, reason: 'invoice dispute' } });
+
+    await expect(run()).rejects.toThrow(
+      "This organization's balance is 16,600,000. The maximum is 16,670,000, so you can grant up to 70,000."
+    );
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'org.credits.refunded');
     expect(insideTransactionAtAudit).toBe(false);
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
