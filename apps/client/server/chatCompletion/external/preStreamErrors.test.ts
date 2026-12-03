@@ -8,7 +8,8 @@ import { bodyParserErrorHandler } from './preStreamErrors';
 const mockLoggerError = vi.hoisted(() => vi.fn());
 const mockLoggerWarn = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/observability', () => ({
+vi.mock('@bike4mind/observability', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/observability')>()),
   Logger: class {
     warn = mockLoggerWarn;
     error = mockLoggerError;
@@ -73,9 +74,11 @@ describe('bodyParserErrorHandler', () => {
   });
 
   afterEach(async () => {
-    server?.closeAllConnections();
-    await new Promise(resolve => server?.close(resolve));
+    if (!server) return;
+    const closing = server;
     server = undefined;
+    closing.closeAllConnections();
+    await new Promise(resolve => closing.close(resolve));
   });
 
   it('logs a warn and writes nothing when the client hangs up while a middleware awaits', async () => {
@@ -100,7 +103,7 @@ describe('bodyParserErrorHandler', () => {
 
     expect(mockLoggerWarn).toHaveBeenCalledWith(
       '[CLI_LLM] Client disconnected before the request body was parsed',
-      expect.objectContaining({ error: expect.objectContaining({ type: 'stream.not.readable' }) })
+      expect.objectContaining({ error: expect.objectContaining({ message: 'stream is not readable' }) })
     );
     expect(mockLoggerError).not.toHaveBeenCalled();
   });
@@ -129,14 +132,14 @@ describe('bodyParserErrorHandler', () => {
     expect(JSON.parse(response.body)).toMatchObject({ error: 'Internal error' });
     expect(mockLoggerError).toHaveBeenCalledWith(
       '[CLI_LLM] Body parser error',
-      expect.objectContaining({ error: expect.objectContaining({ type: 'stream.not.readable' }) })
+      expect.objectContaining({ error: expect.objectContaining({ message: 'stream is not readable' }) })
     );
     expect(mockLoggerWarn).not.toHaveBeenCalled();
   });
 
   describe('without a socket', () => {
     function invoke(err: unknown, reqOverrides: Partial<Request> = {}) {
-      const req = { headers: {}, destroyed: false, socket: { destroyed: false }, ...reqOverrides } as Request;
+      const req = { headers: {}, socket: { destroyed: false }, ...reqOverrides } as unknown as Request;
       const res = {
         headersSent: false,
         status: vi.fn().mockReturnThis(),
@@ -150,7 +153,7 @@ describe('bodyParserErrorHandler', () => {
 
     it('treats an aborted request as the client hanging up', () => {
       const err = Object.assign(new Error('request aborted'), { status: 400, type: 'request.aborted' });
-      const { res } = invoke(err, { destroyed: true });
+      const { res } = invoke(err, { socket: { destroyed: true } } as unknown as Partial<Request>);
       expect(res.status).not.toHaveBeenCalled();
       expect(mockLoggerWarn).toHaveBeenCalledWith(
         '[TURNS] Client disconnected before the request body was parsed',
@@ -164,7 +167,7 @@ describe('bodyParserErrorHandler', () => {
         status: 500,
         type: 'stream.encoding.set',
       });
-      const { res } = invoke(err, { destroyed: true });
+      const { res } = invoke(err, { socket: { destroyed: true } } as unknown as Partial<Request>);
       expect(res.status).toHaveBeenCalledWith(500);
       expect(mockLoggerError).toHaveBeenCalledWith('[TURNS] Body parser error', expect.anything());
       expect(mockLoggerWarn).not.toHaveBeenCalled();

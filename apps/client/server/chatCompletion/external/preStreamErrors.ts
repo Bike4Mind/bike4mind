@@ -81,7 +81,8 @@ function isClientGone(err: unknown, req: Request): boolean {
   const type = (err as { type?: unknown } | null)?.type;
   if (type === 'request.aborted') return true;
   if (type !== 'stream.not.readable') return false;
-  return req.destroyed || req.socket?.destroyed === true;
+  // The socket, not the request: Node also destroys a request once its body has been read.
+  return req.socket?.destroyed !== false;
 }
 
 /**
@@ -95,7 +96,7 @@ export function bodyParserErrorHandler({ endpoint, logTag }: { endpoint: string;
     if (res.headersSent) return next(err);
     const requestId = requestIdFrom(flattenHeaders(req.headers));
     if (isClientGone(err, req)) {
-      // No response: the socket is gone, so a write would only raise a stream-destroyed error.
+      // No response: the socket is closed, so there is no one to answer.
       new Logger({ metadata: { service: 'chatCompletion', endpoint, requestId } }).warn(
         `${logTag} Client disconnected before the request body was parsed`,
         { requestId, error: serializeError(err) }
