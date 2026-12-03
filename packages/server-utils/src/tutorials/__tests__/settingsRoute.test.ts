@@ -6,8 +6,12 @@ import { makeChain } from './chain';
 const { isFeatureEnabledMock } = vi.hoisted(() => ({ isFeatureEnabledMock: vi.fn() }));
 
 vi.mock('../../middlewares/featureFlag', () => ({ isFeatureEnabled: isFeatureEnabledMock }));
-vi.mock('@bike4mind/database', () => ({ AdminSettings: {}, withTransaction: vi.fn() }));
-vi.mock('@bike4mind/utils', () => ({ invalidateSettingsCache: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ AdminSettings: {} }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: vi.fn(),
+}));
+vi.mock('@bike4mind/utils/settings', () => ({ invalidateSettingsCache: vi.fn() }));
 vi.mock('../../utils/adminSettingsAudit', () => ({ recordAdminSettingChange: vi.fn() }));
 
 import { settingsRoute } from '../routes/settingsRoute';

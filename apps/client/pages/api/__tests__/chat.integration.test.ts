@@ -678,6 +678,37 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     });
   });
 
+  describe('public lake scope on both chat paths', () => {
+    const scopes = () => ({
+      invoked: (mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope,
+      processed: (mockProcess.mock.calls[0][0] as { body: { publicLakeScope?: string } }).body.publicLakeScope,
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, undefined, 'all'],
+      ['carries an API key followed', VALID_KEY, 'followed', 'followed'],
+      ['leaves a browser caller unset', null, undefined, undefined],
+      ['ignores public_lakes from a browser caller', null, 'all', undefined],
+    ] as const)('%s', async (_, apiKey, requested, expected) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({
+        apiKey,
+        body: { message: 'hello', sessionId: 'sess-1', wait: true, ...(requested ? { public_lakes: requested } : {}) },
+      });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(scopes()).toEqual({ invoked: expected, processed: expected });
+    });
+
+    it('rejects an unknown public_lakes value with 422', async () => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', public_lakes: 'some' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(422);
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+  });
+
   it('hands invoke() a session origin and no key id for a JWT/browser caller', async () => {
     const { req, res } = fire({ apiKey: null });
     await handler(req, res);

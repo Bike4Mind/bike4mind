@@ -24,11 +24,22 @@ vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
   getAvailableModels: vi.fn().mockResolvedValue([h.model]),
   getLlmByModel: h.getLlmByModel,
 }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+const settingsFns = vi.hoisted(() => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
   getSettingsValue: vi.fn((name: string) => (name === 'enforceCredits' ? h.enforceCredits : undefined)),
   getSettingsByNames: vi.fn(),
+}));
+vi.mock('@bike4mind/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
 }));
 
 import { CreditHolderType, isSpendFrozenError } from '@bike4mind/common';

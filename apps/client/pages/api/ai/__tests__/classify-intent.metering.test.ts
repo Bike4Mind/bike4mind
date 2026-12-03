@@ -26,6 +26,20 @@ const m = vi.hoisted(() => ({
   zeroPricedModelIds: [] as string[],
   disabledModelIds: [] as string[],
 }));
+const settings = vi.hoisted(() => ({
+  adminSettingsRepository: {
+    getSettingsValue: async () => ({
+      intentClassifier: {
+        enabled: true,
+        shadowMode: true,
+        primaryModel: 'ops-model',
+        fallbackModels: m.fallbackModels,
+      },
+    }),
+  },
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string): unknown => (name === 'enforceCredits' ? m.enforce : undefined),
+}));
 
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: m.quotaAdmission }));
 
@@ -54,16 +68,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('@bike4mind/server-utils/__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,
-  adminSettingsRepository: {
-    getSettingsValue: async () => ({
-      intentClassifier: {
-        enabled: true,
-        shadowMode: true,
-        primaryModel: 'ops-model',
-        fallbackModels: m.fallbackModels,
-      },
-    }),
-  },
+  adminSettingsRepository: settings.adminSettingsRepository,
   apiKeyRepository: {},
   usageEventRepository: { record: async () => undefined },
   creditTransactionRepository: {},
@@ -72,8 +77,16 @@ vi.mock('@bike4mind/database', async () => ({
 }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
-  getSettingsMap: async () => ({}),
-  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+  getSettingsMap: (...args: []) => settings.getSettingsMap(...args),
+  getSettingsValue: (name: string) => settings.getSettingsValue(name),
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: (...args: []) => settings.getSettingsMap(...args),
+  getSettingsValue: (name: string) => settings.getSettingsValue(name),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: settings.adminSettingsRepository,
 }));
 vi.mock('@bike4mind/services', () => ({
   creditService: {

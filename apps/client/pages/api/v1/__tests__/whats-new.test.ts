@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ReleaseNote } from '@bike4mind/database/content';
+import { ReleaseNote } from '@bike4mind/database/models/content/ReleaseNoteModel';
 import { decodeTimeIdCursor, encodeCursor, encodeTimeIdCursor } from '@server/utils/cursorPagination';
 
 const { mockListPublished, mockGetSettings, mockFeedUrl, mockFetchUpstream, rateLimitOptions } = vi.hoisted(() => ({
@@ -49,11 +49,12 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ReleaseNoteModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   releaseNoteRepository: { listPublished: mockListPublished },
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: mockGetSettings }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: mockGetSettings }));
 vi.mock('sst', () => ({ Resource: { fabFileBucket: { name: 'files-bucket' } } }));
 vi.mock('@server/releaseNotes/upstreamFeed', () => ({
   getWhatsNewFeedUrl: mockFeedUrl,

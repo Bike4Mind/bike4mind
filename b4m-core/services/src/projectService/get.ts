@@ -1,5 +1,4 @@
-import { IProjectRepository, IUserRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { IProjectRepository, IUserRepository, NotFoundError, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const getProjectSchema = z.object({

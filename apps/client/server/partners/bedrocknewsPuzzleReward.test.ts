@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { mockFindById, mockFindOne, mockAggregate, mockAddCredits, mockGetSettingsMap } = vi.hoisted(() => ({
   mockFindById: vi.fn(),
@@ -377,6 +377,16 @@ describe('rungCredits', () => {
 
 describe('payableRungCredits', () => {
   const rung = (puzzleDate: string, tier: 5 | 6 | 7, hard = false) => ({ puzzleDate, tier, hard });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-05T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const givenPaidByDate = (paid: Record<string, number>) =>
     mockAggregate.mockImplementation(([{ $match }]: [{ $match: Record<string, unknown> }]) => {
       const total = paid[$match['metadata.puzzleDate'] as string] ?? 0;
@@ -413,20 +423,9 @@ describe('payableRungCredits', () => {
   });
 
   it('counts nothing for a rung outside the grant date window', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-11-05T12:00:00Z'));
-    try {
-      await expect(
-        payableRungCredits(USER_ID, [
-          rung('2026-09-01', 5),
-          rung('2026-11-06', 5),
-          rung('2026-13-45', 5),
-          rung(DATE, 5),
-        ])
-      ).resolves.toBe(40);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(
+      payableRungCredits(USER_ID, [rung('2026-09-01', 5), rung('2026-11-06', 5), rung('2026-13-45', 5), rung(DATE, 5)])
+    ).resolves.toBe(40);
   });
 
   it('follows a lowered cap setting', async () => {

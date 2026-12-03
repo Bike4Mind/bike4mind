@@ -39,7 +39,9 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: config }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendBatchToQueue: (...a: unknown[]) => mockSendBatch(...a) }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetric: (...a: unknown[]) => mockEmitMetric(...a) }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({ getSourceQueueUrl: () => 'queue-url' }));
-vi.mock('@bike4mind/database', () => ({ analyticsHopRepository: { create: (...a: unknown[]) => mockCreate(...a) } }));
+vi.mock('@bike4mind/database/models/analytics/AnalyticsHopModel', () => ({
+  analyticsHopRepository: { create: (...a: unknown[]) => mockCreate(...a) },
+}));
 
 import handler from '../hops';
 import { emitProductEvent } from '@bike4mind/server-utils/analytics/emitActiveEvent';

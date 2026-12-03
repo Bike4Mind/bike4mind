@@ -63,7 +63,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: { getSettingsValue: async () => 'text-embedding-3-small' },
+  adminSettingsRepository,
   apiKeyRepository: {},
   usageEventRepository: { record: async () => undefined },
   creditTransactionRepository: {},
@@ -80,6 +80,9 @@ vi.mock('@bike4mind/database', () => ({
     personalSpendSince: async () => [],
   },
 }));
+const adminSettingsRepository = vi.hoisted(() => ({ getSettingsValue: async () => 'text-embedding-3-small' }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository }));
+vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({ isCurrentOrgMember: () => true }));
 vi.mock('@bike4mind/database/content', () => ({
   Quest: { find: () => ({ lean: async () => [{ sessionId: 's1', prompt: 'bike trip plans', reply: 'Go to Paris' }] }) },
 }));

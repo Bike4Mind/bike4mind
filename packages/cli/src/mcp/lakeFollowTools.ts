@@ -23,7 +23,8 @@ export const LAKE_FOLLOW_TOOL_META: ToolMeta[] = [
     title: 'Follow a lake',
     description:
       'Follow a public data lake (id from discover_lakes), so the assistant can ground chat on it where ' +
-      'following is enabled. Takes the lake id, not its slug. A private lake and an unknown id get the same not-found error. ' +
+      'following is enabled. A followed lake appears in list_lakes with public_lakes: "followed". ' +
+      'Takes the lake id, not its slug. A private lake and an unknown id get the same not-found error. ' +
       ON_USER_REQUEST,
     scope: 'datalake:write',
   },

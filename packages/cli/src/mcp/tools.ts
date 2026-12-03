@@ -13,6 +13,7 @@ import {
   ImageModels,
   joinReplySlots,
   PROMPT_TEXT_MAX,
+  ProjectNameSchema,
   PublishVisibilitySchema,
   questReplyText,
   SLUG_OWNED_BY_OTHER,
@@ -135,7 +136,8 @@ export const TOOL_META: ToolMeta[] = [
     description:
       "List the data lakes the caller can reach. Pass a lake's id as dataLakeId to create_notebook to ground a notebook in it. " +
       'The research config and proposal tools need canManage: true on the lake. accessReason says why the caller can ' +
-      'see each lake (owner, manager, organization, shared, tag, followed or public); following a lake does not change this list.',
+      'see each lake (owner, manager, organization, shared, tag, followed or public). Every public lake is listed by default; ' +
+      'pass public_lakes: "followed" to drop public lakes the caller does not follow.',
     scope: 'datalake:read',
   },
   ...LAKE_FOLLOW_TOOL_META,
@@ -347,7 +349,7 @@ const getProjectShape = {
 };
 
 const createProjectShape = {
-  name: z.string().min(1).describe('Name for the new project; must be unique among your projects'),
+  name: ProjectNameSchema.describe('Name for the new project; must be unique among your projects'),
   description: z.string().min(1).describe('Short description of the project'),
   sessionIds: z.array(z.string()).optional().describe('Notebook (session) ids to add to the project'),
   fileIds: z.array(z.string()).optional().describe('File ids to add to the project'),
@@ -378,6 +380,10 @@ const searchKnowledgeBaseShape = {
 const listLakesShape = {
   limit: z.number().int().min(1).max(100).default(25).describe('Maximum lakes to return'),
   cursor: z.string().optional().describe('Pass back nextCursor from the previous page'),
+  public_lakes: z
+    .enum(['all', 'followed'])
+    .optional()
+    .describe('"followed" drops public lakes the caller does not follow; the server default "all" keeps them'),
 };
 
 const listFilesShape = {
@@ -670,7 +676,10 @@ export async function searchKnowledgeBase(
   return { results };
 }
 
-export async function listLakes(client: B4mApiClient, args: { limit: number; cursor?: string }) {
+export async function listLakes(
+  client: B4mApiClient,
+  args: { limit: number; cursor?: string; public_lakes?: 'all' | 'followed' }
+) {
   const { data, nextCursor } = await client.listDataLakes(args);
   return { lakes: data.map(lakeSummary), nextCursor };
 }

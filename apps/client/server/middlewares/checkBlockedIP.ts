@@ -4,7 +4,6 @@ import type { Logger } from '@bike4mind/observability';
 import { RequestHandler } from 'express';
 import { getClientIp, type ClientIpRequest } from '@bike4mind/server-utils/utils/ip';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
-import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { alertFraudBlock } from '@bike4mind/server-utils/billing/fraudBlockAlert';
 
 /** Shown for a failed-login lockout (scope `login`). */
@@ -69,7 +68,7 @@ export async function ipBlockRefusal(
       surface,
       error: error instanceof Error ? error.message : String(error),
     });
-    await emitMetric('Lumina5/Security', 'IpBlockCheckFailed', 1, { Surface: surface }, StandardUnit.Count);
+    await emitMetric('Lumina5/Security', 'IpBlockCheckFailed', 1, { Surface: surface }, 'Count');
     return null;
   }
   if (!block) return null;

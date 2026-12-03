@@ -69,6 +69,22 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   inviteRepository: { findAllByDocumentId: mocks.findInvites },
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {}, fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { findById: () => Promise.resolve({ name: 'Acme' }) },
+  organizationRepository: { findById: mocks.findOrganization },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { find: () => ({ collation: () => ({ lean: () => Promise.resolve([]) }) }) },
+  userRepository: { findByIds: mocks.findUsersByIds, findById: mocks.findUserById },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({
+  inviteRepository: { findAllByDocumentId: mocks.findInvites },
+}));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));

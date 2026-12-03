@@ -2,27 +2,36 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // inviteManager imports these at module load; stub them so the helpers load
 // without pulling the real DB graph.
-const { userFind } = vi.hoisted(() => ({ userFind: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
-  FabFile: {},
-  Group: {},
-  Organization: {},
-  Session: {},
-  User: { find: userFind },
-  fabFileRepository: {},
-  sessionRepository: {},
-  projectRepository: {},
-  organizationRepository: {},
-  spaceRepository: {},
+const { userFind, userFindById, findLiveById } = vi.hoisted(() => ({
+  userFind: vi.fn(),
+  userFindById: vi.fn(),
+  findLiveById: vi.fn(),
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {}, fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: { find: userFind, findById: userFindById } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: { findLiveById } }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 
 const { authorizeByInviteType } = vi.hoisted(() => ({ authorizeByInviteType: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({ sharingService: { authorizeByInviteType } }));
+vi.mock('@bike4mind/services/sharingService', () => ({ authorizeByInviteType }));
 
 const { isFeatureEnabled } = vi.hoisted(() => ({ isFeatureEnabled: vi.fn() }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled }));
 
-import { canViewInvite, filterInviteRecipientsToSelf, omitInviteToken, toSharerInviteViews } from './inviteManager';
+import {
+  canViewInvite,
+  filterInviteRecipientsToSelf,
+  getSpaceInvitePreview,
+  omitInviteToken,
+  toSharerInviteViews,
+} from './inviteManager';
 
 const baseInvite = () => ({
   id: 'inv1',
@@ -314,5 +323,49 @@ describe('toSharerInviteViews inviter names', () => {
     });
     expect(view).not.toHaveProperty('inviterName');
     expect(userFind).not.toHaveBeenCalled();
+  });
+});
+
+describe('getSpaceInvitePreview', () => {
+  const space = {
+    name: 'Guild',
+    description: 'Plans',
+    ownerUserId: 'owner1',
+    members: [{ userId: 'm1' }, { userId: 'm2' }],
+  };
+
+  beforeEach(() => {
+    findLiveById.mockReset().mockResolvedValue(space);
+    userFindById.mockReset().mockResolvedValue({ name: 'Olive', username: 'olive', email: 'olive@x.com' });
+  });
+
+  it('counts the owner with the members and names the owner without any email', async () => {
+    const out = await getSpaceInvitePreview('s1', 'stranger');
+
+    expect(out).toEqual({
+      name: 'Guild',
+      description: 'Plans',
+      ownerName: 'Olive',
+      memberCount: 3,
+      viewerIsMember: false,
+    });
+    expect(JSON.stringify(out)).not.toContain('@');
+  });
+
+  it.each([
+    ['the owner', 'owner1'],
+    ['a member', 'm2'],
+  ])('flags %s as already in the Space', async (_label, viewerId) => {
+    expect((await getSpaceInvitePreview('s1', viewerId))?.viewerIsMember).toBe(true);
+  });
+
+  it('falls back to the username when the owner has no display name', async () => {
+    userFindById.mockResolvedValue({ name: '', username: 'olive', email: 'olive@x.com' });
+    expect((await getSpaceInvitePreview('s1', 'x'))?.ownerName).toBe('olive');
+  });
+
+  it('returns null for a deleted Space', async () => {
+    findLiveById.mockResolvedValue(null);
+    expect(await getSpaceInvitePreview('s1', 'x')).toBeNull();
   });
 });

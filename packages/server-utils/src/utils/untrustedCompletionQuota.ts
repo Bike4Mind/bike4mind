@@ -8,7 +8,7 @@ import {
   TooManyRequestsError,
 } from '@bike4mind/common';
 import { adminSettingsRepository, cacheRepository, usageEventRepository, User } from '@bike4mind/database';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { resolveApiKeyTrust } from './apiKeyTrust';
 

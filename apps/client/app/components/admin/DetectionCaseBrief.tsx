@@ -15,7 +15,8 @@ import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, 
  * The deterministic case brief on the Detections page (built server-side by
  * packages/server-utils/src/security/detectionCaseBrief/caseBrief.ts): a chip and one line per row, and
  * a section at the top of the review dialog with the reasons, every account in the case and the
- * recommended verdict and next step. Recommendations only: nothing here acts on an account.
+ * recommended verdict and next step. Nothing here acts on an account; the review dialog may pass an
+ * `action` (DetectionCaseBriefAction.tsx) that does, behind its own dry run and confirmation.
  */
 
 export const CONCLUSION_DISPLAY: Record<DetectionCaseConclusion, { label: string; tone: AdminStatusTone }> = {
@@ -249,7 +250,9 @@ export const DetectionCaseBriefSection: React.FC<{
   brief: DetectionCaseBrief;
   accounts: ReadonlyMap<string, DetectionCaseAccountRow>;
   now: number;
-}> = ({ brief, accounts, now }) => {
+  /** Rendered under the recommendation when the admin can act on it from here. */
+  action?: React.ReactNode;
+}> = ({ brief, accounts, now, action }) => {
   const lines = brief.members.map(member => ({ member, account: accounts.get(member.userId) }));
   return (
     <Stack gap={1} data-testid="detection-case-brief">
@@ -285,9 +288,11 @@ export const DetectionCaseBriefSection: React.FC<{
       <Typography level="body-sm" sx={{ color: 'admin.ink' }} data-testid="detection-case-brief-recommendation">
         {recommendationText(brief)}
       </Typography>
+      {action}
       <Typography level="body-xs" sx={muted}>
-        A rules-based summary of the evidence; review before acting. Grading changes nothing on the accounts: suspend
-        from each user page. Suspending with an abuse reason also grades its open detections.
+        {action
+          ? 'A rules-based summary of the evidence; review before acting. Recording a verdict below changes nothing on the accounts.'
+          : 'A rules-based summary of the evidence; review before acting. Grading changes nothing on the accounts: suspend from each user page. Suspending with an abuse reason also grades its open detections.'}
       </Typography>
     </Stack>
   );

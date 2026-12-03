@@ -90,6 +90,7 @@ describe('toSpaceInviteLinkView', () => {
       toSpaceInviteLinkView({
         id: 'l1',
         token: 't1',
+        createdAt: new Date('2026-01-02T00:00:00Z'),
         remaining: 4,
         recipients: { accepted: ['a@x.com'] },
         allowedDomains: ['x.com'],
@@ -97,6 +98,7 @@ describe('toSpaceInviteLinkView', () => {
     ).toMatchObject({
       id: 'l1',
       link: 'https://app.test/share/t1',
+      createdAt: new Date('2026-01-02T00:00:00Z'),
       remaining: 4,
       accepted: 1,
       allowedDomains: ['x.com'],

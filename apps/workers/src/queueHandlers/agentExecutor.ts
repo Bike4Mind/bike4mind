@@ -94,7 +94,7 @@ import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteTool
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
-import { executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
@@ -395,11 +395,18 @@ const CONFIDENCE_GATE_FALLBACK = OrchestrationDefaultsSchema.parse({});
 // WebSocket `gate_response: stop` handler can share the same chat-history
 // write contract - both code paths produce identical Quest docs.
 
-/** The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is off. */
-function resolveRunFollowedLakeIds(userId: string, logger: Logger): Promise<string[] | undefined> {
+/**
+ * The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is
+ * off or when the run's public lake scope is `all` (executionPublicLakeScope).
+ */
+export function resolveRunFollowedLakeIds(
+  run: Parameters<typeof executionPublicLakeScope>[0] & { userId: string },
+  logger: Logger
+): Promise<string[] | undefined> {
+  if (executionPublicLakeScope(run) === 'all') return Promise.resolve(undefined);
   return dataLakeService.resolveFollowedLakeIds(
     { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
-    userId,
+    run.userId,
     logger
   );
 }
@@ -1904,6 +1911,7 @@ async function runExecution(
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
+          ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
           query: info.task,
           model: visibleModelId(info.model),
           // Snapshot of the parent's lists: a Lambda-dispatched child rebuilds its tool gate
@@ -2188,6 +2196,7 @@ async function runExecution(
         scopeDeniedTools: execution.scopeDeniedTools,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
+        publicLakeScope: execution.publicLakeScope,
         approvedTools: approvedToolsForDispatch,
         deniedTools,
         spawnedByExecutionId: executionId,
@@ -2270,7 +2279,7 @@ async function runExecution(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
-      followedLakeIds: await resolveRunFollowedLakeIds(execution.userId, logger),
+      followedLakeIds: await resolveRunFollowedLakeIds(execution, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -4994,7 +5003,7 @@ async function processSubagentDispatch(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
-      followedLakeIds: await resolveRunFollowedLakeIds(child.userId, logger),
+      followedLakeIds: await resolveRunFollowedLakeIds(child, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
