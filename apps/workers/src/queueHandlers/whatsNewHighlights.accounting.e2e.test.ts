@@ -247,7 +247,7 @@ describe('highlights native receipt and accounting recovery', () => {
       reason: 'execution_identity_conflict',
     });
     expect(h.provider).toHaveBeenCalledOnce();
-    expect((await UsageEvent.findOne().lean())?.attribution.environment).toBe('test');
+    expect((await UsageEvent.findOne().lean())?.attribution?.environment).toBe('test');
   });
 
   it('rejects missing execution identity before provider calls', async () => {
