@@ -48,4 +48,16 @@ describe('runSignOut', () => {
     expect(existsSync(join(directory, VAULT_FILE_NAME))).toBe(false);
     expect(auth.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('deletes the stored sign-in when signing out throws', async () => {
+    const { auth, createAuth } = fakeAuth(async () => {
+      throw new Error('vault unreadable');
+    });
+    writeFileSync(join(directory, VAULT_FILE_NAME), '{}');
+    await expect(
+      runSignOut({ dataDirectory: directory, version: '1.0.0', logger: logger(), createAuth })
+    ).resolves.toBe(HOST_EXIT_CODES.failure);
+    expect(existsSync(join(directory, VAULT_FILE_NAME))).toBe(false);
+    expect(auth.dispose).toHaveBeenCalledTimes(1);
+  });
 });

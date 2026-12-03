@@ -333,8 +333,8 @@ ${activation(input)}phase installed
 }
 
 /**
- * Prunes every version but V and the running daemon's, for after an update has restarted the
- * daemon onto V (activation kept the old daemon's version while it ran). Prunes nothing when V is
+ * Prunes every version but V and any running daemon's, for after an update has activated V and
+ * stopped the old daemon (activation kept that daemon's version while it ran). Prunes nothing when V is
  * not installed, so a wrong `version` cannot leave the launcher without a build.
  */
 export function pruneScript(input: PruneScriptInput): string {

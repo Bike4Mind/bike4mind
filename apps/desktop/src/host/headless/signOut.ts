@@ -4,7 +4,7 @@ import { createHeadlessHostAuth, type HeadlessHostAuthOptions, VAULT_FILE_NAME }
 import { HOST_EXIT_CODES, type HostExitCode } from './exitCodes';
 import type { HostLogger } from './logging';
 
-/** Bounds the server-side logout, which is best effort; the stored sign-in is cleared either way. */
+/** Bounds the server-side logout, which is best effort; on timeout or error the vault file is deleted. */
 export const SIGN_OUT_TIMEOUT_MS = 10_000;
 
 export type SignOutOptions = {
@@ -52,6 +52,7 @@ export async function runSignOut(options: SignOutOptions): Promise<HostExitCode>
     return HOST_EXIT_CODES.ok;
   } catch (error) {
     logger.warn(`could not sign out: ${error instanceof Error ? error.message : String(error)}`);
+    await rm(join(dataDirectory, VAULT_FILE_NAME), { force: true });
     return HOST_EXIT_CODES.failure;
   } finally {
     clearTimeout(timer);
