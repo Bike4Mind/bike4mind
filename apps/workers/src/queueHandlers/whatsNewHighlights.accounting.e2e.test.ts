@@ -19,12 +19,13 @@ const h = vi.hoisted(() => ({
   slack: vi.fn(),
   notices: vi.fn(),
   notes: vi.fn(),
+  metrics: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/whatsNew/releaseNoteHighlights', async original => ({
   ...(await original<typeof import('@bike4mind/server-utils/whatsNew/releaseNoteHighlights')>()),
   loadHighlightsReleaseNotes: h.notes,
 }));
-vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitModalGenerationMetrics: async () => {} }));
+vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitModalGenerationMetrics: h.metrics }));
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({ decryptToken: () => 'test-token' }));
 vi.mock('@bike4mind/utils', async original => ({
   ...(await original<typeof import('@bike4mind/utils')>()),
@@ -103,13 +104,17 @@ beforeEach(async () => {
       },
     ],
   });
+  h.notices.mockReset().mockResolvedValue({ ok: true });
+  h.metrics.mockReset().mockResolvedValue(undefined);
   h.slack.mockReset().mockResolvedValue({ ok: true, ts: '1.2', channel: 'channel' });
   h.provider.mockReset().mockImplementation(async (...args: Parameters<ICompletionBackend['complete']>) => {
     await args[3](['Highlights content'], { inputTokens: 10, outputTokens: 4 });
   });
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ json: h.slack }))
+    vi.fn(async (_url, options) => ({
+      json: JSON.parse(options?.body as string).text === 'Highlights needs manual recovery' ? h.notices : h.slack,
+    }))
   );
   await Promise.all([Cache.deleteMany({}), PlatformAttempt.deleteMany({}), UsageEvent.deleteMany({})]);
 });
@@ -210,6 +215,8 @@ describe('highlights native receipt and accounting recovery', () => {
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.slack).not.toHaveBeenCalled();
     expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    expect(h.notices).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(0);
   });
 
   it.each([
@@ -489,7 +496,7 @@ describe('highlights native receipt and accounting recovery', () => {
   it.each([
     [{ kind: 'disabled' }, 'skipped'],
     [{ kind: 'ok', entries: [] }, 'no_modals'],
-  ])('settles known usage before respecting a new %s input skip on redelivery', async (notes, status) => {
+  ])('delivers saved paid output without re-querying changed %s inputs', async (notes, _status) => {
     vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('temporary ledger failure'));
     await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
     expect(h.slack).not.toHaveBeenCalled();
@@ -499,11 +506,12 @@ describe('highlights native receipt and accounting recovery', () => {
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.settings).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ $set: expect.objectContaining({ 'settingValue.lastStatus': status }) }),
+      expect.objectContaining({ $set: expect.objectContaining({ 'settingValue.lastStatus': 'success' }) }),
       expect.anything()
     );
     const requestBody = JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string);
-    expect(requestBody.text).not.toContain('Highlights content');
+    expect(requestBody.text).toContain('Highlights content');
+    expect(h.notes).toHaveBeenCalledTimes(1);
     expect(await cacheRepository.readDedup(key)).toMatchObject({ state: 'completed' });
   });
   it.each([false, true])(
@@ -572,5 +580,58 @@ describe('highlights native receipt and accounting recovery', () => {
     expect(h.slack).not.toHaveBeenCalled();
     await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
     expect(h.provider).toHaveBeenCalledOnce();
+  });
+});
+
+describe('highlights recovery notices', () => {
+  it.each([429, 503, 'network'])(
+    'reports uncertain %s failure once per job without inventing free usage',
+    async status => {
+      const failure = Object.assign(new Error('provider temporarily unavailable'), { status });
+      h.provider.mockRejectedValueOnce(failure);
+      await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved', cause: failure });
+      await Promise.allSettled([run(), run()]);
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(h.notices).toHaveBeenCalledOnce();
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await UsageEvent.countDocuments()).toBe(0);
+      expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+      expect(h.settings).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          $set: expect.objectContaining({ 'settingValue.lastStatus': 'failed' }),
+        }),
+        expect.anything()
+      );
+      expect(h.metrics).toHaveBeenCalledWith([expect.objectContaining({ name: 'HighlightsFailure' })]);
+      const notice = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([, options]) => JSON.parse(options?.body as string).text === 'Highlights needs manual recovery'
+        );
+      expect(notice?.[1]?.body).toContain('Run now creates a new request');
+      expect(notice?.[1]?.body).toContain('original accounting record still needs reconciliation');
+    }
+  );
+
+  it('keeps the original accounting error and still tries a notice when status and metrics both fail', async () => {
+    h.settings.mockRejectedValue(new Error('settings unavailable'));
+    h.metrics.mockRejectedValue(new Error('metrics unavailable'));
+    h.provider.mockRejectedValueOnce(new Error('provider unavailable'));
+    await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.settings).toHaveBeenCalled();
+    expect(h.metrics).toHaveBeenCalled();
+    expect(h.notices).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+  });
+
+  it('does not repeat a best-effort notice whose Slack acknowledgment failed', async () => {
+    h.notices.mockRejectedValueOnce(new Error('notice response lost'));
+    h.provider.mockRejectedValueOnce(new Error('provider unavailable'));
+    await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.notices).toHaveBeenCalledOnce();
+    expect(h.slack).not.toHaveBeenCalled();
   });
 });

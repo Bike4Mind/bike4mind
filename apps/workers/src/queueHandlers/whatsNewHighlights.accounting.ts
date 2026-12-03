@@ -5,6 +5,7 @@ import {
   PlatformAccounting,
   PlatformCompletionAccountingError,
   createPlatformAttribution,
+  platformEnvironmentForStage,
   createPlatformProviderCallId,
   type PlatformCompletionAccountingContext,
 } from '@bike4mind/services';
@@ -56,14 +57,7 @@ export function createHighlightsAccounting(
   const identity = createHash('sha256')
     .update(JSON.stringify([runtime.stage, payload.correlationId]))
     .digest('hex');
-  const environment =
-    runtime.stage === 'production' || runtime.stage === 'prod'
-      ? 'production'
-      : runtime.stage === 'dev' || runtime.stage === 'staging'
-        ? 'staging'
-        : runtime.stage === 'test'
-          ? 'test'
-          : 'development';
+  const environment = platformEnvironmentForStage(runtime.stage);
   return {
     accounting: new PlatformAccounting(platformAttemptRepository, usageEventRepository),
     attribution: createPlatformAttribution(
@@ -76,6 +70,21 @@ export function createHighlightsAccounting(
     ),
     persistenceReserveMs: HIGHLIGHTS_PERSISTENCE_RESERVE_MS,
   };
+}
+
+export async function claimHighlightsRecoveryNotice(
+  payload: WhatsNewHighlightsPayload,
+  runtime: HighlightsRuntime
+): Promise<boolean> {
+  const identity = createHash('sha256')
+    .update(JSON.stringify([runtime.stage, payload.correlationId]))
+    .digest('hex');
+  const claim = await cacheRepository.claimDedup(
+    `highlights-recovery-notice:${identity}`,
+    { claimedAt: new Date().toISOString() },
+    HIGHLIGHTS_RECEIPT_RETENTION_MS
+  );
+  return claim.claimed;
 }
 
 export class HighlightsRun {

@@ -36,6 +36,7 @@ import { apiKeyService, PlatformCompletionMeter, isPlatformCompletionAccountingE
 import { WhatsNewHighlightsPayloadSchema } from '@bike4mind/server-utils/whatsNew/whatsNewHighlights.types';
 import {
   HighlightsRun,
+  claimHighlightsRecoveryNotice,
   HIGHLIGHTS_MAX_RESPONSE_SIZE,
   type HighlightsResult,
   type HighlightsRuntime,
@@ -141,10 +142,6 @@ export async function runHighlightsJob(
   try {
     run = await HighlightsRun.acquire(payload, runtime);
     if (run.completed) return;
-    if (run.result && !(await loadHighlightsInput(payload, logger, run.result.queryRange))) {
-      await run.complete();
-      return;
-    }
     const result = run.result ?? (await processHighlightsGeneration(payload, logger, run));
     if (result) {
       await run.assertDeliverable();
@@ -175,20 +172,45 @@ export async function runHighlightsJob(
       correlationId,
     });
 
-    await updateSettingsStatus('failed', undefined, correlationId);
-
-    // Emit failure metric
-    await emitModalGenerationMetrics([
-      {
-        name: 'HighlightsFailure',
-        value: 1,
-        dimensions: {
-          environment,
-          errorType,
+    const failureReports = await Promise.allSettled([
+      updateSettingsStatus('failed', undefined, correlationId),
+      emitModalGenerationMetrics([
+        {
+          name: 'HighlightsFailure',
+          value: 1,
+          dimensions: { environment, errorType },
+          unit: StandardUnit.Count,
         },
-        unit: StandardUnit.Count,
-      },
+      ]),
     ]);
+    for (const result of failureReports) {
+      if (result.status === 'rejected') logger.warn('Could not report highlights failure', { error: result.reason });
+    }
+
+    if (
+      isPlatformCompletionAccountingError(error) &&
+      [
+        'manual_recovery_required',
+        'provider_usage_unresolved',
+        'invalid_provider_usage',
+        'unresolved_persistence_failed',
+      ].includes(error.reason)
+    ) {
+      try {
+        if (await claimHighlightsRecoveryNotice(payload, runtime)) {
+          await postHighlightsNotice(
+            payload,
+            'Highlights needs manual recovery',
+            'This request cannot safely retry generation automatically. Ask an operator to review its provider usage. ' +
+              'After confirming another paid attempt is acceptable, use Run now in the highlights settings with the original date range. ' +
+              'Run now creates a new request; replaying this queued request keeps it paused. The original accounting record still needs reconciliation.',
+            logger
+          );
+        }
+      } catch (noticeError) {
+        logger.warn('Could not reserve highlights recovery notice', { error: noticeError });
+      }
+    }
 
     if (error instanceof UnsupportedHighlightsTransportError) {
       await postHighlightsNotice(

@@ -570,7 +570,8 @@ describe('whatsNewHighlights queue handler', () => {
       reason: 'provider_usage_unresolved',
     });
     expect(complete).toHaveBeenCalledOnce();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe('Highlights needs manual recovery');
     expect(lastStatusUpdate()?.['settingValue.lastStatus']).toBe('failed');
   });
 
