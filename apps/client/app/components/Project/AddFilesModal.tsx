@@ -177,7 +177,7 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
       isLoadingMore={isFetchingNextPage}
       value={value}
       emptyResultMessage={t('projects.modals.files.no_files')}
-      renderEmpty={renderEmpty}
+      renderEmpty={search ? undefined : renderEmpty}
     />
   );
 };
