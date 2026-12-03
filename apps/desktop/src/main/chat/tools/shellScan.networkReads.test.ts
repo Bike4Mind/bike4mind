@@ -115,6 +115,15 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
     });
   });
 
+  describe('git network reads in loops', () => {
+    it.each([
+      `for b in main dev; do git ls-remote --heads origin $b; done`,
+      `for n in 1 2; do git fetch -q origin "pull/$n/head"; done`,
+    ])('follows a git fetch or ls-remote over literal words: %s', async command => {
+      expect(await decide(command)).toEqual({ auto: true, full: true });
+    });
+  });
+
   describe('jq filters in GitHub reads', () => {
     it.each([
       `for n in 1 2; do echo "== #$n"; gh api repos/o/r/pulls/$n/reviews --jq '[.[] | select(.user.login=="someone") | {state}] | last'; done`,
