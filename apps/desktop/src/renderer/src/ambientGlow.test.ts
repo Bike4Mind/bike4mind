@@ -24,7 +24,7 @@ describe('the ambient glow preference', () => {
 
   afterEach(() => {
     localStorage.removeItem(STORAGE_KEY);
-    useAmbientGlowPreference.setState({ enabled: true });
+    useAmbientGlowPreference.setState({ enabled: true, promptSeen: false });
   });
 
   it('is on by default', () => {
@@ -34,6 +34,12 @@ describe('the ambient glow preference', () => {
   it('remembers turning it off', () => {
     useAmbientGlowPreference.getState().setEnabled(false);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ state: { enabled: false } });
+  });
+
+  it('remembers that the one-time prompt was answered', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { enabled: true, promptSeen: true }, version: 0 }));
+    await useAmbientGlowPreference.persist.rehydrate();
+    expect(useAmbientGlowPreference.getState().promptSeen).toBe(true);
   });
 
   it('restores a saved choice and ignores a malformed one', async () => {

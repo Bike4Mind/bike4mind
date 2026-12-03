@@ -44,6 +44,7 @@ import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
 import { registerLocalUsage, registerUsage } from './usage';
+import { registerAmbientGlowAnalytics } from './appearance/ambientGlowAnalytics';
 import { registerAttention } from './attention';
 import { appWindows } from './windows';
 import { registerOrchestrateMini } from './orchestrateMini';
@@ -213,6 +214,7 @@ void app.whenReady().then(async () => {
   });
   registerAccount(auth);
   registerUsage(auth);
+  registerAmbientGlowAnalytics(auth);
   const {
     service: chat,
     background,

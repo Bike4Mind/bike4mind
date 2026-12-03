@@ -854,7 +854,7 @@ function useSettingsEntries(
 ): { entries: ConfigEntry[]; appVersion: string } {
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
   const glowEnabled = useAmbientGlowPreference(state => state.enabled);
-  const setAmbientGlow = useAmbientGlowPreference(state => state.setEnabled);
+  const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -885,7 +885,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
-    ambientGlowEntry(glowEnabled, setAmbientGlow),
+    ambientGlowEntry(glowEnabled, enabled => chooseAmbientGlow(enabled, 'settings')),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),

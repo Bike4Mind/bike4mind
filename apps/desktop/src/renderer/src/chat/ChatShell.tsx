@@ -62,6 +62,7 @@ import { BlankChat, BlankChatGreeting } from './BlankChat';
 import { SkillMarketPanel } from './SkillMarketPanel';
 import { BackgroundTaskChip, BackgroundTaskPanel } from './BackgroundTaskPanel';
 import { readPanelFlag, spawnedSessions, writePanelFlag } from './backgroundTasks';
+import { AmbientGlowPrompt } from './AmbientGlowPrompt';
 import { BrowserPane } from './BrowserPane';
 import { SimulatorPane } from './SimulatorPane';
 import { ModelPane, type PartEditTurn } from './ModelPane';
@@ -3200,6 +3201,7 @@ export function ChatShell({
           agentTurn={turnOpen}
         />
       )}
+      {screen === 'conversation' && <AmbientGlowPrompt />}
     </Box>
   );
 }
