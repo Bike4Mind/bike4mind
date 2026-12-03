@@ -86,6 +86,8 @@ import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './m
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
 import type { ShareDirectoryResult } from './directoryRequest';
 import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pullRequest';
+import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
+import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
@@ -575,12 +577,17 @@ export const IPC_CHANNELS = {
   /** The Settings auto-fix attempt budget; main validates it, see @shared/autoFixSetting. */
   prGetAutoFixAttempts: 'pr:get-auto-fix-attempts',
   prSetAutoFixAttempts: 'pr:set-auto-fix-attempts',
+  /** The Settings defaults a newly bound PR's automations start from; see @shared/prAutomationDefaults. */
+  prGetAutomationDefaults: 'pr:get-automation-defaults',
+  prSetAutomationDefault: 'pr:set-automation-default',
   /** main -> renderer push; one conversation's bar changed. */
   prStateChanged: 'pr:state-changed',
   /** The sidebar's PR icons. The read is of stored state only and never reaches GitHub. */
   prGetSummaries: 'pr:get-summaries',
   /** main -> renderer push; one conversation's sidebar PR icon changed. */
   prSummaryChanged: 'pr:summary-changed',
+  prGetReviews: 'pr:get-reviews',
+  prReviewChanged: 'pr:review-changed',
   /** The user's sidebar sections. Every change answers with the whole state. */
   sidebarGetSections: 'sidebar:get-sections',
   sidebarCreateSection: 'sidebar:create-section',
@@ -1477,10 +1484,16 @@ export interface DesktopApi {
     getAutoFixAttempts(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setAutoFixAttempts(attempts: number): Promise<number>;
+    getAutomationDefaults(): Promise<PrAutomationDefaults>;
+    /** Answers with every default as saved. */
+    setAutomationDefault(option: PrDefaultKey, enabled: boolean): Promise<PrAutomationDefaults>;
     onStateChanged(listener: (state: PrBarState) => void): () => void;
     /** Every conversation's PR icon for the sidebar, from what main already knows. */
     getSummaries(): Promise<PrSummaryEvent[]>;
     onSummaryChanged(listener: (event: PrSummaryEvent) => void): () => void;
+    /** Every review sub-session's record (see shared/reviewStatus), from what main already knows. */
+    getReviews(): Promise<ReviewRecordEvent[]>;
+    onReviewChanged(listener: (event: ReviewRecordEvent) => void): () => void;
   };
   /**
    * The user's own terminals. Reached from the terminal panel and from nowhere else; the agent

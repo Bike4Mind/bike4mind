@@ -7,24 +7,13 @@
 # {$B4M_DOMAIN} is read from the container environment (compose.caddy.yaml sets
 # it from B4M_DOMAIN in .env.selfhost). Caddy provisions and renews a TLS
 # certificate for that name automatically (Let's Encrypt, with ZeroSSL as a
-# fallback) and redirects http -> https for you. To receive certificate-expiry
-# notices, add a global options block above the site: `{ email you@example.com }`.
+# fallback) and redirects http -> https for you. To set an ACME contact,
+# add a global options block above the site: `{ email you@example.com }`.
 
 {$B4M_DOMAIN} {
 	# --- Realtime WebSocket gateway ------------------------------------------
-	# The browser opens the realtime socket at:  wss://{$B4M_DOMAIN}/ws?token=...
-	# so WEBSOCKET_URL in .env.selfhost MUST be:  wss://<your-domain>/ws
-	# (see selfhost/env-additions.txt). The client (react-use-websocket) uses WEBSOCKET_URL
-	# verbatim and only appends "?token=<accessToken>", so whatever path you put
-	# in WEBSOCKET_URL is exactly the path the browser connects to - hence the
-	# dedicated /ws path routed here to the ws gateway.
-	#
-	# The self-host ws gateway (selfhost/ws-gateway/gateway.mjs) starts its
-	# WebSocketServer with NO path filter, so it accepts the upgrade on /ws as-is
-	# and reads the token from the query string. No path rewrite is needed here,
-	# and NO app-side change is required. Caddy detects the "Upgrade: websocket"
-	# header and transparently proxies the upgraded connection - unlike nginx it
-	# needs no explicit Connection/Upgrade header plumbing.
+	# Set WEBSOCKET_URL=wss://<your-domain>/ws. The gateway reads the
+	# browser's ticket from the query string. Preserve the path and query.
 	@ws path /ws /ws/*
 	# handle blocks are mutually exclusive and ordered, so /ws is routed to the ws
 	# gateway before the app catch-all below. A bare "reverse_proxy @ws" plus a

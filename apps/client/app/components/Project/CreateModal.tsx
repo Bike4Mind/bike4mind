@@ -181,9 +181,18 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
                 <Stack className="create-project-add-section" gap={2}>
                   <Box className="create-project-add-container">
                     <FormLabel className="create-project-add-label" sx={{ mb: 1, display: 'block' }}>
-                      Add Files and Sessions
+                      Add Files and Notebooks
                     </FormLabel>
-                    <Stack className="create-project-add-buttons" direction="row" gap={2}>
+                    {/* Each trigger keeps its 160px minimum, so the pair stacks full-width on a phone
+                        instead of overflowing the dialog, and shares the row when both fit. */}
+                    <Stack
+                      className="create-project-add-buttons"
+                      direction="row"
+                      gap={2}
+                      flexWrap="wrap"
+                      useFlexGap
+                      sx={{ '& > .generic-add-items-modal-trigger': { flex: '1 1 160px' } }}
+                    >
                       <ProjectAddFilesModal
                         projectId=""
                         onAdd={fileIds => setSelectedFiles(fileIds)}

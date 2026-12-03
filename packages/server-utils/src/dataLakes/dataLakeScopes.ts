@@ -7,7 +7,11 @@ import {
   DATA_LAKE_WRITE_TOOL_NAMES,
   type IDataLakeRepository,
 } from '@bike4mind/common';
-import { dataLakeService } from '@bike4mind/services';
+import { extractDataLakeMetaTags } from '@bike4mind/services/dataLakeService/authorizeLakeWrite';
+import {
+  findPrefixArmChanges,
+  loadPrefixArmCandidateLakes,
+} from '@bike4mind/services/dataLakeService/prefixArmMembership';
 import type { ApiKeyInfo } from '../cli/auth';
 import { requestTurnAuth, type TurnAuth } from '../auth/turnAuth';
 import { adminRoleWithheldFor } from '../auth/apiKeyAdminScope';
@@ -158,7 +162,7 @@ export async function assertDataLakeTagWriteScope(
   tagNames: readonly unknown[],
   newFile?: { userId: string; db: { dataLakes: Pick<IDataLakeRepository, 'find'> } }
 ): Promise<void> {
-  if (dataLakeService.extractDataLakeMetaTags(tagNames).length > 0) {
+  if (extractDataLakeMetaTags(tagNames).length > 0) {
     assertDataLakeWriteScope(req);
     return;
   }
@@ -171,9 +175,9 @@ export async function assertDataLakeTagWriteScope(
   // Every usable fileTagPrefix ends in ':' (normalizeTagPrefix), so a colon-free tag set cannot
   // satisfy any prefix arm - skip the candidate-lake query for the common case.
   if (!stringTagNames.some(name => name.includes(':'))) return;
-  const candidateLakes = await dataLakeService.loadPrefixArmCandidateLakes([newFile.userId], { db: newFile.db });
+  const candidateLakes = await loadPrefixArmCandidateLakes([newFile.userId], { db: newFile.db });
   if (candidateLakes.length === 0) return;
-  const { joins } = await dataLakeService.findPrefixArmChanges(
+  const { joins } = await findPrefixArmChanges(
     { fileOwnerUserId: newFile.userId, currentTagNames: [], resultingTagNames: stringTagNames },
     { db: newFile.db, candidateLakes }
   );

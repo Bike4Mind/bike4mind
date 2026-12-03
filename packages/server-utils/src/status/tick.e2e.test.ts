@@ -113,6 +113,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   chatCompletionBaseUrl: null,
   wsGatewayHealthUrl: null,
   external: null,
+  mail: null,
   latestIntegrationHealth: async () => null,
 });
 

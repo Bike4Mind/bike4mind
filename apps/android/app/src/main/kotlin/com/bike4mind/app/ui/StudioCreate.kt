@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import com.bike4mind.app.R
+import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.studio.AudioSupport
 import com.bike4mind.kit.studio.DurationRule
 import com.bike4mind.kit.studio.GenerationFailure
@@ -79,6 +80,7 @@ import com.bike4mind.kit.studio.ParamKey
 import com.bike4mind.kit.studio.ParamValue
 import com.bike4mind.kit.studio.ParamsNote
 import com.bike4mind.kit.studio.StudioCreateState
+import com.bike4mind.kit.studio.StudioInput
 import com.bike4mind.kit.studio.StudioSubmitError
 import com.bike4mind.kit.studio.TrackedGeneration
 import kotlin.math.roundToInt
@@ -99,6 +101,9 @@ internal fun StudioCreateBar(
     onSubmit: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onRemoveInput: (StudioInput) -> Unit = {},
+    photo: @Composable (() -> Unit)? = null,
+    inputThumbnail: suspend (MediaItem) -> Bitmap? = { null },
 ) {
     Surface(tonalElevation = BAR_ELEVATION, modifier = modifier.testTag("studio-create")) {
         Column(
@@ -152,9 +157,13 @@ internal fun StudioCreateBar(
             state.error?.let {
                 Text(submitErrorMessage(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("studio-create-error"))
             }
+            if (state.videoInputs.isNotEmpty()) {
+                StudioInputChips(state.videoInputs, state.inputIssue, onRemoveInput, thumbnail = inputThumbnail)
+            }
             // Trimmed, as canSubmit counts it.
             val promptLength = state.prompt.trim().length
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                photo?.invoke()
                 OutlinedTextField(
                     value = state.prompt,
                     onValueChange = onPrompt,
@@ -550,7 +559,7 @@ internal fun failureMessage(failure: GenerationFailure): String = stringResource
 )
 
 @Composable
-private fun submitErrorMessage(error: StudioSubmitError): String = when (error) {
+internal fun submitErrorMessage(error: StudioSubmitError): String = when (error) {
     is StudioSubmitError.Refused -> failureMessage(error.failure)
     is StudioSubmitError.Rejected -> error.message
     is StudioSubmitError.Load -> errorMessage(error.error)

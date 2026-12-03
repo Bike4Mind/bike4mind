@@ -11,6 +11,7 @@ import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
+import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
 import { useAgentSoundEvents } from './soundEvents';
@@ -282,6 +283,10 @@ export function OrchestratorStage({
     if (!prAgent) setPrAgentId(null);
   }, [prAgent]);
   useEffect(() => setPrAgentId(null), [rootId]);
+  // The shell passes a fresh arrow each render; a stable context value keeps every PR chip from re-rendering.
+  const prLinkRef = useRef(onOpenPrLink);
+  prLinkRef.current = onOpenPrLink;
+  const openPrLink = useCallback((sessionId: string, url: string) => prLinkRef.current?.(sessionId, url), []);
   const openPr = (id: string) => {
     if (!presenting && agents.some(agent => agent.id === id && agent.pr)) setPrAgentId(id);
   };
@@ -555,7 +560,7 @@ export function OrchestratorStage({
     />
   );
 
-  return (
+  const stage = (
     <Box
       data-testid="orchestrator-stage"
       data-agent-details-open={hasSelection && !settled ? 'true' : undefined}
@@ -809,6 +814,9 @@ export function OrchestratorStage({
         />
       )}
     </Box>
+  );
+  return (
+    <AgentPrLinkContext.Provider value={onOpenPrLink ? openPrLink : undefined}>{stage}</AgentPrLinkContext.Provider>
   );
 }
 

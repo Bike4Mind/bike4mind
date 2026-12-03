@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly MAX_ATTEMPTS=3
+readonly MAX_ATTEMPTS=4
 readonly RETRY_DELAY_SECONDS=5
 # A provider download from GitHub releases can stall without ever failing, which would hold the job
-# until its own timeout; bounding each attempt turns a stall into a retry. Overridable for tests.
-readonly ATTEMPT_TIMEOUT_SECONDS="${SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS:-300}"
+# until its own timeout; bounding each attempt turns a stall into a retry. An attempt that works
+# takes about 10 seconds, so the bound stays short. Overridable for tests.
+readonly ATTEMPT_TIMEOUT_SECONDS="${SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS:-60}"
 
 bounded=()
 if command -v timeout >/dev/null 2>&1; then

@@ -1,3 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { z } from 'zod';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -20,7 +23,7 @@ import { groupRepository } from '@bike4mind/database/social';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
-import { assertDataLakeShareScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import { assertDataLakeShareScope, DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { clearDeletedOrganizationReferences } from '@bike4mind/server-utils/organizations/clearDeletedOrganizationReferences';
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
@@ -130,9 +133,21 @@ const resolvedStorageOverride = (organization: Parameters<typeof resolveOrganiza
   return resolved.source === 'override' ? resolved.limitMb : null;
 };
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ...DATA_LAKE_SHARE_SCOPES, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
+      if (refuseExchangeKey(req, res)) return;
+      assertApiKeyScope(
+        req,
+        [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+        'This API key cannot read organizations; me:read is required',
+        {
+          grandfatherLegacyKeys: true,
+        }
+      );
       const orgId = req.query.id!;
 
       const organization = await organizationService.get(
@@ -154,6 +169,10 @@ const handler = baseApi()
   )
   .put(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
+      if (refuseExchangeKey(req, res)) return;
+      assertApiKeyScope(req, [ApiKeyScope.ADMIN], 'This API key cannot update organizations; admin:* is required', {
+        grandfatherLegacyKeys: true,
+      });
       const orgId = req.query.id;
       if (typeof orgId !== 'string' || !orgId) {
         throw new BadRequestError('Invalid organization id');
@@ -228,6 +247,7 @@ const handler = baseApi()
     })
   )
   .delete<Request<unknown, unknown, unknown, { id: string }>>(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     // In-handler so GET and PUT keep their scope behaviour: deleting the org lapses members' lake
     // grants and can hand lakes to the billing owner. No-ops for a session caller.
     assertDataLakeShareScope(req);

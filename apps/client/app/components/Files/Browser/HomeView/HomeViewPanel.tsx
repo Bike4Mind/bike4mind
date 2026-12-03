@@ -5,9 +5,7 @@ import { FieldTooltip } from '@client/app/components/help';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import FolderIcon from '@mui/icons-material/Folder';
-import { FC, useMemo, useState } from 'react';
-import BugReportIcon from '@mui/icons-material/BugReport';
-import { IconButton, Textarea } from '@mui/joy';
+import { FC, useMemo } from 'react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { getFileIcon } from '../Item';
@@ -21,7 +19,6 @@ interface HomeViewPanelProps {
   selectedIds: Set<string>;
   recentFiles: IFabFileDocument[];
   isLoadingRecent: boolean;
-  recentTotal?: number;
 }
 
 interface WorkspaceRow {
@@ -76,7 +73,6 @@ const HomeViewPanel: FC<HomeViewPanelProps> = ({
   selectedIds,
   recentFiles,
   isLoadingRecent,
-  recentTotal,
 }) => {
   const { data: tagCountsData, isLoading: isLoadingTags } = useGetTagCounts();
 
@@ -86,32 +82,6 @@ const HomeViewPanel: FC<HomeViewPanelProps> = ({
   );
   const visibleWorkspaces = workspaces.slice(0, 6);
   const overflowCount = workspaces.length - 6;
-  const [showDebug, setShowDebug] = useState(false);
-
-  const debugDump = useMemo(() => {
-    if (!showDebug || !tagCountsData) return '';
-    const totalSearchFiles = recentTotal ?? '?';
-    const nsCounts = tagCountsData.namespaceCounts;
-    const tagCounts = tagCountsData.workspaceTagCounts;
-
-    const lines: string[] = [
-      `Total Files (from search): ${totalSearchFiles}`,
-      '',
-      '=== Namespace Counts (unique files per namespace) ===',
-      ...nsCounts.map(ns => `  ${ns.namespace}: ${ns.fileCount}`),
-      '',
-      '=== Workspace Rows (after buildWorkspaces) ===',
-      ...workspaces.map(
-        ws =>
-          `  ${ws.namespace}: totalCount=${ws.totalCount}, children=[${ws.children.map(c => `${c.segment}(${c.count})`).join(', ')}]`
-      ),
-      '',
-      `=== Raw Tag Counts, WORKSPACES scope (${tagCounts.length} tags) ===`,
-      ...tagCounts.slice(0, 30).map(tc => `  ${tc.tag}: ${tc.count}`),
-      tagCounts.length > 30 ? `  ... and ${tagCounts.length - 30} more` : '',
-    ];
-    return lines.join('\n');
-  }, [showDebug, tagCountsData, recentTotal, workspaces]);
 
   if (isLoadingRecent || isLoadingTags) {
     return (
@@ -164,7 +134,7 @@ const HomeViewPanel: FC<HomeViewPanelProps> = ({
       {/* Section 2: Workspaces */}
       {visibleWorkspaces.length > 0 && (
         <Stack gap={1.5}>
-          <Stack direction="row" alignItems="center" gap={0.5}>
+          <Stack data-testid="home-view-workspaces-heading" direction="row" alignItems="center" gap={0.5}>
             <Typography
               level="body-xs"
               sx={{
@@ -182,25 +152,7 @@ const HomeViewPanel: FC<HomeViewPanelProps> = ({
               content='Each workspace groups files by their tag namespace (e.g. "opti:"). The number next to each workspace is the count of unique files tagged in that namespace. A file can belong to multiple workspaces if it has tags from different namespaces. The sub-labels (e.g. "solver (194)") show tag assignment counts within that namespace — these can be higher because a single file often carries several related tags.'
               placement="bottom-start"
             />
-            <IconButton
-              size="sm"
-              variant="plain"
-              color="neutral"
-              onClick={() => setShowDebug(prev => !prev)}
-              sx={{ opacity: 0.3, '&:hover': { opacity: 0.8 }, minWidth: 24, minHeight: 24, p: 0.25 }}
-            >
-              <BugReportIcon sx={{ fontSize: 14 }} />
-            </IconButton>
           </Stack>
-          {showDebug && (
-            <Textarea
-              readOnly
-              value={debugDump}
-              minRows={8}
-              maxRows={20}
-              sx={{ fontFamily: 'monospace', fontSize: '11px', bgcolor: 'background.level1' }}
-            />
-          )}
           <List
             sx={{
               '--ListItem-paddingY': '0px',

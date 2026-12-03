@@ -2,6 +2,7 @@ import type { PlanProgress } from '@bike4mind/common';
 import { z } from 'zod';
 import { isStoppableState, type AgentState } from './agentState';
 import { PR_ATTENTIONS } from './prAttention';
+import { REVIEW_STATUS_KINDS } from './reviewStatus';
 import { MAX_LABEL_CHARS, MAX_OPTIONS, MAX_OTHER_CHARS } from './questions';
 import { QUICK_SUMMARY_MAX } from './watch';
 
@@ -77,6 +78,17 @@ const viewAgentSchema = z.strictObject({
       attention: z.enum(PR_ATTENTIONS).optional(),
       behind: z.boolean().optional(),
       autoMerge: z.boolean().optional(),
+      stale: z.boolean().optional(),
+    })
+    .optional(),
+  /** A review sub-session's outcome on GitHub (shared/reviewStatus), so every view draws the same seal. */
+  review: z
+    .strictObject({
+      kind: z.enum(REVIEW_STATUS_KINDS),
+      number: z.number().int().positive(),
+      /** `owner/repo`. */
+      repo: z.string(),
+      /** The PR moved past the commit the review was made on. */
       stale: z.boolean().optional(),
     })
     .optional(),

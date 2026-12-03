@@ -28,13 +28,18 @@ const {
   transaction: vi.fn(async <T>(callback: () => Promise<T>): Promise<T> => callback()),
 }));
 vi.mock('@bike4mind/database', () => ({
-  cacheRepository: {},
   pendingCreditHoldRepository: { record, claim, markSettledAndRead, findSettlement, addRunClaimCredits },
   completionRunRepository: { claimBudget, releaseClaim },
   withTransaction: transaction,
   userRepository: { findById: findUser },
-  newAccountSpendCapAdapters: { name: 'spend-cap-adapters' },
   warmExchangeAttribution: warm,
+}));
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({
+  completionRunRepository: { claimBudget, releaseClaim },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
+  newAccountSpendCapAdapters: { name: 'spend-cap-adapters' },
 }));
 vi.mock('@bike4mind/services', () => ({
   creditService: {

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { InviteType, IFabFileDocument, ISessionDocument, MAX_BULK_ITEMS } from '@bike4mind/common';
 import {
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   apiPost: vi.fn(),
   apiGet: vi.fn(),
+  getUser: vi.fn(),
   currentUser: { id: 'u1', email: 'me@test.com', username: 'me' } as {
     id: string;
     email: string;
@@ -45,6 +47,8 @@ vi.mock('@client/app/hooks/data/invites', () => ({
 }));
 vi.mock('@client/app/hooks/data/user', () => ({
   useUserRevokeSharing: () => ({ mutate: vi.fn() }),
+  useGetUser: (id: string) => ({ data: mocks.getUser(id), isFetching: false }),
+  userQueryKey: (id: string) => ['users', id],
 }));
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
   useCopyToClipboard: () => ({ copied: false, handleCopyToClipboard: vi.fn() }),
@@ -61,8 +65,18 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const TestWrapper = ({ children }: { children: React.ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+const createQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+const TestWrapper = ({
+  children,
+  queryClient = createQueryClient(),
+}: {
+  children: React.ReactNode;
+  queryClient?: QueryClient;
+}) => (
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const renderModal = (files?: IFabFileDocument[], ownerId = 'u1') =>
@@ -446,6 +460,60 @@ describe('ShareModal - By Users tab', () => {
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledTimes(1));
     expect(mocks.toast.error.mock.calls[0][0]).toMatch(/^Slow down\. Shared 0 of 101 files\./);
     expect(mocks.batchShare).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ShareModal - Shared To list', () => {
+  // GET /api/users/:id withholds email from a non-admin viewer: this is the public profile shape.
+  const publicProfile = { id: 'u2', username: 'recipient-b', name: 'Bee' };
+
+  const renderWithRecipient = async (queryClient = createQueryClient()) => {
+    render(
+      <TestWrapper queryClient={queryClient}>
+        <ShareDocumentModal
+          id="notebook-1"
+          name="My Notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          users={[{ userId: 'u2', permissions: [] }]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+    await setupUser().click(screen.getByText('By Users'));
+  };
+
+  beforeEach(() => {
+    mocks.getUser.mockReset();
+    mocks.confirm.mockReset();
+  });
+
+  it('labels a recipient whose email the owner cannot see', async () => {
+    mocks.getUser.mockReturnValue(publicProfile);
+    await renderWithRecipient();
+
+    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('recipient-b');
+  });
+
+  it('labels a recipient that cannot be loaded as an unknown user', async () => {
+    mocks.getUser.mockReturnValue(undefined);
+    await renderWithRecipient();
+
+    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('Unknown user');
+  });
+
+  it('names the recipient in the revoke confirmation', async () => {
+    mocks.getUser.mockReturnValue(publicProfile);
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(['users', 'u2'], publicProfile);
+    await renderWithRecipient(queryClient);
+
+    fireEvent.click(screen.getByTestId('share-modal-recipient-revoke-btn'));
+
+    expect(mocks.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Are you sure you want to revoke sharing for recipient-b?' })
+    );
   });
 });
 
