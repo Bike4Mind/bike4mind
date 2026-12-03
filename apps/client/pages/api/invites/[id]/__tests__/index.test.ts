@@ -170,7 +170,7 @@ describe('GET /api/invites/[id] - recipient email strip', () => {
     getInviteDetails.mockResolvedValue({ id: 'inv-1', type: 'Session', name: 'Plan', username: 'anna-x' });
     inviterNameOf.mockResolvedValue('Anna Owner');
     const { req, res } = createMocks({ method: 'GET', query: { id: VALID_INVITE_ID } });
-    (req as any).user = { id: 'u1', email: 'me@x.com' };
+    Object.assign(req, { user: { id: 'u1', email: 'me@x.com' } });
     await mockRefs.getHandler!(req, res);
 
     expect(inviterNameOf).toHaveBeenCalledWith(expect.objectContaining({ inviterId: 'm1' }));
