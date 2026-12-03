@@ -374,8 +374,7 @@ async function processHighlightsGeneration(
   logger.log('Calling LLM for highlights generation...');
 
   let responseText = '';
-  let receiptError: unknown;
-  let receiptFailed = false;
+  let artifactSave: Promise<{ ok: true } | { ok: false; error: unknown }> | undefined;
   run.refreshProviderDeadline();
   async function completeForAccounting(...parameters: Parameters<ICompletionBackend['complete']>): Promise<void> {
     let usage: CompletionInfo | undefined;
@@ -451,32 +450,42 @@ async function processHighlightsGeneration(
     }
     if (usage) await parameters[3]([], structuredClone(usage));
     if (failed) throw failure;
-    try {
-      await run.saveGenerated({
+    artifactSave = run
+      .saveGenerated({
         text: responseText,
         dateRange,
         queryRange,
         attachMarkdownFile: config?.attachMarkdownFile !== false,
         releaseNotesProcessed: modals.length,
-      });
-    } catch (error) {
-      receiptFailed = true;
-      receiptError = error;
-    }
+      })
+      .then(
+        () => ({ ok: true as const }),
+        error => ({ ok: false as const, error })
+      );
   }
   const normalizedBackend = Object.assign(Object.create(llm) as ICompletionBackend, {
     complete: completeForAccounting,
   });
   const meter = new PlatformCompletionMeter(run.context);
-  await meter.complete(
-    normalizedBackend,
-    modelInfo,
-    [{ role: 'user', content: prompt }],
-    { temperature: 0.7, maxTokens: 4000 },
-    async () => {},
-    run.callKey
-  );
-  if (receiptFailed) throw receiptError;
+  let meterFailed = false;
+  let meterError: unknown;
+  try {
+    await meter.complete(
+      normalizedBackend,
+      modelInfo,
+      [{ role: 'user', content: prompt }],
+      { temperature: 0.7, maxTokens: 4000 },
+      async () => {},
+      run.callKey
+    );
+  } catch (error) {
+    meterFailed = true;
+    meterError = error;
+  }
+  const saved = artifactSave ? await artifactSave : undefined;
+  if (meterFailed) throw meterError;
+  if (!saved) throw new Error('Highlights provider result was not persisted');
+  if (!saved.ok) throw saved.error;
 
   logger.log('LLM generation successful', {
     responseLength: responseText.length,

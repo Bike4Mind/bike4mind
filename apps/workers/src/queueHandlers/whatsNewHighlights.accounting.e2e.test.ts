@@ -506,4 +506,71 @@ describe('highlights native receipt and accounting recovery', () => {
     expect(requestBody.text).not.toContain('Highlights content');
     expect(await cacheRepository.readDedup(key)).toMatchObject({ state: 'completed' });
   });
+  it.each([false, true])(
+    'joins slow output persistence outside the provider deadline (ledger failure: %s)',
+    async ledgerFailure => {
+      const schedule = globalThis.setTimeout.bind(globalThis);
+      // Accelerate only the provider deadline; keep Mongo's timers real.
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation((handler, delay, ...args) =>
+        schedule(handler, delay !== undefined && delay >= 119000 && delay <= 120000 ? 5 : delay, ...args)
+      );
+      const update = cacheRepository.casUpdateDedup.bind(cacheRepository);
+      let held = false;
+      vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
+        if (!held && args[3].result && args[3].state === 'running') {
+          held = true;
+          await new Promise<void>(resolve => schedule(resolve, 30));
+        }
+        return update(...args);
+      });
+      if (ledgerFailure) {
+        vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('temporary ledger failure'));
+        await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
+        expect(await cacheRepository.readDedup(key)).toMatchObject({
+          state: 'retryable',
+          result: { text: 'Highlights content' },
+        });
+        expect(h.slack).not.toHaveBeenCalled();
+        await run();
+      } else {
+        await run();
+      }
+      expect(held).toBe(true);
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(h.slack).toHaveBeenCalledOnce();
+      expect(await UsageEvent.findOne().lean()).toMatchObject({
+        status: 'ok',
+        providerInputTokens: 10,
+        providerOutputTokens: 4,
+      });
+      expect(await cacheRepository.readDedup(key)).toMatchObject({ state: 'completed' });
+    }
+  );
+
+  it('preserves the financial error when output persistence also fails', async () => {
+    vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('ledger failure'));
+    vi.spyOn(cacheRepository, 'casUpdateDedup').mockRejectedValueOnce(new Error('output receipt failure'));
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).not.toHaveBeenCalled();
+    expect(await PlatformAttempt.countDocuments({ state: 'usage_known' })).toBe(1);
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).toHaveBeenCalledOnce();
+  });
+  it('does not retain partial text from a provider error as reusable output', async () => {
+    h.provider.mockImplementationOnce(async (...args: Parameters<ICompletionBackend['complete']>) => {
+      await args[3](['Partial content'], { inputTokens: 10, outputTokens: 1 });
+      throw new Error('provider failed after partial output');
+    });
+    await expect(run()).rejects.toThrow('provider failed after partial output');
+    expect(await UsageEvent.findOne().lean()).toMatchObject({
+      status: 'error',
+      providerInputTokens: 10,
+      providerOutputTokens: 1,
+    });
+    expect(await cacheRepository.readDedup(key)).not.toHaveProperty('result');
+    expect(h.slack).not.toHaveBeenCalled();
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).toHaveBeenCalledOnce();
+  });
 });
