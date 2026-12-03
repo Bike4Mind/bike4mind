@@ -48,6 +48,8 @@ export const PROJECT_NAME_REQUIRED_MESSAGE = 'Project name is required.';
  * emits as a portable OpenAPI `pattern`; \uDB40 plus the low surrogates excludes the tag and
  * variation-selector supplement planes, while every other astral character still matches. \uDB40
  * must not precede \uDC00: under the u flag that pair reads as U+E0000 and breaks the range.
+ * That surrogate-pair exclusion is code-unit based, so a consumer compiling the emitted pattern
+ * with the u flag does not apply it; the server stays the stricter side and answers 422.
  */
 const VISIBLE_CHARACTER_PATTERN =
   // eslint-disable-next-line no-control-regex, no-misleading-character-class -- these code units are what the class excludes
