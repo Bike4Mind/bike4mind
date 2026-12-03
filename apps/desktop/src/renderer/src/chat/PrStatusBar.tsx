@@ -41,7 +41,7 @@ export function viewerReviewChip(
 ): { label: string; color: 'success' | 'warning' | 'neutral' | 'danger'; stale: boolean } {
   const chip = VIEWER_REVIEW_CHIP[review.state];
   const stale = !!review.commitSha && !!headSha && review.commitSha !== headSha;
-  return { ...chip, label: stale ? `${chip.label} (new commits since)` : chip.label, stale };
+  return { ...chip, stale };
 }
 
 function StateIcon({ state }: { state: PrBarState }) {
@@ -302,6 +302,8 @@ export function PrStatusBar({
               size="sm"
               variant="soft"
               color={myReview.color}
+              sx={{ maxWidth: '100%' }}
+              slotProps={{ label: { sx: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } } }}
               data-testid="pr-review-status"
               data-state={snapshot.viewerReview.state}
               data-stale={myReview.stale ? 'true' : undefined}
@@ -309,6 +311,12 @@ export function PrStatusBar({
               {myReview.label}
             </Chip>
           </Tooltip>
+        )}
+
+        {!fix && myReview?.stale && (
+          <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="pr-review-stale">
+            {'New commits since'}
+          </Typography>
         )}
 
         {snapshot && !fix && open && (
