@@ -757,6 +757,16 @@ function RepoConfigCard({
                     }}
                   />
                 </Stack>
+                <GithubLabelInput
+                  label="Ignored Senders"
+                  placeholder="e.g. some-bot[bot], some-user"
+                  helperText="Comma-separated GitHub logins. Labeled and reopened events from these senders are not dispatched"
+                  value={repo.sources?.github?.ignoredSenderLogins}
+                  onCommit={logins => {
+                    const ghSource = { ...repo.sources?.github, ignoredSenderLogins: logins };
+                    onChange({ ...repo, sources: { ...repo.sources, github: ghSource } });
+                  }}
+                />
               </Stack>
             )}
           </Stack>
