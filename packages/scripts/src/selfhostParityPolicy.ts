@@ -129,7 +129,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    'af062d2a03952b4109f519e3d4620bfd9030b9737e421e294e0ba52360510e98',
+    '24dc9cc9f0a1586fc3fcd6c480cc3b3383e24bbd16e455da26766431e6c002ba',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -334,7 +334,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
-    '94cecca0dfa9f0164a3e541e48ddddd2fb37b633802bddf651698c94d31d80d6',
+    '61ff88d4a1a9e120e9d48dad5ae5594bce214eb7ce1b406dd082c523987f6a71',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -472,7 +472,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'queue:infra/queues.ts:agentContinuationQueue',
-    'be731d9cccfddde95c07a993daf9e21f6bc6e698c3f3a3414cdc81d73d9ae087',
+    'b6eddd664624503b93957f34c74e030a1c057115f5b85ad863c54c8fba6b93eb',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -1363,7 +1363,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'd470f5a1a8252e8f8e52d1c4aaa25913019ceb915bb2bff8c3889a717d489f10',
+    '466557d4ddd16608ee5836baeea0848efbc7d44bc6f68e5bce8789a1828f5192',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',
