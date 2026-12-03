@@ -90,6 +90,7 @@ fun MediaDetailScreen(
     session: MediaDetailSession,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
+    onEditRegions: ((imageUrl: String) -> Unit)? = null,
     /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
     turnInto: (@Composable (MediaItem) -> Unit)? = null,
 ) {
@@ -109,6 +110,16 @@ fun MediaDetailScreen(
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
                     turnInto?.invoke(shown)
+                    val editable = state.playableUrl?.takeIf { shown.kind == MediaKind.IMAGE && !state.refreshing && state.error == null }
+                    if (onEditRegions != null && editable != null) {
+                        TopBarIconButton(
+                            icon = R.drawable.ic_edit,
+                            label = stringResource(R.string.region_edit_title),
+                            onClick = { onEditRegions(editable) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
                         galleryAvailable = graph.mediaGallerySaver.isAvailable,
