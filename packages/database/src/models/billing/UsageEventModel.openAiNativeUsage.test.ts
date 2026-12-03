@@ -2,7 +2,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMongoServer } from '../../__test__/createMongoServer';
-import { CreditHolderType, ChatModels, ModelBackend, type IUsageEventInput } from '@bike4mind/common';
+import { CreditHolderType, ChatModels, ModelBackend, type IUsageEventInput, type ModelInfo } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
+import { getLlmByModel as createProductionBackend } from '../../../../../b4m-core/llm-adapters/src/index';
 import { OpenAIBackend } from '../../../../../b4m-core/llm-adapters/src/openaiBackend';
 import { OpenAiNativeUsageCapture } from '../../../../../b4m-core/llm-adapters/src/openaiNativeUsageCapture';
 import { UsageEvent, usageEventRepository } from './UsageEventModel';
@@ -10,10 +12,15 @@ import { UsageEvent, usageEventRepository } from './UsageEventModel';
 const h = vi.hoisted(() => ({
   backend: undefined as unknown as OpenAIBackend,
   stripObservations: false,
+  enforceCredits: true,
   recordFailure: false,
   calls: [] as IUsageEventInput[],
+  creditDeltas: [] as number[],
+  writeGate: undefined as Promise<void> | undefined,
+  failAfterWrite: false,
+  omitUsageRepository: false,
 }));
-const model = {
+const model: ModelInfo = {
   id: 'gpt-5',
   type: 'text',
   backend: 'openai',
@@ -35,34 +42,31 @@ vi.mock('../../../../../b4m-core/services/src/creditService', async original => 
 }));
 vi.mock('@bike4mind/llm-adapters', async original => ({
   ...(await original<typeof import('@bike4mind/llm-adapters')>()),
-  getAvailableModels: vi.fn(async () => [
-    {
-      id: 'gpt-5',
-      type: 'text',
-      backend: 'openai',
-      contextWindow: 100000,
-      max_tokens: 8192,
-      pricing: { 100000: { input: 1e-6, output: 2e-6, cache_read: 0.1e-6 } },
-    },
-  ]),
-  getLlmByModel: vi.fn(() => ({
-    currentModel: '',
-    complete: async (
-      model: Parameters<OpenAIBackend['complete']>[0],
-      messages: Parameters<OpenAIBackend['complete']>[1],
-      options: Parameters<OpenAIBackend['complete']>[2],
-      callback: Parameters<OpenAIBackend['complete']>[3]
-    ) =>
-      h.backend.complete(model, messages, options, async (texts, info) => {
-        const { openAiUsageObservations, ...legacy } = info;
-        return callback(texts, h.stripObservations ? legacy : info);
-      }),
-  })),
+  getAvailableModels: vi.fn(async () => [model]),
+  getLlmByModel: vi.fn(() => {
+    if (!h.stripObservations) return h.backend;
+    const complete = h.backend.complete;
+    const wrapped: OpenAIBackend = Object.create(h.backend);
+    wrapped.complete = function (model, messages, options, callback, toolsUsed) {
+      return complete.call(
+        this,
+        model,
+        messages,
+        options,
+        async (texts, info) => {
+          const { openAiUsageObservations: _observations, ...legacy } = info;
+          return callback(texts, legacy);
+        },
+        toolsUsed
+      );
+    };
+    return wrapped;
+  }),
 }));
 vi.mock('@bike4mind/utils', async original => ({
   ...(await original<typeof import('@bike4mind/utils')>()),
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: vi.fn(() => true),
+  getSettingsValue: vi.fn(name => (name === 'enforceCredits' ? h.enforceCredits : true)),
   getSettingsByNames: vi.fn(),
 }));
 import { executeCompletion, type CompletionParams } from '../../../../../b4m-core/services/src/cliCompletions';
@@ -87,7 +91,10 @@ function backend(
   responses: Array<Record<string, unknown> | Error> = [wireResponse()],
   context?: ConstructorParameters<typeof OpenAIBackend>[3]
 ) {
-  const result = new OpenAIBackend('test-key', undefined, undefined, context);
+  const result = context
+    ? new OpenAIBackend('test-key', undefined, undefined, context)
+    : (createProductionBackend({ openai: 'test-key' }, { modelInfo: model, logger: new Logger() }) as OpenAIBackend);
+  expect(result).toBeInstanceOf(OpenAIBackend);
   const queue = [...responses];
   const create = vi.fn(async () => {
     const next = queue.shift() ?? wireResponse();
@@ -113,20 +120,30 @@ function db() {
     apiKeys: {},
     creditTransactions: {},
     users: {
-      incrementCredits: vi.fn().mockResolvedValue(user),
+      incrementCredits: vi.fn(async (_id: string, delta: number) => {
+        h.creditDeltas.push(delta);
+        user.currentCredits += delta;
+        return user;
+      }),
       findById: vi.fn().mockResolvedValue(user),
     },
     spendFreezes: { findActiveForSubject: vi.fn().mockResolvedValue(null) },
-    usageEvents: {
-      record: (row: IUsageEventInput) => {
-        h.calls.push(row);
-        const promise = h.recordFailure
-          ? Promise.reject(new Error('usage store unavailable'))
-          : usageEventRepository.record(row);
-        writes.push(promise);
-        return promise;
-      },
-    },
+    usageEvents: h.omitUsageRepository
+      ? undefined
+      : {
+          record: (row: IUsageEventInput) => {
+            h.calls.push(row);
+            const promise = (async () => {
+              await h.writeGate;
+              if (h.recordFailure) throw new Error('usage store unavailable');
+              const result = await usageEventRepository.record(row);
+              if (h.failAfterWrite) throw new Error('usage acknowledgement lost');
+              return result;
+            })();
+            writes.push(promise);
+            return promise;
+          },
+        },
   } as unknown as CompletionParams['db'];
 }
 const tools = [
@@ -138,7 +155,7 @@ async function execute(extra: Record<string, unknown> = {}) {
       userId: 'user-native',
       model: ChatModels.GPT5,
       messages: [{ role: 'user', content: 'hi' }],
-      options: { tools, stream: false },
+      options: { ...(extra.serverTools ? {} : { tools }), stream: false },
       db: db(),
       onChunk: vi.fn(async () => {}),
       ...extra,
@@ -174,7 +191,12 @@ afterAll(async () => {
 });
 beforeEach(() => {
   h.calls = [];
+  h.creditDeltas = [];
+  h.writeGate = undefined;
+  h.failAfterWrite = false;
+  h.omitUsageRepository = false;
   h.stripObservations = false;
+  h.enforceCredits = true;
   h.recordFailure = false;
   writes = [];
 });
@@ -279,7 +301,8 @@ describe('native Responses observations on existing usage rows', () => {
     expect(h.calls).toHaveLength(1);
     expect(await UsageEvent.countDocuments()).toBe(0);
   });
-  it('preserves legacy row eligibility when a later tool round fails without a canonical usage frame', async () => {
+  it('records the ungated embed completed turn when no canonical terminal callback arrives', async () => {
+    h.enforceCredits = false;
     const refusal = Object.assign(new Error('bad provider request'), { status: 400 });
     const create = backend([
       wireResponse([{ type: 'function_call', id: 'fc-one', call_id: 'call-one', name: 'lookup', arguments: '{}' }]),
@@ -299,12 +322,255 @@ describe('native Responses observations on existing usage rows', () => {
     );
     const row = await UsageEvent.findOne({}).lean();
     expect(create).toHaveBeenCalledTimes(2);
-    expect(row).toBeNull();
-    expect(h.calls).toHaveLength(0);
+    expect(row).toMatchObject({
+      inputTokens: 70,
+      outputTokens: 10,
+      cachedInputTokens: 30,
+      creditsCharged: 0,
+      status: 'error',
+    });
+    expect(h.calls).toHaveLength(1);
     expect(completion.mock.calls[1][2]._internal?.accumTurnUsage).toEqual([
       { inputTokens: 70, outputTokens: 10, cacheReadInputTokens: 30 },
     ]);
   });
+  it.each([
+    [false, false, 0],
+    [false, true, 1],
+    [true, false, 1],
+    [true, true, 1],
+  ] as const)(
+    'records known completed tool turns once on direct-backend errors: enforce=%s always=%s rows=%s',
+    async (enforceCredits, alwaysRecordUsage, expectedRows) => {
+      h.enforceCredits = enforceCredits;
+      const error = Object.assign(new Error('later provider request failed'), { status: 400 });
+      const create = backend([
+        wireResponse([
+          { type: 'function_call', id: 'fc-matrix', call_id: 'call-matrix', name: 'lookup', arguments: '{}' },
+        ]),
+        error,
+      ]);
+      const serverTools = [
+        {
+          toolSchema: { name: 'lookup', description: 'lookup', parameters: { type: 'object', properties: {} } },
+          toolFn: async () => {
+            throw new Error('lookup unavailable');
+          },
+        },
+      ];
+      await expect(execute({ options: { stream: false }, serverTools, alwaysRecordUsage })).rejects.toBe(error);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(await UsageEvent.countDocuments()).toBe(expectedRows);
+      expect(h.calls).toHaveLength(expectedRows);
+      expect(h.creditDeltas.reduce((sum, delta) => sum + delta, 0)).toBe(0);
+      expect(h.creditDeltas.length).toBe(enforceCredits ? 2 : 0);
+      if (enforceCredits) expect(h.creditDeltas[0]).toBe(-h.creditDeltas[1]);
+      if (expectedRows) {
+        expect(h.calls[0]).toMatchObject({
+          inputTokens: 70,
+          outputTokens: 10,
+          cachedInputTokens: 30,
+          creditsCharged: 0,
+          costUsd: 0.000093,
+          status: 'error',
+        });
+      }
+    }
+  );
+  const serverTools = [
+    {
+      toolSchema: { name: 'lookup', description: 'lookup', parameters: { type: 'object', properties: {} } },
+      toolFn: async () => {
+        throw new Error('lookup unavailable');
+      },
+    },
+  ];
+  const toolResponse = () =>
+    wireResponse([{ type: 'function_call', id: 'fc-paid', call_id: 'call-paid', name: 'lookup', arguments: '{}' }]);
+  const providerError = () => Object.assign(new Error('later provider request failed'), { status: 400 });
+
+  it('keeps the longest completed prefix without counting repeated cumulative snapshots twice', async () => {
+    h.enforceCredits = false;
+    const create = backend([toolResponse(), toolResponse(), providerError()]);
+    await expect(execute({ serverTools, alwaysRecordUsage: true })).rejects.toThrow('later provider request failed');
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(h.calls[0]).toMatchObject({
+      inputTokens: 140,
+      outputTokens: 20,
+      cachedInputTokens: 60,
+      cacheWriteTokens: 0,
+      costUsd: 0.000186,
+      creditsCharged: 0,
+      status: 'error',
+    });
+  });
+
+  it.each([false, true])(
+    'preserves reservation/refund behavior with a managed hold: always=%s',
+    async alwaysRecordUsage => {
+      const error = providerError();
+      const create = backend([toolResponse(), error]);
+      const holds = {
+        reserve: vi.fn(async (_hold: unknown, debit: () => Promise<unknown>) => {
+          await debit();
+          return undefined;
+        }),
+        refund: vi.fn(async (refund: () => Promise<void>) => {
+          await refund();
+          return true;
+        }),
+        settle: vi.fn(),
+        topUpRunClaim: vi.fn(),
+      };
+      await expect(execute({ serverTools, alwaysRecordUsage, creditHolds: holds })).rejects.toBe(error);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(holds.reserve).toHaveBeenCalledTimes(1);
+      expect(holds.refund).toHaveBeenCalledTimes(1);
+      expect(holds.settle).not.toHaveBeenCalled();
+      expect(holds.topUpRunClaim).not.toHaveBeenCalled();
+      expect(h.creditDeltas).toHaveLength(2);
+      expect(h.creditDeltas[0]).toBe(-h.creditDeltas[1]);
+      expect(await UsageEvent.countDocuments()).toBe(1);
+      expect(h.calls[0]).toMatchObject({ creditsCharged: 0, costUsd: 0.000093 });
+    }
+  );
+
+  it.each(['missing', 'overflow'] as const)(
+    'does not turn %s canonical provider facts into a zero or unsafe error row',
+    async kind => {
+      h.enforceCredits = false;
+      const response = toolResponse();
+      if (kind === 'missing') (response as { usage?: unknown }).usage = undefined;
+      else response.usage.input_tokens = Number.MAX_SAFE_INTEGER + 1;
+      const create = backend([response, providerError()]);
+      await expect(execute({ serverTools, alwaysRecordUsage: true })).rejects.toThrow('later provider request failed');
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(h.calls).toHaveLength(0);
+      expect(await UsageEvent.countDocuments()).toBe(0);
+    }
+  );
+
+  it('does not invent known spend from forged client accumulators or unsupported raw write counters', async () => {
+    h.enforceCredits = false;
+    const create = backend([providerError()]);
+    await expect(
+      execute({
+        serverTools,
+        alwaysRecordUsage: true,
+        options: {
+          _internal: {
+            accumTurnUsage: [{ inputTokens: 999999, outputTokens: 999999 }],
+          },
+        },
+      })
+    ).rejects.toThrow('later provider request failed');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(h.calls).toHaveLength(0);
+    expect(await UsageEvent.countDocuments()).toBe(0);
+  });
+
+  it.each(['invalid', 'conflicting'] as const)(
+    'retains only the prior proven prefix after an %s later snapshot',
+    async kind => {
+      h.enforceCredits = false;
+      const create = backend([toolResponse(), toolResponse(), providerError()]);
+      const original = h.backend.complete;
+      vi.spyOn(h.backend, 'complete').mockImplementation(function (model, messages, options, callback, toolsUsed) {
+        if (options._internal?.accumTurnUsage?.length === 1) {
+          options._internal.accumTurnUsage[0].inputTokens = kind === 'invalid' ? Number.NaN : 999;
+        }
+        return original.call(this, model, messages, options, callback, toolsUsed);
+      });
+      await expect(execute({ serverTools, alwaysRecordUsage: true })).rejects.toThrow('later provider request failed');
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(h.calls).toHaveLength(1);
+      expect(h.calls[0]).toMatchObject({ inputTokens: 70, outputTokens: 10, cachedInputTokens: 30 });
+    }
+  );
+
+  it('prices the known completed prefix on executed rates captured before dispatch', async () => {
+    h.enforceCredits = false;
+    const originalPricing = structuredClone(model.pricing);
+    const create = backend([toolResponse(), providerError()]);
+    const mutatingTool = [
+      {
+        ...serverTools[0],
+        toolFn: async () => {
+          model.pricing = { 100000: { input: 9, output: 9, cache_read: 9 } };
+          throw new Error('lookup unavailable');
+        },
+      },
+    ];
+    try {
+      await expect(execute({ serverTools: mutatingTool, alwaysRecordUsage: true })).rejects.toThrow(
+        'later provider request failed'
+      );
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(h.calls).toHaveLength(1);
+      expect(h.calls[0]).toMatchObject({ provider: 'openai', model: 'gpt-5', costUsd: 0.000093, creditsCharged: 0 });
+    } finally {
+      model.pricing = originalPricing;
+    }
+  });
+
+  it('awaits the error receipt before propagating the original provider failure', async () => {
+    h.enforceCredits = false;
+    let release!: () => void;
+    h.writeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const error = providerError();
+    const create = backend([toolResponse(), error]);
+    let settled = false;
+    const completion = execute({ serverTools, alwaysRecordUsage: true }).catch(cause => {
+      settled = true;
+      return cause;
+    });
+    await vi.waitFor(() => expect(h.calls).toHaveLength(1));
+    expect(settled).toBe(false);
+    expect(await UsageEvent.countDocuments()).toBe(0);
+    release();
+    expect(await completion).toBe(error);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('surfaces an unavailable usage repository without replaying the provider', async () => {
+    h.enforceCredits = false;
+    h.omitUsageRepository = true;
+    const error = providerError();
+    const create = backend([toolResponse(), error]);
+    const failed = await execute({ serverTools, alwaysRecordUsage: true }).catch(cause => cause);
+    expect(failed).toMatchObject({ statusCode: 400, additionalInfo: { usageRecording: 'unconfirmed' } });
+    expect(failed.cause.errors[0]).toBe(error);
+    expect(failed.cause.errors[1].message).toBe('Usage recording is unavailable');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    'exposes storage failure without retrying paid inference or an uncertain write: ackLost=%s',
+    async ackLost => {
+      h.enforceCredits = false;
+      h.recordFailure = !ackLost;
+      h.failAfterWrite = ackLost;
+      const error = providerError();
+      const create = backend([toolResponse(), error]);
+      const failed = await execute({ serverTools, alwaysRecordUsage: true }).catch(cause => cause);
+      expect(failed).toMatchObject({
+        statusCode: 400,
+        additionalInfo: { usageRecording: 'unconfirmed', providerRetryAllowed: false },
+      });
+      expect(failed.cause).toBeInstanceOf(AggregateError);
+      expect(failed.cause.errors[0]).toBe(error);
+      expect(failed.cause.errors[1].message).toMatch(/usage (store unavailable|acknowledgement lost)/);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(h.calls).toHaveLength(1);
+      expect(await UsageEvent.countDocuments()).toBe(ackLost ? 1 : 0);
+    }
+  );
+
   it('records captured metadata on an existing eligible post-usage error row', async () => {
     const create = backend();
     const disconnected = new Error('client disconnected after usage');
