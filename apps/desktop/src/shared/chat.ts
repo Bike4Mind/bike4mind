@@ -1952,14 +1952,15 @@ export function backgroundJobLabel(command: string): string {
 }
 
 /**
- * What a session is doing before its first reply: cutting its worktree, or starting the turn
- * itself. A worktree's dependency install is not a step: it runs alongside the first turn.
+ * What a session is doing before its first reply: cutting its worktree, uploading a synced web
+ * chat's attachments, or starting the turn itself. A worktree's dependency install is not a step: it runs alongside the first turn.
  */
-export type SessionSetupStep = 'worktree' | 'starting';
+export type SessionSetupStep = 'worktree' | 'starting' | 'uploading';
 
 export const SESSION_SETUP_LABEL: Record<SessionSetupStep, string> = {
   worktree: 'Creating worktree',
   starting: 'Starting up',
+  uploading: 'Uploading files',
 };
 
 export interface SendMessageRequest {

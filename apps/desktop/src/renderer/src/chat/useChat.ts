@@ -1044,6 +1044,8 @@ export interface ProjectBindingController {
 export interface LocalCopyRequest {
   sessionId: string;
   reason: LocalCopyReason;
+  /** The main process's own words for the refusal, when it names a specific cause (a failed upload). */
+  explanation?: string;
   /**
    * The refused send's text and files. Cancel puts them back in the composer; Continue gives the
    * copy its own copy of the files; leaving the chat stashes the text for when it is reopened.
@@ -1790,6 +1792,7 @@ export function useConversation(
         setLocalCopy({
           sessionId,
           reason: result.localCopy,
+          explanation: result.error,
           ...(prompt ? { prompt } : {}),
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           replay: async copyId => {

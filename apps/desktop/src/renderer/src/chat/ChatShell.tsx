@@ -2155,6 +2155,7 @@ export function ChatShell({
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
           reason={conversation.localCopy.reason}
+          explanation={conversation.localCopy.explanation}
           onCancel={keepSynced}
           onContinue={openLocalCopy}
         />

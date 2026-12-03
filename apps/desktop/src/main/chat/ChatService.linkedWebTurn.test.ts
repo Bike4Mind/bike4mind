@@ -446,6 +446,100 @@ describe('ChatService linked web turns', () => {
     expect(await store.get(SESSION_ID)).toEqual(before);
   });
 
+  describe('attachments', () => {
+    const attach = async (...names: string[]) =>
+      (
+        await (deps.attachments as AttachmentStore).add(
+          SESSION_ID,
+          names.map(name => ({ source: 'bytes' as const, name, data: new TextEncoder().encode(`body of ${name}`) }))
+        )
+      ).attachments;
+
+    it('uploads the files, then sends their ids with the turn and keeps them on the stored prompt', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt', 'b.txt');
+
+      const sent = service.send(SESSION_ID, 'read these', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await sent).toEqual({ ok: true, messageId: 'bw-q1-r' });
+
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload.mock.calls[0][1]).toMatchObject({ name: 'a.txt', mediaType: 'text/plain' });
+      expect(upload.mock.calls[0][1].bytes.toString()).toBe('body of a.txt');
+      expect(turnPosts()[0][1]).toMatchObject({ message: 'read these', message_file_ids: ['file-a', 'file-b'] });
+      await vi.waitUntil(async () => (await store.get(SESSION_ID))?.messages.some(m => m.id === 'bw-q1-p'));
+      const prompt = (await store.get(SESSION_ID))?.messages.find(m => m.id === 'bw-q1-p');
+      expect(prompt?.attachments?.map(a => a.id)).toEqual(files.map(f => f.id));
+    });
+
+    it('offers a local copy naming why when an upload is refused, and sends no turn', async () => {
+      deps.uploadWebFile = vi
+        .fn()
+        .mockResolvedValue({ ok: false, refusal: 'quota', detail: 'Your Bike4Mind storage is full.' });
+      const files = await attach('a.txt');
+
+      const result = await service.send(SESSION_ID, 'read this', files);
+      expect(result).toMatchObject({ ok: false, localCopy: 'attachment' });
+      if (result.ok) throw new Error('expected a refusal');
+      expect(result.error).toContain('Your Bike4Mind storage is full.');
+      expect(turnPosts()).toHaveLength(0);
+      await vi.waitUntil(() => !service.isSessionBusy(SESSION_ID), { timeout: 2000, interval: 5 });
+    });
+
+    it('reuses an already uploaded file when the send is retried', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'offline', detail: 'Bike4Mind could not be reached.' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt', 'b.txt');
+
+      expect(await service.send(SESSION_ID, 'read these', files)).toMatchObject({ ok: false });
+      const retried = service.send(SESSION_ID, 'read these', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload).toHaveBeenCalledTimes(3);
+      expect(upload.mock.calls[2][1].name).toBe('b.txt');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a', 'file-b'] });
+    });
+
+    it('refuses files with no message, since the web turn needs text', async () => {
+      const upload = vi.fn();
+      deps.uploadWebFile = upload;
+      const result = await service.send(SESSION_ID, '   ', await attach('a.txt'));
+      expect(result).toEqual({ ok: false, error: 'Add a message to send files to the web chat.' });
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it('hands the send back when Stop lands during the upload', async () => {
+      let started: () => void = () => undefined;
+      const uploading = new Promise<void>(resolve => (started = resolve));
+      deps.uploadWebFile = vi.fn().mockImplementation(
+        (_axios, _file, opts: { signal: AbortSignal }) =>
+          new Promise(resolve => {
+            started();
+            opts.signal.addEventListener('abort', () =>
+              resolve({ ok: false, refusal: 'cancelled', detail: 'The upload was cancelled.' })
+            );
+          })
+      );
+      const sent = service.send(SESSION_ID, 'read this', await attach('a.txt'));
+      await uploading;
+      service.stop(SESSION_ID);
+
+      expect(await sent).toEqual({ ok: false, error: 'Upload cancelled.' });
+      expect(turnPosts()).toHaveLength(0);
+    });
+  });
+
   describe('continueAsLocalCopy', () => {
     it('copies the history into a new local chat and leaves the synced one as it was', async () => {
       const before = await store.get(SESSION_ID);
@@ -467,6 +561,7 @@ describe('ChatService linked web turns', () => {
           { source: 'bytes', name: 'packing.txt', data: new TextEncoder().encode('passport') },
         ])
       ).attachments;
+      deps.uploadWebFile = vi.fn().mockResolvedValue({ ok: false, refusal: 'blocked', detail: 'Blocked.' });
       const refused = await service.send(SESSION_ID, 'check this', [attachment]);
       expect(refused).toMatchObject({ ok: false, localCopy: 'attachment' });
 
