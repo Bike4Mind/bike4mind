@@ -12,7 +12,7 @@
  */
 
 import { BlockList, isIP } from 'net';
-import { Agent, fetch as undiciFetch } from 'undici';
+import type { Agent, fetch as UndiciFetch } from 'undici';
 import { NEVER_ADMITTED_NETWORKS } from '@bike4mind/common';
 import {
   SSRF_BLOCKED_CODE,
@@ -163,9 +163,19 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): PinnedFetch
   } = options;
   const isAllowedPrivate = buildPrivateAddressAdmission(options);
   const hasPrivateOptIn = (options.allowPrivateCidrs?.length ?? 0) > 0 || options.testOnlyAllowLoopback === true;
-  const agent = new Agent({
-    connect: { lookup: createSsrfSafeLookup({ isAllowedPrivate }), timeout: timeoutMs },
-  });
+  // undici loads at the first request, so a module that only builds a pinned fetch does not pay for it.
+  let undici: Promise<{ agent: Agent; undiciFetch: typeof UndiciFetch }> | undefined;
+  const loadUndici = () =>
+    (undici ??= import('undici').then(
+      ({ Agent, fetch }) => ({
+        agent: new Agent({ connect: { lookup: createSsrfSafeLookup({ isAllowedPrivate }), timeout: timeoutMs } }),
+        undiciFetch: fetch,
+      }),
+      error => {
+        undici = undefined;
+        throw error;
+      }
+    ));
 
   const violation = (code: PinnedFetchErrorCode, message: string): PinnedFetchError => {
     const error = new PinnedFetchError(code, message);
@@ -229,11 +239,12 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): PinnedFetch
     const headers = new Headers(init.headers);
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+    const { agent, undiciFetch } = await loadUndici();
 
     for (let hop = 0; ; hop++) {
       assertHopAllowed(url);
 
-      let upstream: Awaited<ReturnType<typeof undiciFetch>>;
+      let upstream: Awaited<ReturnType<typeof UndiciFetch>>;
       try {
         upstream = await undiciFetch(url, {
           method,
@@ -304,5 +315,10 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): PinnedFetch
     }
   };
 
-  return Object.assign(pinnedFetch, { close: () => agent.close() });
+  return Object.assign(pinnedFetch, {
+    close: async () => {
+      const loaded = await undici?.catch(() => undefined);
+      await loaded?.agent.close();
+    },
+  });
 }
