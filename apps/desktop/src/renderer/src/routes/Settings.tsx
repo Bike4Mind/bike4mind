@@ -42,33 +42,34 @@ export function Settings({
       onClose={() => goHome()}
     />
   );
-  if (!showsShell(state, isLocalChatActive())) return screen;
-
   // No conversation is open here, so the turn dot reads as it does with none selected in the shell.
   const context: RailAccountContext = {
     status: <TurnDot state="no-session" />,
     onOpenCustomize: () => goHome({ screen: 'customize' }),
     onOpenModels: () => goHome({ screen: 'models' }),
   };
+  // One tree shape whether or not the rail shows, so auth resolving does not remount the settings.
   return (
     <Stack direction="row" sx={{ height: '100vh' }} data-testid="settings-route">
-      <PlaceRail
-        place={null}
-        onSelect={place => goHome({ place })}
-        account={
-          state?.status === 'signed-in' || state?.reauthRequired ? (
-            <SignedInRailAccount state={state} update={update} context={context} />
-          ) : (
-            <LocalRailAccount
-              context={context}
-              onSignIn={() => {
-                setLocalChatActive(false);
-                goHome();
-              }}
-            />
-          )
-        }
-      />
+      {showsShell(state, isLocalChatActive()) && (
+        <PlaceRail
+          place={null}
+          onSelect={place => goHome({ place })}
+          account={
+            state?.status === 'signed-in' || state?.reauthRequired ? (
+              <SignedInRailAccount state={state} update={update} context={context} />
+            ) : (
+              <LocalRailAccount
+                context={context}
+                onSignIn={() => {
+                  setLocalChatActive(false);
+                  goHome();
+                }}
+              />
+            )
+          }
+        />
+      )}
       <Box sx={{ flex: 1, minWidth: 0 }}>{screen}</Box>
     </Stack>
   );

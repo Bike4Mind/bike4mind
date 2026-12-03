@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
@@ -10,6 +10,7 @@ import { Settings } from './Settings';
 
 const navigate = vi.hoisted(() => vi.fn());
 const auth = vi.hoisted(() => ({ state: null as AuthState | null }));
+const settingsMounts = vi.hoisted(() => ({ count: 0 }));
 const accountContext = vi.hoisted(() => ({ current: null as RailAccountContext | null }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
@@ -23,11 +24,16 @@ vi.mock('../auth/RailAccount', () => {
   return { SignedInRailAccount: Account, LocalRailAccount: Account };
 });
 vi.mock('../chat/SettingsPanel', () => ({
-  SettingsScreen: ({ onClose }: { onClose: () => void }) => (
-    <button type="button" onClick={onClose} data-testid="settings-close-btn">
-      Back
-    </button>
-  ),
+  SettingsScreen: ({ onClose }: { onClose: () => void }) => {
+    useEffect(() => {
+      settingsMounts.count += 1;
+    }, []);
+    return (
+      <button type="button" onClick={onClose} data-testid="settings-close-btn">
+        Back
+      </button>
+    );
+  },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +66,7 @@ let host: HTMLElement | null = null;
 beforeEach(() => {
   navigate.mockClear();
   accountContext.current = null;
+  settingsMounts.count = 0;
   auth.state = signedIn;
 });
 
@@ -71,10 +78,7 @@ afterEach(() => {
   setLocalChatActive(false);
 });
 
-function mount(): void {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+function render(): void {
   act(() =>
     root?.render(
       <CssVarsProvider>
@@ -82,6 +86,13 @@ function mount(): void {
       </CssVarsProvider>
     )
   );
+}
+
+function mount(): void {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  render();
 }
 
 const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -128,6 +139,18 @@ describe('the Settings route', () => {
     mount();
 
     expect(byTestId('place-rail')).not.toBeNull();
+  });
+
+  it('does not remount the settings when auth resolves and the rail appears', () => {
+    auth.state = null;
+    mount();
+    expect(byTestId('place-rail')).toBeNull();
+
+    auth.state = signedIn;
+    render();
+
+    expect(byTestId('place-rail')).not.toBeNull();
+    expect(settingsMounts.count).toBe(1);
   });
 
   it('has no rail signed out, where home is the sign-in card', () => {
