@@ -6,9 +6,11 @@ import {
   forwardedConcurrency,
   keepsFullCoverage,
   needsFullRun,
+  nodeVersionNotice,
   packageOfFile,
   packagesReachedByForeignInputs,
   parseArgs,
+  parseTurboLs,
   planLint,
   planRepoChecks,
   readTurboJson,
@@ -251,6 +253,45 @@ describe('forwardedConcurrency', () => {
   it("forwards the user's --concurrency in either form", () => {
     expect(forwardedConcurrency(['--force', '--concurrency=4'])).toEqual(['--concurrency=4']);
     expect(forwardedConcurrency(['--concurrency', '3', '--force'])).toEqual(['--concurrency', '3']);
+  });
+});
+
+describe('parseTurboLs', () => {
+  const json = JSON.stringify(
+    { packages: { count: 1, items: [{ name: '@bike4mind/common', path: 'b4m-core/common' }] } },
+    null,
+    2
+  );
+
+  it('parses clean turbo ls output', () => {
+    expect(parseTurboLs(`${json}\n`)).toEqual({ '@bike4mind/common': 'b4m-core/common' });
+  });
+
+  it('skips a pnpm engine warning whose text contains braces', () => {
+    const warning =
+      ' WARN  Unsupported engine: wanted: {"node":">=24.0.0"} (current: {"node":"v22.22.3","pnpm":"10.34.1"})\n';
+    expect(parseTurboLs(`${warning}${json}\n`)).toEqual({ '@bike4mind/common': 'b4m-core/common' });
+  });
+
+  it('names the output when it holds no JSON object', () => {
+    expect(() => parseTurboLs(' WARN  something\n')).toThrow(/printed no JSON object:\nWARN {2}something/);
+  });
+});
+
+describe('nodeVersionNotice', () => {
+  it('is null at or above the pinned major', () => {
+    expect(nodeVersionNotice('24\n', '24.18.0')).toBeNull();
+    expect(nodeVersionNotice('v24', '25.0.0')).toBeNull();
+  });
+
+  it('names both versions below the pinned major', () => {
+    expect(nodeVersionNotice('24\n', '22.22.3')).toBe(
+      'verify: running on Node 22.22.3, but .nvmrc pins 24; switch with `nvm use` if checks misbehave.'
+    );
+  });
+
+  it('is null for an unreadable pin', () => {
+    expect(nodeVersionNotice('lts/*', '22.22.3')).toBeNull();
   });
 });
 
