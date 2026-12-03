@@ -74,9 +74,6 @@ vi.mock('@bike4mind/database/models/ai/SkillModel', () => ({
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
 }));
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
-  organizationRepository: {},
-}));
 vi.mock('@bike4mind/database/infra', () => ({
   organizationRepository: { findIdsAdministeredBy: vi.fn().mockResolvedValue([]) },
 }));
