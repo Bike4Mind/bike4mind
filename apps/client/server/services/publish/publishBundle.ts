@@ -873,13 +873,14 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     await enqueuePublishThumbnail({ publicId: saved.publicId, versionId: indexEntry.sha256 }, logger);
   }
 
-  // 8. Best-effort draft cleanup
+  // 8. Best-effort draft cleanup. The manifest goes first and is awaited: a pending MCP finalize hold on this
+  // draft refunds its allowance only while the manifest exists (executeMcpConfirmation `refundAllowance`).
+  await storage.delete(`${draftPrefix}_manifest.json`).catch(() => undefined);
   void (async () => {
     try {
       for (const file of manifest.files) {
         await storage.delete(`${draftPrefix}${file.path}`).catch(() => undefined);
       }
-      await storage.delete(`${draftPrefix}_manifest.json`).catch(() => undefined);
     } catch {
       logger.warn(`[PUBLISH] finalize: draft cleanup failed for ${draftId}`);
     }

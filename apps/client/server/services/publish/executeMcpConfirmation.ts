@@ -13,6 +13,7 @@ import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAcc
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { loadArtifactForPublish } from '@server/artifacts/publishStoredArtifactHelpers';
@@ -63,12 +64,27 @@ export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmation
 /**
  * Hands back the allowance an upload took for a publish that will now never run. Each finalize of one draft
  * freezes its own action around the draft's single allowance entry, so the entry stays counted while a
- * sibling action holding it ran, runs or may have run.
+ * sibling action holding it may still run, runs, ran or may have run (McpConfirmationModel `allowanceInUse`).
+ * A finalize hold also keeps it counted once its draft manifest is gone: finalizeBundle deletes it on any
+ * successful publish, including one through a credential that never froze an action.
  */
 async function refundAllowance(doc: McpConfirmation): Promise<void> {
   if (!doc.allowanceActionId) return;
   if (await mcpConfirmationRepository.allowanceInUse(doc.userId, doc.allowanceActionId, doc._id)) return;
+  if (doc.operation === 'finalize' && !(await draftUnpromoted(doc))) return;
   await refundPublishAction(doc.userId, doc.allowanceActionId);
+}
+
+/** False when the draft was published or lapsed, and when the check itself fails: an unsure answer keeps the entry counted. */
+async function draftUnpromoted(doc: McpConfirmation): Promise<boolean> {
+  const draftId = (doc.frozen.params as Params | undefined)?.draftId;
+  if (typeof draftId !== 'string') return false;
+  try {
+    await getPublishedArtifactsStorage().getMetadata(`drafts/${draftId}/_manifest.json`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

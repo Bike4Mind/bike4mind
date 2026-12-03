@@ -32,6 +32,7 @@ const m = vi.hoisted(() => ({
   restorePublishedVersion: vi.fn(),
   createAnnotation: vi.fn(),
   updateAnnotation: vi.fn(),
+  headObject: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -47,6 +48,9 @@ vi.mock('@bike4mind/server-utils/auth/apiKeyAdminScope', () => ({
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ isApiKeyAccessAllowed: m.accessAllowed }));
+vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
+  getPublishedArtifactsStorage: () => ({ getMetadata: m.headObject }),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: m.assertOutbound }));
 vi.mock('@server/billing/apiKeyBillingOrg', () => ({ apiKeyBillingOrgId: () => 'org-of-key' }));
 vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactForPublish: m.loadArtifactForPublish }));
@@ -120,6 +124,7 @@ beforeEach(() => {
   m.refund.mockResolvedValue(undefined);
   m.updatePublishedPage.mockResolvedValue(undefined);
   m.repo.allowanceInUse.mockResolvedValue(false);
+  m.headObject.mockResolvedValue({ size: 1 });
   m.repo.failIfStuck.mockResolvedValue(null);
   m.buildResolver.mockReturnValue(m.resolveFileSource);
   m.loadArtifactForPublish.mockResolvedValue({ artifact: { id: 'art-1' }, content: 'html' });
@@ -492,7 +497,8 @@ describe('withdrawMcpConfirmation', () => {
 
   it('hands a shared allowance entry back only once no sibling holding it can still run', async () => {
     const status: Record<string, string> = { c1: 'pending', c2: 'pending' };
-    const sibling = (id: string) => row({ _id: id, operation: 'finalize', status: status[id] });
+    const sibling = (id: string) =>
+      row({ _id: id, operation: 'finalize', frozen: { params: { draftId: 'draft-1' } }, status: status[id] });
     m.repo.findById.mockImplementation(async (id: string) => sibling(id));
     m.repo.allowanceInUse.mockImplementation(async (_user: string, _entry: string, exceptId: string) =>
       Object.entries(status).some(([id, s]) => id !== exceptId && ['pending', 'executing', 'approved'].includes(s))
@@ -525,5 +531,88 @@ describe('withdrawMcpConfirmation', () => {
       statusCode: 404,
     });
     expect(m.repo.withdraw).not.toHaveBeenCalled();
+  });
+});
+
+describe('finalize hold refunds', () => {
+  const DRAFT = '0b7e4f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+  const FINALIZE = { params: { draftId: DRAFT }, before: null };
+  const hold = (over: Row = {}) => row({ operation: 'finalize', publicId: null, frozen: FINALIZE, ...over });
+  const notFound = Object.assign(new Error('NotFound'), { name: 'NotFound' });
+
+  const PATHS: Array<[string, () => Promise<unknown>]> = [
+    [
+      'withdraw',
+      async () => {
+        rows(hold());
+        m.repo.withdraw.mockResolvedValue(hold({ status: 'withdrawn' }));
+        await withdrawMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+      },
+    ],
+    [
+      'decline',
+      async () => {
+        rows(hold());
+        m.repo.decline.mockResolvedValue(hold({ status: 'declined' }));
+        await denyMcpConfirmation(ID, OWNER);
+      },
+    ],
+    [
+      'lazy expiry',
+      async () => {
+        rows(hold({ expiresAt: new Date(Date.now() - 1) }), hold({ status: 'expired' }));
+        m.repo.expireIfDue.mockResolvedValue(hold({ status: 'expired' }));
+        await loadMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+      },
+    ],
+    [
+      'a failed replay',
+      async () => {
+        rows(hold());
+        m.repo.claim.mockResolvedValue(hold({ status: 'executing' }));
+        m.finalizeBundle.mockRejectedValue(
+          new HTTPError(404, 'Draft not found or expired', { errorCode: 'draft_not_found' })
+        );
+        await approveMcpConfirmation(ID, OWNER, logger);
+        expect(m.repo.settle).toHaveBeenCalledWith(ID, expect.objectContaining({ status: 'failed' }));
+      },
+    ],
+  ];
+
+  it.each(PATHS)('refunds on %s while the draft is still unpublished', async (_path, run) => {
+    await run();
+
+    expect(m.headObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
+    expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+  });
+
+  it.each(PATHS)('keeps the entry counted on %s once the draft was published elsewhere', async (_path, run) => {
+    m.headObject.mockRejectedValue(notFound);
+
+    await run();
+
+    expect(m.headObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
+    expect(m.refund).not.toHaveBeenCalled();
+  });
+
+  it('keeps the entry counted when the draft check itself fails', async () => {
+    m.headObject.mockRejectedValue(new Error('socket hang up'));
+    rows(hold());
+    m.repo.decline.mockResolvedValue(hold({ status: 'declined' }));
+
+    await denyMcpConfirmation(ID, OWNER);
+
+    expect(m.refund).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a draft for a hold that is not a finalize', async () => {
+    rows(row());
+    m.repo.decline.mockResolvedValue(row({ status: 'declined' }));
+
+    await denyMcpConfirmation(ID, OWNER);
+
+    expect(m.headObject).not.toHaveBeenCalled();
+    expect(m.refund).toHaveBeenCalledTimes(1);
   });
 });
