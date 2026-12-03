@@ -1,19 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { HostInstallProgressEvent, HostInstallResult } from '@shared/hostConnection';
+import type { HostInstallProgressEvent, HostInstallResult, HostUninstallResult } from '@shared/hostConnection';
 import { createHostOperations } from './hostOperations';
 
-function setup(result: HostInstallResult | Error, startedByApp: (hostId: string) => boolean = () => false) {
+function setup(
+  result: HostInstallResult | HostUninstallResult | Error,
+  startedByApp: (hostId: string) => boolean = () => false
+) {
   let emit: (event: HostInstallProgressEvent) => void = () => undefined;
   let snapshot: (unfinished: HostInstallProgressEvent[]) => void = () => undefined;
   const stop = vi.fn();
   const settle = vi.fn(async () => {
     if (result instanceof Error) throw result;
-    return result;
+    return result as HostInstallResult;
+  });
+  const settleUninstall = vi.fn(async () => {
+    if (result instanceof Error) throw result;
+    return result as HostUninstallResult;
   });
   const operations = createHostOperations(
     () => ({
       install: settle,
       update: settle,
+      uninstall: settleUninstall,
       onInstallProgress: (listener, onSnapshot) => {
         emit = listener;
         snapshot = onSnapshot;
@@ -28,10 +36,36 @@ function setup(result: HostInstallResult | Error, startedByApp: (hostId: string)
     snapshot: (unfinished: HostInstallProgressEvent[]) => snapshot(unfinished),
     stop,
     settle,
+    settleUninstall,
   };
 }
 
 describe('host operations', () => {
+  it('runs an uninstall with its own kind and goes idle once the host is removed', async () => {
+    const { operations, emit, settleUninstall } = setup({ status: 'uninstalled' });
+    const unsubscribe = operations.subscribe(() => undefined);
+    const done = operations.uninstall('h', false);
+    expect(operations.get('h')).toMatchObject({ status: 'running', kind: 'uninstall', progress: null });
+    emit({ hostId: 'h', attempt: 1, startedBy: 'user', kind: 'uninstall', progress: { phase: 'stopping' } });
+    expect(operations.get('h')).toMatchObject({ status: 'running', progress: { phase: 'stopping' } });
+    await done;
+    expect(settleUninstall).toHaveBeenCalledWith('h', { force: false });
+    expect(operations.get('h')).toEqual({ status: 'idle' });
+    unsubscribe();
+  });
+
+  it('parks an uninstall that would stop running work, and keeps a failed one as uninstall', async () => {
+    const work = { kind: 'unknown' } as const;
+    const held = setup({ status: 'confirmationRequired', work });
+    await held.operations.uninstall('h', false);
+    expect(held.operations.get('h')).toEqual({ status: 'needsConfirmation', work });
+
+    const failure = { kind: 'installFailed', detail: 'could not stop', stderrTail: '' } as const;
+    const failed = setup({ status: 'failed', failure });
+    await failed.operations.uninstall('h', true);
+    expect(failed.operations.get('h')).toEqual({ status: 'failed', kind: 'uninstall', startedBy: 'user', failure });
+  });
+
   it('runs an install, tracks its progress, and goes idle when it lands', async () => {
     const { operations, emit } = setup({ status: 'installed', version: '2', restarted: false });
     const unsubscribe = operations.subscribe(() => undefined);

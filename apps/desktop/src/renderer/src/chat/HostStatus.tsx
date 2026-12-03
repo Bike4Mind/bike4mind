@@ -7,7 +7,7 @@ import type { HostEntry, HostInstallFailure, HostInstallProgress } from '@shared
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { sshRouteCommand, type SshHostRoute } from '@shared/sshTarget';
 import { failureMessage, failureNextStep, failureTitle, type HostTone } from '../host/hostPresentation';
-import type { HostOperation } from '../host/hostOperations';
+import { OPERATION_LABEL, type HostOperation } from '../host/hostOperations';
 import { CopyMessageButton } from './CopyMessageButton';
 
 const DOT_COLOR: Record<HostTone, string> = {
@@ -127,13 +127,13 @@ export function HostOperationNotice({
     return (
       <Stack spacing={0.5} data-testid={`${testId}-progress`}>
         <Typography level="body-xs">
-          {operation.kind === 'install' ? 'Installing' : 'Updating'}: {text}
+          {OPERATION_LABEL[operation.kind].running}: {text}
         </Typography>
         <LinearProgress
           determinate={value !== undefined}
           value={value ?? 0}
           size="sm"
-          aria-label={`${operation.kind === 'install' ? 'Install' : 'Update'} progress`}
+          aria-label={`${OPERATION_LABEL[operation.kind].noun} progress`}
         />
       </Stack>
     );

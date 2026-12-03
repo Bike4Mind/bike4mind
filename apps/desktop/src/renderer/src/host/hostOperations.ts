@@ -5,12 +5,21 @@ import type {
   HostInstallFailure,
   HostInstallProgress,
   HostInstallProgressEvent,
+  HostInstallResult,
   HostRunningWork,
+  HostUninstallResult,
 } from '@shared/hostConnection';
 import { hostRegistry, useHostEntries } from './hostRegistry';
 
 type StartedBy = HostInstallProgressEvent['startedBy'];
 type OperationKind = HostInstallProgressEvent['kind'];
+
+/** How a running operation of each kind is named: the status while it runs, and the noun. */
+export const OPERATION_LABEL: Record<OperationKind, { running: string; noun: string }> = {
+  install: { running: 'Installing', noun: 'Install' },
+  update: { running: 'Updating', noun: 'Update' },
+  uninstall: { running: 'Uninstalling', noun: 'Uninstall' },
+};
 
 /**
  * Where one host's install or update stands in this window. The host's connection state stays
@@ -43,11 +52,13 @@ export type HostOperations = {
   install(hostId: string): Promise<void>;
   /** Without `force` an update never stops a daemon with work running: it parks in needsConfirmation. */
   update(hostId: string, force: boolean): Promise<void>;
+  /** Like `update`: without `force` a daemon with work running parks it in needsConfirmation. */
+  uninstall(hostId: string, force: boolean): Promise<void>;
   /** Drops a failure or a pending confirmation. */
   dismiss(hostId: string): void;
 };
 
-type Source = () => Pick<HostInstallApi, 'install' | 'update' | 'onInstallProgress'>;
+type Source = () => Pick<HostInstallApi, 'install' | 'update' | 'uninstall' | 'onInstallProgress'>;
 
 const registeredHostInstallsStartedByApp = (hostId: string): boolean =>
   hostRegistry.entries().some(entry => entry.hostId === hostId && installsStartedByApp(entry));
@@ -119,8 +130,8 @@ export function createHostOperations(
 
   const run = async (
     hostId: string,
-    kind: 'install' | 'update',
-    start: () => ReturnType<HostInstallApi['install']>
+    kind: OperationKind,
+    start: () => Promise<HostInstallResult | HostUninstallResult>
   ) => {
     if (byHost.get(hostId)?.status === 'running') return;
     set(hostId, { status: 'running', kind, startedBy: 'user', progress: null });
@@ -149,6 +160,7 @@ export function createHostOperations(
     },
     install: hostId => run(hostId, 'install', () => source().install(hostId)),
     update: (hostId, force) => run(hostId, 'update', () => source().update(hostId, { force })),
+    uninstall: (hostId, force) => run(hostId, 'uninstall', () => source().uninstall(hostId, { force })),
     dismiss(hostId) {
       if (byHost.get(hostId)?.status !== 'running') set(hostId, IDLE);
     },

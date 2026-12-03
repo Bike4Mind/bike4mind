@@ -39,17 +39,47 @@ const failure = {
 describe('hostActions', () => {
   it.each<[string, HostConnectionState, string[]]>([
     ['connecting', { status: 'connecting' }, ['disconnect']],
-    ['reconnecting', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW }, ['reconnect', 'disconnect']],
-    ['connected and current', connected(), ['reconnect', 'disconnect']],
-    ['connected with an older host program', connected('1.0.0'), ['update', 'reconnect', 'disconnect']],
-    ['turned off', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, ['connect', 'remove']],
-    ['unreachable', { status: 'offline', reason: 'unreachable', lastSeenAt: null }, ['reconnect', 'remove']],
-    ['signed out of Bike4Mind', { status: 'offline', reason: 'signedOut', lastSeenAt: null }, ['signInApp', 'remove']],
-    ['connected with a newer host program', connected('3.0.0'), ['reconnect', 'disconnect']],
+    [
+      'reconnecting',
+      { status: 'reconnecting', attempt: 2, nextRetryAt: NOW },
+      ['reconnect', 'disconnect', 'uninstall'],
+    ],
+    ['connected and current', connected(), ['reconnect', 'disconnect', 'uninstall']],
+    ['connected with an older host program', connected('1.0.0'), ['update', 'reconnect', 'disconnect', 'uninstall']],
+    ['turned off', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, ['connect', 'uninstall', 'remove']],
+    [
+      'unreachable',
+      { status: 'offline', reason: 'unreachable', lastSeenAt: null },
+      ['reconnect', 'uninstall', 'remove'],
+    ],
+    [
+      'signed out of Bike4Mind',
+      { status: 'offline', reason: 'signedOut', lastSeenAt: null },
+      ['signInApp', 'uninstall', 'remove'],
+    ],
+    ['connected with a newer host program', connected('3.0.0'), ['reconnect', 'disconnect', 'uninstall']],
     ['not installed', { status: 'needsInstall' }, ['install', 'remove']],
-    ['update required', { status: 'needsUpdate', required: true }, ['update', 'remove']],
-    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'remove']],
-    ['failed', { status: 'failed', failure }, ['reconnect', 'remove']],
+    ['update required', { status: 'needsUpdate', required: true }, ['update', 'uninstall', 'remove']],
+    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'uninstall', 'remove']],
+    [
+      'signed in to another account',
+      { status: 'accountMismatch' } as HostConnectionState,
+      ['disconnect', 'uninstall', 'remove'],
+    ],
+    ['failed', { status: 'failed', failure }, ['reconnect', 'uninstall', 'remove']],
+    [
+      'stopped at an unknown host key',
+      {
+        status: 'failed',
+        failure: {
+          kind: 'sshFailed',
+          detail: 'Connection failed',
+          stderrTail:
+            'No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.\n',
+        },
+      },
+      ['reviewHostKey', 'remove'],
+    ],
   ])('%s', (_name, state, expected) => {
     expect(hostActions(remote(state), '2.0.0')).toEqual(expected);
   });

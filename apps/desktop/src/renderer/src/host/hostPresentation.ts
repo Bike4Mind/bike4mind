@@ -22,6 +22,8 @@ export type HostAction =
   | 'signInApp'
   /** Shows the host key of a machine whose connection stopped at it, to check and trust in Desktop. */
   | 'reviewHostKey'
+  /** Removes the host program from the machine, then the host from Desktop. Remote hosts only. */
+  | 'uninstall'
   | 'remove';
 
 export type HostTone = 'success' | 'warning' | 'danger' | 'neutral' | 'primary';
@@ -209,22 +211,28 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'connecting':
       return ['disconnect'];
     case 'reconnecting':
-      return ['reconnect', 'disconnect'];
+      return ['reconnect', 'disconnect', 'uninstall'];
     case 'connected':
-      return [...(updateAvailable(state, desktopVersion) ? (['update'] as const) : []), 'reconnect', 'disconnect'];
+      return [
+        ...(updateAvailable(state, desktopVersion) ? (['update'] as const) : []),
+        'reconnect',
+        'disconnect',
+        'uninstall',
+      ];
     case 'offline':
-      return [OFFLINE_RECOVERY[state.reason], 'remove'];
+      return [OFFLINE_RECOVERY[state.reason], 'uninstall', 'remove'];
     case 'needsInstall':
       return ['install', 'remove'];
     case 'needsUpdate':
-      return ['update', 'remove'];
+      return ['update', 'uninstall', 'remove'];
     case 'needsSignIn':
-      return ['signIn', 'disconnect', 'remove'];
+      return ['signIn', 'disconnect', 'uninstall', 'remove'];
     case 'accountMismatch':
-      return ['disconnect', 'remove'];
+      return ['disconnect', 'uninstall', 'remove'];
     case 'failed':
-      // Reconnecting would stop at the same unknown key; reviewing it is the way on.
-      return [awaitsHostKeyReview(state.failure) ? 'reviewHostKey' : 'reconnect', 'remove'];
+      // Reconnecting would stop at the same unknown key; reviewing it is the way on, and ssh
+      // cannot reach the machine to uninstall until the key is trusted.
+      return awaitsHostKeyReview(state.failure) ? ['reviewHostKey', 'remove'] : ['reconnect', 'uninstall', 'remove'];
   }
 }
 
