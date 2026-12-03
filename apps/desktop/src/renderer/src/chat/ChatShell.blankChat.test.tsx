@@ -7,6 +7,7 @@ import type { ChatMessage, ChatSession, ChatSessionSummary, CreationTool } from 
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_STATE_ATTRIBUTE } from '../ambientGlow';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { resetCreationToolsCache } from './useCreationTools';
@@ -328,6 +329,17 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-empty-greeting"]')).toBeNull();
     expect(cards()).toHaveLength(0);
     expect(listCreationTools).not.toHaveBeenCalled();
+    expect(document.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).toBeNull();
+  });
+
+  // The thread region lights the full ambient glow while it holds an empty state (a CSS :has rule
+  // jsdom cannot match), so the marker is what has to come and go with the blank chat.
+  it('marks the blank chat as an empty state inside the thread region', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+
+    const region = document.querySelector('[data-testid="chat-thread-region"]');
+    expect(region?.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).not.toBeNull();
   });
 
   it('leaves the Code blank state as it was', async () => {
@@ -339,6 +351,9 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-code-workspace-setup"]')?.textContent).toContain(
       'Set up this workspace'
     );
+    expect(
+      document.querySelector('[data-testid="chat-code-workspace-setup"]')?.hasAttribute(EMPTY_STATE_ATTRIBUTE)
+    ).toBe(true);
     expect(listCreationTools).not.toHaveBeenCalled();
   });
 });

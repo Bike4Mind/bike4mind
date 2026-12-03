@@ -7,6 +7,7 @@ import {
   scrollingColumnHostSx,
   thinScrollbarSx,
 } from './layout';
+import { AMBIENT_WASH } from '../ambientGlow';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -58,6 +59,10 @@ describe('thinScrollbarSx', () => {
 describe('document scroll', () => {
   it('pins the shell to the viewport and clips it, so only the regions inside it scroll', () => {
     expect(chatShellRootSx).toMatchObject({ height: '100vh', overflow: 'clip' });
+  });
+
+  it('paints the faint ambient wash over the page color, not in place of it', () => {
+    expect(chatShellRootSx).toMatchObject({ bgcolor: 'background.body', backgroundImage: AMBIENT_WASH });
   });
 
   it('makes the column host the containing block of what it scrolls', () => {

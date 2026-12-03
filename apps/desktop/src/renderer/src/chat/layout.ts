@@ -1,4 +1,5 @@
 import type { SxProps } from '@mui/joy/styles/types';
+import { AMBIENT_WASH } from '../ambientGlow';
 
 /**
  * Reading width for the conversation, in px.
@@ -23,6 +24,7 @@ export const chatShellRootSx: SxProps = {
   height: '100vh',
   overflow: 'clip',
   bgcolor: 'background.body',
+  backgroundImage: AMBIENT_WASH,
 };
 
 /** contentColumnSx's horizontal padding, in theme spacing units (`px: 3`). */

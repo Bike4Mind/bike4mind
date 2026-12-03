@@ -5,6 +5,7 @@ import { keyframes } from '@mui/system';
 import type { CreationTool } from '@shared/chat';
 import { blankChatSubline, blankChatSuggestions, type SuggestionCategory } from './blankChatSuggestions';
 import { AskIcon, CloudIcon, ImageIcon, MusicIcon, PenIcon, SoundIcon, VideoIcon, VoiceIcon } from './icons';
+import { EMPTY_STATE_ATTRIBUTE } from '../ambientGlow';
 
 const ICONS: Record<SuggestionCategory, () => ReactNode> = {
   image: ImageIcon,
@@ -33,6 +34,7 @@ export function BlankChatGreeting({ line, children }: { line: string; children?:
         animation: `${arrive} 220ms ease-out both`,
         '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
       }}
+      {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
     >
       <Typography level="h4" component="h2" sx={{ letterSpacing: '-0.01em' }} data-testid="chat-empty-greeting">
         What do you want to make?

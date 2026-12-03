@@ -15,6 +15,7 @@ import { AppUpdateNotice } from '../chat/UpdateNotice';
 import { useAppUpdate } from '../chat/useAppUpdate';
 import { isLocalChatActive, setLocalChatActive } from './localChatMode';
 import { centeredScreenSx } from './centeredScreenSx';
+import { ambientGlow } from '../ambientGlow';
 
 export function Home() {
   const state = useAuthState();
@@ -74,7 +75,7 @@ export function Home() {
     <Box
       sx={{
         ...centeredScreenSx,
-        background: 'radial-gradient(ellipse at 50% 35%, var(--joy-palette-primary-softBg) 0%, transparent 65%)',
+        backgroundImage: ambientGlow(),
       }}
     >
       <Card

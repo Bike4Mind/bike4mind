@@ -221,6 +221,7 @@ import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
+import { ambientGlow, EMPTY_STATE_ATTRIBUTE } from '../ambientGlow';
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -2071,7 +2072,12 @@ export function ChatShell({
                           This conversation's messages show here once its host is connected again.
                         </Typography>
                       ) : initialCodeSetup ? (
-                        <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
+                        <Box
+                          sx={{ width: '100%', maxWidth: 420, minWidth: 0 }}
+                          {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
+                          data-testid="chat-code-workspace-setup"
+                        >
+
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2589,6 +2595,7 @@ export function ChatShell({
                   '&:has([data-agent-details-open="true"]) > [data-scene-conversation]': {
                     visibility: 'hidden',
                   },
+                  [`&:has([${EMPTY_STATE_ATTRIBUTE}])`]: { backgroundImage: ambientGlow() },
                 }}
               >
                 {orchestratorShown && (

@@ -103,6 +103,10 @@ import {
   type SettingId,
   type SettingsSection,
 } from './settingsNavigation';
+import { ambientGlow } from '../ambientGlow';
+
+/** Centred over the page column rather than the window, since the nav takes the left. */
+const SETTINGS_GLOW = ambientGlow('60%');
 
 const settingsColumnSx = {
   ...contentColumnSx,
@@ -1205,7 +1209,10 @@ export function SettingsScreen({
   );
 
   return (
-    <Stack sx={{ height: '100vh', bgcolor: 'background.body' }} data-testid="settings-panel">
+    <Stack
+      sx={{ height: '100vh', bgcolor: 'background.body', backgroundImage: SETTINGS_GLOW }}
+      data-testid="settings-panel"
+    >
       {/* ProfileScreen's header, with its column set over the page beside the nav rather than the
           whole window, so the back button lines up with the page below it: shares settingsColumnSx with the page column. */}
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', pl: `${SETTINGS_NAV_WIDTH}px`, ...columnStackSx }}>
