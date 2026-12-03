@@ -118,7 +118,12 @@ vi.mock('@server/auth/auth', async orig => ({
   auth: (_req: any, _res: any, next: any) => next(),
 }));
 
-import { ApiKeyScope } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  ForbiddenError,
+  PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 import listOrCreate from '../index';
 import byId from '../[id]/index';
 import versions from '../[id]/versions/index';
@@ -381,6 +386,29 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
     expect(mockPublish).toHaveBeenCalledTimes(1);
     expect(mockRepublish).toHaveBeenCalledTimes(1);
     expect(mockUnpublish).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the API key to publish and republish as a publication credential', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    await publishOne();
+    await republishOne();
+    const credential = { billingOrganizationId: null };
+    expect(mockPublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockRepublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+  });
+
+  it('answers an organization policy refusal as 403 with its message and errorCode', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    const refusal = () => new ForbiddenError(PUBLIC_SHARING_BLOCKED, { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE });
+    mockPublish.mockRejectedValueOnce(refusal());
+    mockRepublish.mockRejectedValueOnce(refusal());
+    for (const res of [await publishOne(), await republishOne()]) {
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({
+        error: PUBLIC_SHARING_BLOCKED,
+        errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+      });
+    }
   });
 
   it('an artifacts:publish key cannot read or write artifacts (403)', async () => {

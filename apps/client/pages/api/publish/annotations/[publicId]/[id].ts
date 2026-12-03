@@ -1,10 +1,10 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { optionalAuth } from '@server/middlewares/optionalAuth';
-import { Annotation, PublishedArtifact } from '@bike4mind/database';
-import { UpdateAnnotationRequestSchema, type PublishScopeTier } from '@bike4mind/common';
-import { toAnnotationDto, type AnnotationLean } from '@server/services/publish';
-import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
-import { mayManagePublication } from '@server/services/publish/publicationControl';
+import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { UpdateAnnotationRequestSchema } from '@bike4mind/common';
+import { HTTPError } from '@bike4mind/server-utils/utils/errors';
+import type { Response } from 'express';
+import { deleteAnnotation, updateAnnotation } from '@server/services/publish/annotations';
 
 /**
  * /api/publish/annotations/[publicId]/[id] - mutate a single annotation.
@@ -18,21 +18,18 @@ import { mayManagePublication } from '@server/services/publish/publicationContro
  * approval/signature surfaces.
  */
 
-async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
-  const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId tier scopeId')
-    .lean<{ ownerId: string; tier: PublishScopeTier; scopeId: string } | null>();
-  return (
-    !!artifact &&
-    (await mayManagePublication(
-      { ownerId: String(artifact.ownerId), tier: artifact.tier, scopeId: String(artifact.scopeId) },
-      user
-    ))
-  );
+// One counter for edits and deletes. After optionalAuth, so it counts per user rather than per IP.
+const mutateRateLimit = rateLimit({ limit: 30, windowMs: 60_000, bucket: 'publish-annotations-mutate' });
+
+/** Maps a service's typed HTTP error to the legacy `{ error }` body; anything else is a real failure. */
+function sendServiceError(res: Response, error: unknown) {
+  if (error instanceof HTTPError) return res.status(error.statusCode).json({ error: error.message });
+  throw error;
 }
 
 const handler = baseApi({ auth: false })
   .use(optionalAuth)
+  .use(mutateRateLimit)
   .patch(async (req, res) => {
     if (!req.user?.id) return res.status(401).json({ error: 'Authentication required' });
     const { publicId, id } = req.query as { publicId?: string; id?: string };
@@ -43,51 +40,23 @@ const handler = baseApi({ auth: false })
       return res.status(400).json({ error: 'Invalid request', details: parsed.error.issues });
     }
 
-    const ann = isValidObjectId(id) ? await Annotation.findOne({ _id: id, publicId, deletedAt: null }) : null;
-    if (!ann) return res.status(404).json({ error: 'Not found' });
-
-    const userId = String(req.user.id);
-    const isAdmin = Boolean(req.user.isAdmin);
-    const isAuthor = ann.authorId === userId;
-
-    if (parsed.data.body !== undefined) {
-      // Editing the text is author-only - it's their words. Admins may resolve or
-      // delete (below), but not reword someone else's comment.
-      if (!isAuthor) return res.status(403).json({ error: 'Only the author may edit this annotation' });
-      ann.body = parsed.data.body;
+    try {
+      return res.status(200).json(await updateAnnotation({ user: req.user, publicId, id, input: parsed.data }));
+    } catch (error) {
+      return sendServiceError(res, error);
     }
-    if (parsed.data.resolved !== undefined) {
-      // Resolving is author, artifact owner, or admin.
-      const isOwner = isAuthor || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
-      if (!isOwner) return res.status(403).json({ error: 'Not authorized to resolve this annotation' });
-      if (parsed.data.resolved) {
-        ann.resolvedAt = new Date();
-        ann.resolvedBy = userId;
-      } else {
-        ann.resolvedAt = null;
-        ann.resolvedBy = null;
-      }
-    }
-
-    await ann.save();
-    return res.status(200).json(toAnnotationDto(ann.toObject() as unknown as AnnotationLean));
   })
   .delete(async (req, res) => {
     if (!req.user?.id) return res.status(401).json({ error: 'Authentication required' });
     const { publicId, id } = req.query as { publicId?: string; id?: string };
     if (!publicId || !id) return res.status(400).json({ error: 'Missing publicId or id' });
 
-    const ann = isValidObjectId(id) ? await Annotation.findOne({ _id: id, publicId, deletedAt: null }) : null;
-    if (!ann) return res.status(404).json({ error: 'Not found' });
-
-    const userId = String(req.user.id);
-    const isAdmin = Boolean(req.user.isAdmin);
-    const allowed = ann.authorId === userId || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
-    if (!allowed) return res.status(403).json({ error: 'Not authorized to delete this annotation' });
-
-    await ann.softDelete(userId);
-    req.logger.info(`[ANNOTATE] delete publicId=${publicId} id=${id} by=${userId}`);
-    return res.status(204).end();
+    try {
+      await deleteAnnotation({ user: req.user, publicId, id, logger: req.logger });
+      return res.status(204).end();
+    } catch (error) {
+      return sendServiceError(res, error);
+    }
   });
 
 export const config = {

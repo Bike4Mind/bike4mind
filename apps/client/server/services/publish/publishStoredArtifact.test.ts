@@ -124,6 +124,16 @@ describe('publishStoredArtifact', () => {
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
+  it('checks a key publish against the owner and the credential, and writes nothing when refused', async () => {
+    const credential = { billingOrganizationId: null };
+    m.assertPublicationPublicLink.mockRejectedValueOnce(new Error('blocked'));
+    await expect(publishStoredArtifact({ ...base, visibility: 'public', credential })).rejects.toThrow('blocked');
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', scopeId: user.id, ownerId: user.id, credential })
+    );
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
   it('marks the new page with the artifact id that its unique index keys on', async () => {
     await publishStoredArtifact({ ...base, visibility: 'public' });
     expect(m.create.mock.calls[0][0]).toMatchObject({ v1ArtifactId: artifact.id });
@@ -278,6 +288,15 @@ describe('republishStoredArtifact', () => {
     m.findOne.mockReturnValue(query({ ...previousPage, visibility: 'private', shareTokens: [{ tokenHash: 'h' }] }));
     await republishStoredArtifact(base);
     expect(m.assertPublicationPublicLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the credential and owner to the policy on republish', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    const credential = { billingOrganizationId: 'key-org' };
+    await republishStoredArtifact({ ...base, credential });
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', ownerId: user.id, credential, source: { artifactId: artifact.id } })
+    );
   });
 
   it('skips the policy check for a private page with no share link', async () => {
