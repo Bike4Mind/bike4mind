@@ -82,15 +82,14 @@ describe('telemetry accounting identity and recovery', () => {
     });
   });
   it('refuses absent event identity', () => expect(() => createTelemetryAccounting('alert', '', 'test')).toThrow());
-  it.each(['production', 'prod', 'staging', 'test', 'preview123'])('maps deployment stage %s', stage => {
-    const expected =
-      stage === 'prod' || stage === 'production'
-        ? 'production'
-        : stage === 'staging'
-          ? 'staging'
-          : stage === 'test'
-            ? 'test'
-            : 'development';
+  it.each([
+    ['production', 'production'],
+    ['prod', 'production'],
+    ['staging', 'staging'],
+    ['dev', 'staging'],
+    ['test', 'test'],
+    ['preview123', 'development'],
+  ])('maps deployment stage %s to %s', (stage, expected) => {
     expect(createTelemetryAccounting('alert', 'event', stage).attribution.environment).toBe(expected);
   });
   it('allows a durably unresolved attempt after recovery', async () => {

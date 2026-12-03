@@ -20,7 +20,7 @@ export function createTelemetryAccounting(
   const environment =
     stage === 'production' || stage === 'prod'
       ? 'production'
-      : stage === 'staging'
+      : stage === 'staging' || stage === 'dev'
         ? 'staging'
         : stage === 'test'
           ? 'test'
