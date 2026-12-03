@@ -10,18 +10,36 @@ import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 const PORT = 45_123;
 
 type Inspection =
-  { exists: false } | { exists: true; label: string; secret: boolean; approval: { request: string } | null };
+  | { exists: false }
+  | {
+      exists: true;
+      label: string;
+      secret: boolean;
+      approval: { request: string } | null;
+      submitApproval: { request: string; label: string } | null;
+    };
+
+const plain = (label: string, extra: Partial<Extract<Inspection, { exists: true }>> = {}): Inspection => ({
+  exists: true,
+  label,
+  secret: false,
+  approval: null,
+  submitApproval: null,
+  ...extra,
+});
 
 /** A pretend app: its pages, what each ref inspects as, and every CDP command it was sent. */
 class FakeApp {
   pages: CdpTarget[] = [page('w1', 'Bike4Mind Dev', 'http://localhost:5173/')];
   refs = new Map<string, Inspection>();
-  focused: Inspection = { exists: true, label: 'Message', secret: false, approval: null };
+  focused: Inspection = plain('Message');
   sent: { method: string; params: Record<string, unknown> }[] = [];
 
   respond(method: string, params: Record<string, unknown>): unknown {
     this.sent.push({ method, params });
     if (method === 'Page.captureScreenshot') return { data: Buffer.from('png').toString('base64') };
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f1' } } };
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 };
     if (method !== 'Runtime.evaluate') return {};
     const expression = String(params.expression);
     const args = JSON.parse(expression.slice(expression.lastIndexOf('(...') + 4, -1)) as unknown[];
@@ -153,6 +171,22 @@ describe('app tools', () => {
     expect(prompt.allowOnce).toBe(true);
     expect(prompt.key).toBe(`app_launch\x00${dir}\x00pnpm dev`);
     expect(prompt.detail).toContain('cannot type passwords or one-time codes');
+    // The script that actually runs is on the card, not only the command that names it.
+    expect(prompt.detail).toContain('$ electron-vite dev');
+  });
+
+  it('stops Full access and allow rules too, as an unsandboxed bash_background does', async () => {
+    const prompt = await ask('app_launch', { command: 'pnpm dev' });
+    // askInFull is what autoApproves checks before 'full' runs a call; the sandbox-escape code is
+    // what keeps a matching allow rule from running it (ChatService's rule check).
+    expect(prompt).toMatchObject({
+      askInFull: true,
+      reasonCodes: ['sandbox-escape'],
+      stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+      sandboxed: false,
+    });
+    expect(prompt.reasons).toHaveLength(1);
+    expect(prompt.detail).toContain(prompt.reasons![0]);
   });
 
   it('refuses a launch that is not an Electron app without asking', async () => {
@@ -177,9 +211,9 @@ describe('app tools', () => {
 
   it('follows the mode for an ordinary click, under one key per app', async () => {
     await launch();
-    app.refs.set('7', { exists: true, label: 'New chat', secret: false, approval: null });
+    app.refs.set('7', plain('New chat'));
     const prompt = await ask('app_click', { app: 'bg1', ref: '7' });
-    expect(prompt).toMatchObject({ key: 'app_drive\x00bg1', repeatSafe: true });
+    expect(prompt).toMatchObject({ key: 'app_drive\x00bg1' });
     expect(prompt.askInFull).toBeUndefined();
     await expect(call('app_click', { app: 'bg1', ref: '7' })).resolves.toContain('clicked-7');
   });
@@ -187,7 +221,7 @@ describe('app tools', () => {
   it("asks in every mode before answering the app's own permission prompt, and only clicks what was approved", async () => {
     await launch();
     const request = 'bash_execute: gh pr review 12 --comment';
-    app.refs.set('4', { exists: true, label: 'Allow once', secret: false, approval: { request } });
+    app.refs.set('4', plain('Allow once', { approval: { request } }));
     const prompt = await ask('app_click', { app: 'bg1', ref: '4' });
     expect(prompt).toMatchObject({ irreversible: true, askInFull: true });
     expect(prompt.detail).toContain(request);
@@ -201,24 +235,88 @@ describe('app tools', () => {
     );
   });
 
-  it('treats Enter on a focused approval control like a click on it', async () => {
+  it('leaves the Auto-mode loop guard on for acting tools and off for the ones that only observe', async () => {
     await launch();
-    app.focused = { exists: true, label: 'Allow once', secret: false, approval: { request: 'run it' } };
-    expect(await ask('app_press', { app: 'bg1', key: 'Enter' })).toMatchObject({ askInFull: true });
-    await expect(call('app_press', { app: 'bg1', key: 'Enter' })).rejects.toThrow(/not approve/);
-    expect(await ask('app_press', { app: 'bg1', key: 'Escape' })).toMatchObject({ key: 'app_drive\x00bg1' });
+    app.refs.set('1', plain('Message'));
+    for (const [name, input] of [
+      ['app_click', { app: 'bg1', ref: '1' }],
+      ['app_type', { app: 'bg1', ref: '1', text: 'x' }],
+      ['app_press', { app: 'bg1', key: 'Escape' }],
+    ] as const) {
+      expect((await ask(name, input)).repeatSafe, name).toBeUndefined();
+    }
+    for (const [name, input] of [
+      ['app_snapshot', { app: 'bg1' }],
+      ['app_screenshot', { app: 'bg1' }],
+      ['app_scroll', { app: 'bg1', direction: 'down' }],
+    ] as const) {
+      expect((await ask(name, input)).repeatSafe, name).toBe(true);
+    }
+  });
+
+  it('reads the page through an isolated world, so page scripts cannot fake the inspection', async () => {
+    await launch();
+    app.refs.set('7', plain('New chat'));
+    await call('app_click', { app: 'bg1', ref: '7' });
+    const inspection = app.sent.find(
+      entry => entry.method === 'Runtime.evaluate' && String(entry.params.expression).includes('data-agent-approval')
+    );
+    expect(inspection?.params.contextId).toBe(42);
+  });
+
+  it('treats any key but navigation on a focused approval control like a click on it', async () => {
+    await launch();
+    app.focused = plain('Allow once', { approval: { request: 'run it' } });
+    // Space and line breaks typed as characters are the Space and Enter keys; letters answer some
+    // approval surfaces (the scene view's "a" is Allow once).
+    for (const key of ['Enter', 'Space', ' ', '\r', '\n', 'a', 'c', 'Escape']) {
+      expect(await ask('app_press', { app: 'bg1', key }), key).toMatchObject({ askInFull: true, irreversible: true });
+      await expect(call('app_press', { app: 'bg1', key }), key).rejects.toThrow(/not approve/);
+    }
+    expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
+    expect(await ask('app_press', { app: 'bg1', key: 'Tab' })).toMatchObject({ key: 'app_drive\x00bg1' });
+    await expect(call('app_press', { app: 'bg1', key: 'Tab' })).resolves.toBe('Pressed Tab.');
+  });
+
+  it('never types into a focused password field one key at a time', async () => {
+    await launch();
+    app.focused = plain('Password', { secret: true });
+    for (const key of ['x', ' ', 'Backspace']) {
+      await expect(ask('app_press', { app: 'bg1', key }), key).rejects.toThrow(/password/);
+      await expect(call('app_press', { app: 'bg1', key }), key).rejects.toThrow(/password/);
+    }
+    expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
+    await expect(call('app_press', { app: 'bg1', key: 'Tab' })).resolves.toBe('Pressed Tab.');
+  });
+
+  it("asks before a submit that answers the app's permission prompt through the form's button", async () => {
+    await launch();
+    const request = 'delete_project: type the name to confirm';
+    app.refs.set('1', plain('Project name', { submitApproval: { request, label: 'Delete' } }));
+    const prompt = await ask('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true });
+    expect(prompt).toMatchObject({ irreversible: true, askInFull: true });
+    expect(prompt.detail).toContain(request);
+    await expect(
+      call('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true }, { approvedKey: 'app_drive\x00bg1' })
+    ).rejects.toThrow(/not approve/);
+    expect(app.sent.some(entry => String(entry.params.expression).includes('setValue'))).toBe(false);
+    await expect(
+      call('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true }, { approvedKey: prompt.key })
+    ).resolves.toContain('pressed Enter');
+    // Typing without submitting answers nothing, so it follows the mode.
+    expect(await ask('app_type', { app: 'bg1', ref: '1', text: 'demo' })).toMatchObject({ key: 'app_drive\x00bg1' });
   });
 
   it('never types into a password or one-time-code field', async () => {
     await launch();
-    app.refs.set('2', { exists: true, label: 'Password', secret: true, approval: null });
+    app.refs.set('2', plain('Password', { secret: true }));
     await expect(ask('app_type', { app: 'bg1', ref: '2', text: 'x' })).rejects.toThrow(/password/);
     await expect(call('app_type', { app: 'bg1', ref: '2', text: 'x' })).rejects.toThrow(/password/);
   });
 
   it('types and submits with a real Enter key event', async () => {
     await launch();
-    app.refs.set('1', { exists: true, label: 'Message', secret: false, approval: null });
+    app.refs.set('1', plain('Message'));
     await expect(call('app_type', { app: 'bg1', ref: '1', text: 'hello', submit: true })).resolves.toBe(
       'filled "hello" and pressed Enter.'
     );

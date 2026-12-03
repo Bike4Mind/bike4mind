@@ -185,6 +185,11 @@ describe('SceneDialogue', () => {
     expect(inSceneDialogue(document.body)).toBe(false);
   });
 
+  it('marks the box as an approval, so an agent driving this app asks before its letter keys answer', async () => {
+    await render();
+    expect(el('scene-dialogue').getAttribute('data-agent-approval')).toMatch(/^bash_execute: /);
+  });
+
   it('brings a clicked character forward by session id', async () => {
     await render('b');
     expect(el('scene-dialogue-code').textContent).toContain('echo p2');

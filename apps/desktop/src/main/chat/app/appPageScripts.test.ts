@@ -22,7 +22,13 @@ describe('INSPECT_REF', () => {
   });
 
   it('reports a plain control with its label and no approval', () => {
-    expect(inspect('7')).toEqual({ exists: true, label: 'New chat', secret: false, approval: null });
+    expect(inspect('7')).toEqual({
+      exists: true,
+      label: 'New chat',
+      secret: false,
+      approval: null,
+      submitApproval: null,
+    });
     expect(inspect('1')).toMatchObject({ exists: true, secret: false, approval: null });
   });
 
@@ -46,6 +52,50 @@ describe('INSPECT_REF', () => {
   it('inspects the focused element when no ref is given', () => {
     inPage(`document.querySelector('[data-b4m-ref="4"]').focus();`);
     expect(inspect(null)).toMatchObject({ approval: { request: 'bash_execute: gh pr review 12 --comment' } });
+  });
+
+  it('flags PIN, card and one-time-code fields by name or id, in textareas and editable regions too', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<input data-b4m-ref="1" name="otp">' +
+        '<input data-b4m-ref="2" id="pin_code">' +
+        '<input data-b4m-ref="3" autocomplete="cc-number">' +
+        '<textarea data-b4m-ref="4" name="passcode"></textarea>' +
+        '<div data-b4m-ref="5" contenteditable="true" id="card-cvv"></div>' +
+        '<input data-b4m-ref="6" name="spinner-speed">' +
+        '<input data-b4m-ref="7" type="password" value="hunter2">';
+    `);
+    for (const ref of ['1', '2', '3', '4', '5']) expect(inspect(ref)).toMatchObject({ secret: true });
+    expect(inspect('6')).toMatchObject({ secret: false });
+    // A typed value is never reported as the label.
+    expect(inspect('7')).toMatchObject({ secret: true, label: 'input' });
+  });
+
+  it('treats submit inputs, common answer words and any control in a dialog as an answer', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<section><p>Trust this folder?</p><input data-b4m-ref="1" type="submit" value="Trust"></section>' +
+        '<section><p>Continue?</p><button data-b4m-ref="2">OK</button></section>' +
+        '<div role="dialog"><p>Share your screen?</p><button data-b4m-ref="3">Go ahead</button></div>' +
+        '<button data-b4m-ref="4">Okta settings</button>';
+    `);
+    expect(inspect('1')).toMatchObject({ label: 'Trust', approval: { request: expect.stringContaining('Trust') } });
+    expect(inspect('2')).toMatchObject({ approval: { request: expect.stringContaining('Continue?') } });
+    expect(inspect('3')).toMatchObject({ approval: { request: expect.stringContaining('Share your screen?') } });
+    expect(inspect('4')).toMatchObject({ approval: null });
+  });
+
+  it("reports what Enter in a field would answer through its form's default submit button", () => {
+    inPage(`
+      document.body.innerHTML =
+        '<div data-agent-approval="delete_project: type the name to confirm">' +
+        '<form><input data-b4m-ref="1"><button>Delete</button></form></div>' +
+        '<form><input data-b4m-ref="2"><button>Search</button></form>';
+    `);
+    expect(inspect('1')).toMatchObject({
+      submitApproval: { request: 'delete_project: type the name to confirm', label: 'Delete' },
+    });
+    expect(inspect('2')).toMatchObject({ approval: null, submitApproval: null });
   });
 
   it('says when the ref is gone', () => {

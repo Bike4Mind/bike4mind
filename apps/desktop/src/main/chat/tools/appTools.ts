@@ -118,8 +118,24 @@ const KEYS: Readonly<Record<string, { code: string; keyCode: number; text?: stri
   Space: { code: 'Space', keyCode: 32, text: ' ' },
 };
 
-/** Keys that activate the focused control, and so can answer a prompt as surely as a click. */
-const ACTIVATING_KEYS = new Set(['Enter', 'Space']);
+/** Keys that only move focus or the view: they cannot answer a prompt or change a field's text. */
+const NAVIGATION_KEYS = new Set([
+  'Tab',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+]);
+
+/** The keys that put text in, or take it out of, the focused field. */
+const EDITING_KEYS = new Set(['Space', 'Backspace', 'Delete']);
+
+const LAUNCH_ESCAPE_REASON =
+  'Runs outside the shell sandbox, because the app needs the network, so it is asked every time, in every mode.';
 
 function windowLine(target: CdpTarget): string {
   const drivable = isDrivableUrl(target.url) ? '' : " (view only: not the app's own page)";
@@ -213,19 +229,23 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   }
 
   function inspect(session: CdpSession, ref: string | null): Promise<RefInspection> {
-    return session.evaluate<RefInspection>(pageCall(INSPECT_REF, ref));
+    return session.evaluateIsolated<RefInspection>(pageCall(INSPECT_REF, ref));
   }
 
   const driveKey = (app: LaunchedApp): string => `app_drive\x00${app.id}`;
   const approvalKey = (app: LaunchedApp, ref: string, request: string): string =>
     `app_approval\x00${app.id}\x00${ref}\x00${request}`;
 
-  function drivePrompt(app: LaunchedApp, action: string): ApprovalPrompt {
+  /**
+   * `observes` marks a call that only reads the app (snapshot, screenshot, scroll); clicking, typing
+   * and key presses leave it unset, so the Auto-mode loop guard still stops an agent stuck on them.
+   */
+  function drivePrompt(app: LaunchedApp, action: string, observes = false): ApprovalPrompt {
     return {
       detail: `${action} in the app started with \`${app.command}\`\n\nWhat the app shows goes to the model.`,
       key: driveKey(app),
       alwaysCovers: 'seeing, clicking and typing in this app until it closes',
-      repeatSafe: true,
+      ...(observes ? { repeatSafe: true as const } : {}),
     };
   }
 
@@ -245,7 +265,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     };
   }
 
-  /** A click on ref `ref`, or an activating key on the focused element (`ref` null). */
+  /** A click on ref `ref`, or a key on the focused element (`ref` null). */
   async function promptForActivation(
     input: Record<string, unknown>,
     context: ToolContext,
@@ -257,6 +277,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       const found = await inspect(session, ref);
       if (ref !== null && !found.exists)
         throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
+      if (ref === null && found.exists && found.secret && typesText(requireKey(input))) throw new Error(SECRET_REFUSAL);
       if (found.exists && found.approval)
         return approvalPrompt(app, ref ?? 'focus', found.label, found.approval.request);
       return drivePrompt(app, action);
@@ -267,9 +288,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   function assertActivationApproved(app: LaunchedApp, found: RefInspection, ref: string, context: ToolContext): void {
     if (!found.exists || !found.approval) return;
     if (context.approvedKey === approvalKey(app, ref, found.approval.request)) return;
-    throw new Error(
-      "That control now answers the app's permission prompt, which the user did not approve. It was not clicked. Call the tool again so the user is asked."
-    );
+    throw new Error(UNAPPROVED_ANSWER);
   }
 
   const appProperty = { app: { type: 'string', description: 'The app id app_launch returned.' } };
@@ -322,12 +341,23 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       return {
         detail: [
           `$ ${command}\n\nin ${cwd}`,
+          // The script is what actually runs, and the agent may have just written it.
+          ...(plan.script ? ['', `which runs the package.json script:\n$ ${plan.script}`] : []),
           '',
-          "Keeps running until stopped, outside the shell sandbox. The agent can see, click and type in this app's own windows until it closes; it cannot type passwords or one-time codes, and approvals inside the app still come to you.",
+          LAUNCH_ESCAPE_REASON,
+          '',
+          "Keeps running until stopped. The agent can see, click and type in this app's own windows until it closes; it cannot type passwords or one-time codes, and approvals inside the app still come to you.",
         ].join('\n'),
         ...(described ? { summary: described } : {}),
         key: `${APP_LAUNCH_TOOL_NAME}\x00${cwd}\x00${command}`,
+        // As an unsandboxed bash_background: leaving the sandbox stops Full access too, and the
+        // 'sandbox-escape' code keeps an allow rule from covering it (ChatService's rule check).
+        reasons: [LAUNCH_ESCAPE_REASON],
+        reasonCodes: ['sandbox-escape'],
+        stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
         askInAuto: true,
+        askInFull: true,
+        sandboxed: false,
         // Each launch hands over a new app's windows, so no answer stands for the next one.
         allowOnce: true,
       };
@@ -414,7 +444,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         additionalProperties: false,
       },
     },
-    approval: (input, context) => drivePrompt(requireApp(input, context), 'Read the windows'),
+    approval: (input, context) => drivePrompt(requireApp(input, context), 'Read the windows', true),
     async run(input, context) {
       const app = requireApp(input, context);
       const maxChars = Math.min(optionalNumber(input, 'max_chars') ?? DEFAULT_SNAPSHOT_CHARS, MAX_SNAPSHOT_CHARS);
@@ -473,7 +503,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     schema: {
       name: 'app_type',
       description:
-        'Type text into a field of the launched app by its ref, replacing what is there; `submit` then presses Enter. Password and one-time-code fields are refused: ask the user to fill those.',
+        "Type text into a field of the launched app by its ref, replacing what is there; `submit` then presses Enter. Password, PIN and one-time-code fields are refused: ask the user to fill those. Submitting a form whose button answers the app's permission prompt asks the user first.",
       parameters: {
         type: 'object',
         properties: {
@@ -494,6 +524,8 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         if (found.secret) throw new Error(SECRET_REFUSAL);
+        const answers = input.submit === true ? submitAnswer(found) : null;
+        if (answers) return approvalPrompt(app, `${ref}:submit`, answers.label, answers.request);
         return drivePrompt(app, 'Type');
       });
     },
@@ -505,6 +537,10 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         if (found.secret) throw new Error(SECRET_REFUSAL);
+        const answers = input.submit === true ? submitAnswer(found) : null;
+        if (answers && context.approvedKey !== approvalKey(app, `${ref}:submit`, answers.request)) {
+          throw new Error(UNAPPROVED_ANSWER);
+        }
         const outcome = await session.evaluate<ElementOutcome>(pageCall(FILL_REF, ref, text));
         if (!outcome.ok) throw new Error(outcome.error);
         if (input.submit === true) await pressKey(session, 'Enter');
@@ -517,7 +553,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   const appPress: ToolDefinition = {
     schema: {
       name: 'app_press',
-      description: `Press one key in the launched app's focused element: ${Object.keys(KEYS).join(', ')}, or a single character. Enter or Space on a control that answers the app's permission prompt asks the user first.`,
+      description: `Press one key in the launched app's focused element: ${Object.keys(KEYS).join(', ')}, or a single character. A key other than Tab, the arrows, PageUp/PageDown and Home/End on a control that answers the app's permission prompt asks the user first; typing into a password or one-time-code field is refused.`,
       parameters: {
         type: 'object',
         properties: { ...appProperty, key: { type: 'string', description: 'The key.' }, ...windowProperty },
@@ -527,14 +563,18 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     },
     approval(input, context) {
       const key = requireKey(input);
-      if (ACTIVATING_KEYS.has(key)) return promptForActivation(input, context, null, `Press ${key}`);
-      return drivePrompt(requireApp(input, context), `Press ${key}`);
+      if (NAVIGATION_KEYS.has(key)) return drivePrompt(requireApp(input, context), `Press ${key}`);
+      return promptForActivation(input, context, null, `Press ${key}`);
     },
     async run(input, context) {
       const app = requireApp(input, context);
       const key = requireKey(input);
       return withPage(app, optionalString(input, 'window'), true, async session => {
-        if (ACTIVATING_KEYS.has(key)) assertActivationApproved(app, await inspect(session, null), 'focus', context);
+        if (!NAVIGATION_KEYS.has(key)) {
+          const focused = await inspect(session, null);
+          if (focused.exists && focused.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
+          assertActivationApproved(app, focused, 'focus', context);
+        }
         await pressKey(session, key);
         context.report?.label(`Pressed ${key}`);
         return `Pressed ${key}.`;
@@ -558,7 +598,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         additionalProperties: false,
       },
     },
-    approval: (input, context) => drivePrompt(requireApp(input, context), 'Scroll'),
+    approval: (input, context) => drivePrompt(requireApp(input, context), 'Scroll', true),
     async run(input, context) {
       const app = requireApp(input, context);
       const ref = optionalString(input, 'ref');
@@ -593,7 +633,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         additionalProperties: false,
       },
     },
-    approval: (input, context) => drivePrompt(requireApp(input, context), 'Capture a window'),
+    approval: (input, context) => drivePrompt(requireApp(input, context), 'Capture a window', true),
     async run(input, context) {
       const app = requireApp(input, context);
       return withPage(app, optionalString(input, 'window'), false, async (session, target) => {
@@ -636,10 +676,26 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
 }
 
 const SECRET_REFUSAL =
-  'That is a password or one-time-code field. The agent never types those: ask the user to fill it in the app themselves.';
+  'That is a password, PIN or one-time-code field. The agent never types those: ask the user to fill it in the app themselves.';
 
+const UNAPPROVED_ANSWER =
+  "That control now answers the app's permission prompt, which the user did not approve. Nothing was done. Call the tool again so the user is asked.";
+
+/** What `submit` would answer: the field's own approval region, else its form's default submit button. */
+function submitAnswer(found: Extract<RefInspection, { exists: true }>): { request: string; label: string } | null {
+  if (found.approval) return { request: found.approval.request, label: 'Enter' };
+  return found.submitApproval;
+}
+
+/** Whether a key changes the focused field's text, which a secret field never gets from the agent. */
+function typesText(key: string): boolean {
+  return EDITING_KEYS.has(key) || !(key in KEYS);
+}
+
+/** The key by its KEYS name; a typed space or line break is the Space or Enter key, so the checks see it as one. */
 function requireKey(input: Record<string, unknown>): string {
-  const key = requireString(input, 'key');
+  const raw = requireString(input, 'key');
+  const key = raw === ' ' ? 'Space' : raw === '\r' || raw === '\n' ? 'Enter' : raw;
   if (key in KEYS || [...key].length === 1) return key;
   throw new Error(
     `Unsupported key "${key}". Use one of ${Object.keys(KEYS).join(', ')}, or one character. Shortcuts with modifiers are not sent.`

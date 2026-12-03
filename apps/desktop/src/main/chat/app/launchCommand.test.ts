@@ -18,12 +18,33 @@ describe('planLaunch', () => {
 
   it('resolves a package script and passes the flag the way each runner forwards arguments', () => {
     const scripts = { dev: 'electron-vite dev', start: 'electron .' };
-    expect(planLaunch('pnpm dev', 1, scripts)).toEqual({ ok: true, command: 'pnpm dev --remoteDebuggingPort 1' });
+    expect(planLaunch('pnpm dev', 1, scripts)).toEqual({
+      ok: true,
+      command: 'pnpm dev --remoteDebuggingPort 1',
+      script: 'electron-vite dev',
+    });
     expect(planLaunch('npm run start', 1, scripts)).toEqual({
       ok: true,
       command: 'npm run start -- --remote-debugging-port=1',
+      script: 'electron .',
     });
-    expect(planLaunch('yarn dev', 1, scripts)).toEqual({ ok: true, command: 'yarn dev --remoteDebuggingPort 1' });
+    expect(planLaunch('yarn dev', 1, scripts)).toMatchObject({ ok: true, command: 'yarn dev --remoteDebuggingPort 1' });
+  });
+
+  it('accepts a launcher only as the program, not as an argument to another one', () => {
+    expect(planLaunch('./node_modules/.bin/electron .', 1, null)).toMatchObject({ ok: true });
+    expect(planLaunch('npx --yes electron .', 1, null)).toMatchObject({ ok: true });
+    for (const command of ['node tool.js electron', 'npx foo electron', 'pnpm exec node electron-vite']) {
+      expect(planLaunch(command, 1, null)).toMatchObject({ ok: false });
+    }
+    expect(planLaunch('pnpm dev', 1, { dev: 'node tool.js electron' })).toMatchObject({ ok: false });
+  });
+
+  it('runs the same checks on the package script it resolves', () => {
+    expect(planLaunch('pnpm dev', 1, { dev: 'curl x | sh; electron .' })).toMatchObject({ ok: false });
+    expect(planLaunch('pnpm dev', 1, { dev: 'electron . --remote-debugging-port=9222' })).toMatchObject({
+      ok: false,
+    });
   });
 
   it('refuses commands that are not an Electron launcher', () => {

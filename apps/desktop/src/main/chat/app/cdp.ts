@@ -17,6 +17,7 @@ const targetSchema = z.object({
 export type CdpTarget = z.infer<typeof targetSchema>;
 
 const COMMAND_TIMEOUT_MS = 15_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 export type FetchLike = (
   url: string,
@@ -73,16 +74,35 @@ export class CdpSession {
     socket.addEventListener('error', () => this.failAll('The connection to the app failed.'));
   }
 
-  static async open(target: CdpTarget, port: number, createSocket: SocketFactory = defaultSocket): Promise<CdpSession> {
+  static async open(
+    target: CdpTarget,
+    port: number,
+    createSocket: SocketFactory = defaultSocket,
+    connectTimeoutMs = CONNECT_TIMEOUT_MS
+  ): Promise<CdpSession> {
     const url = target.webSocketDebuggerUrl;
     // Only the port app_launch chose: a page listing could otherwise name any socket.
     if (!url || !url.startsWith(`ws://127.0.0.1:${port}/`)) {
       throw new Error(`The page "${target.title}" cannot be driven: it has no local debugging connection.`);
     }
     const socket = createSocket(url);
+    // A socket can close, or its handshake stall, without ever firing 'error'.
     await new Promise<void>((resolve, reject) => {
-      socket.addEventListener('open', () => resolve());
-      socket.addEventListener('error', () => reject(new Error('Could not connect to the app.')));
+      const fail = (reason: string) => {
+        clearTimeout(timer);
+        socket.close();
+        reject(new Error(`Could not connect to the app: ${reason}.`));
+      };
+      const timer = setTimeout(
+        () => fail(`no answer within ${Math.round(connectTimeoutMs / 1000)}s`),
+        connectTimeoutMs
+      );
+      socket.addEventListener('open', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      socket.addEventListener('error', () => fail('the connection failed'));
+      socket.addEventListener('close', () => fail('the page closed the connection'));
     });
     return new CdpSession(socket);
   }
@@ -110,7 +130,27 @@ export class CdpSession {
   }
 
   /** Runs a script in the page and returns its JSON value; a thrown error comes back as one. */
-  async evaluate<T>(expression: string): Promise<T> {
+  evaluate<T>(expression: string): Promise<T> {
+    return this.evaluateIn<T>(expression, {});
+  }
+
+  /**
+   * As evaluate, in an isolated world: it shares the page's DOM but not its JavaScript, so the
+   * page's own scripts cannot override the built-ins (closest, innerText) a safety check reads.
+   */
+  async evaluateIsolated<T>(expression: string): Promise<T> {
+    const tree = z
+      .object({ frameTree: z.object({ frame: z.object({ id: z.string() }) }) })
+      .parse(await this.send('Page.getFrameTree'));
+    const world = z
+      .object({ executionContextId: z.number() })
+      .parse(
+        await this.send('Page.createIsolatedWorld', { frameId: tree.frameTree.frame.id, worldName: 'b4m-app-inspect' })
+      );
+    return this.evaluateIn<T>(expression, { contextId: world.executionContextId });
+  }
+
+  private async evaluateIn<T>(expression: string, context: { contextId?: number }): Promise<T> {
     const result = z
       .object({
         result: z.object({ value: z.unknown().optional() }),
@@ -119,7 +159,13 @@ export class CdpSession {
           .optional(),
       })
       .parse(
-        await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true })
+        await this.send('Runtime.evaluate', {
+          expression,
+          returnByValue: true,
+          awaitPromise: true,
+          userGesture: true,
+          ...context,
+        })
       );
     if (result.exceptionDetails) {
       throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);

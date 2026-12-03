@@ -12,61 +12,83 @@ const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*$/;
 const RUNNER = /^(pnpm|npm|yarn|bun)$/;
 const DEBUG_FLAG = /remote-?debugging-?port|remoteDebuggingPort|inspect-brk|--inspect\b/i;
 
+type Launcher = 'electron' | 'electron-vite';
+
 /** The flag each launcher reads; electron-vite forwards its own spelling to Electron. */
-function flagFor(launcher: 'electron' | 'electron-vite', port: number): string {
+function flagFor(launcher: Launcher, port: number): string {
   return launcher === 'electron-vite' ? `--remoteDebuggingPort ${port}` : `--remote-debugging-port=${port}`;
 }
 
-function launcherIn(text: string): 'electron' | 'electron-vite' | null {
-  if (/(^|[\s/])electron-vite(\s|$)/.test(text)) return 'electron-vite';
-  if (/(^|[\s/])electron(\s|$)/.test(text)) return 'electron';
+const PACKAGE_EXEC = /^(npx|bunx)$/;
+
+/**
+ * The launcher a command runs as its program: the first word after any env assignments, or the
+ * one `npx`/`bunx`/`<runner> exec` runs. A launcher named anywhere else (`node tool.js electron`)
+ * is an argument, not the program, and does not count.
+ */
+function launcherOf(words: readonly string[]): Launcher | null {
+  const program = words.findIndex(word => !ENV_ASSIGNMENT.test(word));
+  if (program < 0) return null;
+  let index = program;
+  if (PACKAGE_EXEC.test(words[index])) index += 1;
+  else if (RUNNER.test(words[index]) && words[index + 1] === 'exec') index += 2;
+  while (index < words.length && words[index].startsWith('-')) index += 1;
+  const name = words[index]?.split('/').pop();
+  return name === 'electron' || name === 'electron-vite' ? name : null;
+}
+
+/** Why a command cannot take the appended flag safely, or null when it can. */
+function unsafeReason(text: string, what: string): string | null {
+  if (COMPOUND.test(text)) {
+    return `${what} must be one program, with no ;, &&, |, redirects or substitutions. Start the app on its own and do any setup with bash_execute first.`;
+  }
+  if (DEBUG_FLAG.test(text))
+    return `${what} must leave out any debugging port or inspector flag; app_launch adds its own.`;
   return null;
 }
 
-export type LaunchPlan = { ok: true; command: string } | { ok: false; reason: string };
+/** `script` is the package.json script the command runs, when it runs one, for the approval card. */
+export type LaunchPlan = { ok: true; command: string; script?: string } | { ok: false; reason: string };
 
 /**
  * The command with the debugging flag appended where its launcher reads it, or why it cannot be.
  * `scripts` is the package.json `scripts` of the folder it runs in, for `pnpm dev` and the like.
+ * A script gets the same checks as a typed command: it runs outside the sandbox, and the agent may
+ * have just written it.
  */
 export function planLaunch(command: string, port: number, scripts: PackageScripts | null): LaunchPlan {
   const trimmed = command.trim();
   if (!trimmed) return { ok: false, reason: 'The command is empty.' };
-  if (COMPOUND.test(trimmed)) {
-    return {
-      ok: false,
-      reason:
-        'app_launch takes one program, with no ;, &&, |, redirects or substitutions. Start the app on its own and do any setup with bash_execute first.',
-    };
-  }
-  if (DEBUG_FLAG.test(trimmed)) {
-    return { ok: false, reason: 'Leave out any debugging port or inspector flag; app_launch adds its own.' };
-  }
+  const typedUnsafe = unsafeReason(trimmed, 'The command');
+  if (typedUnsafe) return { ok: false, reason: typedUnsafe };
 
   const words = trimmed.split(/\s+/);
-  const program = words.findIndex(word => !ENV_ASSIGNMENT.test(word));
-  const rest = program < 0 ? [] : words.slice(program);
-
-  const direct = launcherIn(rest.join(' '));
+  const direct = launcherOf(words);
   if (direct) return { ok: true, command: `${trimmed} ${flagFor(direct, port)}` };
 
   // `pnpm dev`, `npm run dev`, `yarn start`: the script's own text says which launcher it runs.
+  const program = words.findIndex(word => !ENV_ASSIGNMENT.test(word));
+  const rest = program < 0 ? [] : words.slice(program);
   if (rest.length >= 2 && RUNNER.test(rest[0])) {
     const scriptName = rest[1] === 'run' ? rest[2] : rest[1];
-    const script = scriptName ? scripts?.[scriptName] : undefined;
-    const launcher = script ? launcherIn(script) : null;
-    if (launcher) {
-      // npm needs `--` to pass an argument through; pnpm and yarn pass it on as is and would hand a
-      // literal `--` to the script, which electron-vite then reads as the end of its own options.
-      const separator = rest[0] === 'npm' ? ' --' : '';
-      return { ok: true, command: `${trimmed}${separator} ${flagFor(launcher, port)}` };
+    const script = scriptName ? scripts?.[scriptName]?.trim() : undefined;
+    if (script) {
+      const scriptUnsafe = unsafeReason(script, `The "${scriptName}" script`);
+      if (scriptUnsafe) return { ok: false, reason: scriptUnsafe };
+      const launcher = launcherOf(script.split(/\s+/));
+      if (launcher) {
+        // npm needs `--` to pass an argument through; pnpm and yarn pass it on as is and would hand a
+        // literal `--` to the script, which electron-vite then reads as the end of its own options.
+        const separator = rest[0] === 'npm' ? ' --' : '';
+        return { ok: true, command: `${trimmed}${separator} ${flagFor(launcher, port)}`, script };
+      }
     }
   }
 
   return {
     ok: false,
     reason:
-      'app_launch starts Electron apps: the command must run electron or electron-vite, directly or through a package.json script in `cwd` (for example `pnpm exec electron-vite dev`, `pnpm dev`, `npx electron .`).',
+      'app_launch starts Electron apps: the command, or the package.json script in `cwd` it runs, must start with electron or electron-vite (for example `pnpm exec electron-vite dev`, `pnpm dev`, `npx electron .`).',
   };
 }
 
