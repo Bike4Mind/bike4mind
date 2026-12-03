@@ -32,7 +32,16 @@ describe('SpaceAuditEvent storage', () => {
   it('refuses actions outside the closed list and unknown fields', async () => {
     await expect(spaceAuditRepository.record({ ...base, action: 'admin.internal' as never })).rejects.toThrow();
     await expect(spaceAuditRepository.record({ ...base, secret: 'no' } as never)).rejects.toThrow();
-    expect(SPACE_AUDIT_ACTIONS).toHaveLength(7);
+    expect([...SPACE_AUDIT_ACTIONS]).toEqual([
+      'member.role_changed',
+      'ownership.transferred',
+      'member.invited',
+      'member.invite_cancelled',
+      'invite_link.created',
+      'invite_link.revoked',
+      'member.joined',
+      'member.removed',
+    ]);
   });
 
   it('rejects every update and delete on the model', async () => {
