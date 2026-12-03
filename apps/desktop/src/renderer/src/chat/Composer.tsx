@@ -75,6 +75,12 @@ import {
   type ComposerUsage,
 } from './statusLine';
 import { toAttachmentInputs, type AttachmentDraft } from './useAttachments';
+import {
+  markWebUploadNoticeSeen,
+  readWebUploadNoticeSeen,
+  showWebUploadNotice,
+  WEB_UPLOAD_NOTICE,
+} from './webUploadState';
 import type { SkillsController } from './useSkills';
 
 const ATTACH_SHORTCUT = attachShortcut(isMac);
@@ -118,6 +124,7 @@ export function Composer({
   returned,
   onReturnedConsumed,
   fill,
+  webLinked = false,
   onFillConsumed,
   focusRequest,
   quote,
@@ -138,6 +145,8 @@ export function Composer({
   disabled: boolean;
   streaming: boolean;
   attachments: AttachmentDraft;
+  /** The session is synced with a web chat, so sent files are uploaded to the user's web files. */
+  webLinked?: boolean;
   /**
    * False hides attaching (the button, the menu item, Cmd/Ctrl+U and pasting files) for a host
    * that takes no uploads. Files already staged and uploads in flight stay.
@@ -348,6 +357,8 @@ export function Composer({
   }, [text]);
 
   const hasContent = text.trim().length > 0 || attachments.attachments.length > 0;
+  const [webUploadNoticeSeen, setWebUploadNoticeSeen] = useState(readWebUploadNoticeSeen);
+  const webUploadNotice = showWebUploadNotice(webLinked, attachments.attachments.length, webUploadNoticeSeen);
   const blocked = !!blockedReason || !!notReady;
 
   const shownUsage = !disabled && !notReady ? (usage ?? null) : null;
@@ -397,6 +408,10 @@ export function Composer({
       return;
     }
     if (!canSubmit) return;
+    if (webUploadNotice) {
+      markWebUploadNoticeSeen();
+      setWebUploadNoticeSeen(true);
+    }
     const outgoing = expandMentions(draft, mentions);
     replaceDraft('');
     setMentions([]);
@@ -828,6 +843,11 @@ export function Composer({
             onRetry={key => void attachments.retry(key)}
             onDismiss={attachments.dismissFailed}
           />
+          {webUploadNotice && (
+            <Typography level="body-xs" textColor="text.tertiary" data-testid="composer-web-upload-notice">
+              {WEB_UPLOAD_NOTICE}
+            </Typography>
+          )}
         </Stack>
       )}
 

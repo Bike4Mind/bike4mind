@@ -1894,7 +1894,12 @@ type ChatStreamEventBody =
   /** The conversation's spawn suggestions changed; carries the whole list. No reply in flight. */
   | { type: 'spawn-suggestions'; sessionId: string; suggestions: ChatSpawnSuggestion[] }
   /** Messages from other conversations waiting for this one's user; carries the whole list. */
-  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] };
+  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] }
+  /** A synced send's attachment moved through its upload to the web chat, ahead of the turn's 'start'. */
+  | { type: 'web-upload'; sessionId: string; attachmentId: string; state: WebUploadProgress };
+
+/** Where one attachment of a synced send stands on its way to the web chat's files. */
+export type WebUploadProgress = 'uploading' | 'scanning' | 'sent' | 'failed';
 
 /**
  * What a session is doing, as the sidebar draws it.

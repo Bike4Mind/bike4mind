@@ -477,6 +477,36 @@ describe('ChatService linked web turns', () => {
       expect(prompt?.attachments?.map(a => a.id)).toEqual(files.map(f => f.id));
     });
 
+    it('reports each file moving through its upload, and a cached file as already sent', async () => {
+      deps.uploadWebFile = vi
+        .fn()
+        .mockImplementationOnce(async (_axios, _file, opts: { onState?: (s: string) => void }) => {
+          for (const state of ['registering', 'uploading', 'scanning', 'done']) opts.onState?.(state);
+          return { ok: true, id: 'file-a' };
+        })
+        .mockResolvedValueOnce({ ok: false, refusal: 'blocked', detail: 'Blocked.' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      const [a, b] = await attach('a.txt', 'b.txt');
+      const progress = () =>
+        events.flatMap(event => (event.type === 'web-upload' ? [`${event.attachmentId}:${event.state}`] : []));
+
+      expect(await service.send(SESSION_ID, 'read these', [a, b])).toMatchObject({ ok: false });
+      expect(progress()).toEqual([
+        `${a.id}:uploading`,
+        `${a.id}:scanning`,
+        `${a.id}:sent`,
+        `${b.id}:uploading`,
+        `${b.id}:failed`,
+      ]);
+
+      events.length = 0;
+      const retried = service.send(SESSION_ID, 'read these', [a, b]);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      await retried;
+      expect(progress()).toEqual([`${a.id}:sent`, `${b.id}:uploading`]);
+    });
+
     it('offers a local copy naming why when an upload is refused, and sends no turn', async () => {
       deps.uploadWebFile = vi
         .fn()

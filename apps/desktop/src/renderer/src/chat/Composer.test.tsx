@@ -28,7 +28,8 @@ import { skillQuery } from './skillMenu';
 import { caretInCode, codeRanges, fenceKeyAction, type ComposerEdit } from './composerMarkdown';
 import type { ComposerDrafts } from '@shared/composerDrafts';
 import type { ChatAttachment } from '@shared/chat';
-import { AttachmentRow } from './Attachments';
+import { AttachmentRow, WebUploadsContext } from './Attachments';
+import { WEB_UPLOAD_NOTICE_KEY } from './webUploadState';
 
 /**
  * Two kinds of test in one file. The indicator is answerable from static markup, so it is
@@ -1688,6 +1689,38 @@ function markup(attachments: readonly ChatAttachment[]): string {
 }
 
 describe('AttachmentRow', () => {
+  it("shows a sent file's web upload state, but never on a tile still in the composer", () => {
+    const uploads = { [TEXT.id]: 'scanning' as const, [PDF.id]: 'failed' as const };
+    const sent = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT, PDF, IMAGE]} />
+      </WebUploadsContext.Provider>
+    );
+    expect(sent.match(/data-testid="attachment-web-upload-state"/g)).toHaveLength(2);
+    expect(sent).toContain('data-state="scanning"');
+    expect(sent).toContain('Checking...');
+    expect(sent).toContain('Not uploaded');
+    const drafting = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT]} onRemove={() => {}} />
+      </WebUploadsContext.Provider>
+    );
+    expect(drafting).not.toContain('attachment-web-upload-state');
+  });
+
+  it('notes once that files sent in a synced chat go to the web files', () => {
+    const withFile = { ...draft, attachments: [TEXT] };
+    expect(statusMarkup({ webLinked: true, attachments: withFile })).toContain('composer-web-upload-notice');
+    expect(statusMarkup({ attachments: withFile })).not.toContain('composer-web-upload-notice');
+    expect(statusMarkup({ webLinked: true })).not.toContain('composer-web-upload-notice');
+    window.localStorage.setItem(WEB_UPLOAD_NOTICE_KEY, '1');
+    try {
+      expect(statusMarkup({ webLinked: true, attachments: withFile })).not.toContain('composer-web-upload-notice');
+    } finally {
+      window.localStorage.removeItem(WEB_UPLOAD_NOTICE_KEY);
+    }
+  });
+
   it('keeps a text attachment inert - there is nothing cropped to reveal', () => {
     const html = markup([TEXT]);
     expect(html).toContain('server.log');

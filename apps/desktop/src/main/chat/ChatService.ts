@@ -103,6 +103,7 @@ import type {
   ChatChildWaiting,
   EventCursor,
   ContinueAsLocalCopyResult,
+  WebUploadProgress,
 } from '@shared/chat';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
@@ -4258,20 +4259,31 @@ export class ChatService {
     try {
       for (const attachment of attachments) {
         const key = `${sessionId}:${attachment.id}`;
+        const progress = (state: WebUploadProgress) =>
+          this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
         const cached = this.webFileIds.get(key);
         if (cached) {
+          progress('sent');
           fileIds.push(cached);
           continue;
         }
+        progress('uploading');
         const bytes = await this.deps.attachments?.read(sessionId, attachment.id);
         const result = bytes
           ? await upload(
               api.getAxiosInstance(),
               { name: attachment.name, mediaType: attachment.mediaType, bytes },
-              { signal }
+              {
+                signal,
+                onState: state => {
+                  if (state === 'scanning') progress('scanning');
+                  else if (state === 'done') progress('sent');
+                },
+              }
             )
           : ({ ok: false, refusal: 'failed', detail: 'The file is no longer on this computer.' } as const);
         if (!result.ok) {
+          progress('failed');
           if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
           this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
           return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
