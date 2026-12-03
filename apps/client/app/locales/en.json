@@ -705,7 +705,8 @@
     "summarize": "Summarize",
     "delete": "Delete",
     "delete_confirm": "Are you sure you want to permanently delete \"{{ name }}\"? This action cannot be undone.",
-    "auto_rename": "Rename with AI"
+    "auto_rename": "Rename with AI",
+    "search_no_results": "No results for \"{{query}}\""
   },
   "add_friend": {
     "title": "Add a Friend",
