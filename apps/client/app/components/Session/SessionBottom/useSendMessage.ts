@@ -406,9 +406,10 @@ export function useSendMessage({
     // user bubble. getSerializedValue() emits plain text when no formatting was
     // applied (only code blocks gain their fences), so slash-commands and
     // literal-markdown senders are unaffected; the char counter and drafts read the
-    // unfenced onChange text, so a code block adds a few chars here. Falls back to the plain chatInputValue
-    // when the editor ref isn't mounted. Programmatic sends pass newPrompt explicitly
-    // and bypass the editor (mirrors the getMentions() guard below).
+    // unfenced onChange text, so a code block adds a few chars here. Falls back to
+    // the plain chatInputValue when the editor ref isn't mounted. Programmatic sends
+    // pass newPrompt explicitly and bypass the editor (mirrors the getMentions()
+    // guard below).
     const typedPrompt = newPrompt ?? lexicalInputRef.current?.getSerializedValue() ?? chatInputValue;
     // A typed bare key ("2") picks that option of the newest reply's open choices, sending exactly
     // what its button would. Editor sends only: a programmatic prompt is already what it means.
