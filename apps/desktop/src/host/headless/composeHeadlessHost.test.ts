@@ -53,6 +53,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
+const deviceFlowBaseUrls: string[] = [];
+
 async function compose(dataDirectory: string) {
   const deviceFlow = {
     initiateDeviceFlow: vi.fn().mockResolvedValue(deviceFlowResponse),
@@ -66,7 +68,10 @@ async function compose(dataDirectory: string) {
     version: '9.9.9-test',
     logger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
     auth: {
-      createDeviceFlowClient: () => deviceFlow as unknown as DeviceFlowClient,
+      createDeviceFlowClient: baseUrl => {
+        deviceFlowBaseUrls.push(baseUrl);
+        return deviceFlow as unknown as DeviceFlowClient;
+      },
       createApiClient: () => ({ get }) as unknown as AuthenticatedApiClient,
     },
   });
@@ -141,5 +146,27 @@ describe('composeHeadlessHost', () => {
       )
     );
     expect(await call('host/auth/status')).toMatchObject({ result: { account: { userId: 'user-1' } } });
+  });
+
+  it('signs in to the server the client names in host/initialize, not the baked default', async () => {
+    const appServer = 'http://localhost:3000';
+    const host = await compose(await dataDirectory());
+    const { call } = client(host);
+
+    await call('host/initialize', {
+      clientId: 'test',
+      clientName: 'test',
+      clientVersion: '1',
+      protocol: HOST_PROTOCOL_VERSION,
+      environmentUrl: appServer,
+    });
+    await call('host/auth/start');
+
+    await vi.waitFor(async () =>
+      expect(await call('host/auth/status')).toMatchObject({
+        result: { account: { userId: 'user-1', environmentUrl: appServer } },
+      })
+    );
+    expect(deviceFlowBaseUrls.at(-1)).toBe(appServer);
   });
 });

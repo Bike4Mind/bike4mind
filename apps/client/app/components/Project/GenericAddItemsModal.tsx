@@ -61,6 +61,8 @@ export interface GenericAddItemsModalProps<T> {
   emptyResultMessage?: string;
   /** Replaces the generic "No results found" line once a search term is entered. */
   renderNoResults?: (searchTerm: string) => ReactNode;
+  /** Replaces `emptyResultMessage` when the list is empty and no search term is entered. */
+  renderEmpty?: () => ReactNode;
   /** Label for the submit button; defaults to "Add N items". */
   getAddLabel?: (count: number) => string;
   triggerTestId?: string;
@@ -109,6 +111,7 @@ function GenericAddItemsModal<T>({
   value,
   showButtonBadge = true,
   renderNoResults,
+  renderEmpty,
   getAddLabel,
   triggerTestId,
   searchMinLength,
@@ -348,6 +351,8 @@ function GenericAddItemsModal<T>({
                           </Typography>
                         ) : searchTerm && renderNoResults ? (
                           renderNoResults(searchTerm)
+                        ) : !searchTerm && renderEmpty ? (
+                          renderEmpty()
                         ) : (
                           <Typography className="generic-add-items-empty-message" level="body-lg" color="neutral">
                             {searchTerm ? 'No results found. Try adjusting your search.' : emptyResultMessage}
