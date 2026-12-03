@@ -46,7 +46,7 @@ describe('HomeViewPanel', () => {
   it('renders only the help tooltip beside the Workspaces heading, no debug button', () => {
     renderPanel();
 
-    const headingRow = screen.getByText('Workspaces').parentElement as HTMLElement;
+    const headingRow = screen.getByTestId('home-view-workspaces-heading');
 
     expect(within(headingRow).queryAllByRole('button')).toHaveLength(0);
     expect(within(headingRow).getByLabelText('Help: Workspaces')).toBeInTheDocument();

@@ -134,7 +134,7 @@ const HomeViewPanel: FC<HomeViewPanelProps> = ({
       {/* Section 2: Workspaces */}
       {visibleWorkspaces.length > 0 && (
         <Stack gap={1.5}>
-          <Stack direction="row" alignItems="center" gap={0.5}>
+          <Stack data-testid="home-view-workspaces-heading" direction="row" alignItems="center" gap={0.5}>
             <Typography
               level="body-xs"
               sx={{
