@@ -187,3 +187,10 @@ describe('adminPermissionSources', () => {
     expect(adminPermissionSources([], [])).toEqual([]);
   });
 });
+
+describe('Billing template', () => {
+  it('includes analytics:read beside its support and credit permissions', () => {
+    const billing = ADMIN_ROLE_TEMPLATES.find(template => template.id === 'billing');
+    expect(billing?.permissions).toEqual(['support:read', 'credits:adjust', 'analytics:read']);
+  });
+});
