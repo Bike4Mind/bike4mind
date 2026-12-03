@@ -38,7 +38,7 @@ function iconStatus(pr: NonNullable<ViewAgent['pr']>): PrIconStatus | undefined 
 }
 
 /** The PR page: from the summary's repo when it has one, else from the monitor's last read. */
-async function openPrPage(sessionId: string, pr: NonNullable<ViewAgent['pr']>): Promise<void> {
+export async function openAgentPrPage(sessionId: string, pr: NonNullable<ViewAgent['pr']>): Promise<void> {
   const url = prPageUrl(pr.repo, pr.number) ?? (await window.b4m.pullRequests.getState(sessionId))?.snapshot?.url;
   if (url) openInSystemBrowser(url);
 }
@@ -129,7 +129,7 @@ export function AgentPrIndicator({
           event.stopPropagation();
           closeCard();
           if (onOpen) onOpen();
-          else void openPrPage(agentId, pr).catch(() => undefined);
+          else void openAgentPrPage(agentId, pr).catch(() => undefined);
         }}
         onKeyDown={event => {
           event.stopPropagation();
