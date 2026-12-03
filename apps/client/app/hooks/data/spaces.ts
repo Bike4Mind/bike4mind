@@ -122,6 +122,7 @@ export function useDeleteSpace(id: string) {
       await api.delete(base(id));
     },
     onSuccess: () => {
+      toast.success('Space deleted');
       dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
@@ -260,5 +261,7 @@ export function useJoinSpaceViaDomain() {
       await api.post(`${base(id)}/domain-join`);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: spacesKey }),
+    // A failed join usually means the suggestion went stale (policy turned off, claim removed): refetch it.
+    onError: () => queryClient.invalidateQueries({ queryKey: [...spacesKey, 'domain-suggestions'] }),
   });
 }

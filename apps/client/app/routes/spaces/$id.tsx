@@ -25,6 +25,9 @@ const TAB_LABELS: Record<SpaceTabs, string> = {
   [SpaceTabs.Settings]: 'Settings',
 };
 
+// Matches the Gears panels (routes/gears/index.tsx): flush with the tab strip's edges, spaced below it.
+const panelSx = { px: 0, pt: { xs: '8px', sm: '24px' }, pb: 0 } as const;
+
 const Loader = () => (
   <Box display="flex" justifyContent="center" alignItems="center" height="100%" width="100%">
     <CircularProgress />
@@ -101,26 +104,26 @@ const SpaceDetailPage: React.FC = () => {
               </PageTab>
             ))}
           </TabList>
-          <TabPanel value={SpaceTabs.Members}>
+          <TabPanel value={SpaceTabs.Members} sx={panelSx}>
             <SpaceMembersTab space={space} currentUserId={currentUser?.id} />
           </TabPanel>
           {tabs.includes(SpaceTabs.Invites) && (
-            <TabPanel value={SpaceTabs.Invites}>
+            <TabPanel value={SpaceTabs.Invites} sx={panelSx}>
               <SpaceInvitesTab spaceId={space.id} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Links) && (
-            <TabPanel value={SpaceTabs.Links}>
+            <TabPanel value={SpaceTabs.Links} sx={panelSx}>
               <SpaceLinksTab spaceId={space.id} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Domains) && (
-            <TabPanel value={SpaceTabs.Domains}>
+            <TabPanel value={SpaceTabs.Domains} sx={panelSx}>
               <OrgDomainsTab owner={{ kind: 'space', id: space.id }} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Settings) && (
-            <TabPanel value={SpaceTabs.Settings}>
+            <TabPanel value={SpaceTabs.Settings} sx={panelSx}>
               <SpaceSettingsTab space={space} />
             </TabPanel>
           )}
