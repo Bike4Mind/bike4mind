@@ -24,7 +24,8 @@ import {
  */
 export const RETENTION_ANCHOR_FIELDS: Readonly<Record<string, string>> = {
   AdminAccessReview: 'completedAt',
-  AdminApproval: 'decidedAt',
+  // Required on every row, and no action on an approval can come after it.
+  AdminApproval: 'expiresAt',
   AdminAuditLog: 'occurredAt',
   AdminUserNote: 'updatedAt',
   // A revision copies the note's createdAt; updatedAt is when its editor acted.
@@ -222,16 +223,10 @@ function anonymizeUpdate(
 
 async function enforceTarget(
   target: RetentionTarget,
-  options: Required<Pick<RetentionEnforcementOptions, 'mode' | 'deadline' | 'existingUserIds'>>
-): Promise<{ result: RetentionTargetResult; complete: boolean }> {
+  options: Required<Pick<RetentionEnforcementOptions, 'mode' | 'deadline' | 'existingUserIds'>>,
+  result: RetentionTargetResult
+): Promise<boolean> {
   const { model, reference, anchorField, cutoff } = target;
-  const result: RetentionTargetResult = {
-    model,
-    path: reference.path,
-    expired: 0,
-    heldByLivingAccount: 0,
-    anonymized: 0,
-  };
   // The ObjectId bound keeps the scan on the _id index. It only ever delays: a row backfilled with an
   // older date than its _id (an audit backfill) is enforced once its _id passes the cutoff too.
   const baseFilter = {
@@ -243,7 +238,7 @@ async function enforceTarget(
   const collection = mongoose.model(model).collection;
   let lowerId: mongoose.mongo.ObjectId | null = null;
   for (;;) {
-    if (Date.now() >= options.deadline) return { result, complete: false };
+    if (Date.now() >= options.deadline) return false;
     const idRange = lowerId ? { $lt: upperId, $gt: lowerId } : { $lt: upperId };
     const page: StoredDocument[] = await collection
       .find(
@@ -253,7 +248,7 @@ async function enforceTarget(
       .sort({ _id: 1 })
       .limit(PAGE_SIZE)
       .toArray();
-    if (page.length === 0) return { result, complete: true };
+    if (page.length === 0) return true;
     lowerId = page[page.length - 1]._id;
 
     const named = page.flatMap(document => {
@@ -271,13 +266,23 @@ async function enforceTarget(
     const operations: mongoose.mongo.AnyBulkWriteOperation<mongoose.mongo.Document>[] = erased.map(
       ({ document, value }) => ({
         updateOne: {
-          filter: { _id: document._id, ...whereFilter(reference), [reference.path]: value },
+          filter: {
+            _id: document._id,
+            ...whereFilter(reference),
+            [reference.path]: value,
+            [anchorField]: { $lt: cutoff },
+          },
           update: anonymizeUpdate(target, document, value),
         },
       })
     );
-    const written = await collection.bulkWrite(operations, { ordered: false });
-    result.anonymized += written.modifiedCount;
+    try {
+      const written = await collection.bulkWrite(operations, { ordered: false });
+      result.anonymized += written.modifiedCount;
+    } catch (error) {
+      if (error instanceof mongoose.mongo.MongoBulkWriteError) result.anonymized += error.result?.modifiedCount ?? 0;
+      throw error;
+    }
   }
 }
 
@@ -303,14 +308,22 @@ export async function enforceRetention(options: RetentionEnforcementOptions): Pr
   const start = plan.targets.length ? Math.floor(now.getTime() / DAY_MS) % plan.targets.length : 0;
   const ordered = [...plan.targets.slice(start), ...plan.targets.slice(0, start)];
   for (const target of ordered) {
+    const result: RetentionTargetResult = {
+      model: target.model,
+      path: target.reference.path,
+      expired: 0,
+      heldByLivingAccount: 0,
+      anonymized: 0,
+    };
     try {
-      const { result, complete } = await enforceTarget(target, { mode: options.mode, deadline, existingUserIds });
+      const complete = await enforceTarget(target, { mode: options.mode, deadline, existingUserIds }, result);
       outcome.targets.push(result);
       if (!complete) {
         outcome.incomplete = true;
         break;
       }
     } catch (error) {
+      outcome.targets.push(result);
       outcome.failures.push({ model: target.model, path: target.reference.path, error });
     }
   }

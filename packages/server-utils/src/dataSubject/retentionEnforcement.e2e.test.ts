@@ -234,4 +234,43 @@ describe('enforceRetention', () => {
     expect((await Ledger.collection.findOne({ _id: living }))?.ownerId).toEqual(LIVING);
     expect((await Ledger.collection.findOne({ _id: erased }))?.ownerId).toEqual(DELETED_USER_OBJECT_ID);
   });
+
+  it('does not anonymize a row whose anchor moved after the page was read', async () => {
+    const id = await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } });
+    const touchThenReportErased = async () => {
+      await Ledger.collection.updateOne({ _id: id }, { $set: { updatedAt: NOW } });
+      return new Set<string>();
+    };
+
+    const result = await enforceRetention({
+      mode: 'enforce',
+      now: NOW,
+      registry,
+      anchorFields,
+      existingUserIds: touchThenReportErased,
+    });
+
+    expect(result.targets.find(target => target.path === 'ownerId')?.anonymized).toBe(0);
+    expect((await Ledger.collection.findOne({ _id: id }))?.ownerId).toEqual(ERASED);
+  });
+
+  it('keeps the counts of earlier pages when a later page throws', async () => {
+    for (let i = 0; i < 201; i++) await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } });
+    let calls = 0;
+    const failsOnSecondPage = async (ids: readonly mongoose.Types.ObjectId[]) => {
+      if (++calls === 2) throw new Error('lookup down');
+      return existingUserIds(ids);
+    };
+
+    const result = await enforceRetention({
+      mode: 'enforce',
+      now: NOW,
+      registry,
+      anchorFields,
+      existingUserIds: failsOnSecondPage,
+    });
+
+    expect(result.targets.find(target => target.path === 'ownerId')).toMatchObject({ expired: 200, anonymized: 200 });
+    expect(result.failures.map(failure => failure.path)).toEqual(['ownerId']);
+  });
 });
