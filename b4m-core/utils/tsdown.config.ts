@@ -76,6 +76,8 @@ export default defineConfig({
     // SQSService and the shared tokenizer for the chat routes, without the utils barrel.
     'src/queue/index.ts',
     'src/tokenCounting.ts',
+    // The MCP circuit breakers on the MCP routes, without the utils barrel.
+    'src/circuitBreaker.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

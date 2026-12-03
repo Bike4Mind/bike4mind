@@ -19,23 +19,23 @@ vi.mock('@server/middlewares/baseApi', () => ({
 const listFabFiles = vi.fn();
 const generateSignedUrl = vi.fn();
 const recordLakeAccessEvent = vi.fn();
-vi.mock('@bike4mind/services', () => ({
-  fabFilesService: {
-    listFabFiles: (...args: unknown[]) => listFabFiles(...args),
-    generateSignedUrl: (...args: unknown[]) => generateSignedUrl(...args),
-  },
-  dataLakeService: {
-    recordLakeAccessEvent: (...args: unknown[]) => recordLakeAccessEvent(...args),
-  },
+vi.mock('@bike4mind/services/fabFileService/list', () => ({
+  listFabFiles: (...args: unknown[]) => listFabFiles(...args),
+}));
+vi.mock('@bike4mind/services/fabFileService/get', () => ({
+  generateSignedUrl: (...args: unknown[]) => generateSignedUrl(...args),
+}));
+vi.mock('@bike4mind/services/dataLakeService/recordLakeAccessEvent', () => ({
+  recordLakeAccessEvent: (...args: unknown[]) => recordLakeAccessEvent(...args),
 }));
 
 const findAllInIds = vi.fn();
-vi.mock('@bike4mind/database/content', () => ({
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   fabFileRepository: { findAllInIds: (...args: unknown[]) => findAllInIds(...args) },
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: {} }));
-vi.mock('@bike4mind/database/infra', () => ({ adminSettingsRepository: {} }));
-vi.mock('@bike4mind/database', () => ({ lakeAccessEventRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeAccessEventModel', () => ({ lakeAccessEventRepository: {} }));
 
 const resolveAccessibleLakes = vi.fn();
 const grantingLakes = vi.fn();

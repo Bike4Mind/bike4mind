@@ -5,10 +5,12 @@ const { mockFindById, mockCreateLog } = vi.hoisted(() => ({
   mockCreateLog: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockFindById(...a)) }) }),
   },
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactViewAuditModel', () => ({
   publishedArtifactViewAuditRepository: { createLog: (...a: unknown[]) => mockCreateLog(...a) },
 }));
 

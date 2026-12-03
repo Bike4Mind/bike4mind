@@ -38,41 +38,25 @@ vi.mock('@server/middlewares/baseApi', () => ({
   methodNotAllowedHandler: () => (_req: unknown, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
     res.status(405).json({ error: 'Method not allowed' }),
 }));
-vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    dataLakeRepository: root.dataLakeRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    organizationRepository: root.organizationRepository,
-  };
-});
-vi.mock('@bike4mind/database', () => ({
-  agentRepository: {},
-  dataLakeAccessGrantRepository: {},
-  dataLakeRepository: {},
-  fabFileRepository: {},
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
-  organizationRepository: {},
-  projectRepository: {},
-  sessionRepository: { listByUserId: mockListByUserId, listChangesByUserId: mockListChangesByUserId },
-  userRepository: {},
-  User: {},
-  activityRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({ sessionService: {}, dataLakeService: {}, projectService: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  sessionRepository: { listByUserId: mockListByUserId, listChangesByUserId: mockListChangesByUserId },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: {}, User: {} }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: vi.fn() }));
+vi.mock('@bike4mind/services/projectService', () => ({}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: vi.fn() }));
 vi.mock('@server/entitlements/surfaceAccess', () => ({ surfaceAccessForRequest: vi.fn() }));

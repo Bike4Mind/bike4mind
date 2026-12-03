@@ -1,14 +1,12 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import {
-  sessionRepository,
-  agentRepository,
-  sessionAgentConfigRepository,
-  userRepository,
-  withTransaction,
-} from '@bike4mind/database';
-import { findUsableAttachedAgents } from '@bike4mind/services';
-import { BadRequestError, NotFoundError } from '@bike4mind/utils';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { findUsableAttachedAgents } from '@bike4mind/services/llm/attachedAgents';
+import { BadRequestError, NotFoundError } from '@bike4mind/common';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
 import { redactSessionForClient } from '@bike4mind/common';

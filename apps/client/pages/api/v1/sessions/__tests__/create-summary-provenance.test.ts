@@ -36,58 +36,37 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 // dispatchByMethod (the page also serves GET) pulls the real baseApi, which needs a live DB module.
 vi.mock('@server/middlewares/baseApi', () => ({ methodNotAllowedHandler: () => () => undefined }));
-vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    adminSettingsRepository: root.adminSettingsRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    dataLakeRepository: root.dataLakeRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    organizationRepository: root.organizationRepository,
-  };
-});
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   organizationRepository: { findIdsWithAdminRights: vi.fn().mockResolvedValue([]) },
-  projectRepository: {},
-  agentRepository: {},
-  sessionRepository: {},
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
-  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
-  activityRepository: {},
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
 }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
-vi.mock('@bike4mind/services', () => ({
-  sessionService: {
-    createSession: h.createSession,
-    resolveLakeSessionDefaults: (lake: { datalakeTag: string }) => ({ retrievalTags: [lake.datalakeTag] }),
-  },
-  dataLakeService: { assertLakeAccess: h.assertLakeAccess, resolveCanManageLake: vi.fn() },
-  projectService: { get: vi.fn() },
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
+vi.mock('@bike4mind/services/sessionService/resolveLakeSessionDefaults', () => ({
+  resolveLakeSessionDefaults: (lake: { datalakeTag: string }) => ({ retrievalTags: [lake.datalakeTag] }),
 }));
+vi.mock('@bike4mind/services/dataLakeService/assertLakeAccess', () => ({ assertLakeAccess: h.assertLakeAccess }));
+vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveCanManageLake: vi.fn(),
+}));
+vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
 import { resolveRetentionOrganization } from '@bike4mind/server-utils/organizations/retentionOwnership';
 import handler from '../index';

@@ -1,5 +1,5 @@
 import { settingsMap } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { Logger } from '@bike4mind/observability';
 import { Config, isDeployedStage } from '@bike4mind/server-utils/utils/config';
 import { isTurnstileSecretConfigured } from '@bike4mind/server-utils/utils/turnstile';
