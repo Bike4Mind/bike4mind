@@ -71,7 +71,6 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
     exists: (...a: unknown[]) => mocks.miscExists(...a),
     findById: (...a: unknown[]) => mocks.userFindById(...a),
   },
-  userRepository: {},
 }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   Session: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
@@ -121,6 +120,7 @@ vi.mock('@bike4mind/database/models/ai/RapidReplyAuditLogModel', () => ({
 vi.mock('@bike4mind/database/models/content/ResearchDataModel', () => ({
   researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
 }));
+// Not on the status path: kept so the read-only assertions below fail if the route ever pays a reward.
 vi.mock('@bike4mind/services/creditService/addCredits', () => ({
   addCredits: (...a: unknown[]) => mocks.addCredits(...a),
 }));

@@ -56,13 +56,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
 vi.mock('@bike4mind/database', () => ({
-  agentRepository: {
-    listAccessibleAfterId: mockListAccessibleAfterId,
-    create: mockCreate,
-    countByUserId: mockCountByUserId,
-  },
-  userRepository: { findById: mockFindUser, incrementCredits: mockIncrementCredits },
-  withTransaction: (fn: () => Promise<unknown>) => fn(),
+  agentRepository: { listAccessibleAfterId: mockListAccessibleAfterId },
 }));
 vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   agentRepository: { create: mockCreate, countByUserId: mockCountByUserId },
