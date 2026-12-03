@@ -525,7 +525,12 @@ describe('PrStatusBar as a reviewer', () => {
     expect(html).toContain('data-testid="pr-review-author"');
     expect(html).toContain('by @octo-author');
     expect(html).toContain('data-testid="pr-review-status"');
-    expect(html).toContain('You requested changes (new commits since)');
+    expect(html).toContain('You requested changes');
+    expect(html).not.toContain('(new commits since)');
+    expect(html).toContain('data-testid="pr-review-stale"');
+    expect(html).toContain('New commits since');
+    const fresh = render(state({ headSha: 'sha-1' }));
+    expect(fresh).not.toContain('data-testid="pr-review-stale"');
     expect(html).toContain('data-testid="pr-bar-autoreview-status"');
     expect(html).toContain('Auto review 1/5');
     expect(html).not.toContain('data-testid="pr-bar-autofix-status"');
