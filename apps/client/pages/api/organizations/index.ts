@@ -1,6 +1,9 @@
 // GET /api/organizations
 // Index route to get all organizations
 
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Request } from 'express';
 import qs from 'qs';
@@ -14,8 +17,12 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get<Request<{}, {}, {}, Record<string, string>>>(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     const user = req.user;
 
     const params = qs.parse(req.query) as any;
@@ -38,6 +45,10 @@ const handler = baseApi()
     });
   })
   .post(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
+    assertApiKeyScope(req, [ApiKeyScope.ADMIN], 'This API key cannot create organizations; admin:* is required', {
+      grandfatherLegacyKeys: true,
+    });
     // Admin-only: creating an org also re-points the caller's own billing/scope to it when they
     // have none (#1405), and this org starts at 0 credits (#1428). The only caller today is the
     // admin panel's Create Organization action; gate the route so a stray authenticated caller

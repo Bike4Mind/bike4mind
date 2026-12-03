@@ -277,7 +277,7 @@ export class ConnectionManager {
     if (client.isClosed()) return failure(HOST_ERROR_CODES.internalError, 'The window is gone');
     const { state } = host.link;
     if (this.hosts.get(hostId) !== host || !servesMethod(state, method)) {
-      return failure(HOST_ERROR_CODES.capabilityUnavailable, `Host ${hostId} is not connected (${state.status})`, {
+      return failure(HOST_ERROR_CODES.capabilityUnavailable, `${host.label} is not connected (${state.status})`, {
         state: state.status,
       });
     }

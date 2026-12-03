@@ -102,6 +102,11 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: 'SCOPED_SETTINGS_REPO_MARKER',
   spendFreezeRepository: { findActiveForSubject: async () => null },
 }));
+// requestMembership imports the model directly; it has to see the same spies as the route.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 // The report helpers are the REAL ones: the wording and snake_case mapping are what these tests
 // check, so a reimplementation here would prove nothing. Imported from source because the module
 // is pure, while pulling the whole services barrel into jsdom is not.

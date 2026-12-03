@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs, SessionSetupStep } from '@shared/chat';
 import type { PrSummary } from '@shared/pullRequest';
 import { useSessionsEvents } from '../../host/useSessionEvents';
+import { useReviewRecords } from '../reviewRecords';
 import { foldActivity, type AgentActivity } from './activity';
 import {
   readAmbient,
@@ -63,7 +64,8 @@ export function useOrchestratorRoster(
   statuses: ReadonlyMap<string, ChatSessionStatus>,
   prSummaries: ReadonlyMap<string, PrSummary>,
   preparing?: ReadonlyMap<string, SessionSetupStep>,
-  background?: ReadonlyMap<string, SessionBackgroundJobs>
+  background?: ReadonlyMap<string, SessionBackgroundJobs>,
+  unreadReplies?: ReadonlySet<string>
 ): OrchestratorScene {
   const trackedIds = useMemo(() => {
     const ids = descendantIds(sessions, rootId);
@@ -71,10 +73,23 @@ export function useOrchestratorRoster(
     return ids;
   }, [sessions, rootId]);
   const activity = useAgentActivity(trackedIds);
+  const reviews = useReviewRecords();
   const agents = useMemo(
     () =>
-      rootId === null ? [] : buildRoster({ sessions, statuses, preparing, background, activity, prSummaries, rootId }),
-    [rootId, sessions, statuses, preparing, background, activity, prSummaries]
+      rootId === null
+        ? []
+        : buildRoster({
+            sessions,
+            statuses,
+            preparing,
+            background,
+            activity,
+            prSummaries,
+            reviews,
+            unreadReplies,
+            rootId,
+          }),
+    [rootId, sessions, statuses, preparing, background, activity, prSummaries, reviews, unreadReplies]
   );
   const status = rootId === null ? undefined : statuses.get(rootId);
   const rootActivity = rootId === null ? undefined : activity.get(rootId);

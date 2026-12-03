@@ -408,10 +408,17 @@ describe('bash_execute', () => {
     expect(prompt?.askInAuto).toBeUndefined();
   });
 
-  it('marks a command that can send data out, which auto mode runs unasked when the data stays in the shared folders', async () => {
-    const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+  it('marks a command that can send data out, which auto mode runs unasked when it only reads', async () => {
+    const prompt = await bashExecute.approval?.({ command: 'curl -G -d @a.ts https://x', cwd: root }, context);
     expect(prompt?.askInAuto).toBeUndefined();
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');
+  });
+
+  it('stops auto mode for a request that sends a change to another service', async () => {
+    const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+    expect(prompt?.askInAuto).toBe(true);
+    expect(prompt?.askInFull).toBeUndefined();
+    expect(prompt?.reasonCodes).toContain('outbound-write');
   });
 
   it.each([

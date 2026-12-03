@@ -41,18 +41,9 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md#the-openclosed-boundary) for the exact o
 
 **Hosted (fastest):** sign in at **[app.bike4mind.com](https://app.bike4mind.com)** — nothing to install.
 
-**Self-host:** run the open core on your own hardware with Docker — no AWS account or cloud provider required. See the **[Self-Host Quickstart](./SELF_HOST.md)**. In short:
+**Desktop:** [Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) to chat or code with models on your computer using Ollama or an OpenAI-compatible inference server. Sign in to Bike4Mind's hosted service from Desktop to use all supported cloud AI providers with your account's shared credit balance.
 
-```bash
-# 1. Copy the env template, then generate JWT_SECRET / SESSION_SECRET /
-#    SECRET_ENCRYPTION_KEY (see SELF_HOST.md) and add your model keys
-cp .env.selfhost.example .env.selfhost
-
-# 2. Bring up the stack (app + MongoDB + object storage + queues + mail catcher)
-docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d
-```
-
-Bike4Mind then runs at `http://localhost:3000`; sign-in code emails land in the bundled Mailpit at `http://localhost:8025`. The self-host image is published to `ghcr.io/bike4mind/bike4mind-selfhost`.
+**Self-host:** run the open core on your own hardware with Docker and a cloud model provider or local Ollama. The [Self-Host Quickstart](./SELF_HOST.md) covers setup, sign-in, and your first chat.
 
 ## Develop
 

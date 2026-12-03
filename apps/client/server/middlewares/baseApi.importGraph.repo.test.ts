@@ -123,7 +123,8 @@ function resolveCoreSubpath(pkgDir: string, subpath: string): string {
   return resolved;
 }
 
-type Resolution = { file: string } | { pkg: string } | null;
+// A forbidden root is both: recorded as reached, and walked into so its own imports still count.
+type Resolution = { file?: string; pkg?: string } | null;
 
 function resolveSpecifier(spec: string, fromFile: string): Resolution {
   if (spec.startsWith('.')) {
@@ -152,7 +153,7 @@ function resolveSpecifier(spec: string, fromFile: string): Resolution {
     );
   if (core && pkgDir) {
     const root = `@bike4mind/${core[1]}`;
-    if (!core[2] && FORBIDDEN_ROOTS.includes(root)) return { pkg: root };
+    if (!core[2] && FORBIDDEN_ROOTS.includes(root)) return { pkg: root, file: path.join(pkgDir, 'src/index.ts') };
     return { file: core[2] ? resolveCoreSubpath(pkgDir, core[2]) : path.join(pkgDir, 'src/index.ts') };
   }
   const parts = spec.split('/');
@@ -194,12 +195,13 @@ function specifiersOf(file: string): string[] {
   return specs;
 }
 
-type Closure = { files: Map<string, string[]>; packages: Map<string, string[]> };
+// files: the first chain that reached each file. packages: one chain per file that imports the package.
+type Closure = { files: Map<string, string[]>; packages: Map<string, string[][]> };
 
 function walk(entry: string): Closure {
   const start = path.join(REPO_ROOT, entry);
   const files = new Map<string, string[]>([[start, [entry]]]);
-  const packages = new Map<string, string[]>();
+  const packages = new Map<string, string[][]>();
   const queue = [start];
   while (queue.length) {
     const file = queue.shift() as string;
@@ -207,11 +209,8 @@ function walk(entry: string): Closure {
     for (const spec of specifiersOf(file)) {
       const resolved = resolveSpecifier(spec, file);
       if (!resolved) continue;
-      if ('pkg' in resolved) {
-        if (!packages.has(resolved.pkg)) packages.set(resolved.pkg, chain);
-        continue;
-      }
-      if (files.has(resolved.file)) continue;
+      if (resolved.pkg) packages.set(resolved.pkg, [...(packages.get(resolved.pkg) ?? []), chain]);
+      if (!resolved.file || files.has(resolved.file)) continue;
       files.set(resolved.file, [...chain, path.relative(REPO_ROOT, resolved.file)]);
       queue.push(resolved.file);
     }
@@ -233,7 +232,7 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 
   it.each(FORBIDDEN_ROOTS)('does not import the %s root barrel', root => {
-    const chain = closure.packages.get(root);
+    const chain = closure.packages.get(root)?.[0];
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
@@ -251,22 +250,22 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 
   it.each(FORBIDDEN_PACKAGES)('does not load %s', pkg => {
-    const chain = closure.packages.get(pkg);
+    const chain = closure.packages.get(pkg)?.[0];
     expect(chain, `only the /api/auth routes may load it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(PROVIDER_SDKS)('does not load the %s SDK', pkg => {
-    const chain = closure.packages.get(pkg);
+    const chain = closure.packages.get(pkg)?.[0];
     expect(chain, `load it where a provider is called; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(WRITE_PATH_CLIENTS)('does not load %s', pkg => {
-    const chain = closure.packages.get(pkg);
+    const chain = closure.packages.get(pkg)?.[0];
     expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
   it.each(FIRST_USE_PACKAGES)('does not load %s', pkg => {
-    const chain = closure.packages.get(pkg);
+    const chain = closure.packages.get(pkg)?.[0];
     expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
@@ -276,8 +275,25 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 });
 
-// Hot routes beyond the floor above, each with the roots it may still load.
-const HOT_ROUTES: Array<[string, string[], string[]?]> = [
+// A first-use package a route may load anywhere, or only when every chain to it passes through `via`.
+type FirstUseAllowance = string | { pkg: string; via: string };
+
+/** The chains to `pkg` that `allowances` do not cover. */
+function unallowedChains(closure: Closure, pkg: string, allowances: FirstUseAllowance[]): string[][] {
+  if (allowances.includes(pkg)) return [];
+  const via = allowances.flatMap(a => (typeof a === 'object' && a.pkg === pkg ? [a.via] : []));
+  return (closure.packages.get(pkg) ?? []).filter(chain => !via.some(file => chain.includes(file)));
+}
+
+// The llm-adapters root imports every backend: Anthropic loads the CloudWatch SDK, Ollama undici, local images axios.
+const LLM_ADAPTERS_ROOT = 'b4m-core/llm-adapters/src/index.ts';
+const LLM_ADAPTERS_ROOT_FIRST_USE: FirstUseAllowance[] = ['@aws-sdk/client-cloudwatch', 'undici', 'axios'].map(pkg => ({
+  pkg,
+  via: LLM_ADAPTERS_ROOT,
+}));
+
+// Hot routes beyond the floor above, each with the roots and first-use packages it may still load.
+const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/projects/index.ts', []],
   // modelAvailability pulls the BFL image provider, whose service imports axios.
   ['apps/client/pages/api/v1/video-models.ts', [], ['axios']],
@@ -286,7 +302,7 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/spaces/domain-suggestions.ts', []],
   // getAvailableModels lives in the llm-adapters root next to every backend it lists.
   // usableModel reaches modelAvailability and the BFL image service, which imports axios.
-  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], ['axios']],
+  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], ['axios', ...LLM_ADAPTERS_ROOT_FIRST_USE]],
   ['apps/client/pages/api/settings/fetch.ts', []],
   ['apps/client/pages/api/callable-functions/status.ts', []],
   ['apps/client/pages/api/[...unmatchedApiPath].ts', []],
@@ -303,6 +319,11 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/sessions/favorites.ts', []],
   ['apps/client/pages/api/sessions/[id]/index.ts', []],
   ['apps/client/pages/api/files/index.ts', []],
+  ['apps/client/pages/api/files/createFabFile.ts', []],
+  // ChatCompletionInvoke checks the requested model against getAvailableModels, which lives in the llm-adapters root.
+  ['apps/client/pages/api/chat.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
+  ['apps/client/pages/api/ai/llm.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
+  ['apps/client/pages/api/ai/generate-image.ts', []],
   ['apps/client/pages/api/agents/index.ts', []],
   ['apps/client/pages/api/help/recently-viewed.ts', []],
   ['apps/client/pages/api/organizations/index.ts', []],
@@ -312,7 +333,7 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/gears/status.ts', []],
   ['apps/client/pages/api/stripe/subscription-plans.ts', []],
   // callerModelList lists models through getAvailableModels, which lives in the llm-adapters root.
-  ['apps/client/pages/api/models.ts', ['@bike4mind/llm-adapters']],
+  ['apps/client/pages/api/models.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
   ['apps/client/pages/api/models/stats.ts', []],
   ['apps/client/pages/api/modals/index.ts', []],
   ['apps/client/pages/api/entitlements/index.ts', []],
@@ -334,13 +355,16 @@ describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = 
   const closure = walk(entry);
 
   it.each(FORBIDDEN_ROOTS.filter(root => !allowed.includes(root)))('does not import the %s root barrel', root => {
-    const chain = closure.packages.get(root);
+    const chain = closure.packages.get(root)?.[0];
     expect(chain, `import a subpath instead; the root is reached via:${describeChain(chain)}`).toBeUndefined();
   });
 
-  it.each(FIRST_USE_PACKAGES.filter(pkg => !allowedFirstUse.includes(pkg)))('does not load %s', pkg => {
-    const chain = closure.packages.get(pkg);
-    expect(chain, `import it where it is used, at first use; reached via:${describeChain(chain)}`).toBeUndefined();
+  it.each(FIRST_USE_PACKAGES.filter(pkg => !allowedFirstUse.includes(pkg)))('loads %s only as allowed', pkg => {
+    const chains = unallowedChains(closure, pkg, allowedFirstUse);
+    expect(
+      chains,
+      `import it where it is used, at first use; reached via:${chains.map(describeChain).join('')}`
+    ).toEqual([]);
   });
 
   it('reaches no models barrel or domain index', () => {
@@ -362,6 +386,22 @@ describe('cold-start import graph walker', () => {
     expect(providers.packages.has('passport-google-oauth20')).toBe(true);
     expect(providers.packages.has('@node-saml/passport-saml')).toBe(true);
     expect(providers.files.has(path.join(CLIENT, 'server/utils/auth/verifyCallback.ts'))).toBe(true);
+  });
+
+  it('walks into an allowed root barrel, so a first-use package it loads is still seen', () => {
+    const models = walk('apps/client/pages/api/models.ts');
+    expect(models.packages.has('@bike4mind/llm-adapters')).toBe(true);
+    expect(models.packages.get('axios')?.[0]).toContain(LLM_ADAPTERS_ROOT);
+  });
+
+  it('still reports a first-use package reached outside the root it is allowed through', () => {
+    // tutorials/run reaches axios through the llm-adapters root and, separately, through modelAvailability.
+    const run = walk('apps/client/pages/api/tutorials/run.ts');
+    expect(unallowedChains(run, 'undici', LLM_ADAPTERS_ROOT_FIRST_USE)).toEqual([]);
+    const direct = unallowedChains(run, 'axios', LLM_ADAPTERS_ROOT_FIRST_USE);
+    expect(direct.length).toBeGreaterThan(0);
+    expect(direct.flat()).not.toContain(LLM_ADAPTERS_ROOT);
+    expect(direct.flat()).toContain('packages/server-utils/src/generationJobs/modelAvailability.ts');
   });
 
   it('follows @bike4mind/database subpaths, including the per-model wildcard', () => {
