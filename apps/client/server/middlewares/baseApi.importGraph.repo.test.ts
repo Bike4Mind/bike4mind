@@ -220,11 +220,11 @@ function walk(entry: string): Closure {
 }
 
 const describeChain = (chain: string[] | undefined) => (chain ? `\n  ${chain.join('\n  -> ')}` : '');
+const reached = (closure: Closure, dir: string, pattern: RegExp) =>
+  [...closure.files.keys()].filter(file => file.startsWith(dir + path.sep) && pattern.test(path.relative(dir, file)));
 
 describe.each(ENTRIES)('%s cold-start import graph', entry => {
   const closure = walk(entry);
-  const reached = (dir: string, pattern: RegExp) =>
-    [...closure.files.keys()].filter(file => file.startsWith(dir + path.sep) && pattern.test(path.relative(dir, file)));
 
   it('still sees the JWT strategy and a model file, so the walk itself is intact', () => {
     expect(closure.files.has(path.join(CLIENT, 'server/auth/auth.ts'))).toBe(true);
@@ -238,13 +238,13 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 
   it('reaches no models barrel or domain index', () => {
-    const barrels = reached(path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
+    const barrels = reached(closure, path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
     const chains = barrels.map(file => describeChain(closure.files.get(file))).join('\n');
     expect(barrels, `import models from @bike4mind/database/models/<domain>/<Name>Model:${chains}`).toEqual([]);
   });
 
   it(`compiles at most ${MAX_MODEL_FILES} model files`, () => {
-    const models = reached(DATABASE_MODELS, /Model\.ts$/);
+    const models = reached(closure, DATABASE_MODELS, /Model\.ts$/);
     expect(models.length, models.map(file => path.relative(DATABASE_MODELS, file)).join('\n')).toBeLessThanOrEqual(
       MAX_MODEL_FILES
     );
@@ -344,10 +344,7 @@ describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = 
   });
 
   it('reaches no models barrel or domain index', () => {
-    const dir = path.join(REPO_ROOT, 'packages/database/src');
-    const barrels = [...closure.files.keys()].filter(
-      file => file.startsWith(dir + path.sep) && /^(models\/(.+\/)?)?index\.ts$/.test(path.relative(dir, file))
-    );
+    const barrels = reached(closure, path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
     const chains = barrels.map(file => describeChain(closure.files.get(file))).join('\n');
     expect(barrels, `import models from @bike4mind/database/models/<domain>/<Name>Model:${chains}`).toEqual([]);
   });
