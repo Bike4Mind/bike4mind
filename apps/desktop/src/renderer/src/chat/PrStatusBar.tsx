@@ -68,7 +68,8 @@ function StateIcon({ state }: { state: PrBarState }) {
 
 /**
  * State, number and diff on one line: what the session panel's collapsed Pull request header
- * says, so the figures are still on screen with the section shut.
+ * says, so the figures are still on screen with the section shut. A reviewer binding drops the
+ * diff, for the reason the bar's own branch row carries.
  */
 export function PrHeadline({ state }: { state: PrBarState }) {
   const binding = state.binding;
