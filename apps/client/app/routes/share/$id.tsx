@@ -21,7 +21,7 @@ const INVITE_COPY: Record<string, { noun: string; accept: string }> = {
   FabFile: { noun: 'a file', accept: 'Accept' },
   Group: { noun: 'a group', accept: 'Join group' },
   Organization: { noun: 'an organization', accept: 'Join organization' },
-  Session: { noun: 'a notebook', accept: 'Join notebook' },
+  Session: { noun: 'a session', accept: 'Join session' },
   Tool: { noun: 'a tool', accept: 'Accept' },
   Project: { noun: 'a project', accept: 'Join project' },
   Space: { noun: 'a space', accept: 'Join space' },

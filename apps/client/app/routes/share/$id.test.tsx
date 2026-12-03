@@ -160,8 +160,8 @@ describe('SharePage', () => {
     renderPage();
 
     const card = await screen.findByTestId('share-invite-card');
-    expect(card.textContent).toContain('someone-else invited you to a notebook');
-    expect(screen.getByTestId('share-accept-btn').textContent).toBe('Join notebook');
+    expect(card.textContent).toContain('someone-else invited you to a session');
+    expect(screen.getByTestId('share-accept-btn').textContent).toBe('Join session');
     expect(screen.getByTestId('share-decline-btn')).toBeTruthy();
   });
 
