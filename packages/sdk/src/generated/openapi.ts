@@ -911,7 +911,7 @@ export interface paths {
     };
     /**
      * Get an installed app's bundle
-     * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. Verify each file against its hash before serving it. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; verify each file against its hash and serve it with its descriptor content type. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
      */
     get: operations['getInstalledAppBundle'];
     put?: never;
@@ -8283,7 +8283,7 @@ export interface components {
             /** @enum {string} */
             state: 'disabled';
             /** @enum {string} */
-            reason: 'organization_setting' | 'access_lost' | 'org_admin_request';
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
             /** Format: date-time */
             disabled_at: string;
             disabled_by:
@@ -8332,13 +8332,9 @@ export interface components {
     };
     /**
      * @example {
-     *       "artifact_id": "664f1c2b9a1e4d0012ab34cd",
+     *       "artifact_id": "artifact_react_pomodoro-timer_1764547200000_1",
      *       "artifact_version": 3,
-     *       "grants": [
-     *         {
-     *           "kind": "notifications"
-     *         }
-     *       ]
+     *       "grants": []
      *     }
      */
     installAppRequest: {
@@ -8512,7 +8508,7 @@ export interface components {
               /** @enum {string} */
               state: 'disabled';
               /** @enum {string} */
-              reason: 'organization_setting' | 'access_lost' | 'org_admin_request';
+              reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
               /** Format: date-time */
               disabled_at: string;
               disabled_by:
@@ -8682,7 +8678,7 @@ export interface components {
             /** @enum {string} */
             state: 'disabled';
             /** @enum {string} */
-            reason: 'organization_setting' | 'access_lost' | 'org_admin_request';
+            reason: 'organization_setting' | 'platform_setting' | 'access_lost' | 'org_admin_request';
             /** Format: date-time */
             disabled_at: string;
             disabled_by:
@@ -27228,7 +27224,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Request failed validation. */
+      /** @description The page cursor is invalid. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27309,7 +27305,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Installed apps are turned off for the organization, or a requested capability needs an artifact the caller owns or that belongs to the caller's organization. */
+      /** @description Installed apps are turned off for the scope the install would belong to (the platform, or the artifact's organization), or a requested capability needs an artifact the caller owns or that belongs to the caller's organization. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27344,7 +27340,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The caller already has an install of this artifact that is not revoked. A disabled install counts: it comes back when its condition ends, so a second one would split the app's data. */
+      /** @description The caller already has an install of this artifact that is not revoked. A disabled install counts: it comes back when its condition ends, so a second one would split the app's data. Also returned when the caller already has the maximum number of live installs. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27526,7 +27522,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The install is revoked or disabled. */
+      /** @description The install is revoked or disabled, or installed apps are turned off for its scope. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
