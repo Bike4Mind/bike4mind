@@ -6,12 +6,13 @@ import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudw
 import { WhatsNewQueueMessageSchema } from '@bike4mind/server-utils/whatsNew/whatsNewJob.types';
 import { runReleaseNotesJob } from './releaseNotes';
 import { runHighlightsJob } from './whatsNewHighlights';
+import { Config } from '@bike4mind/server-utils/utils/config';
 
 /** Bodies from the retired What's New generation cron carry `generatedDate`; they are acked and dropped. */
 const isLegacyPayload = (body: unknown): boolean =>
   typeof body === 'object' && body !== null && 'generatedDate' in body;
 
-export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
+export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   logger.updateMetadata({ handler: 'whatsNewJob' });
 
   for (const record of event.Records) {
@@ -36,7 +37,10 @@ export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
         await runReleaseNotesJob(message, logger);
         break;
       case 'highlights':
-        await runHighlightsJob(message, logger);
+        await runHighlightsJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
+        });
         break;
       default: {
         // Exhaustiveness guard - a new kind must be wired here explicitly.
