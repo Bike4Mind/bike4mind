@@ -60,6 +60,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'account-deletion-sweep',
       'dlq-triage-sweep',
       'organization-retention',
+      'data-retention-enforcement',
       'fab-file-moderation',
       'telemetry-alert-rule',
       'moderation-alerts',

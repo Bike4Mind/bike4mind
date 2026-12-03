@@ -430,6 +430,7 @@ export const SettingKeySchema = z.enum([
   'kyleFeedback',
   'EnableUserDeletionEmailNotification',
   'EnableUserDeletionSlackNotification',
+  'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
   'MaxFileSize',
@@ -1353,6 +1354,10 @@ function makeStringSetting(
  */
 export const PROVIDER_CREDENTIAL_MODES = ['static', 'federated'] as const;
 export type ProviderCredentialMode = (typeof PROVIDER_CREDENTIAL_MODES)[number];
+
+/** Modes of the data-subject retention reconciler; read by apps/workers/src/cron/dataRetentionEnforcement.ts. */
+export const DATA_RETENTION_ENFORCEMENT_MODES = ['off', 'shadow', 'enforce'] as const;
+export type DataRetentionEnforcementMode = (typeof DATA_RETENTION_ENFORCEMENT_MODES)[number];
 
 /** Modes of the spend monitor's automatic pause; read by apps/workers/src/cron/spendMonitor/autoPause.ts. */
 export const SPEND_AUTO_PAUSE_MODES = ['off', 'shadow', 'enforce'] as const;
@@ -2825,6 +2830,7 @@ export const API_SERVICE_GROUPS = {
     settings: [
       { key: 'EnableUserDeletionEmailNotification', order: 1 },
       { key: 'EnableUserDeletionSlackNotification', order: 2 },
+      { key: 'dataRetentionEnforcementMode', order: 4 },
       { key: 'CSMandCTAFlag', order: 3 },
       { key: 'defaultTags', order: 5 },
     ],
@@ -5202,6 +5208,17 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
     order: 2,
+  }),
+  dataRetentionEnforcementMode: makeStringSetting({
+    key: 'dataRetentionEnforcementMode',
+    name: 'Data Retention Enforcement Mode',
+    defaultValue: 'shadow',
+    options: [...DATA_RETENTION_ENFORCEMENT_MODES],
+    description:
+      'What the daily retention job does with a record kept after an account was erased, once its retention period has ended. "shadow" (default): counts the references it would anonymize and changes nothing. "enforce": replaces the erased person\'s reference with the deleted-user placeholder. "off": the job does nothing.',
+    category: 'Users',
+    group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
+    order: 4,
   }),
   AdminEmail: makeStringSetting({
     key: 'AdminEmail',

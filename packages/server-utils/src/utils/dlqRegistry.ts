@@ -768,6 +768,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'data-retention-enforcement',
+    displayName: 'Data Retention Enforcement',
+    application: 'Users',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed data-subject retention enforcement invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next daily run re-derives the same work.',
+    owner: 'Accounts',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'fab-file-moderation',
     displayName: 'FabFile Moderation',
     application: 'FabFileProcessing',
