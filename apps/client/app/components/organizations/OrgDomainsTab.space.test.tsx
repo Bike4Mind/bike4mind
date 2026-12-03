@@ -6,6 +6,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import OrgDomainsTab from './OrgDomainsTab';
 
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
+
 const api = vi.hoisted(() => ({ fetchClaims: vi.fn(), update: vi.fn() }));
 vi.mock('@client/app/utils/spaceDomainAPICalls', () => ({
   fetchSpaceDomainClaims: api.fetchClaims,
@@ -74,5 +77,19 @@ describe('OrgDomainsTab as a Space domain tab', () => {
     const options = await screen.findAllByRole('option');
     fireEvent.click(options[1]);
     await waitFor(() => expect(api.update).toHaveBeenCalledWith('sp1', 'c2', { policy: 'suggest' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Who can join set to Suggest joining'));
+  });
+
+  it('shows the Space policy help once verified and the lock note while pending', async () => {
+    api.fetchClaims.mockResolvedValue([{ ...VERIFIED, policy: 'suggest' }]);
+    const first = renderTab();
+    expect(await screen.findByTestId('space-domains-policy-help')).toHaveTextContent('offer to join this Space');
+    first.unmount();
+
+    api.fetchClaims.mockResolvedValue([{ ...VERIFIED, status: 'pending', recordName: 'n', recordValue: 'v' }]);
+    renderTab();
+    expect(await screen.findByTestId('space-domains-policy-help')).toHaveTextContent(
+      'Available once the domain is verified.'
+    );
   });
 });
