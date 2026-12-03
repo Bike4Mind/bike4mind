@@ -162,8 +162,9 @@ describe('public /api/v1/functions routes gate on one functions scope through th
     expect(isMintableConfinedScopeSet([ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.SLACK_POST])).toBe(false);
   });
 
-  it('opens exactly the MCP endpoint and the six calling routes to a functions:invoke key', () => {
+  it('opens exactly the two MCP endpoints and the six calling routes to a functions:invoke key', () => {
     expect(DERIVED_API_KEY_SCOPE_ENDPOINTS[ApiKeyScope.FUNCTIONS_INVOKE]).toEqual([
+      'POST /api/mcp',
       'POST /api/mcp/functions',
       'GET /api/v1/functions',
       'GET /api/v1/functions/:id',
@@ -174,8 +175,9 @@ describe('public /api/v1/functions routes gate on one functions scope through th
     ]);
   });
 
-  it('opens exactly the seventeen authoring operations to a functions:author key', () => {
+  it('opens exactly the hosted MCP endpoint and the seventeen authoring operations to a functions:author key', () => {
     expect(DERIVED_API_KEY_SCOPE_ENDPOINTS[ApiKeyScope.FUNCTIONS_AUTHOR]).toEqual([
+      'POST /api/mcp',
       'POST /api/v1/functions',
       'PATCH|DELETE /api/v1/functions/:id',
       'GET /api/v1/functions/:id/calls',
