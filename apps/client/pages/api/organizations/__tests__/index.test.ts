@@ -54,8 +54,10 @@ const create = vi.hoisted(() =>
     stripeCustomerId: 'cus_SECRET',
   }))
 );
-vi.mock('@bike4mind/services', () => ({ organizationService: { search, create } }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {}, userRepository: {} }));
+vi.mock('@bike4mind/services/organizationService/search', () => ({ search }));
+vi.mock('@bike4mind/services/organizationService/create', () => ({ create }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: {} }));
 const audit = vi.hoisted(() => vi.fn(async () => null));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: audit }));
 

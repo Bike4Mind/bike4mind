@@ -501,6 +501,7 @@ describe('skills mid-sentence', () => {
     untrustedProject: null,
     refresh: async () => {},
     trustProject: async () => {},
+    unavailable: false,
   };
   const skillRows = () => Array.from(host?.querySelectorAll('[data-testid="skill-picker-option"]') ?? []);
   const marks = () =>
@@ -513,6 +514,14 @@ describe('skills mid-sentence', () => {
     expect(skillRows().map(row => row.textContent)).toEqual([expect.stringContaining('review')]);
     // A command run from here would throw away the sentence before it.
     expect(rows()).toHaveLength(0);
+  });
+
+  it('tells the user the host cannot list skills when the controller says so', () => {
+    mount({ skills: { ...skills, skills: [], projectDirectory: null, unavailable: true } });
+    type('/');
+
+    expect(host?.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
   });
 
   it('puts the picked skill in place and keeps the words before it', () => {

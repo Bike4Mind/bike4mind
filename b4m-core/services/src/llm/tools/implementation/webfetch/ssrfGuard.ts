@@ -1,4 +1,4 @@
-import { isPrivateIP } from '@bike4mind/fab-pipeline';
+import { isPrivateIP } from '@bike4mind/fab-pipeline/ssrfProtection';
 import { Logger } from '@bike4mind/observability';
 import { lookup } from 'node:dns/promises';
 import { RefusedFetchTargetError, UnsafeScrapeTargetError } from './errors';

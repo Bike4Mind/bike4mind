@@ -855,6 +855,7 @@ export function Composer({
           query={query ?? ''}
           activeIndex={activeIndex}
           untrustedProject={skills?.untrustedProject ?? null}
+          skillsUnavailable={skills?.unavailable ?? false}
           onPickCommand={runCommand}
           onPick={skill => pick(skill.name)}
           onTrustProject={() => void skills?.trustProject()}

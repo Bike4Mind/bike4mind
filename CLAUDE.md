@@ -164,6 +164,10 @@ userSchema.index({ organizationId: 1, createdAt: -1 });   // performance indexes
 - The contract must also satisfy [`CONVENTIONS.md`](./b4m-core/common/src/api-contract/CONVENTIONS.md) (shared error envelope, status table, scope + version rules). Most of it is gated by `assertContractConventions.ts` at spec-generation time, so a violation fails the build.
 - Never call `.openapi()` in a shared schema/contract file (crashes the runtime handler); no `.catch()`/top-level `.transform()` in a public request schema (fail-quiet + not OpenAPI-representable).
 
+## Server imports on API routes
+
+A cold start loads the route's whole import graph, and each `@bike4mind/*` root barrel pulls in hundreds of modules. In API routes and the server code they reach, import from subpaths instead (`@bike4mind/database/models/<domain>/<Model>`, `@bike4mind/services/<service>/<fn>`; if one is missing, add a tsdown entry and an `exports` entry), and use `await import()` for SDKs that only some requests need. `apps/client/server/middlewares/baseApi.importGraph.repo.test.ts` enforces this for the routes in `HOT_ROUTES`.
+
 ## Infrastructure principles
 
 Guardrails for new serverless resources in `infra/`:

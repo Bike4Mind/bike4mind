@@ -1,6 +1,8 @@
 import { Ability } from '../auth/ability';
 import { accessibleBy } from '@casl/mongoose';
-import { mongoose, Quest, Session } from '@bike4mind/database';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import type mongoose from 'mongoose';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { NotFoundError } from '../utils/errors';
 import {
@@ -11,7 +13,6 @@ import {
   PersistedSessionSummaryTrigger,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { Session as SessionModel, sessionRepository } from '@bike4mind/database/auth';
 import { publishSummarizeSession, publishContextSummarizeSession } from './sessionSideEffects';
 
 /**
@@ -92,7 +93,7 @@ export const addMessageToSession = async (
 ) => {
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
 
@@ -126,7 +127,7 @@ export const deleteMessageFromSession = async (
   // This has the effect of validating permissions for the update, even as it hits Quest.deleteOne
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   return await Quest.findOneAndUpdate({ _id: messageId, sessionId }, { $set: { deletedAt: new Date() } });
@@ -140,7 +141,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
     : await Quest.findOne({ sessionId }).sort({ timestamp: -1 });
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   if (!quest) throw new NotFoundError('No active quest found');

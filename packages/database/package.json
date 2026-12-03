@@ -57,6 +57,10 @@
     "./ability": {
       "types": "./dist/utils/ability.d.mts",
       "default": "./dist/utils/ability.mjs"
+    },
+    "./mongoose": {
+      "types": "./dist/mongoose.d.mts",
+      "default": "./dist/mongoose.mjs"
     }
   },
   "scripts": {
