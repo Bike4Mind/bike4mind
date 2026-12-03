@@ -789,6 +789,16 @@
         "types": "./dist/userApiKeyService/index.d.cts",
         "default": "./dist/userApiKeyService/index.cjs"
       }
+    },
+    "./userService/signupRisk": {
+      "import": {
+        "types": "./dist/userService/signupRisk.d.mts",
+        "default": "./dist/userService/signupRisk.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/signupRisk.d.cts",
+        "default": "./dist/userService/signupRisk.cjs"
+      }
     }
   },
   "files": [

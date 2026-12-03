@@ -92,6 +92,7 @@ export default defineConfig({
     'src/cacheService/getCachedData.ts',
     'src/audienceVariants/index.ts',
     'src/userApiKeyService/index.ts',
+    'src/userService/signupRisk.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,
