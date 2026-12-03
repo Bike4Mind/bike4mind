@@ -114,7 +114,7 @@ describe('quest export summary usage', () => {
       cachedInputTokens: 100,
       creditsCharged: 0,
       priceRowId: 'fixture-rate',
-      requestMeta: { stopReason: 'end_turn' },
+      requestMeta: { stopReason: 'end_turn', operation: 'quest_export_summary' },
     });
     expect(row.costUsd).toBeCloseTo((600 * 1 + 80 * 2 + 100 * 0.1) / 1_000_000, 12);
     expect(JSON.stringify(row)).not.toMatch(/executive summary|Ship it|# Plan/);

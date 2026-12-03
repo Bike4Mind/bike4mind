@@ -138,7 +138,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         },
         apiKeyTable,
         endUserId: ownerUserId,
-        meter: createCompletionMeter(owner, logger, 'data lake inconsistency detection', { systemModel: true }),
+        meter: createCompletionMeter(owner, logger, 'data lake inconsistency detection', {
+          systemModel: true,
+          operation: 'lake_inconsistency_detection',
+        }),
         // Persist each batch as it lands rather than once at the end, so a run killed part-way keeps
         // what it already paid for. The detector absorbs a throw here into `batchesUnpersisted`.
         onBatchFindings: findings =>

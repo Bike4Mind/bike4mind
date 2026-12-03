@@ -139,7 +139,7 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
       { id: 'newOwner' },
       expect.anything(),
       'data lake inconsistency detection',
-      { systemModel: true }
+      { systemModel: true, operation: 'lake_inconsistency_detection' }
     );
     expect(h.detectLakeInconsistenciesModel.mock.calls[0][1].meter).toBe('owner-meter');
   });

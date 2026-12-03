@@ -384,6 +384,7 @@ ${content}`;
                 provider: modelInfo.backend,
                 model: modelInfo.id,
                 ...priced,
+                operation: 'quest_export_summary',
                 finishReason: usage.stopReason,
                 latencyMs: Math.round(performance.now() - startedAt),
               },
