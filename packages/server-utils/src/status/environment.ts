@@ -1,3 +1,4 @@
+import { GetAccountCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { Resource } from 'sst';
 import { buildLinkHosts } from '@bike4mind/common/status';
 import { isUnconfiguredSecret } from '@bike4mind/common';
@@ -11,8 +12,9 @@ import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
-import { getMailConfigStatus } from '../utils/mailer/configStatus';
+import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { statusSiteOrigin } from './config';
+import { createSmtpVerifier } from './probes/mailTransport';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import type { StatusPublisher } from './publish/types';
@@ -21,6 +23,7 @@ import {
   type DeriveContext,
   type ExternalCheckFile,
   type IntegrationHealthRow,
+  type MailProbeTarget,
   type ServerStatusValue,
 } from './registry';
 import type { PublishRuntime, StatusPageConfig } from './snapshot';
@@ -40,6 +43,7 @@ export interface ProbeEnvironment {
   chatCompletionBaseUrl: string | null;
   wsGatewayHealthUrl: string | null;
   external: ExternalCheckFile | null;
+  mail: MailProbeTarget | null;
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
 
@@ -108,6 +112,41 @@ async function modelBackends(): Promise<string[]> {
   }
 }
 
+/** Self-host always sends over SMTP; a hosted process knows its backend only when the stage handed it the transport name. */
+function mailBackendKnown(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.B4M_SELF_HOST === 'true') return true;
+  const named = env.MAIL_STATUS_TRANSPORT !== undefined ? env.MAIL_STATUS_TRANSPORT : env.MAIL_TRANSPORT;
+  return !!named?.trim();
+}
+
+let sesClient: SESv2Client | undefined;
+
+/** The backend this process knows it sends through, or null when that is unknown or its settings are incomplete. */
+function mailTarget(): MailProbeTarget | null {
+  if (!mailBackendKnown()) return null;
+  const kind = statusTransportKind();
+  if (!getMailConfigStatus(kind).configured) return null;
+  if (kind === 'ses') {
+    return {
+      kind,
+      async account(signal) {
+        sesClient ??= new SESv2Client({});
+        const account = await sesClient.send(new GetAccountCommand({}), { abortSignal: signal });
+        return { sendingEnabled: account.SendingEnabled, enforcementStatus: account.EnforcementStatus };
+      },
+    };
+  }
+  const authenticated = !isUnauthenticatedSmtpRelay();
+  return {
+    kind,
+    verify: createSmtpVerifier({
+      host: Config.MAIL_HOST,
+      port: Config.MAIL_PORT,
+      ...(authenticated ? { username: Config.MAIL_USERNAME, password: Config.MAIL_PASSWORD } : {}),
+    }),
+  };
+}
+
 const vendorFetch: typeof fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   await assertUrlAllowed(url);
@@ -158,6 +197,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         billingConfigured: !isUnconfiguredSecret(Config.STRIPE_SECRET_KEY),
         mediaConfigured: backends.includes('bfl'),
         notificationsConfigured: mail.configured,
+        mailProbed: mailTarget() !== null,
       };
     },
 
@@ -170,6 +210,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         chatCompletionBaseUrl: chatCompletionBase(selfHost),
         wsGatewayHealthUrl: selfHost ? joinUrl(process.env.WEBSOCKET_MANAGEMENT_ENDPOINT, '/health') : null,
         external: null,
+        mail: mailTarget(),
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row

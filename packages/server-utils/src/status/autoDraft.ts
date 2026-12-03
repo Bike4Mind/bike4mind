@@ -12,6 +12,7 @@ import {
 } from '@bike4mind/common/status';
 import { StatusIncident } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import { probeFeedsComponent } from './componentState';
 import { mintPublicIncidentId, mintUpdateId, SYSTEM_AUTHOR_ID } from './incidents';
 import type { SnapshotProbe } from './snapshot';
 
@@ -134,6 +135,23 @@ function titleFor(names: readonly string[]): string {
     : `Investigating issues with ${names.join(', ')}`;
 }
 
+/** The public probes that are impaired on the candidates, and when the earliest of them changed. */
+export function detectionEvidence(
+  candidates: readonly StatusComponentRuntime[],
+  input: Pick<AutoDraftInput, 'now' | 'probes' | 'probeStates'>
+): { failingProbes: SnapshotProbe[]; firstFailureAt: Date } {
+  const failingProbes = input.probes.filter(
+    p =>
+      candidates.some(c => probeFeedsComponent(p, c.component)) &&
+      p.tier === 'public' &&
+      IMPAIRED.includes(input.probeStates.get(p.key)?.state ?? 'unknown')
+  );
+  const firstFailureAt = new Date(
+    Math.min(input.now.getTime(), ...failingProbes.map(p => input.probeStates.get(p.key)!.lastChangeAt.getTime()))
+  );
+  return { failingProbes, firstFailureAt };
+}
+
 async function createDraft(
   candidates: readonly StatusComponentRuntime[],
   input: AutoDraftInput
@@ -143,15 +161,7 @@ async function createDraft(
     componentKey: c.component.key,
     impact: (c.automaticState === 'major_outage' ? 'major_outage' : 'partial_outage') as ComponentImpact,
   }));
-  const failingProbes = input.probes.filter(
-    p =>
-      candidates.some(c => c.component.key === p.componentKey) &&
-      p.tier === 'public' &&
-      IMPAIRED.includes(input.probeStates.get(p.key)?.state ?? 'unknown')
-  );
-  const firstFailureAt = new Date(
-    Math.min(input.now.getTime(), ...failingProbes.map(p => input.probeStates.get(p.key)!.lastChangeAt.getTime()))
-  );
+  const { failingProbes, firstFailureAt } = detectionEvidence(candidates, input);
   const publicId = await uniquePublicId();
   const created = await StatusIncident.create({
     publicId,
