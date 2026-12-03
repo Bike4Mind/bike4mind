@@ -129,6 +129,13 @@ export default $config({
       opts.customTimeouts = { ...opts.customTimeouts, create: '20m' };
     });
 
+    // Route 53 records normally reach INSYNC in seconds, but a rare AWS-side lag has outlasted the
+    // provider's 30m default and failed a deploy. 60m still fits under the deploy step's timeout.
+    // Also a resource option, so no diff or replacement.
+    $transform(aws.route53.Record, (_args, opts) => {
+      opts.customTimeouts = { ...opts.customTimeouts, create: '60m', update: '60m' };
+    });
+
     // Watch for changes in the core packages and rebuild them.
     // This only runs in dev mode.
     // Note: Ensure that the core packages are built(pnpm core:build) before starting the dev command.
