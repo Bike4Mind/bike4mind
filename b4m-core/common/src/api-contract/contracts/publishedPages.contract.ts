@@ -505,7 +505,8 @@ export const listPublishedPageCommentInboxContract = defineEndpoint({
   summary: 'List comments across your pages',
   description:
     'Lists the comments on every page you own, least recently changed first, each with the page it is on and ' +
-    "that page's open-comment count. To catch up, pass the largest `updated_at` you have seen as `since`: new " +
+    "that page's open-comment count. To catch up, pass the largest `updated_at` you have seen as `since`, a few " +
+    'seconds earlier since concurrent writes can commit out of order, and dedupe by `id`: new ' +
     'comments, edits and reopens appear, and with `status=all` so do resolves. The default `status=open` omits ' +
     'resolved comments, so one resolved after `since` is simply absent. Deleted comments are never returned; ' +
     're-list to reconcile. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.',

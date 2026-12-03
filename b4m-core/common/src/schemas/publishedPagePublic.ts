@@ -267,7 +267,8 @@ export const ListPublishedPageCommentInboxQuerySchema = PaginationQuerySchema.ex
     .optional()
     .describe(
       'Only comments created or changed at or after this ISO 8601 time. Pass the largest `updated_at` you have ' +
-        'seen and dedupe by `id`. Resolved comments need `status=all`.'
+        'seen, a few seconds earlier since concurrent writes can commit out of order, and dedupe by `id`. ' +
+        'Resolved comments need `status=all`.'
     ),
 });
 
