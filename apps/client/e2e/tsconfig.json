@@ -4,6 +4,6 @@
     "types": ["node", "@playwright/test"],
     "resolveJsonModule": true
   },
-  "include": ["../sst-env.d.ts", "./**/*.ts", "./**/*.tsx"],
+  "include": ["../sst-env.d.ts", "../playwright.config.ts", "./**/*.ts", "./**/*.tsx"],
   "exclude": []
 }
