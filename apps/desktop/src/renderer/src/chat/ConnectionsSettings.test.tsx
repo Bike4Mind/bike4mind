@@ -286,7 +286,7 @@ describe('Connections page', () => {
 
   it('draws no filled action for a connected host with nothing to update', async () => {
     await mountWith(current);
-    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect', 'uninstall']);
     expect(primaryShown()).toEqual([]);
   });
 
