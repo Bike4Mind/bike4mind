@@ -52,6 +52,19 @@ choosing it. Use **Go live** in the Data Lakes list once the lake is ready.
 This holds for a lake the assistant creates from chat with the **Save to Data Lake** tool (see
 [Smart Tools](./smart-tools.md)) too: it starts as `Draft`, and saving files into it does not take it live.
 
+## Lake page
+
+Each lake has its own page at `/lakes/<lake-id>`. You open it with **Open page** on a lake's details in the Data Lakes manager, in the lake settings dialog, or on a lake card in Discover. A followed or public lake in the manager's list also opens its page directly.
+
+The header shows the lake's name, description, status and visibility. **Start chat** starts a conversation grounded on the lake. You see **Follow** on a public lake you do not manage. You see **Settings** on a lake you manage, and it opens the same settings dialog as the manager.
+
+The page has two tabs:
+
+- **Needs a decision** lists the sources proposed for the lake, for you to add or decline. Only people who manage the lake see this tab. When proposals are waiting, the page opens on it.
+- **What the lake knows** lists the files in the lake.
+
+You can link to a tab with `?tab=decisions` or `?tab=knows`. If you cannot read a lake, its page shows "not found".
+
 ## Use Cases
 
 - **Domain-specific knowledge** -- upload medical literature, legal documents, or technical manuals and scope retrieval to authorized users
