@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockLoad = vi.fn();
 const mockCurrent = vi.fn();
@@ -213,6 +213,51 @@ describe('createShareLink exposure ceiling', () => {
       additionalInfo: { errorCode: 'confirmation_stale' },
     });
     expect(mockCreateConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  describe('an expiry close to the one-hour minimum', () => {
+    const T0 = new Date('2026-10-01T12:00:00.000Z');
+    const expiresAt = new Date(T0.getTime() + 65 * 60_000).toISOString();
+    beforeEach(() => vi.useFakeTimers({ now: T0 }));
+    afterEach(() => vi.useRealTimers());
+
+    it('still mints when the owner approves after the remaining lifetime fell under an hour', async () => {
+      await expect(createShareLink({ ...base, expiresAt, credential: key('private') })).rejects.toMatchObject({
+        statusCode: 202,
+      });
+      const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+      vi.setSystemTime(new Date(T0.getTime() + 10 * 60_000));
+
+      await createShareLink({
+        ...base,
+        expiresAt,
+        credential: key('private', { confirmation: { id: 'c', operation, frozen } }),
+      });
+      expect(mockFindOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('still refuses, without a confirmation, an expiry under an hour away', async () => {
+      vi.setSystemTime(new Date(T0.getTime() + 10 * 60_000));
+      await expect(createShareLink({ ...base, expiresAt, credential: key('public') })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+    });
+
+    it('refuses a confirmed replay whose expiry already passed', async () => {
+      await expect(createShareLink({ ...base, expiresAt, credential: key('private') })).rejects.toMatchObject({
+        statusCode: 202,
+      });
+      const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+      vi.setSystemTime(new Date(T0.getTime() + 66 * 60_000));
+      await expect(
+        createShareLink({
+          ...base,
+          expiresAt,
+          credential: key('private', { confirmation: { id: 'c', operation, frozen } }),
+        })
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+    });
   });
 });
 

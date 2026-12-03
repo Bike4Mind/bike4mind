@@ -103,13 +103,17 @@ export function absoluteShareLinkUrl(shareUrl: string): string {
   return `${requireEnv('APP_URL', process.env.APP_URL).trim().replace(/\/+$/, '')}${shareUrl}`;
 }
 
-/** The requested expiry: absent -> null (never expires); otherwise an ISO datetime 1 hour to 365 days away. */
-function parseShareLinkExpiry(raw: unknown, now: Date): Date | null | 'invalid' {
+/**
+ * The requested expiry: absent -> null (never expires); otherwise an ISO datetime 1 hour to 365 days away.
+ * `minMs` drops to 1 ms for an owner-confirmed replay: its expiry passed the full check when it was frozen,
+ * and the owner may answer within the hour, so it need only still lie ahead.
+ */
+function parseShareLinkExpiry(raw: unknown, now: Date, minMs = MIN_SHARE_LINK_LIFETIME_MS): Date | null | 'invalid' {
   if (raw === undefined) return null;
   if (!isoDateTime.safeParse(raw).success) return 'invalid';
   const expiresAt = new Date(raw as string);
   const ms = expiresAt.getTime() - now.getTime();
-  return ms >= MIN_SHARE_LINK_LIFETIME_MS && ms <= MAX_SHARE_LINK_LIFETIME_MS ? expiresAt : 'invalid';
+  return ms >= minMs && ms <= MAX_SHARE_LINK_LIFETIME_MS ? expiresAt : 'invalid';
 }
 
 async function loadOwnedArtifact(user: ShareLinkUser, publicId: string): Promise<ShareTokenArtifactLean> {
@@ -304,7 +308,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   const regenerate = opts.regenerate === true;
   const additional = opts.additional === true;
   const now = new Date();
-  const expiresAt = parseShareLinkExpiry(opts.expiresAt, now);
+  const expiresAt = parseShareLinkExpiry(opts.expiresAt, now, credential?.confirmation ? 1 : undefined);
   if (expiresAt === 'invalid') {
     throw new PublishServiceError(
       400,

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { HTTPError } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
   findOne: vi.fn(),
@@ -391,17 +392,40 @@ describe('exposure ceiling', () => {
   );
 
   it('lets a change within the ceiling through, and a narrowing or a session without asking', async () => {
-    const artifact = makeArtifact({ visibility: 'private' });
-    await update({ visibility: 'public' }, key('public'), artifact);
-    expect(artifact.save).toHaveBeenCalled();
-    await update({ visibility: 'private' }, key('private'), makeArtifact());
-    await run({ visibility: 'public' });
-    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+    const widened = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'public' }, key('public'), widened);
+    expect(widened.save).toHaveBeenCalledTimes(1);
+    expect(widened.visibility).toBe('public');
 
-    async function run(patch: Parameters<typeof updatePublishedPage>[0]['patch']) {
-      mocks.findOne.mockResolvedValue(makeArtifact({ visibility: 'private' }));
-      return updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch });
-    }
+    const narrowed = makeArtifact();
+    await update({ visibility: 'private' }, key('private'), narrowed);
+    expect(narrowed.save).toHaveBeenCalledTimes(1);
+    expect(narrowed.visibility).toBe('private');
+
+    const bySession = makeArtifact({ visibility: 'private' });
+    mocks.findOne.mockResolvedValue(bySession);
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' } });
+    expect(bySession.save).toHaveBeenCalledTimes(1);
+    expect(bySession.visibility).toBe('public');
+
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('runs the org policy check again on an approved replay, and saves nothing when it now refuses', async () => {
+    await expect(update({ visibility: 'public' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+    mocks.assertPublicationPublicLink.mockRejectedValueOnce(
+      new HTTPError(403, 'Your organization does not allow public links', { errorCode: 'public_sharing_blocked' })
+    );
+
+    const artifact = makeArtifact({ visibility: 'private' });
+    await expect(update({ visibility: 'public' }, credential, artifact)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'public_sharing_blocked' },
+    });
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(artifact.save).not.toHaveBeenCalled();
   });
 
   it('runs a replay only on the frozen state it was approved with', async () => {
