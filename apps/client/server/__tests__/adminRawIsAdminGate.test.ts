@@ -48,7 +48,10 @@ const OUTSIDE_ADMIN_GATE = new Map<string, string>([
  * than the method. Each one still checks a permission (or a full admin) in its handler.
  */
 const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
-  ['admin/session-usage.ts', 'org owner reads own org; otherwise requireAdminPermission support:read'],
+  [
+    'admin/session-usage.ts',
+    'org owner reads own org; otherwise requireAdminPermission support:read or analytics:read',
+  ],
   [
     'admin/transactions.ts',
     'viewUsage holder reads own ledger; verifyOrgPermission takes hasAdminPermission support:read or analytics:read',
@@ -288,7 +291,7 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'subscriptions/[ownerType]/[ownerId]/index.ts',
     'org member or manager reads the plan; verifyOrgMemberOrManager lets an admin through',
   ],
-  ['usage/index.ts', 'org owner, self, or admin (support:read delegate) reads usage'],
+  ['usage/index.ts', 'org owner, self, or admin (support:read or analytics:read delegate) reads usage'],
   ['user-api-keys/index.ts', 'user mints own keys; org-billed minting allows org admin or platform admin'],
   ['users/[id]/agents.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/collections/index.ts', 'self-or-admin: users act on own data, admin override'],
