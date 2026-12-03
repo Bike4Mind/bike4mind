@@ -7,7 +7,8 @@ set -eu
 
 REPO="${B4M_RELEASE_REPOSITORY:-Bike4Mind/desktop-releases}"
 # Filled in by `scripts/distribution.py bake-install` when a release is assembled; empty in a source
-# checkout. See "Release integrity" in apps/desktop/README.md.
+# checkout. This copy ships with the release it checks; see "Release integrity" in
+# apps/desktop/README.md.
 RELEASE_KEY=''
 MAC_REQUIREMENT=''
 
@@ -25,8 +26,8 @@ sha256() {
   fi
 }
 
-# The checksum list must carry an ECDSA P-256 signature from the release key, which the job that
-# uploads release assets never holds. openssl, not a newer tool, because macOS ships LibreSSL.
+# The checksum list must carry an ECDSA P-256 signature from the release key, which is held only in
+# the signing environment. openssl, not a newer tool, because macOS ships LibreSSL.
 verify_checksums() {
   [ -n "$RELEASE_KEY" ] || return 0
   command -v openssl >/dev/null 2>&1 || fail "openssl is required to verify release $tag"

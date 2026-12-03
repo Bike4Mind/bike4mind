@@ -435,7 +435,7 @@ partial manifest. Published assets are not overwritten on retry.
 
 #### Release integrity
 
-Every published release carries three checks that do not depend on the token that uploads it:
+Every published release carries three checks:
 
 - **Build provenance.** The `attest` job publishes a GitHub artifact attestation for every file
   listed in `SHA256SUMS.txt`, signed with this workflow's own OIDC identity. `publish` waits for it.
@@ -445,7 +445,10 @@ Every published release carries three checks that do not depend on the token tha
   job signs `SHA256SUMS.txt` with `DESKTOP_RELEASE_SIGNING_KEY` (ECDSA P-256, held only in the
   `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
   without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
-  release whose checksum list does not verify before it downloads any installer. ECDSA P-256 through
+  release whose checksum list does not verify before it downloads any installer. The install command
+  fetches `install.sh` from the same release, so this check covers the installers and manifests
+  `install.sh` downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  with the public key committed in source, is planned. ECDSA P-256 through
   `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
   Sigstore bundles, and install.sh must not depend on `gh` being installed.
 - **Pinned macOS signer.** `validate` also bakes a codesign requirement into `install.sh`: on the
