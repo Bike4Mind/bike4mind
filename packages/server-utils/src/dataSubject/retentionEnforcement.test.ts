@@ -21,7 +21,14 @@ describe('planRetention on the core registry', () => {
 
   it('leaves only the reference shapes the job does not write yet as gaps', () => {
     const reasons = new Set(plan.gaps.map(gap => gap.reason));
-    expect([...reasons].sort()).toEqual(['matchedByEmail', 'unsupportedPath']);
+    expect([...reasons].sort()).toEqual(['matchedByEmail', 'partialDocument', 'unsupportedPath']);
+  });
+
+  it('withholds a reference whose person stays identifiable through a gap on the same document', () => {
+    expect(plan.gaps).toContainEqual({ model: 'AdminApproval', path: 'requestedBy.id', reason: 'partialDocument' });
+    expect(plan.targets.map(target => `${target.model}.${target.reference.path}`)).toContain(
+      'AdminApproval.decidedBy.id'
+    );
   });
 
   it('enforces the scalar user-id references', () => {

@@ -63,7 +63,15 @@ type PolicyReference = UserReference & {
 export type RetentionTarget = { model: string; reference: PolicyReference; anchorField: string; cutoff: Date };
 
 export type RetentionGapReason =
-  'noCountsFrom' | 'noAnchorField' | 'unregisteredModel' | 'matchedByEmail' | 'personalScope' | 'unsupportedPath';
+  | 'noCountsFrom'
+  | 'noAnchorField'
+  | 'unregisteredModel'
+  | 'matchedByEmail'
+  | 'personalScope'
+  | 'unsupportedPath'
+  // Another reference to the same person on the document is a gap, so anonymizing this one alone
+  // would leave them identifiable (`requestedBy.id` beside `requestedBy.selfIds` and `requestedBy.email`).
+  | 'partialDocument';
 
 /** A policy-retained reference the job cannot enforce yet; it is kept and reported. */
 export type RetentionGap = { model: string; path: string; reason: RetentionGapReason };
@@ -154,7 +162,34 @@ export function planRetention(
       plan.targets.push({ model, reference, anchorField, cutoff });
     }
   }
-  return plan;
+  return withholdPartialDocuments(plan);
+}
+
+/** The object a nested path describes a person through (`requestedBy` for `requestedBy.id`); null at top level. */
+function personPrefix(path: string): string | null {
+  return path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
+}
+
+function withholdPartialDocuments(plan: RetentionPlan): RetentionPlan {
+  const gapPrefixes = new Set(
+    plan.gaps.flatMap(gap => {
+      const prefix = personPrefix(gap.path);
+      return prefix ? [`${gap.model}:${prefix}`] : [];
+    })
+  );
+  const partial = (target: RetentionTarget) => {
+    const prefix = personPrefix(target.reference.path);
+    return prefix !== null && gapPrefixes.has(`${target.model}:${prefix}`);
+  };
+  return {
+    targets: plan.targets.filter(target => !partial(target)),
+    gaps: [
+      ...plan.gaps,
+      ...plan.targets
+        .filter(partial)
+        .map(target => ({ model: target.model, path: target.reference.path, reason: 'partialDocument' as const })),
+    ],
+  };
 }
 
 function whereFilter(reference: UserReference): Record<string, unknown> {
