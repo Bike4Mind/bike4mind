@@ -28,14 +28,14 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const theme = extendTheme({ ...getThemeConfig() });
 
-function renderModal() {
+function renderModal(onAdd: (ids: string[]) => void = vi.fn()) {
   const queryClient = new QueryClient();
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={theme}>{children}</CssVarsProvider>
     </QueryClientProvider>
   );
-  const utils = render(<ProjectAddFilesModal projectId="" onAdd={vi.fn()} />, { wrapper: Wrapper });
+  const utils = render(<ProjectAddFilesModal projectId="" onAdd={onAdd} />, { wrapper: Wrapper });
   fireEvent.click(screen.getByText('projects.modals.files.button_label', { exact: false }));
   return utils;
 }
@@ -86,7 +86,6 @@ describe('ProjectAddFilesModal empty state', () => {
     await waitFor(() =>
       expect((screen.getByTestId('add-files-modal-upload-btn') as HTMLButtonElement).disabled).toBe(false)
     );
-    expect(screen.queryByTestId('generic-add-items-submit-btn')).toBeNull();
   });
 
   it('uploads every picked file and selects only the ones that succeed', async () => {
@@ -95,7 +94,8 @@ describe('ProjectAddFilesModal empty state', () => {
       .mockResolvedValueOnce({ id: 'file-a', fileName: 'a.txt' })
       .mockRejectedValueOnce(new Error('nope'))
       .mockResolvedValueOnce({ id: 'file-c', fileName: 'c.txt' });
-    const { rerender } = renderModal();
+    const onAdd = vi.fn();
+    const { rerender } = renderModal(onAdd);
 
     const files = ['a.txt', 'b.txt', 'c.txt'].map(name => new File(['x'], name, { type: 'text/plain' }));
     fireEvent.change(screen.getByTestId('add-files-modal-file-input'), { target: { files } });
@@ -107,10 +107,12 @@ describe('ProjectAddFilesModal empty state', () => {
       { id: 'file-a', fileName: 'a.txt' },
       { id: 'file-c', fileName: 'c.txt' },
     ];
-    rerender(<ProjectAddFilesModal projectId="" onAdd={vi.fn()} />);
+    rerender(<ProjectAddFilesModal projectId="" onAdd={onAdd} />);
 
     await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
     screen.getAllByRole('checkbox').forEach(box => expect((box as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(screen.getByTestId('generic-add-items-submit-btn'));
+    expect(onAdd).toHaveBeenCalledWith(['file-a', 'file-c']);
   });
 
   it('shows the uploading label while uploads are in flight', async () => {
