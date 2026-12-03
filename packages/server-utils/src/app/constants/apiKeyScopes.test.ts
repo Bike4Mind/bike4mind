@@ -52,6 +52,22 @@ describe('apiKeyScopes catalog', () => {
     }
   });
 
+  it('lists the hosted MCP route as MCP-keys-only, never bare', () => {
+    const mcpScopes = [
+      ApiKeyScope.ME_READ,
+      ApiKeyScope.READ_NOTEBOOKS,
+      ApiKeyScope.READ_FILES,
+      ApiKeyScope.ARTIFACTS_PUBLISH,
+      ApiKeyScope.FUNCTIONS_INVOKE,
+      ApiKeyScope.FUNCTIONS_AUTHOR,
+    ];
+    for (const scope of mcpScopes) {
+      const endpoints = USER_API_KEY_SCOPES.find(s => s.value === scope)!.endpoints;
+      expect(endpoints, scope).toContain('POST /api/mcp (MCP keys only)');
+      expect(endpoints, scope).not.toContain('POST /api/mcp');
+    }
+  });
+
   it('registers both halves of the OptiHashi pair as separately mintable', () => {
     expect(genericValues).toContain(ApiKeyScope.OPTIHASHI_READ);
     expect(genericValues).toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
