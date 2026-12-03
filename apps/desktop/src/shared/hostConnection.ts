@@ -238,7 +238,9 @@ export type HostInstallResult =
 /**
  * `uninstalled`: the host program is gone from the machine and the host from this Desktop.
  * `confirmationRequired`: its daemon has work running; nothing changed. `failed`: the host stays,
- * disconnected, and the failure's detail names a command that removes the install by hand.
+ * disconnected unless the failure came before the daemon was touched (e.g. the probe could not
+ * reach the machine). When the daemon would not stop or the removal failed, the detail names a
+ * command that does it by hand.
  */
 export type HostUninstallResult =
   | { status: 'uninstalled' }
@@ -246,9 +248,10 @@ export type HostUninstallResult =
   | { status: 'failed'; failure: HostInstallFailure };
 
 /**
- * Installing and updating the host program on a remote machine over SSH. Both resolve, never
- * reject, for a registered remote host; progress arrives through `onInstallProgress` meanwhile.
- * One install or update runs per host at a time; a second call waits for the first.
+ * Installing, updating and uninstalling the host program on a remote machine over SSH. Each
+ * resolves, never rejects, for a registered remote host with an SSH alias; progress arrives through
+ * `onInstallProgress` meanwhile. One operation runs per host at a time; a second call waits for
+ * the first.
  */
 export type HostInstallApi = {
   /**

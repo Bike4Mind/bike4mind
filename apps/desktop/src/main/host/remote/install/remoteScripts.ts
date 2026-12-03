@@ -221,18 +221,27 @@ waited=0
 while :; do
   stamp="$TOKEN-$(date +%s)"
   if ln -s "$stamp" "$LOCK" 2>/dev/null; then taken=$stamp; break; fi
-  owner=$(readlink "$LOCK" 2>/dev/null || true)
-  since=\${owner##*-}
-  case $since in ''|*[!0-9]*) since=0 ;; esac
-  if [ $(( $(date +%s) - since )) -gt ${INSTALL_LOCK_STALE_SECONDS} ]; then
-    # Moved aside under this run's own name first, so two runs clearing one abandoned lock
-    # cannot both remove it; a lock that turns out fresh is put back.
-    if mv "$LOCK" "$LOCK.$TOKEN" 2>/dev/null; then
-      moved=$(readlink "$LOCK.$TOKEN" 2>/dev/null || true)
-      if [ "$moved" != "$owner" ]; then ln -s "$moved" "$LOCK" 2>/dev/null || true; fi
-      rm -f "$LOCK.$TOKEN"
-    fi
+  # An uninstall that held the lock removed $H; start over as if this run had just begun.
+  if [ ! -d "$H" ]; then
+${parts.setup}    chmod 700 "$H"
     continue
+  fi
+  # Only a symlink is this script's lock: Desktop's own local lock is a regular file
+  # (local/installLock.ts) and is waited for, never cleared from here.
+  if [ -L "$LOCK" ]; then
+    owner=$(readlink "$LOCK" 2>/dev/null || true)
+    since=\${owner##*-}
+    case $since in ''|*[!0-9]*) since=0 ;; esac
+    if [ $(( $(date +%s) - since )) -gt ${INSTALL_LOCK_STALE_SECONDS} ]; then
+      # Moved aside under this run's own name first, so two runs clearing one abandoned lock
+      # cannot both remove it; a lock that turns out fresh is put back.
+      if mv "$LOCK" "$LOCK.$TOKEN" 2>/dev/null; then
+        moved=$(readlink "$LOCK.$TOKEN" 2>/dev/null || true)
+        if [ "$moved" != "$owner" ]; then ln -s "$moved" "$LOCK" 2>/dev/null || true; fi
+        rm -f "$LOCK.$TOKEN"
+      fi
+      continue
+    fi
   fi
   if [ "$waited" -ge ${wait} ]; then
     fail busy "another install to this machine has held its lock for over ${wait} seconds"
@@ -357,6 +366,13 @@ done
 `;
 }
 
+// Checked again once the lock is held: a local Desktop's first install writes current.json last,
+// under its own lock, so the first check can run before the pointer exists.
+const SHARED_LAYOUT_CHECK = `if [ -e "$H/${CURRENT_FILE}" ]; then
+  fail shared "$H holds the host program a Bike4Mind Desktop on this machine runs; uninstall it from there"
+fi
+`;
+
 /**
  * Removes the host program and its data: stops the daemon (through the launcher, then by signal if
  * host.lock still names a live b4m-host process), signs it out, deletes everything under ~/.b4m/host
@@ -370,12 +386,9 @@ export function uninstallScript(input: UninstallScriptInput): string {
     action: 'uninstall',
     vars: 'L="$H/bin/b4m-host"\n',
     setup: `if [ ! -d "$H" ]; then phase removed; exit 0; fi
-if [ -e "$H/${CURRENT_FILE}" ]; then
-  fail shared "$H holds the host program a Bike4Mind Desktop on this machine runs; uninstall it from there"
-fi
-`,
+${SHARED_LAYOUT_CHECK}`,
     cleanup: '',
-  })}phase stopping
+  })}${SHARED_LAYOUT_CHECK}phase stopping
 if [ -x "$L" ]; then
   "$L" stop </dev/null >/dev/null 2>&1 || true
   # Older builds have no sign-out and exit with a usage error; the files go either way.
@@ -386,7 +399,10 @@ if [ -f "$H/host.lock" ]; then
   pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$H/host.lock" | head -n 1)
 fi
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-  case $(ps -p "$pid" -o args= 2>/dev/null || true) in
+  # BusyBox ps has no -p; /proc names the process there.
+  args=$(ps -p "$pid" -o args= 2>/dev/null || tr '\\000' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+  case $args in
+    '') fail running "could not tell whether pid $pid in host.lock is the host daemon" ;;
     *b4m-host*)
       kill -TERM "$pid" 2>/dev/null || true
       waited=0

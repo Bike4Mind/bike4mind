@@ -263,6 +263,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
   };
 
   const actions = hostActions(entry, desktopVersion).filter(action => !allowed || allowed.includes(action));
+  // Only this dialog's own refusal: an update parked from another surface must not be forced here.
+  const uninstallPending = operation.status === 'needsConfirmation' && operation.kind === 'uninstall';
   const dialogs = (
     <>
       {dialog === 'consent' && (
@@ -281,18 +283,18 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
       {dialog === 'uninstall' && (
         <UninstallConfirmDialog
           label={entry.label}
-          work={operation.status === 'needsConfirmation' ? operation.work : null}
+          work={uninstallPending ? operation.work : null}
           busy={operation.status === 'running'}
-          onConfirm={() => void uninstall(operation.status === 'needsConfirmation')}
+          onConfirm={() => void uninstall(uninstallPending)}
           onCancel={() => {
-            if (operation.status === 'needsConfirmation') hostOperations.dismiss(entry.hostId);
+            if (uninstallPending) hostOperations.dismiss(entry.hostId);
             setDialog(null);
           }}
         />
       )}
       {dialog === 'signIn' && <HostSignInSheet entry={entry} onClose={() => setDialog(null)} />}
       {dialog === 'hostKey' && <SavedHostKeyReview hostId={entry.hostId} onClose={() => setDialog(null)} />}
-      {dialog === 'update' && operation.status === 'needsConfirmation' && (
+      {dialog === 'update' && operation.status === 'needsConfirmation' && operation.kind === 'update' && (
         <UpdateConfirmDialog
           label={entry.label}
           work={operation.work}

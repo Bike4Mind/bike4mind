@@ -6,7 +6,13 @@ import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostInstallFailure, HostInstallProgress } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { sshRouteCommand, type SshHostRoute } from '@shared/sshTarget';
-import { failureMessage, failureNextStep, failureTitle, type HostTone } from '../host/hostPresentation';
+import {
+  failureMessage,
+  failureNextStep,
+  failureTitle,
+  type HostTone,
+  UNINSTALL_FAILED_TITLE,
+} from '../host/hostPresentation';
 import { OPERATION_LABEL, type HostOperation } from '../host/hostOperations';
 import { CopyMessageButton } from './CopyMessageButton';
 
@@ -41,9 +47,12 @@ export function HostErrorDetail({
   hostKind = 'remote',
   route,
   testId,
+  title,
 }: {
   failure: HostConnectFailure | HostInstallFailure;
   hostKind?: HostEntry['kind'];
+  /** Replaces failureTitle's, for a failure whose kind alone does not say what was attempted. */
+  title?: string;
   /** How the machine is reached; its ssh command is offered to reproduce the failure. */
   route: SshHostRoute | null;
   testId: string;
@@ -53,7 +62,7 @@ export function HostErrorDetail({
   return (
     <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
-        {failureTitle(failure, hostKind)}
+        {title ?? failureTitle(failure, hostKind)}
       </Typography>
       <Typography
         level="body-xs"
@@ -139,6 +148,18 @@ export function HostOperationNotice({
     );
   }
   if (operation.status === 'failed')
-    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} route={route} testId={testId} />;
+    return (
+      <HostErrorDetail
+        failure={operation.failure}
+        hostKind={hostKind}
+        route={route}
+        testId={testId}
+        title={
+          operation.kind === 'uninstall' && operation.failure.kind === 'installFailed'
+            ? UNINSTALL_FAILED_TITLE
+            : undefined
+        }
+      />
+    );
   return null;
 }

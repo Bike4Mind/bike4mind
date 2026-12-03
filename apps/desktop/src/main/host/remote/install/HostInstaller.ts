@@ -64,6 +64,11 @@ const failure = (kind: HostInstallFailure['kind'], detail: string, stderrTail = 
   stderrTail,
 });
 
+const lastLine = (stderrTail: string): string => {
+  const line = stderrTail.trim().split('\n').pop()?.trim() ?? '';
+  return line === '' ? '' : `: ${line}`;
+};
+
 const describeEnd = (result: RemoteScriptResult): string =>
   result.timedOut
     ? 'timed out'
@@ -166,8 +171,8 @@ export class HostInstaller implements HostInstallDriver {
   }
 
   /**
-   * Removes every version but `keep` and the running daemon's. Does nothing on a machine whose
-   * probe found no Node.js the script could use to read the daemon's lock.
+   * Removes every version but `keep` and the running daemon's. Does nothing on a machine an install
+   * would refuse (installBlocker: unsupported system, no tar, or no usable Node.js).
    */
   async pruneVersions(alias: string, keep: string, probe: HostProbe): Promise<void> {
     if (installBlocker(probe, alias)) return;
@@ -264,11 +269,10 @@ export class HostInstaller implements HostInstallDriver {
         : reported.errorCode === 'shared'
           ? `${alias} reaches the host program a Bike4Mind Desktop on that machine runs; uninstall it there instead.`
           : reported.errorCode === 'running'
-            ? `Could not stop the host on ${alias}, so nothing was removed. ${manualUninstall(alias)}`
-            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)}). ${manualUninstall(alias)}`;
-    throw new HostInstallError(
-      failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail, result.stderrTail)
-    );
+            ? `Could not stop the host on ${alias}, so its files were left in place (its stored sign-in may already be cleared). ${manualUninstall(alias)}`
+            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)}${lastLine(result.stderrTail)}). ${manualUninstall(alias)}`;
+    // No stderrTail: the renderer shows stderr in place of the detail, which carries the manual command.
+    throw new HostInstallError(failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail));
   }
 
   private async run(

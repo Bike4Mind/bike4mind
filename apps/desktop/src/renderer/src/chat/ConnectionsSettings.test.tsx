@@ -209,15 +209,26 @@ describe('Connections page', () => {
     it('shows a failure with the command that removes the install by hand', async () => {
       const bridge = await mountWith(current);
       const detail =
-        "Could not stop the host on devbox, so nothing was removed. To remove it by hand, run: ssh devbox 'rm'";
+        "Could not stop the host on devbox, so its files were left in place. To remove it by hand, run: ssh devbox 'rm'";
       bridge.management.uninstallResults = [
         { status: 'failed', failure: { kind: 'installFailed', detail, stderrTail: '' } },
       ];
       await click('connections-action-uninstall-btn');
       await click('host-uninstall-confirm-btn');
       expect(byTestId('host-uninstall-confirm')).toBeNull();
+      expect(textOf('connections-host-operation-title')).toBe('Uninstalling the host program failed');
       expect(textOf('connections-host-operation-message')).toContain('To remove it by hand');
       await act(async () => hostOperations.dismiss(HOST_ID));
+    });
+
+    it('does not take over an update parked elsewhere as its own confirmation', async () => {
+      const bridge = await mountWith(current);
+      bridge.management.updateResults = [{ status: 'confirmationRequired', work: { kind: 'unknown' } }];
+      await act(async () => hostOperations.update(HOST_ID, false));
+      await click('connections-action-uninstall-btn');
+      expect(byTestId('host-uninstall-confirm-work')).toBeNull();
+      await click('host-uninstall-confirm-btn');
+      expect(bridge.management.uninstalls).toEqual([{ hostId: HOST_ID, force: false }]);
     });
   });
 

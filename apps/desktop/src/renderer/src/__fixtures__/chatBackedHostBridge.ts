@@ -541,8 +541,8 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     uninstallResults: [{ status: 'uninstalled' }],
     emitProgress: event => {
       // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
-      if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired')
-        unfinished.delete(event.hostId);
+      const { phase } = event.progress;
+      if (phase === 'done' || phase === 'confirmationRequired' || phase === 'removed') unfinished.delete(event.hostId);
       else unfinished.set(event.hostId, event);
       progressListeners.forEach(listener => listener(event));
     },

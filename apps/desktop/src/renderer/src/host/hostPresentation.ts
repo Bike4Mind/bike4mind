@@ -98,6 +98,9 @@ const FAILURE_TITLE: Record<HostConnectFailure['kind'], string> = {
 const isLocalRuntimeFailure = (failure: HostConnectFailure | HostInstallFailure, hostKind: HostEntry['kind']) =>
   hostKind === 'local' && failure.kind === 'nodeMissing';
 
+/** An uninstall's installFailed, which failureTitle would name as an install's. */
+export const UNINSTALL_FAILED_TITLE = 'Uninstalling the host program failed';
+
 export function failureTitle(
   failure: HostConnectFailure | HostInstallFailure,
   hostKind: HostEntry['kind'] = 'remote'

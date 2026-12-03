@@ -58,7 +58,7 @@ describe('host operations', () => {
     const work = { kind: 'unknown' } as const;
     const held = setup({ status: 'confirmationRequired', work });
     await held.operations.uninstall('h', false);
-    expect(held.operations.get('h')).toEqual({ status: 'needsConfirmation', work });
+    expect(held.operations.get('h')).toEqual({ status: 'needsConfirmation', kind: 'uninstall', work });
 
     const failure = { kind: 'installFailed', detail: 'could not stop', stderrTail: '' } as const;
     const failed = setup({ status: 'failed', failure });
@@ -81,7 +81,7 @@ describe('host operations', () => {
   it('parks an update that would interrupt work until the user agrees', async () => {
     const { operations, settle } = setup({ status: 'confirmationRequired', work: { kind: 'unknown' } });
     await operations.update('h', false);
-    expect(operations.get('h')).toEqual({ status: 'needsConfirmation', work: { kind: 'unknown' } });
+    expect(operations.get('h')).toEqual({ status: 'needsConfirmation', kind: 'update', work: { kind: 'unknown' } });
     expect(settle).toHaveBeenCalledWith('h', { force: false });
     operations.dismiss('h');
     expect(operations.get('h').status).toBe('idle');

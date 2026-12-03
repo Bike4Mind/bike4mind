@@ -30,7 +30,7 @@ export const OPERATION_LABEL: Record<OperationKind, { running: string; noun: str
 export type HostOperation =
   | { status: 'idle' }
   | { status: 'running'; kind: OperationKind; startedBy: StartedBy; progress: HostInstallProgress | null }
-  | { status: 'needsConfirmation'; work: HostRunningWork }
+  | { status: 'needsConfirmation'; kind: OperationKind; work: HostRunningWork }
   | { status: 'failed'; kind: OperationKind; startedBy: StartedBy; failure: HostInstallFailure };
 
 /**
@@ -137,7 +137,8 @@ export function createHostOperations(
     set(hostId, { status: 'running', kind, startedBy: 'user', progress: null });
     try {
       const result = await start();
-      if (result.status === 'confirmationRequired') set(hostId, { status: 'needsConfirmation', work: result.work });
+      if (result.status === 'confirmationRequired')
+        set(hostId, { status: 'needsConfirmation', kind, work: result.work });
       else if (result.status === 'failed')
         set(hostId, { status: 'failed', kind, startedBy: 'user', failure: result.failure });
       else set(hostId, IDLE);

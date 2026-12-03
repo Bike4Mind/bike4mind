@@ -168,7 +168,8 @@ export class HostProvisioner {
    * work running (or none it can list) is left alone unless `force`. The host is disconnected
    * before the daemon is stopped, as a live connection would start it again, and forgotten only
    * once the machine is clean, since forgetting drops the host key ssh still needs. Never rejects
-   * for a failure on the machine: that is `failed`, and the host stays, disconnected.
+   * for a failure on the machine: that is `failed`, and the host stays (disconnected, unless the
+   * probe failed before anything was touched).
    */
   uninstall(hostId: string, options: { force: boolean }): Promise<HostUninstallResult> {
     return this.serialized(hostId, () => this.removeInstall(hostId, options.force));
