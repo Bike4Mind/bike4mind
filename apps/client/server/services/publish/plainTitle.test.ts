@@ -56,6 +56,14 @@ describe('displayReplyTitle', () => {
     );
   });
 
+  it('re-derives a title cut from a table header without outer pipes', () => {
+    expect(displayReplyTitle('name | value', 'name | value\n--- | ---\na | 1\n\nThe values.')).toBe('The values.');
+  });
+
+  it('keeps a prose title that merely contains a pipe', () => {
+    expect(displayReplyTitle('Pick A | B', 'Pick A | B\n\nmore')).toBe('Pick A | B');
+  });
+
   it('keeps a caller-supplied title verbatim even when the reply opens with a table', () => {
     expect(displayReplyTitle('| My | Title |', '| name | value |\n|---|---|\n| a | 1 |')).toBe('| My | Title |');
   });

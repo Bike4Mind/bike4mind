@@ -111,10 +111,12 @@ function scanReplyLines(lines: string[]): { prose?: string; content?: string } {
 
 /**
  * What a reply's title is judged against, from one parse of its body: the raw first line (after
- * embedded `<artifact>` blocks are removed) and the title deriveReplyTitle gives it today.
+ * embedded `<artifact>` blocks are removed), whether that line is a code fence or table row, and the
+ * title deriveReplyTitle gives it today.
  */
 export interface ReplyTitleBasis {
   firstLine?: string;
+  firstLineIsSyntax: boolean;
   derived: string;
 }
 
@@ -123,8 +125,15 @@ export function replyTitleBasis(markdown: string): ReplyTitleBasis {
   const lines = cleanedContent.split('\n').map(l => l.trim());
   const { prose, content } = scanReplyLines(lines);
   const named = artifacts.find(a => a.title && a.title !== 'Untitled Artifact');
+  const firstIndex = lines.findIndex(Boolean);
+  const firstLine = firstIndex === -1 ? undefined : lines[firstIndex];
   return {
-    firstLine: lines.find(Boolean),
+    firstLine,
+    firstLineIsSyntax:
+      !!firstLine &&
+      (FENCE_OPEN.test(firstLine) ||
+        firstLine.startsWith('|') ||
+        (firstLine.includes('|') && isTableDelimiter(lines[firstIndex + 1]))),
     derived: prose || (named?.title && truncateAtWord(named.title, REPLY_TITLE_MAX)) || content || REPLY_FALLBACK_TITLE,
   };
 }
@@ -150,7 +159,10 @@ export function displayReplyTitle(storedTitle: string, markdown: string): string
 }
 
 /** displayReplyTitle for a caller that already holds `replyTitleBasis(markdown)`, so the body is parsed once. */
-export function displayReplyTitleFromBasis(storedTitle: string, { firstLine, derived }: ReplyTitleBasis): string {
+export function displayReplyTitleFromBasis(
+  storedTitle: string,
+  { firstLine, firstLineIsSyntax, derived }: ReplyTitleBasis
+): string {
   if (!firstLine) return storedTitle;
   const legacyDerived = truncateAtWord(
     firstLine
@@ -159,7 +171,6 @@ export function displayReplyTitleFromBasis(storedTitle: string, { firstLine, der
       .replace(/^[*_>-]+\s*/, ''),
     REPLY_TITLE_MAX
   );
-  const syntaxLine = FENCE_OPEN.test(firstLine) || firstLine.startsWith('|');
-  if (syntaxLine && (storedTitle === legacyDerived || storedTitle === titleFromLine(firstLine))) return derived;
+  if (firstLineIsSyntax && (storedTitle === legacyDerived || storedTitle === titleFromLine(firstLine))) return derived;
   return storedTitle === legacyDerived ? stripInlineMarkdown(storedTitle) : storedTitle;
 }

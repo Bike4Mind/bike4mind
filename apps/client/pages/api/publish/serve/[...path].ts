@@ -1794,9 +1794,9 @@ function extractViewerArtifacts(body: string, kind: string): ArtifactParseResult
 
 /**
  * Clean a snapshot title for display. A reply that LEADS with an `<artifact ...>` tag was
- * snapshotted with the raw wrapper tag as its title (deriveTitle took the first line); recover
+ * snapshotted with the raw wrapper tag as its title (the reply title derivation took the first line); recover
  * a sensible title from the first named embedded artifact, else the neutral fallback. New
- * publishes no longer hit this (deriveTitle now skips artifact tags), but existing rows do.
+ * publishes no longer hit this (deriveReplyTitle in plainTitle.ts now skips artifact tags), but existing rows do.
  */
 function cleanViewerTitle(rawTitle: string | undefined, artifacts: ParsedArtifact[]): string {
   const t = (rawTitle ?? '').trim();
