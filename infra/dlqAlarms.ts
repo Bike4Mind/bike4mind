@@ -25,6 +25,8 @@ import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { llmSpendLogSources } from './llmSpendLogGroups';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import {
   fabFileVectorizeQueueDLQ,
@@ -848,6 +850,24 @@ if (sideAppHealthAlertsDLQ && dlqAlarmTopic) {
     displayName: 'Side App Health Alerts',
     application: 'SideApps',
     queue: sideAppHealthAlertsDLQ,
+  });
+}
+
+if (statusTickDLQ && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'status-tick',
+    displayName: 'Status Tick',
+    application: 'StatusPage',
+    queue: statusTickDLQ,
+  });
+}
+
+if (integrationHealthCheckDeadLetter && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'integration-health-check',
+    displayName: 'Integration Health Check',
+    application: 'Integrations',
+    queue: integrationHealthCheckDeadLetter.queue,
   });
 }
 
