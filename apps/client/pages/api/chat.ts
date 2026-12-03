@@ -323,18 +323,19 @@ async function handleChat(
   await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
   if (inline) {
+    const { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs } = inline;
     // Reuse the cached settings map from above - avoids a second uncached DB call.
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
-    const processService = new inline.ChatCompletionProcess({
+    const processService = new ChatCompletionProcess({
       ...chatCompletionOptions,
       // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
       // the queued path registers it in questProcessor, so the inline wait=true path must too.
-      customMcp: inline.functionAndConnectorToolHost('chat'),
+      customMcp: functionAndConnectorToolHost('chat'),
       customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
       // As questProcessor: the inline wait=true path runs audio_generation itself.
-      audioToolJobs: inline.buildAudioToolJobs(),
+      audioToolJobs: buildAudioToolJobs(),
     });
     const turn = await runWithDeadline(
       abortSignal =>
