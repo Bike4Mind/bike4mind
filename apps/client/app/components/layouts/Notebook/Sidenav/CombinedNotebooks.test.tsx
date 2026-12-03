@@ -14,7 +14,10 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (_k: string, fallback?: string) => fallback ?? _k }),
+  useTranslation: () => ({
+    t: (_k: string, opts?: string | { query?: string; defaultValue?: string }) =>
+      typeof opts === 'object' ? (opts.defaultValue ?? _k).replace('{{query}}', opts.query ?? '') : (opts ?? _k),
+  }),
   initReactI18next: { type: '3rdParty', init: vi.fn() },
 }));
 
@@ -152,7 +155,11 @@ vi.mock('./ProjectModal', () => ({ default: () => null }));
 vi.mock('./TagModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/common/ShareModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/ConfirmActionModal', () => ({ default: () => null }));
-vi.mock('@client/app/components/Session/SearchBar', () => ({ default: () => null }));
+vi.mock('@client/app/components/Session/SearchBar', () => ({
+  default: ({ handleChange }: { handleChange: (v: string) => void }) => (
+    <input data-testid="search-stub" onChange={e => handleChange(e.target.value)} />
+  ),
+}));
 vi.mock('@client/app/components/Notebook/Search/AdvancedSearchDrawer', () => ({ default: () => null }));
 
 // Test wrapper
@@ -255,6 +262,44 @@ describe('CombinedNotebooks — project-session deduplication', () => {
 
     expect(selectableIds).not.toContain('session-p1');
     expect(selectableIds).toContain('session-loose');
+  });
+});
+
+describe('CombinedNotebooks - search empty state', () => {
+  const search = (value: string) => fireEvent.change(screen.getByTestId('search-stub'), { target: { value } });
+
+  it('shows an empty state when a query matches nothing', async () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+
+    search('zzqx');
+
+    expect(await screen.findByTestId('notebook-search-empty-state')).toHaveTextContent('No results for "zzqx"');
+  });
+
+  it('does not show it when the query has results', () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [makeSession('s1')], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+    search('Session');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('does not show it while the list is still fetching', () => {
+    mockUseGetOwnSessions.mockReturnValue({ ...emptyInfiniteQuery, isFetching: true });
+    renderComponent();
+    search('zzqx');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
   });
 });
 

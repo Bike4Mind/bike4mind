@@ -439,6 +439,18 @@ const CombinedNotebooks = () => {
     closeFilters: () => setFiltersOpen(false),
   });
 
+  const projectsVisible =
+    displayProjects.length > 0 && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
+  const isLoadingList =
+    isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents;
+  const trimmedSearch = search.trim();
+  const showSearchEmptyState =
+    trimmedSearch.length > 0 &&
+    !isLoadingList &&
+    filteredFavoriteSession.length === 0 &&
+    !projectsVisible &&
+    looseFilteredItems.length === 0;
+
   // Visibility options for the filters popover (order matches the design: Show All, Notebooks,
   // Agents, Projects). Agents only appears when the feature is enabled.
   const typeOptions: { value: 'all' | 'notebooks' | 'projects' | 'agents'; label: string }[] = useMemo(
@@ -718,6 +730,16 @@ const CombinedNotebooks = () => {
             onNotebookClick={handleNotebookClick}
             onToggle={handleToggleItemSelection}
           />
+
+          {showSearchEmptyState && (
+            <Typography
+              data-testid="notebook-search-empty-state"
+              level="body-sm"
+              sx={{ color: 'text.tertiary', textAlign: 'center', py: 2, wordBreak: 'break-word' }}
+            >
+              {t('notebooks.search_no_results', { query: trimmedSearch, defaultValue: 'No results for "{{query}}"' })}
+            </Typography>
+          )}
 
           <Stack className="notebook-sidenav-loading-indicator" alignItems={'center'} justifyContent="center">
             {(isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents) && (
