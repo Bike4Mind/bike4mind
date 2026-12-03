@@ -1580,6 +1580,15 @@ const overwatchAnalyticsQueue = new sst.aws.Queue('overwatchAnalyticsQueue', {
   },
 });
 
+// Billing emits that the ingest endpoint still refused after retries land here as raw events (see
+// packages/server-utils/src/analytics/emitDeadLetter.ts). No consumer: an operator replays them into
+// overwatchAnalyticsQueue from the admin Dead letters page, safe because that consumer dedups on eventId.
+const overwatchAnalyticsEmitDLQ = new sst.aws.Queue('overwatchAnalyticsEmitDLQ', {
+  transform: {
+    queue: { messageRetentionSeconds: 1209600, kmsMasterKeyId: 'alias/aws/sqs' }, // 14 days, KMS encrypted
+  },
+});
+
 const overwatchAnalyticsQueueSubscription = subscribeUnlessPreview(
   isPreviewStage,
   'overwatchAnalyticsQueue',
@@ -1887,6 +1896,7 @@ export {
   sreJobQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
