@@ -313,7 +313,7 @@ import {
   stopSessionTurn,
   streamSessionTurn,
 } from './webLinkedTurn';
-import { deleteWebFile, uploadWebFile } from './webFileUpload';
+import { deleteWebFile, uploadWebFile, type WebUploadRefusal, type WebUploadResult } from './webFileUpload';
 import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
@@ -959,6 +959,12 @@ type LinkedTurnReport =
 
 /** Upper bound on remembered attachment uploads; the oldest is forgotten first. */
 const WEB_FILE_ID_CACHE_LIMIT = 200;
+const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
+  'cancelled',
+  'timeout',
+  'offline',
+  'rate-limited',
+]);
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -1160,9 +1166,10 @@ export class ChatService {
   private readonly active = new Map<string, AbortController>();
   /**
    * `${sessionId}:${attachmentId}` -> web file id, so a send retried after a failure (or after a
-   * refused upload of a sibling file) does not upload the same bytes again.
+   * refused upload of a sibling file) does not upload the same bytes again. `scanned` is false for
+   * bytes that landed before a Stop or timeout; `offered` once the id went out in a turn request.
    */
-  private readonly webFileIds = new Map<string, string>();
+  private readonly webFileIds = new Map<string, { id: string; scanned: boolean; offered: boolean }>();
 
   /**
    * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
@@ -1722,7 +1729,7 @@ export class ChatService {
       this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
       return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
     }
-    this.releaseWebUploads(session, attachmentIds);
+    this.releaseWebUploads(session, attachmentIds, false);
     return { ok: true, session: copy };
   }
 
@@ -1730,23 +1737,36 @@ export class ChatService {
    * A refused synced send can leave some of its files already uploaded; once its files move to a
    * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
    */
-  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[]): void {
-    const api = this.deps.getApiClient();
-    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[], keepOffered: boolean): void {
     // A file a stored prompt carries went out with that turn and stays on the web.
     const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
     for (const attachmentId of attachmentIds) {
       const key = `${session.id}:${attachmentId}`;
-      const fileId = this.webFileIds.get(key);
-      if (!fileId || sent.has(attachmentId)) continue;
+      const cached = this.webFileIds.get(key);
+      if (!cached || sent.has(attachmentId) || (keepOffered && cached.offered)) continue;
       this.webFileIds.delete(key);
-      if (!api) continue;
-      remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
-        this.deps.logger.debug(
-          `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
-        )
-      );
+      this.removeWebFile(cached.id);
     }
+  }
+
+  private removeWebFile(fileId: string): void {
+    const api = this.deps.getApiClient();
+    if (!api) return;
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+      this.deps.logger.debug(
+        `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  private cacheWebFile(key: string, entry: { id: string; scanned: boolean; offered: boolean }): void {
+    this.webFileIds.delete(key);
+    if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
+      const oldest = this.webFileIds.keys().next().value;
+      if (oldest !== undefined) this.webFileIds.delete(oldest);
+    }
+    this.webFileIds.set(key, entry);
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -4169,7 +4189,7 @@ export class ChatService {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
       const { organization_id: organizationId } = await currentBillingPayer();
-      const uploaded = await this.uploadLinkedAttachments(sessionId, attachments, api, stream.signal);
+      const uploaded = await this.uploadLinkedAttachments(session, attachments, api, stream.signal);
       if (!uploaded.ok) {
         report({
           kind: 'refused',
@@ -4276,11 +4296,20 @@ export class ChatService {
    * from an earlier attempt. A refusal names its cause and offers a local copy; a Stop does not.
    */
   private async uploadLinkedAttachments(
-    sessionId: string,
+    session: ChatSession,
     attachments: readonly ChatAttachment[],
     api: AuthenticatedApiClient,
     signal: AbortSignal
   ): Promise<{ ok: true; fileIds: string[] } | { ok: false; error: string; localCopy?: LocalCopyReason }> {
+    const sessionId = session.id;
+    // Files an earlier refused attempt uploaded and the user then removed (Keep synced, then
+    // remove) are not in this send, and no retry will reuse them.
+    const sending = new Set(attachments.map(attachment => attachment.id));
+    const prefix = `${sessionId}:`;
+    const dropped = [...this.webFileIds.keys()]
+      .filter(key => key.startsWith(prefix) && !sending.has(key.slice(prefix.length)))
+      .map(key => key.slice(prefix.length));
+    this.releaseWebUploads(session, dropped, true);
     if (attachments.length === 0) return { ok: true, fileIds: [] };
     const upload = this.deps.uploadWebFile ?? uploadWebFile;
     const fileIds: string[] = [];
@@ -4290,12 +4319,12 @@ export class ChatService {
         const progress = (state: WebUploadProgress) =>
           this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
         const cached = this.webFileIds.get(key);
-        if (cached) {
+        if (cached?.scanned) {
           progress('sent');
-          fileIds.push(cached);
+          fileIds.push(cached.id);
           continue;
         }
-        progress('uploading');
+        progress(cached ? 'scanning' : 'uploading');
         const bytes = await this.deps.attachments?.read(sessionId, attachment.id);
         const result = bytes
           ? await upload(
@@ -4303,24 +4332,37 @@ export class ChatService {
               { name: attachment.name, mediaType: attachment.mediaType, bytes },
               {
                 signal,
+                existingId: cached?.id,
                 onState: state => {
                   if (state === 'scanning') progress('scanning');
                   else if (state === 'done') progress('sent');
                 },
               }
             )
-          : ({ ok: false, refusal: 'failed', detail: 'The file is no longer on this computer.' } as const);
+          : ({
+              ok: false,
+              refusal: 'failed',
+              detail: 'The file is no longer on this computer.',
+            } satisfies WebUploadResult);
         if (!result.ok) {
+          // Bytes that landed before the refusal: a retry resumes a Stop, timeout or dropped connection
+          // by waiting for the scan (a local copy releases it); a blocked or gone file is never usable.
+          if (result.id && RESUMABLE_UPLOAD_REFUSALS.has(result.refusal)) {
+            this.cacheWebFile(key, { id: result.id, scanned: false, offered: false });
+          } else if (result.id) {
+            this.webFileIds.delete(key);
+            this.removeWebFile(result.id);
+          }
           if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
           this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
           return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
         }
-        if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
-          const oldest = this.webFileIds.keys().next().value;
-          if (oldest !== undefined) this.webFileIds.delete(oldest);
-        }
-        this.webFileIds.set(key, result.id);
+        this.cacheWebFile(key, { id: result.id, scanned: true, offered: false });
         fileIds.push(result.id);
+      }
+      for (const attachment of attachments) {
+        const cached = this.webFileIds.get(`${sessionId}:${attachment.id}`);
+        if (cached) cached.offered = true;
       }
       return { ok: true, fileIds };
     } finally {

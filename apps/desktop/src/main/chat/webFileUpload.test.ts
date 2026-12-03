@@ -186,6 +186,38 @@ describe('uploadWebFile', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['blocked', ['pending', 'blocked']],
+    ['timeout', null],
+  ] as const)('names the landed file on a %s after the PUT', async (refusal, statuses) => {
+    const { axios, get, opts } = setup(statuses ? [...statuses] : []);
+    if (!statuses) get.mockResolvedValue({ data: { moderation_status: 'pending' } });
+    expect(await uploadWebFile(axios, FILE, opts({ timeoutMs: 3000 }))).toMatchObject({ ok: false, refusal, id: 'f1' });
+  });
+
+  it('names the landed file when Stop lands mid-poll', async () => {
+    const { axios, get, sleep, controller, opts } = setup([]);
+    get.mockResolvedValue({ data: { moderation_status: 'pending' } });
+    sleep.mockImplementationOnce(async () => controller.abort());
+    expect(await uploadWebFile(axios, FILE, opts())).toMatchObject({ ok: false, refusal: 'cancelled', id: 'f1' });
+  });
+
+  it('names no file when the PUT itself failed', async () => {
+    const { axios, fetchImpl, opts } = setup();
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const result = await uploadWebFile(axios, FILE, opts());
+    expect(result).toMatchObject({ ok: false, refusal: 'failed' });
+    expect(result).not.toHaveProperty('id');
+  });
+
+  it('resumes an earlier upload by polling its id without registering or PUTting again', async () => {
+    const { axios, post, get, fetchImpl, opts } = setup(['clean']);
+    expect(await uploadWebFile(axios, FILE, opts({ existingId: 'f0' }))).toEqual({ ok: true, id: 'f0' });
+    expect(post).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(get.mock.calls[0][0]).toBe('/api/v1/files/f0');
+  });
+
   it('refuses a zero-byte file before registering it', async () => {
     const { axios, post, opts } = setup();
     const result = await uploadWebFile(axios, { ...FILE, bytes: Buffer.alloc(0) }, opts());

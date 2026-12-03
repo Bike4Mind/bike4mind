@@ -15,7 +15,9 @@ export type WebUploadRefusal =
 
 export type WebUploadState = 'registering' | 'uploading' | 'scanning' | 'done';
 
-export type WebUploadResult = { ok: true; id: string } | { ok: false; refusal: WebUploadRefusal; detail: string };
+/** A refusal carries `id` when the bytes had already landed, so the caller can reuse or delete that file. */
+export type WebUploadResult =
+  { ok: true; id: string } | { ok: false; refusal: WebUploadRefusal; detail: string; id?: string };
 
 export interface WebUploadFile {
   name: string;
@@ -32,6 +34,8 @@ export interface WebUploadOptions {
   /** ms from the PUT until a still-unscanned file counts as a timeout. */
   timeoutMs?: number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** A file an earlier attempt already uploaded: skip straight to waiting for its scan. */
+  existingId?: string;
 }
 
 const REFUSAL_DETAIL: Record<WebUploadRefusal, string> = {
@@ -115,68 +119,90 @@ export async function uploadWebFile(
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const sleep = opts.sleep ?? defaultSleep;
 
-  if (file.bytes.length === 0) return refuse('unsupported');
-  if (signal.aborted) return refuse('cancelled');
+  let landedId = opts.existingId;
+  const fail = (refusal: WebUploadRefusal): WebUploadResult =>
+    landedId ? { ...refuse(refusal), id: landedId } : refuse(refusal);
+
+  if (!landedId && file.bytes.length === 0) return refuse('unsupported');
+  if (signal.aborted) return fail('cancelled');
 
   try {
-    onState?.('registering');
-    const body = { file_name: file.name, mime_type: file.mediaType, file_size: file.bytes.length };
-    let registered: unknown;
-    try {
-      registered = (await axios.post<unknown>(WEB_FILES_PATH, body, { signal })).data;
-    } catch (err) {
-      const wait =
-        isAxiosError(err) && err.response?.status === 429 ? retryAfterMs(err.response.headers?.['retry-after']) : null;
-      if (wait === null || wait > MAX_RETRY_AFTER_MS) return refuse(classifyRequestError(err, signal));
-      await sleep(wait, signal);
-      registered = (await axios.post<unknown>(WEB_FILES_PATH, body, { signal })).data;
+    if (!landedId) {
+      const put = await registerAndPut(axios, file, signal, fetchImpl, sleep, onState);
+      if (typeof put !== 'string') return put;
+      landedId = put;
     }
-    const parsed = RegisterResponseSchema.safeParse(registered);
-    if (!parsed.success) return refuse('failed');
-    const { id, upload_url } = parsed.data;
-
-    if (signal.aborted) return refuse('cancelled');
-    onState?.('uploading');
-    // No Authorization: the presigned URL is the credential. A self-hosted server returns a
-    // same-origin path, resolved against the API base the same way SharePublisher does.
-    const target = new URL(upload_url, axios.defaults.baseURL ?? undefined);
-    // Never a downgrade: plain http only when the API itself is on http, as a self-hosted server with
-    // its object store on another http port is (S3_PRESIGN_ENDPOINT in SELF_HOST.md).
-    const apiProtocol = axios.defaults.baseURL ? new URL(axios.defaults.baseURL).protocol : 'https:';
-    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && apiProtocol === 'http:')) {
-      return refuse('failed');
-    }
-    let put: Response;
-    try {
-      put = await fetchImpl(target, {
-        method: 'PUT',
-        headers: { 'Content-Type': file.mediaType, 'If-None-Match': '*' },
-        body: new Uint8Array(file.bytes),
-        signal,
-      });
-    } catch {
-      return refuse(signal.aborted ? 'cancelled' : 'offline');
-    }
-    // 412: the object already landed (a retried PUT after a dropped response), which is success.
-    if (!put.ok && put.status !== 412) return refuse('failed');
+    const id = landedId;
 
     onState?.('scanning');
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if (signal.aborted) return refuse('cancelled');
+      if (signal.aborted) return fail('cancelled');
       const { data } = await axios.get<unknown>(`${WEB_FILES_PATH}/${encodeURIComponent(id)}`, { signal });
       const status = FileStatusSchema.safeParse(data);
       if (status.success && status.data.moderation_status === 'clean') {
         onState?.('done');
         return { ok: true, id };
       }
-      if (status.success && status.data.moderation_status === 'blocked') return refuse('blocked');
-      if (Date.now() + pollMs > deadline) return refuse('timeout');
+      if (status.success && status.data.moderation_status === 'blocked') return fail('blocked');
+      if (Date.now() + pollMs > deadline) return fail('timeout');
       await sleep(pollMs, signal);
     }
   } catch (err) {
-    return refuse(classifyRequestError(err, signal));
+    return fail(classifyRequestError(err, signal));
   }
+}
+
+/** Register the file and PUT its bytes: the new file id, or the refusal that stopped it first. */
+async function registerAndPut(
+  axios: AxiosInstance,
+  file: WebUploadFile,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>,
+  onState: WebUploadOptions['onState']
+): Promise<string | WebUploadResult> {
+  onState?.('registering');
+  const body = { file_name: file.name, mime_type: file.mediaType, file_size: file.bytes.length };
+  let registered: unknown;
+  try {
+    registered = (await axios.post<unknown>(WEB_FILES_PATH, body, { signal })).data;
+  } catch (err) {
+    const wait =
+      isAxiosError(err) && err.response?.status === 429 ? retryAfterMs(err.response.headers?.['retry-after']) : null;
+    if (wait === null || wait > MAX_RETRY_AFTER_MS) return refuse(classifyRequestError(err, signal));
+    await sleep(wait, signal);
+    registered = (await axios.post<unknown>(WEB_FILES_PATH, body, { signal })).data;
+  }
+  const parsed = RegisterResponseSchema.safeParse(registered);
+  if (!parsed.success) return refuse('failed');
+  const { id, upload_url } = parsed.data;
+
+  if (signal.aborted) return refuse('cancelled');
+  onState?.('uploading');
+  // No Authorization: the presigned URL is the credential. A self-hosted server returns a
+  // same-origin path, resolved against the API base the same way SharePublisher does.
+  const target = new URL(upload_url, axios.defaults.baseURL ?? undefined);
+  // Never a downgrade: plain http only when the API itself is on http, as a self-hosted server with
+  // its object store on another http port is (S3_PRESIGN_ENDPOINT in SELF_HOST.md).
+  const apiProtocol = axios.defaults.baseURL ? new URL(axios.defaults.baseURL).protocol : 'https:';
+  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && apiProtocol === 'http:')) {
+    return refuse('failed');
+  }
+  let put: Response;
+  try {
+    put = await fetchImpl(target, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.mediaType, 'If-None-Match': '*' },
+      body: new Uint8Array(file.bytes),
+      signal,
+    });
+  } catch {
+    return refuse(signal.aborted ? 'cancelled' : 'offline');
+  }
+  // 412: the object already landed (a retried PUT after a dropped response), which is success.
+  if (!put.ok && put.status !== 412) return refuse('failed');
+  return id;
 }
 
 /** Remove a web file this app uploaded but never sent with a turn. */

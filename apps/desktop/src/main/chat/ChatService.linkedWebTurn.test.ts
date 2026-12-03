@@ -535,6 +535,75 @@ describe('ChatService linked web turns', () => {
       expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a', 'file-b'] });
     });
 
+    it('resumes a file whose bytes landed before a timeout instead of uploading it again', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, refusal: 'timeout', detail: 'Timed out.', id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt');
+
+      expect(await service.send(SESSION_ID, 'read this', files)).toMatchObject({ ok: false });
+      const retried = service.send(SESSION_ID, 'read this', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload.mock.calls[0][2].existingId).toBeUndefined();
+      expect(upload.mock.calls[1][2].existingId).toBe('file-a');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a'] });
+    });
+
+    it.each(['blocked', 'failed'])('deletes a landed file a %s refusal leaves unusable', async refusal => {
+      deps.uploadWebFile = vi.fn().mockResolvedValue({ ok: false, refusal, detail: 'No.', id: 'file-x' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      expect(await service.send(SESSION_ID, 'read this', await attach('a.txt'))).toMatchObject({ ok: false });
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls[0][1]).toBe('file-x');
+    });
+
+    it('releases files a refused send uploaded once the next send drops them (Keep synced, then remove)', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'cancelled', detail: 'Cancelled.', id: 'file-b' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-c' });
+      deps.uploadWebFile = upload;
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      const [a, b] = await attach('a.txt', 'b.txt');
+      const [c] = await attach('c.txt');
+
+      expect(await service.send(SESSION_ID, 'read these', [a, b])).toMatchObject({ ok: false });
+      const sent = service.send(SESSION_ID, 'read this', [c]);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await sent).toMatchObject({ ok: true });
+
+      expect(remove.mock.calls.map(call => call[1]).sort()).toEqual(['file-a', 'file-b']);
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-c'] });
+    });
+
+    it('never releases a file that already went out in a turn request', async () => {
+      deps.uploadWebFile = vi.fn().mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      const first = service.send(SESSION_ID, 'read this', await attach('a.txt'));
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await first).toMatchObject({ ok: true });
+      streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
+      streamFor(0).write(frame('[DONE]'));
+      await vi.waitUntil(() => !service.isSessionBusy(SESSION_ID), { timeout: 2000, interval: 5 });
+
+      const second = service.send(SESSION_ID, 'and now this', []);
+      await vi.waitUntil(() => turnPosts().length === 2, { timeout: 2000, interval: 5 });
+      streamFor(1).write(frame({ type: 'turn', quest_id: 'q2', session_id: 'nb1' }));
+      expect(await second).toMatchObject({ ok: true });
+      expect(remove).not.toHaveBeenCalled();
+    });
+
     it('refuses files with no message, since the web turn needs text', async () => {
       const upload = vi.fn();
       deps.uploadWebFile = upload;
