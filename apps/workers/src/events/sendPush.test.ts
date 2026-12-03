@@ -1090,7 +1090,7 @@ describe('deliverPush over FCM', () => {
     const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
     deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
 
-    await deliverPush({ ...EVENT, category: 'approval_needed', pendingActionTs: 5 }, deps, logger);
+    await deliverPush({ ...EVENT, category: 'approval_needed', pendingActionTs: 5 }, deps, logger, 5);
 
     expect(sentFcm[0].message.notification).toBeUndefined();
     expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.approval_needed.title);
@@ -1115,6 +1115,33 @@ describe('deliverPush over FCM', () => {
 
     expect(sentFcm[0].message.notification).toBeDefined();
     expect(sentFcm[0].message.data.actions).toBeUndefined();
+  });
+
+  it('sends an approval past its deadline as a notification message with no buttons', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    const pendingActionTs = 1_000_000;
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs },
+      deps,
+      logger,
+      pendingActionTs + TOKEN_EXPIRATION_MS
+    );
+
+    expect(sentFcm[0].message.notification).toBeDefined();
+    expect(sentFcm[0].message.data.actions).toBeUndefined();
+    expect(sentFcm[0].message.android.ttl).toBeUndefined();
+  });
+
+  it('redacts the copy of a data-only brief approval', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
+
+    await deliverPush({ ...EVENT, category: 'brief_ready', briefId: 'brief-1', briefAction: 'approval' }, deps, logger);
+
+    expect(sentFcm[0].message.data.actions).toBe('brief_approval');
+    expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.brief_ready.title);
+    expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
   });
 
   it('sends a brief with one approval data-only with the brief approval buttons', async () => {

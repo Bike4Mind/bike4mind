@@ -610,8 +610,12 @@ async function dropTokensOfEndedSessions<T extends { sid: string }>(
  */
 function apnsExpirationHeader(event: PushNotificationEvent, nowMs: number): Record<string, string> {
   if (event.category !== 'approval_needed') return {};
+  return { 'apns-expiration': String(Math.floor(approvalDeadlineMs(event, nowMs) / 1000)) };
+}
+
+function approvalDeadlineMs(event: PushNotificationEvent, nowMs: number): number {
   const startMs = event.approvalResolved ? nowMs : (event.pendingActionTs ?? nowMs);
-  return { 'apns-expiration': String(Math.floor((startMs + TOKEN_EXPIRATION_MS) / 1000)) };
+  return startMs + TOKEN_EXPIRATION_MS;
 }
 
 function copyFor(event: PushNotificationEvent, redact: boolean): { title: string; body: string } {
@@ -680,8 +684,11 @@ function buildFcmMessage(
     ...(event.briefId && { briefId: event.briefId }),
     ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
   };
+  // A past-deadline approval goes out as a plain notification: its buttons could only fail.
   const approval = approvalActionsFor(event);
-  const actions = approval ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
+  const deadlineMs = approvalDeadlineMs(event, nowMs);
+  const live = approval && deadlineMs > nowMs ? approval : undefined;
+  const actions = live ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
   if (!actions) {
     return {
       notification: { title, body },
@@ -701,15 +708,13 @@ function buildFcmMessage(
       body,
       tag: collapseId,
       actions,
-      ...(approval && { pendingActionTs: String(approval.pendingActionTs) }),
+      ...(live && { pendingActionTs: String(live.pendingActionTs) }),
     },
     android: {
       priority: 'HIGH',
       collapse_key: collapseId,
       // Like apns-expiration: an approval delivered after its deadline would offer buttons that can only fail.
-      ...(approval && {
-        ttl: `${Math.max(0, Math.floor((approval.pendingActionTs + TOKEN_EXPIRATION_MS - nowMs) / 1000))}s`,
-      }),
+      ...(live && { ttl: `${Math.floor((deadlineMs - nowMs) / 1000)}s` }),
     },
   };
 }
