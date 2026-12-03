@@ -35,6 +35,10 @@ vi.mock('../DataLakeViewer', () => ({
 vi.mock('@client/app/components/datalake/StartLakeChatButton', () => ({
   default: ({ testId }: { testId: string }) => <button data-testid={testId}>Start chat</button>,
 }));
+vi.mock('@client/app/components/datalake/lakeVisibility', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/components/datalake/lakeVisibility')>()),
+  isBuiltInLake: (lake: { id?: string }) => lake.id === 'builtin1',
+}));
 vi.mock('../DataLakeSettingsModal', () => ({
   DataLakeSettingsModal: ({ lake }: { lake: { id: string } | null }) =>
     lake ? <div data-testid="lake-page-settings-modal" /> : null,
@@ -69,9 +73,21 @@ const proposal = {
 };
 
 let lakeResponse: () => unknown;
+let feedResponse: () => Promise<unknown>;
+
+const FEED_FILE = {
+  kind: 'file_added',
+  id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+  at: '2026-08-02T00:00:00.000Z',
+  fabFileId: 'f1',
+  fileName: 'Harbour tides.md',
+};
+const feedWith = (items: unknown[]) => () => Promise.resolve({ data: { items, hasMore: false } });
 
 const routeGet = (url: string) => {
   if (url === '/api/data-lakes/lake1') return Promise.resolve({ data: lakeResponse() });
+  if (url === '/api/data-lakes/builtin1') return Promise.resolve({ data: { ...lakeResponse(), id: 'builtin1' } });
+  if (url === '/api/data-lakes/lake1/feed') return feedResponse();
   if (url === '/api/data-lakes')
     return Promise.resolve({ data: { data: [{ ...LAKE, canManage: true, isOwn: true }] } });
   if (url === '/api/data-lakes/lake1/proposals') return Promise.resolve({ data: { data: [proposal] } });
@@ -104,6 +120,7 @@ describe('LakePage', () => {
     h.flags = { EnableDataLakes: true, EnableLakeFollow: true };
     h.get.mockImplementation(routeGet);
     lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: 1 } });
+    feedResponse = feedWith([]);
   });
   afterEach(() => vi.useRealTimers());
 
@@ -118,6 +135,66 @@ describe('LakePage', () => {
     expect(await screen.findByTestId('lake-page-settings-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('lake-follow-btn-lake1')).toBeNull();
     expect(await screen.findByTestId('datalake-proposal-row')).toBeInTheDocument();
+  });
+
+  it('orders the tabs Needs a decision, What is new, What the lake knows', async () => {
+    renderPage();
+    const tablist = await screen.findByTestId('lake-page-tablist');
+    await screen.findByTestId('lake-page-tab-decisions');
+    expect(Array.from(tablist.querySelectorAll('[role="tab"]')).map(t => t.getAttribute('data-testid'))).toEqual([
+      'lake-page-tab-decisions',
+      'lake-page-tab-new',
+      'lake-page-tab-knows',
+    ]);
+  });
+
+  it('lands on What is new when nothing is pending and the first feed page has items', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedWith([FEED_FILE]);
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-tab-new')).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByTestId('lake-feed-file-f1')).toHaveTextContent('Harbour tides.md');
+  });
+
+  it('lands on What the lake knows when the feed cannot be read', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+    feedResponse = () =>
+      Promise.reject(Object.assign(new Error('boom'), { isAxiosError: true, response: { status: 500 } }));
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps What is new after the feed refetches empty', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+    feedResponse = feedWith([FEED_FILE]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <LakePage lakeId="lake1" onTabChange={vi.fn()} />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByTestId('lake-page-tab-new')).toHaveAttribute('aria-selected', 'true');
+
+    feedResponse = feedWith([]);
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    expect(await screen.findByTestId('lake-feed-empty')).toBeInTheDocument();
+    expect(screen.getByTestId('lake-page-tab-new')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens a built-in lake on What the lake knows with no feed tab and no feed read', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    renderPage(undefined, 'builtin1');
+
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('lake-page-tab-new')).toBeNull();
+    expect(calledUrls().filter(u => u.endsWith('/feed'))).toEqual([]);
   });
 
   it('lands a manager with nothing pending on What the lake knows', async () => {

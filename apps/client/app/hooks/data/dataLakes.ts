@@ -10,6 +10,7 @@ import type {
   IDataLakeResearchConfigResponse,
   ResearchSource,
   IDataLakeResearchRunDocument,
+  LakeFeedPage,
   ResearchRunTrigger,
   ResearchScheduleCadence,
   ResearchItemRule,
@@ -168,6 +169,38 @@ export function useGetDataLake(lakeId: string, enabled = true) {
     },
     refetchOnWindowFocus: false,
   });
+}
+
+/**
+ * One lake's What is new feed, newest first, one keyset page at a time. The server projects it per
+ * viewer, so a reader's pages never carry run detail or the pinned pending count.
+ */
+export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean }) {
+  const query = useInfiniteQuery({
+    queryKey: dataLakeKeys.feed(lakeId ?? ''),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const { data } = await api.get<LakeFeedPage>(`/api/data-lakes/${encodeURIComponent(lakeId ?? '')}/feed`, {
+        params: pageParam ? { before: pageParam } : undefined,
+      });
+      return data;
+    },
+    getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.nextCursor : undefined),
+    enabled: !!lakeId && (opts?.enabled ?? true),
+    retry: false,
+    staleTime: 1000 * 30,
+    refetchOnWindowFocus: false,
+  });
+  const items = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+  return {
+    ...query,
+    items,
+    pinned: query.data?.pages[0]?.pinned,
+    firstPageEmpty: query.data ? query.data.pages[0]?.items.length === 0 : undefined,
+    hasMore: query.hasNextPage,
+    loadMore: query.fetchNextPage,
+    isLoadingMore: query.isFetchingNextPage,
+  };
 }
 
 /**
@@ -3143,6 +3176,8 @@ export function useDataLakeResearchRuns(dataLakeId: string | null, opts?: { enab
     // Also the configs: a scheduled run settling is what changes `lastRunAt` and
     // `lastScheduledOutcome`, and there is no other client event to hang that refetch on either.
     queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
+    // A run reaches the feed only once finished, and with what it admitted.
+    queryClient.invalidateQueries({ queryKey: dataLakeKeys.feed(dataLakeId) });
   }, [anyInFlight, dataLakeId, queryClient]);
 
   return { ...query, isForbidden: isPermissionRejection(query.error) };
