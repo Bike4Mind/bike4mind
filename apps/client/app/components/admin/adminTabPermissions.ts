@@ -77,7 +77,8 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // Settings section need settings:manage as well and gate themselves.
   [AdminTab.Models]: 'support:read',
 
-  // View-only for support:read; replay actions gate on settings:manage inside the tab.
+  // View-only for support:read; replay actions gate on settings:manage inside the tab. Bodies on queues
+  // holding user content also need logs:read_restricted; without it the server withholds them.
   [AdminTab.DlqReplay]: 'support:read',
 
   // Pages whose writes need settings:manage; their GET routes declare the same SETTINGS_PAGE_READ.
@@ -97,8 +98,12 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.RateLimits]: MODERATION_PAGE_READ,
   [AdminTab.PublishedPages]: MODERATION_PAGE_READ,
   [AdminTab.TextModerationReview]: MODERATION_PAGE_READ,
-  // Moderation review and Spaces stay full-admin: their routes declare users:moderate, but the incident
-  // view (flagged images) and every admin spaces route (cross-tenant member emails) refuse delegates.
+  // Every GET these tabs make accepts logs:read_restricted: the lists declare MODEL_LOGS_READ and
+  // MODERATION_INCIDENTS_READ, a log's detail and an incident's view need it exactly. Moderation
+  // verdicts and escalation need users:moderate and gate themselves inside the tab.
+  [AdminTab.ModelLogs]: 'logs:read_restricted',
+  [AdminTab.ModerationIncidents]: 'logs:read_restricted',
+  // Spaces stays full-admin: every admin spaces route refuses delegates (cross-tenant member emails).
 };
 
 export function canOpenAdminTab(user: AdminIdentity, tab: AdminTab): boolean {

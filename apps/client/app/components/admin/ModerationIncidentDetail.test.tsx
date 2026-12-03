@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
   refetch: vi.fn(),
   toastSuccess: vi.fn(),
   verdictState: { isPending: false, error: null as unknown },
+  currentUser: { isAdmin: true } as { isAdmin: boolean; adminPermissions?: string[] },
   escalationState: { isPending: false, error: null as unknown },
 }));
 vi.mock('@client/app/hooks/data/moderationIncidents', () => ({
@@ -25,6 +26,7 @@ vi.mock('@client/app/hooks/data/moderationIncidents', () => ({
     ...m.escalationState,
   }),
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: m.currentUser }) }));
 vi.mock('sonner', () => ({ toast: { success: m.toastSuccess, error: vi.fn() } }));
 // The real marker is a private symbol set by the api client's step-up interceptor.
 vi.mock('@client/app/utils/stepUpInterceptor', async importOriginal => ({
@@ -100,6 +102,7 @@ describe('ModerationIncidentDetail', () => {
     vi.clearAllMocks();
     m.verdictState = { isPending: false, error: null };
     m.escalationState = { isPending: false, error: null };
+    m.currentUser = { isAdmin: true };
     m.mutateAsync.mockResolvedValue({ ok: true });
     m.view.mockReturnValue(loaded(view()));
   });
@@ -149,6 +152,28 @@ describe('ModerationIncidentDetail', () => {
     const note = screen.getByTestId('moderation-incident-classifier-note').textContent ?? '';
     expect(note).toContain('does not detect minors or CSAM');
     expect(note).toContain('escalate it and file a report');
+  });
+
+  const verdictButtons = () =>
+    ['no-action', 'false-positive', 'confirmed', 'escalate'].map(name =>
+      screen.getByTestId(`moderation-incident-${name}-btn`)
+    );
+
+  it('lets a delegate without users:moderate view the incident but not record a verdict or escalate', () => {
+    m.currentUser = { isAdmin: false, adminPermissions: ['logs:read_restricted'] };
+    renderDetail();
+    expect(screen.getByTestId('moderation-incident-image')).toBeInTheDocument();
+    for (const button of verdictButtons()) expect(button).toBeDisabled();
+    expect(screen.getAllByTestId('admin-missing-permission-action')).toHaveLength(4);
+  });
+
+  it('enables the verdicts and escalation for a delegate who can also moderate', () => {
+    m.currentUser = { isAdmin: false, adminPermissions: ['logs:read_restricted', 'users:moderate'] };
+    renderDetail();
+    for (const button of verdictButtons().filter(b => b.dataset.testid !== 'moderation-incident-confirmed-btn')) {
+      expect(button).not.toBeDisabled();
+    }
+    expect(screen.queryByTestId('admin-missing-permission-action')).toBeNull();
   });
 
   it('explains every verdict next to its button', () => {

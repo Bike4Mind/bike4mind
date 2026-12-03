@@ -18,6 +18,7 @@ import {
   ADMIN_REASON_PRESETS,
   ActionDialog,
   AdminPageHeader,
+  AdminPermissionAction,
   Fact,
   SectionCard,
   StatusChip,
@@ -137,7 +138,7 @@ const VerdictOption: React.FC<{ button: React.ReactNode; help: string; testId: s
   testId,
 }) => (
   <Stack direction={{ xs: 'column', sm: 'row' }} gap={{ xs: 0.5, sm: 1.5 }} alignItems={{ sm: 'center' }}>
-    <Box sx={{ flexShrink: 0, minWidth: { sm: '15rem' }, '& > button': { width: { xs: '100%', sm: 'auto' } } }}>
+    <Box sx={{ flexShrink: 0, minWidth: { sm: '15rem' }, '& button': { width: { xs: '100%', sm: 'auto' } } }}>
       {button}
     </Box>
     <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid={testId}>
@@ -473,43 +474,55 @@ export const ModerationIncidentDetail: React.FC<Props> = ({ incidentId, onBack }
               testId="moderation-incident-no-action-help"
               help="The image was explicit and the block was right. Nothing suggests a minor, so there is nothing to report. Closes the incident."
               button={
-                <Button
-                  disabled={!isPending}
-                  onClick={() => setDialog('no_action')}
-                  data-testid="moderation-incident-no-action-btn"
-                >
-                  Close as correctly blocked
-                </Button>
+                <AdminPermissionAction requirement="users:moderate">
+                  {denied => (
+                    <Button
+                      disabled={denied || !isPending}
+                      onClick={() => setDialog('no_action')}
+                      data-testid="moderation-incident-no-action-btn"
+                    >
+                      Close as correctly blocked
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               }
             />
             <VerdictOption
               testId="moderation-incident-false-positive-help"
               help="The image was not explicit: the classifier was wrong. Closes the incident."
               button={
-                <Button
-                  variant="outlined"
-                  color="neutral"
-                  disabled={!isPending}
-                  onClick={() => setDialog('false_positive')}
-                  data-testid="moderation-incident-false-positive-btn"
-                >
-                  Mark false positive
-                </Button>
+                <AdminPermissionAction requirement="users:moderate">
+                  {denied => (
+                    <Button
+                      variant="outlined"
+                      color="neutral"
+                      disabled={denied || !isPending}
+                      onClick={() => setDialog('false_positive')}
+                      data-testid="moderation-incident-false-positive-btn"
+                    >
+                      Mark false positive
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               }
             />
             <VerdictOption
               testId="moderation-incident-confirmed-help"
               help="Only after you have filed a report on the external CyberTipline form. Records its report id and cannot be undone."
               button={
-                <Button
-                  color="danger"
-                  variant="outlined"
-                  disabled={!canConfirm}
-                  onClick={() => setDialog('confirmed')}
-                  data-testid="moderation-incident-confirmed-btn"
-                >
-                  Record report
-                </Button>
+                <AdminPermissionAction requirement="users:moderate">
+                  {denied => (
+                    <Button
+                      color="danger"
+                      variant="outlined"
+                      disabled={denied || !canConfirm}
+                      onClick={() => setDialog('confirmed')}
+                      data-testid="moderation-incident-confirmed-btn"
+                    >
+                      Record report
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               }
             />
             {canEscalate && (
@@ -517,14 +530,19 @@ export const ModerationIncidentDetail: React.FC<Props> = ({ incidentId, onBack }
                 testId="moderation-incident-escalate-help"
                 help="Hands the incident to the second reviewer list and emails them. It stays open until someone records a verdict."
                 button={
-                  <Button
-                    variant="outlined"
-                    color="neutral"
-                    onClick={() => setDialog('escalate')}
-                    data-testid="moderation-incident-escalate-btn"
-                  >
-                    Escalate to second reviewer
-                  </Button>
+                  <AdminPermissionAction requirement="users:moderate">
+                    {denied => (
+                      <Button
+                        variant="outlined"
+                        color="neutral"
+                        disabled={denied}
+                        onClick={() => setDialog('escalate')}
+                        data-testid="moderation-incident-escalate-btn"
+                      >
+                        Escalate to second reviewer
+                      </Button>
+                    )}
+                  </AdminPermissionAction>
                 }
               />
             )}

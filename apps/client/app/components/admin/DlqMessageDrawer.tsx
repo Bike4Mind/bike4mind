@@ -198,7 +198,7 @@ export const DlqMessageDrawer: React.FC<{
             </Stack>
             {message.bodyWithheld ? (
               <Typography level="body-sm" color="neutral" data-testid="dlq-body-withheld">
-                This queue holds user content. Only full admins can view message bodies.
+                This queue holds user content. Only admins with Read restricted logs can view message bodies.
               </Typography>
             ) : (
               <Sheet
