@@ -116,8 +116,8 @@ const handler = baseApi({
       release = slot;
     }
 
-    const baseUrl = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
-    const ctx: ToolContext = {
+    const server = new McpServer(SERVER_INFO);
+    registerBike4MindTools(server, {
       transport: createInProcessTransport({
         outer: req,
         signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
@@ -129,10 +129,8 @@ const handler = baseApi({
       exposureCeiling: 'private',
       toolsets,
       waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
-      baseUrl,
-    };
-    const server = new McpServer(SERVER_INFO);
-    registerBike4MindTools(server, ctx);
+      baseUrl: resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']),
+    });
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
