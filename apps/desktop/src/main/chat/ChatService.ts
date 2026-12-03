@@ -301,10 +301,12 @@ import {
   isLinkedChatBusy,
   isLinkedReplyRunning,
   isLinkedWebSession,
+  isUnsentWebChat,
   linkedSendBlocker,
   type LocalCopyReason,
   localCopyExplanation,
   localCopyTitle,
+  type NewWebChatRequest,
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
@@ -815,6 +817,12 @@ export interface ChatServiceDeps {
    * with a slash is sent to the model verbatim, exactly as before skills existed.
    */
   skills?: SkillCatalog;
+  /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
   /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
@@ -1697,6 +1705,20 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
   }
 
   /**
@@ -3653,7 +3675,9 @@ export class ChatService {
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
       await this.withWorkspaceBindings(() =>
@@ -3661,6 +3685,19 @@ export class ChatService {
       );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
+  }
+
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
   }
 
   /**

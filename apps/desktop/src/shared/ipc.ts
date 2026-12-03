@@ -9,6 +9,7 @@ import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
+import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
 import type { AppMenuAction, RendererErrorReport } from './appShell';
 import type { AccountBilling, AccountCredits, AccountProfile, AccountSelection, SubscribePlanResult } from './account';
@@ -786,6 +787,11 @@ export interface CreateSessionRequest {
   sectionId?: string;
   /** Omitted means Chat. Code sessions start through their own request; see CreateCodeSessionRequest. */
   mode?: Exclude<ChatSessionMode, 'code'>;
+  /**
+   * A chat draft's first send, asking for a chat synced with the web. Main honours it only while
+   * web sync is on and the send can be a web turn, and starts a local chat otherwise.
+   */
+  web?: NewWebChatRequest;
 }
 
 /**

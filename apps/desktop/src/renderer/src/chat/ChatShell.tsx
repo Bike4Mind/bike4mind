@@ -1,4 +1,4 @@
-import { isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
+import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -217,6 +217,7 @@ import { useOrchestratorPrefs } from './orchestrator/useOrchestrator';
 import { useFillWindow } from './orchestrator/useFillWindow';
 import { useNeedsYouAlerts } from './orchestrator/useNeedsYouAlerts';
 import { SidebarSyncHints } from './SyncHints';
+import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
@@ -494,10 +495,18 @@ export function ChatShell({
   // hosted models; this machine's local engine is not one it can run.
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
-  const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  const [importState] = useClaudeImport();
+  const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
+  const draftMayStartOnWeb =
+    !!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession);
+  const webChatCatalog = useWebChatModelCatalog(linkedWebChat || draftMayStartOnWeb);
   // History stays readable offline; only sending waits for the connection (or a local copy).
   const online = useOnline();
   const linkedOffline = linkedWebChat && !online;
+  // The first send can still start a local chat (an attachment or a skill); main decides then.
+  const blankChatSyncsWithWeb =
+    linkedWebChat ||
+    (draftMayStartOnWeb && webChatCatalog.models.some(model => model.id === draftSession?.model && !model.unavailable));
   const pickerCatalog = useMemo(() => {
     const base = linkedWebChat ? webChatCatalog : catalog;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
@@ -2079,7 +2088,12 @@ export function ChatShell({
                           />
                         </Box>
                       ) : blankChatId ? (
-                        <BlankChat sessionId={blankChatId} tools={creationTools} onPick={fillComposer} />
+                        <BlankChat
+                          sessionId={blankChatId}
+                          tools={creationTools}
+                          onPick={fillComposer}
+                          syncsWithWeb={blankChatSyncsWithWeb}
+                        />
                       ) : undefined
                     }
                     // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
