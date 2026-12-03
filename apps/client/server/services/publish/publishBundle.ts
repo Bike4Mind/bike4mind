@@ -658,7 +658,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     operation: 'finalize',
     publicId: previous?.publicId ?? null,
     // A live share link keeps a republished page reachable by anyone holding it, whatever its visibility.
-    to: previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility,
+    to: () => (previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility),
     summary: { title: manifest.title, from: previous?.visibility as PublishVisibility | undefined },
     frozen: {
       params: { draftId },

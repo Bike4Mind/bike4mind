@@ -305,7 +305,7 @@ export async function createAnnotation({
     userId: String(user.id),
     operation: 'createComment',
     publicId,
-    to: pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+    to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
     summary: { from: artifact.visibility as PublishVisibility },
     frozen: { params: { input }, visibility: artifact.visibility },
   });

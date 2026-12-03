@@ -78,8 +78,11 @@ export interface ExposureCheck {
   userId: string;
   operation: ExposureOperation;
   publicId?: string | null;
-  /** The audience the action opens the page to; undefined when it widens nothing. */
-  to?: PublishVisibility;
+  /**
+   * The audience the action opens the page to; undefined when it widens nothing. A function is called only
+   * for a key with a ceiling, so sessions and uncapped keys do no extra work.
+   */
+  to?: PublishVisibility | (() => PublishVisibility);
   /** For the owner's confirm page. */
   summary: { title?: string; from?: PublishVisibility };
   /**
@@ -97,9 +100,10 @@ export interface ExposureCheck {
  * state, or it throws a 409 `confirmation_stale` and nothing runs.
  */
 export async function enforceExposureCeiling(check: ExposureCheck): Promise<void> {
-  const { credential, operation, to } = check;
+  const { credential, operation } = check;
   const ceiling = credential?.exposureCeiling;
   if (!ceiling) return;
+  const to = typeof check.to === 'function' ? check.to() : check.to;
   if (!ALWAYS_CONFIRM.has(operation) && (to === undefined || !exceedsExposureCeiling(to, ceiling))) return;
 
   const frozen = JSON.parse(JSON.stringify(check.frozen)) as Record<string, unknown>;

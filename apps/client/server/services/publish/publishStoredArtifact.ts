@@ -445,7 +445,7 @@ export async function republishStoredArtifact(input: PublishCommon): Promise<Pub
     userId: user.id,
     operation: 'republishStored',
     publicId: previous.publicId,
-    to: pageAudience(previous),
+    to: () => pageAudience(previous),
     summary: { title: artifact.title, from: previous.visibility },
     frozen: {
       params: { artifactId: artifact.id },

@@ -591,7 +591,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     operation: 'updateSettings',
     publicId,
     // Every widening above either moves visibility or only takes effect where the page is publicly reachable.
-    to: widensAudience ? pageAudience(artifact) : undefined,
+    to: widensAudience ? () => pageAudience(artifact) : undefined,
     summary: { title: artifact.title, from: before.visibility },
     frozen: { params: { patch }, before },
   });

@@ -118,7 +118,7 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
     userId: String(user.id),
     operation: 'restore',
     publicId,
-    to: pageAudience(artifact),
+    to: () => pageAudience(artifact),
     summary: { title: artifact.title, from: artifact.visibility },
     frozen: { params: { sha: input.sha ?? null }, targetSha, currentSha, visibility: artifact.visibility },
   });
