@@ -8,13 +8,14 @@ import {
   organizationRepository,
   scopedSettingsRepository,
 } from '@bike4mind/database';
-import type { installedAppService } from '@bike4mind/services';
+import { installedAppService } from '@bike4mind/services';
 import { getPublishedArtifactsStorage } from '../utils/storage';
 import { createAppFileStorage } from './appFileStorage';
 import { createAppSourceRenderer } from './appSourceRenderer';
 
 type AppFileStorage = installedAppService.AppFileStorage;
 type GetAppBundleAdapters = installedAppService.GetAppBundleAdapters;
+type RevokeAdapters = installedAppService.RevokeAdapters;
 type InstallAppAdapters = installedAppService.InstallAppAdapters;
 type InstalledAppCoreAdapters = installedAppService.InstalledAppCoreAdapters;
 
@@ -41,9 +42,14 @@ function bundleStorage(): AppFileStorage {
   return createAppFileStorage(getPublishedArtifactsStorage());
 }
 
-/** Adapters for installedAppService.list and revoke. */
+/** Adapters for installedAppService.list. */
 export function installedAppCoreAdapters(): InstalledAppCoreAdapters {
   return coreAdapters();
+}
+
+/** Adapters for installedAppService.revoke, which also releases the install's bundle. */
+export function revokeAppAdapters(): RevokeAdapters {
+  return installedAppBundleAdapters();
 }
 
 /** Adapters for installedAppService.getBundle. */
@@ -69,4 +75,13 @@ export function installAppAdapters(): InstallAppAdapters {
     storage: bundleStorage(),
     renderSource: createAppSourceRenderer(),
   };
+}
+
+/**
+ * Erasure hook (dataSubject BEFORE_ERASURE_HOOKS, on InstalledAppBundle): permanently deletes every
+ * installed-app bundle file the user has stored. Idempotent. Shared runtime scripts hold no user
+ * content and stay. The bundle and install records go through the registry.
+ */
+export async function purgeUserInstalledAppFiles(userId: string): Promise<void> {
+  await installedAppService.purgeOwnerBundleFiles(userId, bundleStorage());
 }

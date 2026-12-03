@@ -12,10 +12,14 @@ import {
 } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
-import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
+import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { blockedAtZeroTierLimit, perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { decodeCursor, encodeCursor } from '@server/utils/cursorPagination';
 
 const CURSOR_SCOPE = 'v1.installed-apps';
+
+// An install renders and stores a bundle, so attempts get a fixed cap below the tier's general limit.
+const INSTALL_ATTEMPTS_PER_MINUTE = 6;
 
 const listRoute = nextRouteForContract(listInstalledAppsContract, {
   rateLimit: perUserRateLimit('GET /api/v1/installed-apps'),
@@ -32,7 +36,11 @@ const listRoute = nextRouteForContract(listInstalledAppsContract, {
 });
 
 const installRoute = nextRouteForContract(installAppContract, {
-  rateLimit: perUserRateLimit('POST /api/v1/installed-apps'),
+  rateLimit: rateLimit({
+    limit: blockedAtZeroTierLimit(INSTALL_ATTEMPTS_PER_MINUTE),
+    windowMs: 60 * 1000,
+    bucket: 'POST /api/v1/installed-apps',
+  }),
 }).post(async (req, res) => {
   const installed = await installedAppService.install(req.user.id, req.validated, installAppAdapters());
   return res.status(201).json(installed);

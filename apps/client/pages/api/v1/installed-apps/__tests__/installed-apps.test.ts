@@ -7,6 +7,7 @@ const { contracts, service, adapters } = vi.hoisted(() => ({
   adapters: {
     installAppAdapters: vi.fn(() => ({ kind: 'install' })),
     installedAppCoreAdapters: vi.fn(() => ({ kind: 'core' })),
+    revokeAppAdapters: vi.fn(() => ({ kind: 'revoke' })),
     installedAppBundleAdapters: vi.fn(() => ({ kind: 'bundle' })),
   },
 }));
@@ -34,7 +35,11 @@ vi.mock('@server/middlewares/dispatchByMethod', () => ({
     (req: { method: string }, res: { status: (code: number) => { end: () => void } }) =>
       routes[req.method] ? routes[req.method](req, res) : res.status(405).end(),
 }));
-vi.mock('@server/middlewares/perUserRateLimit', () => ({ perUserRateLimit: () => vi.fn() }));
+vi.mock('@server/middlewares/perUserRateLimit', () => ({
+  perUserRateLimit: () => vi.fn(),
+  blockedAtZeroTierLimit: () => vi.fn(),
+}));
+vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => vi.fn() }));
 vi.mock('@bike4mind/services', () => ({ installedAppService: service }));
 vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => adapters);
 
@@ -65,7 +70,7 @@ describe('/api/v1/installed-apps', () => {
   });
 
   it('installs as the caller from the validated body and answers 201', async () => {
-    const body = { artifact_id: 'a'.repeat(24), artifact_version: 2, grants: [] };
+    const body = { artifact_id: 'artifact_html_x_1_1', artifact_version: 2, grants: [] };
     service.install.mockResolvedValue({ app_id: 'a1' });
 
     const res = await call(collectionHandler, 'POST', { validated: body });
@@ -109,7 +114,7 @@ describe('/api/v1/installed-apps', () => {
     service.revoke.mockResolvedValue({ app_id: 'a1', status: { state: 'revoked' } });
     const res = await call(revokeHandler, 'DELETE', { validatedParams: { appId: 'a1' } });
     expect(res._getStatusCode()).toBe(200);
-    expect(service.revoke).toHaveBeenCalledWith(USER.id, 'a1', { kind: 'core' });
+    expect(service.revoke).toHaveBeenCalledWith(USER.id, 'a1', { kind: 'revoke' });
   });
 
   it('fetches the bundle as the caller', async () => {

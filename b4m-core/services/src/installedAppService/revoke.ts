@@ -5,9 +5,30 @@ import {
   type InstalledApp,
   type InstalledAppStatus,
 } from '@bike4mind/common';
-import { currentTime, type InstalledAppCoreAdapters } from './adapters';
+import { currentTime, type InstalledAppBundleAdapters, type InstalledAppCoreAdapters } from './adapters';
+import { releaseAppBundle } from './bundle';
 
 const NOT_FOUND = 'Installed app not found';
+
+/**
+ * Revoked installs kept per owner so every device can see an app went away; older ones are deleted,
+ * so install and revoke cycles cannot accumulate records without bound.
+ */
+export const KEPT_REVOKED_INSTALLS_PER_USER = 50;
+
+export type RevokeAdapters = InstalledAppCoreAdapters & InstalledAppBundleAdapters;
+
+/**
+ * Cleanup once an install has become revoked: releases its bundle (unless another live install of
+ * the owner pins the same version) and prunes the owner's oldest revoked records.
+ */
+export async function afterInstallRevoked(record: InstalledApp, adapters: RevokeAdapters): Promise<void> {
+  await releaseAppBundle(
+    { ownerId: record.owner_id, artifactId: record.artifact_id, artifactVersion: record.artifact_version },
+    adapters
+  );
+  await adapters.db.installedApps.pruneRevoked(record.owner_id, KEPT_REVOKED_INSTALLS_PER_USER);
+}
 
 type RevokeAuthority = { actor: AppActor; reason: 'user_request' | 'org_admin_request' };
 
@@ -42,7 +63,7 @@ export async function findOwnedInstall(
  * organization setting, since revoking only takes access away. Unknown ids and installs the caller
  * may not revoke are the same 404.
  */
-export async function revoke(userId: string, appId: string, adapters: InstalledAppCoreAdapters): Promise<InstalledApp> {
+export async function revoke(userId: string, appId: string, adapters: RevokeAdapters): Promise<InstalledApp> {
   const parsed = AppIdSchema.safeParse(appId);
   const record = parsed.success ? await adapters.db.installedApps.findByAppId(parsed.data) : null;
   const authority = record && (await revokeAuthority(userId, record, adapters));
@@ -56,12 +77,16 @@ export async function revoke(userId: string, appId: string, adapters: InstalledA
     revoked_at: at.toISOString(),
     revoked_by: authority.actor,
   };
-  // Whichever live state the record is in now, exactly one of these applies; if a concurrent
-  // revoke won, neither does and the re-read returns that one.
-  for (const state of ['active', 'disabled'] as const) {
-    await adapters.db.installedApps.transitionStatus({ appId: record.app_id }, { state }, revoked, at);
-  }
+  // One conditional update from either live state, so a concurrent restore or disable cannot slip
+  // in between; if a concurrent revoke won, nothing changes and the re-read returns that one.
+  await adapters.db.installedApps.transitionStatus(
+    { appId: record.app_id },
+    [{ state: 'active' }, { state: 'disabled' }],
+    revoked,
+    at
+  );
   const updated = await adapters.db.installedApps.findByAppId(record.app_id);
   if (updated?.status.state !== 'revoked') throw new Error(`Install ${record.app_id} did not reach revoked`);
+  await afterInstallRevoked(updated, adapters);
   return updated;
 }

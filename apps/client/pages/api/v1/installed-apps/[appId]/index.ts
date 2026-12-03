@@ -4,14 +4,14 @@
  */
 import { revokeInstalledAppContract } from '@bike4mind/common';
 import { installedAppService } from '@bike4mind/services';
-import { installedAppCoreAdapters } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
+import { revokeAppAdapters } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 
 const route = nextRouteForContract(revokeInstalledAppContract, {
   rateLimit: perUserRateLimit('DELETE /api/v1/installed-apps/[appId]'),
 }).delete(async (req, res) => {
-  const revoked = await installedAppService.revoke(req.user.id, req.validatedParams.appId, installedAppCoreAdapters());
+  const revoked = await installedAppService.revoke(req.user.id, req.validatedParams.appId, revokeAppAdapters());
   return res.json(revoked);
 });
 

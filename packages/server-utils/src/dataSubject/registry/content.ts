@@ -78,9 +78,12 @@ export const contentHolders = {
       { path: 'grants.granted_by.user_id', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  // A bundle is one owner's built artifact content and is never shared across owners. Its stored
+  // files go first (they live under the owner's own storage prefix), then the record.
   InstalledAppBundle: {
-    kind: 'noUserData',
-    note: 'Content-addressed app bundle (manifest and file hashes) shared by every install with identical content; it names no user. The installs that pin it go with their owners.',
+    kind: 'holder',
+    beforeErasure: ['purgeUserInstalledAppFiles'],
+    references: [{ path: 'owner_id', matchBy: 'userId', action: 'deleteDocument' }],
   },
   BriefcasePrompt: {
     kind: 'holder',

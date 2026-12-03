@@ -33,6 +33,7 @@ import { buildPublishS3KeyPrefix } from '../services/publish/paths';
 import { withdrawAuthorListings } from '../skillMarket/market';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
+import { purgeUserInstalledAppFiles } from '../installedApps/installedAppAdapters';
 
 type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLease: () => Promise<void> };
 const BATCH_SIZE = 100;
@@ -552,6 +553,7 @@ export async function purgeAccountContent(userId: string, { logger, assertLease 
   await eraseOrganizationRetentionForUser(userId, { assertLease });
   const personalOrganizationIds = await findPersonalOrganizationIds(userId);
   await purgeUserPublishedArtifacts(userId, { deletedBy: userId, logger });
+  await purgeUserInstalledAppFiles(userId);
   await withdrawAuthorListings(userId);
   await purgePublishedOriginals(userId, personalOrganizationIds, assertLease);
   await purgePersonalSkills(userId, personalOrganizationIds, assertLease);

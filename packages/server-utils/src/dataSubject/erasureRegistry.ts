@@ -1,6 +1,7 @@
 import { mongoose } from '@bike4mind/database';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { deleteReviewsOfOwnedCallableFunctions } from '../callableFunctions/reviews';
+import { purgeUserInstalledAppFiles } from '../installedApps/installedAppAdapters';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
 import type { ErasureRegistry, ErasureStage } from '../users/completeAccountDeletion';
 import { DATA_HOLDER_REGISTRY, assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
@@ -17,6 +18,7 @@ export const BEFORE_ERASURE_HOOKS: Readonly<Record<string, (userId: string) => P
   purgeUserPublishedArtifacts: userId => purgeUserPublishedArtifacts(userId, { deletedBy: userId }),
   retainDeletedSignupTraces,
   deleteReviewsOfOwnedCallableFunctions,
+  purgeUserInstalledAppFiles,
 };
 
 function beforeErasureHooks(): string[] {

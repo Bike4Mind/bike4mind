@@ -1,12 +1,25 @@
-export { install, findReadableArtifact } from './install';
+export { install, findReadableArtifact, MAX_LIVE_INSTALLS_PER_USER } from './install';
 export type { InstallAppAdapters } from './install';
 export { list } from './list';
 export type { InstalledAppListPage } from './list';
-export { revoke } from './revoke';
+export { revoke, KEPT_REVOKED_INSTALLS_PER_USER } from './revoke';
+export type { RevokeAdapters } from './revoke';
 export { getBundle, APP_BUNDLE_DOWNLOAD_TTL_SECONDS } from './getBundle';
 export type { GetAppBundleAdapters } from './getBundle';
-export { buildAppBundle, bundleFileKey, deriveAppManifest, APP_ENTRY_PATH } from './bundle';
-export type { BuildAppBundleAdapters, BuiltAppBundle } from './bundle';
-export { installedAppsEnabledFor, enforceInstalledAppsSetting } from './featureGate';
+export {
+  buildAppBundle,
+  releaseAppBundle,
+  purgeOwnerBundleFiles,
+  bundleFileKey,
+  ownerFileKey,
+  ownerFilesPrefix,
+  runtimeFileKey,
+  deriveAppManifest,
+  APP_ENTRY_PATH,
+  APP_BUNDLE_MAX_TOTAL_BYTES,
+} from './bundle';
+export type { BuildAppBundleAdapters, ReleaseAppBundleAdapters } from './bundle';
+export { installedAppsGate, enforceInstalledAppsSetting, applyInstalledAppsGate } from './featureGate';
+export type { InstalledAppsGate, InstalledAppsSettingReason } from './featureGate';
 export { mayGrantMachineCapabilities } from './capabilityPolicy';
 export type * from './adapters';

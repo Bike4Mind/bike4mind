@@ -12,7 +12,8 @@ import type { ScopedSettingsDb } from '../settings';
 // The dependencies installedAppService takes, declared structurally so the service never imports
 // a database or storage implementation. packages/server-utils/src/installedApps wires the real ones.
 
-export type InstalledAppTarget = { appId: AppId } | { ownerId: string };
+/** One install, or an owner's installs (optionally of one organization scope; `null` is personal). */
+export type InstalledAppTarget = { appId: AppId } | { ownerId: string; organizationId?: string | null };
 export type InstalledAppStatusMatch = { state: InstalledAppState; reason?: string };
 
 /** Implemented by installedAppRepository in packages/database (InstalledAppModel.ts). */
@@ -24,32 +25,54 @@ export type InstalledAppStore = {
     ownerId: string,
     page: { afterId?: string; limit: number }
   ): Promise<{ items: InstalledApp[]; nextAfterId: string | null }>;
+  /** One conditional update per record: moves installs in ANY of the `from` statuses to `to`. */
   transitionStatus(
     target: InstalledAppTarget,
-    from: InstalledAppStatusMatch,
+    from: readonly InstalledAppStatusMatch[],
     to: InstalledAppStatus,
     at: Date
   ): Promise<number>;
+  countLiveByOwner(ownerId: string): Promise<number>;
+  hasLivePin(ownerId: string, artifactId: string, artifactVersion: number): Promise<boolean>;
+  /** The organization scopes (`null` for personal) the owner has live installs in. */
+  liveOrganizationScopes(ownerId: string): Promise<(string | null)[]>;
+  /** Deletes the owner's revoked installs beyond the newest `keep`. */
+  pruneRevoked(ownerId: string, keep: number): Promise<number>;
 };
+
+/** Which owner's bundle of which artifact version. */
+export type AppBundleSource = { ownerId: string; artifactId: string; artifactVersion: number };
+
+/** A stored bundle: its hash, hashed content, and which paths are shared runtime scripts. */
+export type StoredAppBundle = { hash: AppContentHash; content: AppBundleContent; runtimePaths: string[] };
 
 /** Implemented by installedAppBundleRepository in packages/database (InstalledAppBundleModel.ts). */
 export type InstalledAppBundleStore = {
-  findContentByHash(hash: AppContentHash): Promise<AppBundleContent | null>;
-  insertIfAbsent(hash: AppContentHash, content: AppBundleContent, at: Date): Promise<void>;
+  findBySource(source: AppBundleSource): Promise<StoredAppBundle | null>;
+  insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<void>;
+  deleteBySource(source: AppBundleSource): Promise<StoredAppBundle | null>;
+  ownerReferencesFile(ownerId: string, fileHash: AppContentHash): Promise<boolean>;
 };
 
-/** Object storage for bundle file bytes, keyed by the bytes' own hash. */
+/** Object storage for bundle file bytes (keys in bundle.ts). */
 export type AppFileStorage = {
   /** Writes the object unless one already exists at the key. Never overwrites. */
   putIfAbsent(key: string, body: Uint8Array, contentType: string): Promise<void>;
-  /** A short-lived https GET URL for the object. */
-  signedGetUrl(key: string, expiresInSeconds: number, contentType: string): Promise<string>;
+  /** A short-lived https GET URL that downloads the object as an attachment, never as a page. */
+  signedDownloadUrl(key: string, expiresInSeconds: number): Promise<string>;
+  /** Deletes the object; a missing object is not an error. */
+  delete(key: string): Promise<void>;
+  /** Deletes every object under the prefix. */
+  deletePrefix(prefix: string): Promise<void>;
 };
 
 export type ArtifactSourceKind = 'html' | 'react';
 
-/** One file of an app bundle before it is hashed and stored. */
-export type AppSourceFile = { path: string; bytes: Uint8Array; contentType: string };
+/**
+ * One file of an app bundle before it is hashed and stored. `runtime` marks a blessed platform
+ * script: the same bytes for every tenant, so it is stored once in a shared location.
+ */
+export type AppSourceFile = { path: string; bytes: Uint8Array; contentType: string; runtime?: true };
 
 /**
  * Turns a pinned artifact version into the files of its bundle, entry document first at

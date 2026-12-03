@@ -3,7 +3,7 @@ import { NotFoundError, type InstalledApp } from '@bike4mind/common';
 import { ALICE, BOB, CAROL, createHarness, ORG_A, ORG_B, type Harness } from './__tests__/harness';
 import { install } from './install';
 import { list } from './list';
-import { revoke } from './revoke';
+import { KEPT_REVOKED_INSTALLS_PER_USER, revoke } from './revoke';
 
 let h: Harness;
 
@@ -83,7 +83,7 @@ describe('revoke', () => {
 
   it('works while the organization setting is off, revoking the disabled install', async () => {
     h.joinOrg(ALICE, ORG_A);
-    const installed = await installFor(ALICE, 'a1');
+    const installed = await installFor(ALICE, 'a1', ORG_A);
     h.setOrgSetting(ORG_A, false);
     await list(ALICE, { limit: 10 }, h.adapters);
     expect((await h.installedApps.findByAppId(installed.app_id))?.status.state).toBe('disabled');
@@ -99,5 +99,68 @@ describe('revoke', () => {
 
     const page = await list(ALICE, { limit: 10 }, h.adapters);
     expect(page.items.map(item => [item.app_id, item.status.state])).toEqual([[installed.app_id, 'revoked']]);
+  });
+
+  it('reaches revoked in one update even when a restore lands between the read and the write', async () => {
+    const installed = await installFor(ALICE, 'a1');
+    const at = new Date('2026-12-01T00:00:30.000Z');
+    await h.installedApps.transitionStatus(
+      { appId: installed.app_id },
+      [{ state: 'active' }],
+      { state: 'disabled', reason: 'access_lost', disabled_at: at.toISOString(), disabled_by: { kind: 'system' } },
+      at
+    );
+    const transition = h.installedApps.transitionStatus.bind(h.installedApps);
+    let raced = false;
+    h.installedApps.transitionStatus = async (target, from, to, when) => {
+      if (to.state === 'revoked' && !raced) {
+        raced = true;
+        await transition(target, [{ state: 'disabled', reason: 'access_lost' }], { state: 'active' }, when);
+      }
+      return transition(target, from, to, when);
+    };
+
+    await expect(revoke(ALICE, installed.app_id, h.adapters)).resolves.toMatchObject({
+      status: { state: 'revoked', reason: 'user_request' },
+    });
+    expect(raced).toBe(true);
+  });
+
+  it("releases the install's bundle and the owner's stored files, keeping shared runtime scripts", async () => {
+    h.addArtifact({ id: 'r1', userId: ALICE, type: 'react', versions: { 1: 'export default () => null' } });
+    const installed = await install(ALICE, { artifact_id: 'r1', artifact_version: 1, grants: [] }, h.adapters);
+    expect(h.installedAppBundles.bundles.size).toBe(1);
+
+    await revoke(ALICE, installed.app_id, h.adapters);
+
+    expect(h.installedAppBundles.bundles.size).toBe(0);
+    const keys = [...h.storage.objects.keys()];
+    expect(keys.some(key => key.startsWith(`installed-apps/owners/${ALICE}/`))).toBe(false);
+    expect(keys.some(key => key.startsWith('installed-apps/runtime/'))).toBe(true);
+  });
+
+  it("releases the owner's bundle when an organization admin revokes it", async () => {
+    h.joinOrg(ALICE, ORG_A);
+    h.makeAdmin(CAROL, ORG_A);
+    const installed = await installFor(ALICE, 'a1', ORG_A);
+    await revoke(CAROL, installed.app_id, h.adapters);
+    expect(h.installedAppBundles.bundles.size).toBe(0);
+    expect(h.storage.objects.size).toBe(0);
+  });
+
+  it('keeps only the most recent revoked records, so install and revoke cycles stay bounded', async () => {
+    h.addArtifact({ id: 'cycled', userId: ALICE });
+    const revokedIds: string[] = [];
+    for (let cycle = 0; cycle < KEPT_REVOKED_INSTALLS_PER_USER + 3; cycle += 1) {
+      h.advance(1_000);
+      const installed = await install(ALICE, { artifact_id: 'cycled', artifact_version: 1, grants: [] }, h.adapters);
+      await revoke(ALICE, installed.app_id, h.adapters);
+      revokedIds.push(installed.app_id);
+    }
+
+    const remaining = h.installedApps.rows.map(row => row.record.app_id);
+    expect(remaining).toHaveLength(KEPT_REVOKED_INSTALLS_PER_USER);
+    expect(remaining).toEqual(expect.arrayContaining(revokedIds.slice(-KEPT_REVOKED_INSTALLS_PER_USER)));
+    expect(remaining).not.toContain(revokedIds[0]);
   });
 });
