@@ -1356,8 +1356,8 @@ export function ChatShell({
     [selectSession, sessions, toggleArchived]
   );
   const paneSessions = useMemo(
-    () => ({ sessions, statuses, prSummaries, preparing }),
-    [sessions, statuses, prSummaries, preparing]
+    () => ({ sessions, statuses, prSummaries, preparing, unreadReplies }),
+    [sessions, statuses, prSummaries, preparing, unreadReplies]
   );
   const initialCodeSetup = conversation.session?.mode === 'code' && conversation.messages.length === 0;
 
@@ -2263,6 +2263,7 @@ export function ChatShell({
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
+            unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSidebarSession}
@@ -2571,6 +2572,7 @@ export function ChatShell({
                     preparing={preparing}
                     background={backgroundJobs}
                     prSummaries={prSummaries}
+                    unreadReplies={unreadReplies}
                     canStartAgents={orchestrateCapable}
                     layout={orchestratorLayout}
                     onLayoutChange={changeOrchestratorLayout}
