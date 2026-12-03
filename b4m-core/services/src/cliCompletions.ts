@@ -1452,11 +1452,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         Object.fromEntries(keys.filter(key => turn[key] !== undefined).map(key => [key, turn[key]])) as TurnUsage
       );
     }
-    if (completedErrorTurns.some((turn, index) => keys.some(key => turn[key] !== next[index][key]))) return;
+    const normalized = withRequestTtlWrites(next, cacheTtl);
+    if (completedErrorTurns.some((turn, index) => keys.some(key => turn[key] !== normalized[index][key]))) return;
     for (const key of keys.slice(0, 5)) {
-      if (!Number.isSafeInteger(next.reduce((sum, turn) => sum + (turn[key] ?? 0), 0))) return;
+      if (!Number.isSafeInteger(normalized.reduce((sum, turn) => sum + (turn[key] ?? 0), 0))) return;
     }
-    completedErrorTurns = next;
+    completedErrorTurns = normalized;
   };
   const roundBudget = roundBudgetFor;
   const completionLlm = useServerTools
