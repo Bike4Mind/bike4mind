@@ -35,6 +35,7 @@ const agentRepositoryMock = vi.hoisted(() => ({
   claimCredits: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
+  withTransaction: async <T>(write: () => Promise<T>) => write(),
   agentRepository: agentRepositoryMock,
   User: { updateMany: vi.fn() },
   userRepository: {},
