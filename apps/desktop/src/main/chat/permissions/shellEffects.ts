@@ -91,11 +91,14 @@ function wgetWrites(words: readonly string[]): boolean {
   return writes && !onlyLoopback(words);
 }
 
-/** HTTPie and xh: `http POST url a=1`; data items imply a POST. */
+/**
+ * HTTPie and xh: `http POST url a=1`; data items (`=`, `:=`, `@`, `=@`, `:=@`) imply a POST.
+ * `name==value` is a URL query parameter, so it never makes a request a write.
+ */
 function httpieWrites(words: readonly string[]): boolean {
   const [first, ...rest] = operands(words);
   const method = first !== undefined && /^[A-Z]+$/.test(first) ? first : null;
-  const items = (method ? rest.slice(1) : rest).some(word => /^[^=:/]+(:=|==|=|@)/.test(word));
+  const items = (method ? rest.slice(1) : rest).some(word => /^[^=:/]+(:=|=(?!=)|@)/.test(word));
   const writes = method !== null ? !READ_METHODS.has(method) : items;
   return writes && !onlyLoopback(words);
 }
