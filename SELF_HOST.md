@@ -1,5 +1,7 @@
 # Self-Host Quickstart
 
+For local chat on your own computer, [Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) is the simpler setup. Use Ollama or add an OpenAI-compatible inference server under **Settings > Model servers**. To browse Hugging Face and install models for Ollama, open **Models > Explore**.
+
 Run Bike4Mind on one machine with Docker Compose. The stack includes MongoDB, MinIO object storage, ElasticMQ queues, and Mailpit for sign-in emails. Use a cloud model provider or run a model locally with Ollama.
 
 [Start and sign in](#1-get-the-compose-files) | [Ollama](#local-models-with-ollama-no-api-keys) | [Optional services](#optional-services) | [Updates](#updates-and-source-builds) | [Backups](#backup-and-restore) | [Remote access](#share-your-instance-with-friends-secure-internet-exposure) | [Troubleshooting](#troubleshooting)
