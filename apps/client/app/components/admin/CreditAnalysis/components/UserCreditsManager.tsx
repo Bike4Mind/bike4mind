@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Stack, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
-import { adminAuditLogPath } from '@bike4mind/common';
+import { adminAuditLogPath, isFullAdmin } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUser } from '@client/app/hooks/data/user';
 import type { AdminUserListItem } from '@bike4mind/server-utils/app/utils/adminUserProjection';
 import { AdminPageHeader, DataTable, EmptyState, FilterBar } from '../../shared';
@@ -40,6 +41,8 @@ export const UserCreditsManager: React.FC<UserCreditsManagerProps> = ({ onRefres
   const selectedUser = useGetUser(selectedUserId);
   const openUserProfile = useOpenUserProfile();
   const navigate = useNavigate();
+  // The user list route serves the full list to full admins only; others get an empty page.
+  const canListUsers = isFullAdmin(useUser().currentUser);
 
   const {
     searchQuery,
@@ -121,16 +124,24 @@ export const UserCreditsManager: React.FC<UserCreditsManagerProps> = ({ onRefres
         }}
         empty={
           <EmptyState
-            title={searchQuery ? 'No users match this search' : 'No users found'}
+            title={
+              !canListUsers
+                ? 'The user list needs full admin access'
+                : searchQuery
+                  ? 'No users match this search'
+                  : 'No users found'
+            }
             description={searchQuery ? 'Try another name or email.' : undefined}
             action={
-              <Button
-                data-testid="credits-user-empty-action"
-                variant="outlined"
-                onClick={searchQuery ? () => setSearchQuery('') : handleRefresh}
-              >
-                {searchQuery ? 'Clear search' : 'Refresh users'}
-              </Button>
+              !canListUsers ? undefined : (
+                <Button
+                  data-testid="credits-user-empty-action"
+                  variant="outlined"
+                  onClick={searchQuery ? () => setSearchQuery('') : handleRefresh}
+                >
+                  {searchQuery ? 'Clear search' : 'Refresh users'}
+                </Button>
+              )
             }
           />
         }
