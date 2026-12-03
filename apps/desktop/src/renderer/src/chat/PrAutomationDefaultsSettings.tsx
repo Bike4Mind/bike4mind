@@ -2,16 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import Stack from '@mui/joy/Stack';
 import Switch from '@mui/joy/Switch';
 import Typography from '@mui/joy/Typography';
-import { AUTO_FIX_LABEL, type PrOption } from '@shared/pullRequest';
-import { PR_AUTOMATION_OPTIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
+import { AUTO_FIX_LABEL } from '@shared/pullRequest';
+import { PR_AUTOMATION_OPTIONS, type PrAutomationDefaults, type PrDefaultOption } from '@shared/prAutomationDefaults';
 
-const LABELS: Record<PrOption, string> = {
+const LABELS: Record<PrDefaultOption, string> = {
   autoFix: AUTO_FIX_LABEL,
   autoMerge: 'Auto-merge when ready',
   autoArchive: 'Auto-archive on merge or close',
 };
 
-const TEST_IDS: Record<PrOption, string> = {
+const TEST_IDS: Record<PrDefaultOption, string> = {
   autoFix: 'settings-pr-default-autofix-switch',
   autoMerge: 'settings-pr-default-automerge-switch',
   autoArchive: 'settings-pr-default-autoarchive-switch',
@@ -43,7 +43,7 @@ export function usePrAutomationDefaults() {
       live = false;
     };
   }, []);
-  const save = useCallback(async (option: PrOption, enabled: boolean) => {
+  const save = useCallback(async (option: PrDefaultOption, enabled: boolean) => {
     setError(null);
     try {
       setDefaults(await window.b4m.pullRequests.setAutomationDefault(option, enabled));
@@ -60,7 +60,7 @@ export function PrAutomationDefaultsSettings({
   error,
 }: {
   defaults: PrAutomationDefaults | null;
-  onChange: (option: PrOption, enabled: boolean) => void;
+  onChange: (option: PrDefaultOption, enabled: boolean) => void;
   error: string | null;
 }) {
   return (

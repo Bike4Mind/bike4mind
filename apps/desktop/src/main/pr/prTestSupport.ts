@@ -10,6 +10,7 @@ import type {
   PrRef,
   PrSnapshot,
 } from '@shared/pullRequest';
+import type { ReviewCommand } from '@shared/reviewStatus';
 import type { PrGithub } from './github';
 import { PrBindingStore } from './PrBindingStore';
 import { PrMonitor } from './PrMonitor';
@@ -162,6 +163,14 @@ export class TrackedMonitor extends PrMonitor {
 
   protected override evaluateAutoFix(sessionId: string, snapshot: PrSnapshot): Promise<void> {
     return this.track(super.evaluateAutoFix(sessionId, snapshot));
+  }
+
+  protected override evaluateAutoReview(sessionId: string, snapshot: PrSnapshot): Promise<void> {
+    return this.track(super.evaluateAutoReview(sessionId, snapshot));
+  }
+
+  protected override bindReview(sessionId: string, command: ReviewCommand): Promise<void> {
+    return this.track(super.bindReview(sessionId, command));
   }
 
   /** Everything started so far, and anything that work started in turn, has finished. */

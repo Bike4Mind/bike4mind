@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import type { ChatSessionSummary } from '@shared/chat';
-import type { PrBarState, PrOption } from '@shared/pullRequest';
+import { isReviewerBinding, type PrBarState, type PrOption } from '@shared/pullRequest';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { ChatService } from '../chat/ChatService';
 import type { SessionStore } from '../chat/SessionStore';
@@ -16,7 +16,7 @@ import { PrMonitor, type PrMonitorLogger } from './PrMonitor';
 import { ReviewStore } from './ReviewStore';
 import { ReviewTracker } from './ReviewTracker';
 
-const OPTIONS: readonly PrOption[] = ['autoFix', 'autoMerge', 'autoArchive'];
+const OPTIONS: readonly PrOption[] = ['autoFix', 'autoMerge', 'autoArchive', 'autoReview'];
 
 export interface RegisterPullRequestsOptions {
   path: string;
@@ -60,7 +60,11 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
         ...(session.mode === 'code' && session.project && { workingDirectory: session.project.workingDirectory }),
       };
     },
-    authoredBinding: sessionId => bindings.get(sessionId),
+    // A PR bound for review is not one the session wrote.
+    authoredBinding: async sessionId => {
+      const binding = await bindings.get(sessionId);
+      return binding && !isReviewerBinding(binding) && binding.source !== 'review' ? binding : null;
+    },
     emit: event => send(IPC_CHANNELS.prReviewChanged, event),
     // Lazy: the monitor is built just below, and owns the pause both obey.
     pausedUntil: () => monitor.readsPausedUntil(),

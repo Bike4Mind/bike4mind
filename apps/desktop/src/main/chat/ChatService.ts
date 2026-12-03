@@ -160,6 +160,7 @@ import {
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
 import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -542,13 +543,13 @@ const CLOSED_TASK_NOTE =
 
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
- * or an auto-fix prompt the user enabled for this session's PR. Only these may run after a task
+ * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
  * is canceled; cancellation stays terminal for relays, wakes, loops and spawn seeds.
  */
 function isUserFollowUp(options: SendOptions): boolean {
   const { released } = options;
   if (options.spawnSeed || options.loop || options.seedHops !== undefined || released?.relay) return false;
-  return !released?.automatic || released.automatic.kind === 'auto-fix';
+  return !released?.automatic || released.automatic.kind === 'auto-fix' || released.automatic.kind === 'auto-review';
 }
 
 /** Something that reached a running turn between rounds; see takeArrivals. */
@@ -1307,6 +1308,9 @@ export class ChatService {
 
   /** Sessions whose running turn auto-fix started; their tool calls go through autoFixToolRefusal. */
   private readonly autoFixTurns = new Set<string>();
+
+  /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
+  private readonly autoReviewTurns = new Set<string>();
 
   /**
    * Spawned sessions whose running turn the user typed, so someone is there to answer a card.
@@ -4577,6 +4581,8 @@ export class ChatService {
 
     if (released?.automatic?.kind === 'auto-fix') this.autoFixTurns.add(sessionId);
     else this.autoFixTurns.delete(sessionId);
+    if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
+    else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
     if (!released?.relay && !released?.automatic && !options.loop && seedHops === undefined) {
       this.attendedTurns.add(sessionId);
@@ -5104,6 +5110,7 @@ export class ChatService {
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
         this.autoFixTurns.delete(sessionId);
+        this.autoReviewTurns.delete(sessionId);
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
@@ -6991,7 +6998,11 @@ export class ChatService {
           return unknown;
         }
 
-        const refusal = this.autoFixTurns.has(sessionId) ? autoFixToolRefusal(request.name, call.input) : null;
+        const refusal = this.autoFixTurns.has(sessionId)
+          ? autoFixToolRefusal(request.name, call.input)
+          : this.autoReviewTurns.has(sessionId)
+            ? autoReviewToolRefusal(request.name, call.input)
+            : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -12230,6 +12241,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Agents finished: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
+    case 'auto-review':
+      return `Auto review: ${automatic.summary}`;
   }
 }
 

@@ -2201,6 +2201,24 @@ describe('PR automation defaults', () => {
     monitor.dispose();
   });
 
+  it("turns no default on for someone else's PR bound from a review", async () => {
+    const theirs = snapshot({ author: 'octo-author', viewer: 'octo-dev' });
+    const { store, fake, monitor } = setup(ALL_ON, theirs);
+    monitor.observeToolEnd(SESSION, {
+      id: 'c1',
+      name: 'bash_execute',
+      input: { command: `gh pr review ${REF.url} --request-changes -b "see notes"` },
+      status: 'done',
+      preview: `$ gh pr review\n\n[exit 0]`,
+    });
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding).toMatchObject({ number: 611, source: 'review', role: 'reviewer' });
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    expect(fake.calls.filter(call => call !== 'snapshot')).toEqual([]);
+    monitor.dispose();
+  });
+
   it('leaves a PR bound before the defaults changed as it was', async () => {
     let defaults = DEFAULT_PR_AUTOMATIONS;
     const { store, monitor, detect } = setup(() => defaults);
@@ -2495,6 +2513,96 @@ describe('GitHub reads', () => {
       expect(parseSnapshot(REF, raw, 0, false).changeRequests).toBeUndefined();
     });
 
+    it("reads the viewer's latest submitted review, dismissed included, and a review request of them", () => {
+      const raw = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'CHANGES_REQUESTED',
+              submittedAt: '2026-01-01T00:00:00Z',
+              url: 'r1',
+              commit: { oid: 'old' },
+            },
+            {
+              author: { login: 'someone-else' },
+              state: 'APPROVED',
+              submittedAt: '2026-01-03T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'abc123' },
+            },
+            {
+              author: { login: 'Octo-Dev' },
+              state: 'DISMISSED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r3',
+              commit: { oid: 'mid' },
+            },
+            { author: { login: 'octo-dev' }, state: 'PENDING', submittedAt: null, url: 'r4', commit: { oid: 'x' } },
+          ],
+        },
+        reviewRequests: { nodes: [{ requestedReviewer: { login: 'octo-dev' } }] },
+      });
+      const snapshot = parseSnapshot(REF, raw, 0, false, true);
+      expect(snapshot.viewerReview).toEqual({
+        state: 'DISMISSED',
+        commitSha: 'mid',
+        submittedAt: '2026-01-02T00:00:00Z',
+        url: 'r3',
+      });
+      expect(snapshot.reviewRequestedFromViewer).toBe(true);
+      const plain = parseSnapshot(REF, raw, 0, false);
+      expect(plain.viewerReview).toBeUndefined();
+      expect(plain.reviewRequestedFromViewer).toBeUndefined();
+    });
+
+    it('keeps a change request standing over a later comment from the viewer', () => {
+      const raw = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'CHANGES_REQUESTED',
+              submittedAt: '2026-01-01T00:00:00Z',
+              url: 'r1',
+              commit: { oid: 'old' },
+            },
+            {
+              author: { login: 'octo-dev' },
+              state: 'COMMENTED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'old' },
+            },
+          ],
+        },
+      });
+      expect(parseSnapshot(REF, raw, 0, false, true).viewerReview).toMatchObject({
+        state: 'CHANGES_REQUESTED',
+        url: 'r1',
+      });
+      const onlyComment = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'COMMENTED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'old' },
+            },
+          ],
+        },
+      });
+      expect(parseSnapshot(REF, onlyComment, 0, false, true).viewerReview).toMatchObject({ state: 'COMMENTED' });
+    });
+
+    it('reads no viewer review and no request when GitHub lists none', () => {
+      const snapshot = parseSnapshot(REF, response(), 0, false, true);
+      expect(snapshot.viewerReview).toBeNull();
+      expect(snapshot.reviewRequestedFromViewer).toBe(false);
+    });
+
     it('reports a PR the repo does not have as not-found', () => {
       expect(() => parseSnapshot(REF, { data: { repository: { pullRequest: null } } }, 0, false)).toThrow(GhError);
     });
@@ -2536,6 +2644,21 @@ describe('GitHub reads', () => {
       expect((results[1] as { threads?: unknown[] }).threads).toEqual([]);
       const args = gh.mock.calls[0][0] as string[];
       expect(args).toEqual(expect.arrayContaining(['p0=611', 'p1=612', 't0=false', 't1=true']));
+    });
+
+    it("asks for the viewer's reviews only for the PRs that want them", async () => {
+      const gh = vi.fn().mockResolvedValue(JSON.stringify(batched(repository(), repository({ number: 612 }))));
+      const results = await new PrGithub(gh).snapshots([
+        { ref: REF, threads: false, reviews: true },
+        { ref: OTHER, threads: false },
+      ]);
+      const args = gh.mock.calls[0][0] as string[];
+      expect(args).toEqual(expect.arrayContaining(['r0=true', 'r1=false']));
+      expect(args[args.indexOf('r0=true') - 1]).toBe('-F');
+      expect((results[0] as { viewerReview?: unknown }).viewerReview).toBeNull();
+      expect((results[1] as { viewerReview?: unknown }).viewerReview).toBeUndefined();
+      expect(batchQuery(1)).toContain('reviews(last: 50) @include(if: $r0)');
+      expect(batchQuery(1)).toContain('reviewRequests(first: 20) @include(if: $r0)');
     });
 
     it('keeps the other answers when one pull request cannot be read', async () => {
