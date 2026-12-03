@@ -14,6 +14,8 @@ import {
   ApiKeyStatus,
   BadRequestError,
   MCP_FORBIDDEN_API_KEY_SCOPES,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
+  API_KEY_RATE_LIMIT_DEFAULTS,
   CreditHolderType,
   IUserApiKeyRepository,
 } from '@bike4mind/common';
@@ -1302,6 +1304,17 @@ describe('createUserApiKey - MCP key', () => {
     expect(doc.expiresAt).toBe(expiresAt);
   });
 
+  it('defaults an MCP key to the MCP rate limits and keeps one the minter set', async () => {
+    const minted = mint({});
+    await minted.result;
+    expect(minted.repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(MCP_API_KEY_RATE_LIMIT_DEFAULTS);
+
+    const own = { requestsPerMinute: 10, requestsPerDay: 100 };
+    const custom = mint({ rateLimit: own });
+    await custom.result;
+    expect(custom.repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(own);
+  });
+
   it('lets the functions scopes sit beside the ordinary ones', async () => {
     const { result } = mint({
       scopes: [ApiKeyScope.ME_READ, ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.FUNCTIONS_AUTHOR],
@@ -1351,5 +1364,6 @@ describe('createUserApiKey - MCP key', () => {
     const doc = repo.createIfUnderCap.mock.calls[0][0];
     expect(doc).not.toHaveProperty('explicitScopeOnly');
     expect(doc.expiresAt).toBeUndefined();
+    expect(doc.rateLimit).toEqual(API_KEY_RATE_LIMIT_DEFAULTS);
   });
 });

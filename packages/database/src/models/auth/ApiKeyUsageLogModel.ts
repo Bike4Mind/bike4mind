@@ -34,6 +34,8 @@ export interface IApiKeyUsageLogDocument extends IMongoDocument {
   source?: ApiKeyCompletionSource;
   /** Sanitized MCP host name from the `b4m-mcp/<client>/<ver>` User-Agent; set only when `source` is `mcp`. */
   mcpClient?: string;
+  /** The tool a hosted MCP `tools/call` ran (pages/api/mcp/index.ts), so responseTime groups per tool. */
+  mcpTool?: string;
   /** The key's billing owner when the request was made (same rule as reserveRequestCredits). */
   ownerType?: ApiKeyBillingOwnerType;
   /** Connected app of a federated exchange key; absent for every other key. */
@@ -70,6 +72,7 @@ const ApiKeyUsageLogSchema = new mongoose.Schema<IApiKeyUsageLogDocument>(
     },
     source: { type: String, enum: API_KEY_COMPLETION_SOURCES },
     mcpClient: { type: String, maxlength: 32 },
+    mcpTool: { type: String, maxlength: 128 },
     ownerType: { type: String, enum: [CreditHolderType.User, CreditHolderType.Organization] },
     oauthClientId: { type: String },
     payerStanding: { type: String, enum: [...PAYER_STANDINGS] },

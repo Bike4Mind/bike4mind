@@ -97,6 +97,10 @@ declare global {
       entitlements?: EntitlementKey[];
       apiKeyInfo?: ApiKeyInfo;
       _apiKeyUsageInfo?: ApiKeyUsageInfo;
+      /** Why apiKeyAuth refused the presented key (`expired`, `not_found`, ...); read by the hosted MCP route's refusals. */
+      apiKeyFailureReason?: string;
+      /** The MCP tool a hosted `tools/call` ran, logged on ApiKeyUsageLog so latency groups per tool. */
+      mcpTool?: string;
       locals?: {
         params?: Record<string, string | undefined>;
       };

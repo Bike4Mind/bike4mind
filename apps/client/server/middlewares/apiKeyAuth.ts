@@ -126,6 +126,8 @@ export const apiKeyAuth = (
           userAgent: req.headers['user-agent'],
         });
         if (validation.reason === 'not_found') await refuseIfSuspendedOwner(apiKey, req.logger);
+        // The body stays generic; only the hosted MCP route words its refusal by reason (pages/api/mcp/index.ts).
+        req.apiKeyFailureReason = validation.reason;
         throw new UnauthorizedError('Invalid API key');
       }
 
@@ -383,6 +385,8 @@ export const apiKeyAuth = (
           ownerType: usageInfo.ownerType,
           oauthClientId: usageInfo.oauthClientId,
           payerStanding: usageInfo.payerStanding,
+          // Read at finish: the hosted MCP route sets it while handling.
+          mcpTool: req.mcpTool,
           logger: req.logger,
         }).catch(err => {
           req.logger?.warn('Failed to log detailed API key usage', err);

@@ -71,7 +71,9 @@ import {
   listAgentsContract,
   listDataLakesContract,
   listFunctionsContract,
+  API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
   type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
@@ -302,8 +304,9 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   const isCustom = !activePreset && !functionsOnly && !mcpKey;
 
   const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
+    if (!fd.explicitScopeOnly) return fd;
     const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
-    return rest;
+    return { ...rest, rateLimit: { ...API_KEY_RATE_LIMIT_DEFAULTS } };
   };
   const applyPreset = (id: PresetId) =>
     setFormData(fd => ({ ...leaveMcp(fd), scopes: [...scopeModel.presetScopes[id]] }));
@@ -317,6 +320,8 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       scopes: MCP_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)),
       explicitScopeOnly: true,
       exposureCeiling: 'private',
+      // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
+      rateLimit: { ...MCP_API_KEY_RATE_LIMIT_DEFAULTS },
     }));
     setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
   };

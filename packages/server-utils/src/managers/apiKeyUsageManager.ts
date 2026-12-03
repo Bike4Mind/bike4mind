@@ -19,6 +19,8 @@ export interface LogApiKeyUsageParams {
   source: ApiKeyCompletionSource;
   /** Sanitized MCP host name; set only for `mcp` source. */
   mcpClient?: string;
+  /** The tool a hosted MCP `tools/call` ran. */
+  mcpTool?: string;
   ownerType: ApiKeyBillingOwnerType;
   /** Set for an exchange key only. */
   oauthClientId?: string;
@@ -28,8 +30,9 @@ export interface LogApiKeyUsageParams {
   logger?: Logger;
 }
 
-const optionalAttributionFields = ({ oauthClientId, payerStanding, mcpClient }: LogApiKeyUsageParams) => ({
+const optionalAttributionFields = ({ oauthClientId, payerStanding, mcpClient, mcpTool }: LogApiKeyUsageParams) => ({
   ...(mcpClient ? { mcpClient } : {}),
+  ...(mcpTool ? { mcpTool } : {}),
   ...(oauthClientId ? { oauthClientId } : {}),
   ...(oauthClientId && payerStanding ? { payerStanding } : {}),
 });

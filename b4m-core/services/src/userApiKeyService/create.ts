@@ -18,6 +18,7 @@ import {
   isBuiltInApiKeyScope,
   isMintableConfinedScopeSet,
   MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
   isWellFormedApiKeyScope,
   IUserApiKeyRepository,
@@ -410,7 +411,8 @@ const mintUserApiKey = async (
   const { key, keyPrefix, keyDigest } = generateApiKey();
   const callbackSigningSecret = generateCallbackSigningSecret();
 
-  const rateLimit = params.rateLimit || API_KEY_RATE_LIMIT_DEFAULTS;
+  const rateLimit =
+    params.rateLimit || (explicitScopeOnly ? MCP_API_KEY_RATE_LIMIT_DEFAULTS : API_KEY_RATE_LIMIT_DEFAULTS);
 
   const docToCreate = {
     userId,

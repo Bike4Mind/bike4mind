@@ -333,6 +333,11 @@ const nextConfig = {
         source: '/r/:code',
         destination: '/api/referrals/visit/:code',
       },
+      // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
+      {
+        source: '/mcp',
+        destination: '/api/mcp',
+      },
     ];
   },
   poweredByHeader: false,

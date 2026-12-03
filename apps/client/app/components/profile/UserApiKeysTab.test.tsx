@@ -741,6 +741,7 @@ describe('UserApiKeysTab - MCP access level', () => {
       explicitScopeOnly?: boolean;
       exposureCeiling?: string;
       expiresAt?: Date;
+      rateLimit?: { requestsPerMinute: number; requestsPerDay: number };
     };
   };
 
@@ -752,6 +753,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     const sent = submit();
     expect(sent.explicitScopeOnly).toBe(true);
     expect(sent.exposureCeiling).toBe('private');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
     expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS]));
     expect(sent.scopes).not.toContain(ApiKeyScope.FUNCTIONS_INVOKE);
     const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
@@ -767,6 +769,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     const sent = submit();
     expect(sent).not.toHaveProperty('explicitScopeOnly');
     expect(sent).not.toHaveProperty('exposureCeiling');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 60, requestsPerDay: 1000 });
   });
 
   it('keeps the ticked functions scope, the ceiling and the expiry when the active MCP chip is clicked again', () => {
