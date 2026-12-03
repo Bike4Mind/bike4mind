@@ -17,6 +17,7 @@ const {
   mockGetPage,
   mockUpdatePage,
   mockDeletePage,
+  mockCountOpen,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
@@ -27,6 +28,7 @@ const {
   mockGetPage: vi.fn(),
   mockUpdatePage: vi.fn(),
   mockDeletePage: vi.fn(),
+  mockCountOpen: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
@@ -92,6 +94,9 @@ vi.mock('@server/services/publish/managePublishedPages', async orig => ({
   updatePublishedPage: (...a: unknown[]) => mockUpdatePage(...a),
   deletePublishedPage: (...a: unknown[]) => mockDeletePage(...a),
 }));
+vi.mock('@server/services/publish/commentInbox', () => ({
+  countOpenComments: (...a: unknown[]) => mockCountOpen(...a),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: vi.fn() }));
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -102,6 +107,7 @@ vi.mock('@server/auth/auth', async orig => ({
 
 import {
   ListPublishedPagesResponseSchema,
+  PublishedPageDetailSchema,
   PublishedPageResourceSchema,
   PublishedPageUploadResourceSchema,
 } from '@bike4mind/common';
@@ -197,6 +203,7 @@ beforeEach(() => {
   mockGetPage.mockResolvedValue({ artifact: PAGE_DOC, isManager: true });
   mockUpdatePage.mockResolvedValue(PAGE_DOC);
   mockDeletePage.mockResolvedValue(undefined);
+  mockCountOpen.mockResolvedValue(new Map([[PUBLIC_ID, 2]]));
   mockCreateUpload.mockResolvedValue({
     draftId: DRAFT_ID,
     uploadUrls: [{ path: 'index.html', url: 'https://storage.example.com/x', expiresAt: '2026-10-01T12:10:00.000Z' }],
@@ -365,11 +372,18 @@ describe('published-pages routes', () => {
     expect(mockGetPage).toHaveBeenCalledWith(expect.objectContaining({ publicId: PUBLIC_ID }));
   });
 
-  it('gets a managed page (200)', async () => {
+  it('gets a managed page (200) with its open-comment count', async () => {
     const res = await getPage();
     expect(res._getStatusCode()).toBe(200);
-    expect(PublishedPageResourceSchema.safeParse(res._getJSONData()).success).toBe(true);
-    expect(res._getJSONData().public_id).toBe(PUBLIC_ID);
+    expect(PublishedPageDetailSchema.safeParse(res._getJSONData()).success).toBe(true);
+    expect(res._getJSONData()).toMatchObject({ public_id: PUBLIC_ID, open_comment_count: 2 });
+    expect(mockCountOpen).toHaveBeenCalledWith([PUBLIC_ID]);
+  });
+
+  it('counts no comments for a page another user owns, since it 404s first', async () => {
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, visibility: 'public' }, isManager: false });
+    expect((await getPage())._getStatusCode()).toBe(404);
+    expect(mockCountOpen).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a page the caller does not manage, including the public-viewer branch', async () => {

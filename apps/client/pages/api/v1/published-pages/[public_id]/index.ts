@@ -15,6 +15,7 @@ import {
   updatePublishedPage,
   type PublishedPagePatch,
 } from '@server/services/publish/managePublishedPages';
+import { countOpenComments } from '@server/services/publish/commentInbox';
 import { toPublishedPageResource } from '@server/publish/publishedPageResource';
 import { declaredStatuses, withStatusMap } from '@server/publish/v1PublishedPageRoute';
 import { loadManagedPage } from '@server/publish/publishedPageSubresources';
@@ -24,10 +25,12 @@ const getRoute = nextRouteForContract(getPublishedPageContract, {
   exemptReadsFromDailyRateLimit: true,
   rateLimit: perUserRateLimit('GET /api/v1/published-pages/[public_id]'),
 }).get(async (req, res) => {
-  const artifact = await loadManagedPage(req.user, req.validatedParams.public_id);
+  const { public_id } = req.validatedParams;
+  const artifact = await loadManagedPage(req.user, public_id);
+  const openCounts = await countOpenComments([public_id]);
 
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json(toPublishedPageResource(artifact));
+  return res.json({ ...toPublishedPageResource(artifact), open_comment_count: openCounts.get(public_id) ?? 0 });
 });
 
 const patchRoute = nextRouteForContract(updatePublishedPageContract, {

@@ -170,7 +170,8 @@ describe('toAnnotationDto', () => {
       createdAt: '2026-06-16T12:00:00.000Z',
       resolvedAt: null,
     });
-    // No deletedAt / deletedBy / updatedAt leak into the public DTO.
+    // No deletedAt / deletedBy leak into the public DTO; updatedAt falls back to createdAt.
+    expect(dto.updatedAt).toBe('2026-06-16T12:00:00.000Z');
     expect(Object.keys(dto)).not.toContain('deletedAt');
     expect(Object.keys(dto)).not.toContain('deletedBy');
     expect(Object.keys(dto)).not.toContain('authorId');
