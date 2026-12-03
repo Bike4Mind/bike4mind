@@ -44,6 +44,7 @@ export class ClientRequestError extends Error {
 /** The client capabilities a turn wanted, split into those a connected client offers and the rest. */
 export type ClientToolAvailability = {
   offered: ClientCapability[];
+  /** Every wanted capability no connected client offers, served on this host before or not: wider than `notice`. */
   missing: ClientCapability[];
   /**
    * What the turn tells the model and the user about the missing ones that a client served on
@@ -69,7 +70,10 @@ type Peer = {
 
 /** One connection's side of the router, held by the connection that owns it. */
 export type ClientPeer = {
-  /** Records what the client serves, replacing what it listed before; names this host does not know are dropped. */
+  /**
+   * Records what the client serves, replacing what it listed before; names this host does not know are dropped.
+   * The host's record that a capability was served at all is not replaced: it stands for the router's life.
+   */
   declare(capabilities: readonly string[]): void;
   /** The user focused this client. */
   focus(): void;
