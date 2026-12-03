@@ -3,7 +3,8 @@ import type { OperationName } from '@bike4mind/mcp-server';
 /** A route's default export, typed loosely: next-connect routers take express types the dispatcher only shims. */
 export type RouteModule = {
   default: (req: never, res: never) => unknown;
-  config?: { api?: { bodyParser?: boolean | { sizeLimit?: string | number } } };
+  /** Next's PageConfig; each route declares its own literal shape, so it is read structurally. */
+  config?: { api?: Record<string, unknown> };
 };
 export type RouteLoader = () => Promise<RouteModule>;
 
@@ -18,7 +19,8 @@ const UNITS: Record<string, number> = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 
 export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | undefined {
   const parser = route.config?.api?.bodyParser;
   if (parser === false) return undefined;
-  const limit = (typeof parser === 'object' ? parser.sizeLimit : undefined) ?? DEFAULT_BODY_LIMIT;
+  const sizeLimit = parser && typeof parser === 'object' ? (parser as { sizeLimit?: unknown }).sizeLimit : undefined;
+  const limit = typeof sizeLimit === 'number' || typeof sizeLimit === 'string' ? sizeLimit : DEFAULT_BODY_LIMIT;
   if (typeof limit === 'number') return limit;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?\s*$/i.exec(limit);
   if (!match) throw new Error(`Unparseable bodyParser.sizeLimit: ${limit}`);
