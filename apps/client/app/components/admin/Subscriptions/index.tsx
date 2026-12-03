@@ -260,7 +260,7 @@ const AdminSubscriptions: React.FC = () => {
   const pastDue = summary?.views.pastDue;
   const mrr = summary?.mrr;
   const mismatches = summary?.mismatches;
-  // The revenue trend is a support:read route; a credits-only delegate gets the tiles without sparklines.
+  // The revenue trend is an analytics:read route; a delegate without it gets the tiles without sparklines.
   const canReadRevenue = useMissingAdminPermission('analytics:read') === null;
   const sparklines = useTileSparklines(canReadRevenue && !searching && SPARKLINE_VIEWS.has(activeView?.id ?? ''));
 
