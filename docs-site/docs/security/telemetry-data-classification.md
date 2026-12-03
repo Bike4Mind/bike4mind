@@ -404,6 +404,7 @@ The event is sent only while you are signed in to the hosted Bike4Mind server.
 A self-hosted or custom server, local-model use and a signed-out app record
 nothing, and the choice itself is stored on your device either way.
 
+## Verified hops
 
 A verified hop records that a visitor clicked through from another Overwatch
 product to this app, as the source product's own server saw it. Unlike the
