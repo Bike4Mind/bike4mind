@@ -18,7 +18,6 @@ import {
   type StatusIncidentDoc,
 } from '@bike4mind/common/status';
 import { StatusComponent } from '@bike4mind/database';
-import { Logger } from '@bike4mind/observability';
 import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
 import {
   publishNow,
@@ -152,17 +151,6 @@ export const describeComponents = (
     slug: slugs.get(component.componentKey) ?? component.componentKey,
     impact: component.impact,
   }));
-
-/** For work after a committed write: a failure is logged, not thrown, so the stored write still answers 2xx and publishes. */
-export async function afterCommit(label: string, work: () => Promise<unknown>): Promise<void> {
-  try {
-    await work();
-  } catch (error) {
-    Logger.warn(`[status] ${label} failed after commit`, {
-      errorClass: error instanceof Error ? error.name : 'UnknownError',
-    });
-  }
-}
 
 /** Awaited before the response: the Lambda freezes once it is sent. The write is already stored, so a failure is reported, not thrown. */
 export async function publishAfterWrite(): Promise<PublishNowResult> {

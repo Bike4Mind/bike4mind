@@ -37,7 +37,6 @@ import {
   actorId,
   auditText,
   authorizePublicWrite,
-  afterCommit,
   canSeeSecurityDetail,
   checkLinkAllowed,
   checkPublicText,
@@ -102,6 +101,7 @@ async function atomically(
   try {
     return await withTransaction(async () => {
       const change = await write();
+      await markIncidentDaysDirty(change, new Date());
       await audit(change);
       return change;
     });
@@ -174,7 +174,6 @@ async function auditIncident(
 }
 
 async function afterPublicWrite(req: StatusRequest, change: IncidentChange) {
-  await afterCommit('dirty-day mark', () => markIncidentDaysDirty(change, new Date()));
   const incident = incidentView(req, change.after);
   if (!change.before.published && !change.after.published) return { incident };
   return { incident, ...(await publishAfterWrite()) };

@@ -865,6 +865,7 @@ describe('the status page admin API', () => {
       });
       expect(reply.status).toBe(201);
       expect(await StatusHistoryCorrection.countDocuments({ componentKey: 'web-app' })).toBe(1);
+      expect((await StatusRunState.findById(STATUS_RUN_STATE_ID).lean())?.dirtyDays).toContain('2026-03-10');
       expect(h.audit[0].action).toBe('status.component.history_corrected');
       const tooWide = await call(correctionRoute, 'POST', FULL_ADMIN, {
         query: { slug: 'web-app' },
@@ -875,6 +876,44 @@ describe('the status page admin API', () => {
   });
 
   describe('atomic writes', () => {
+    it('rolls back a history correction when its dirty-day write fails', async () => {
+      await ensureRunState();
+      const dirtyWrite = vi.spyOn(StatusRunState, 'updateOne').mockRejectedValueOnce(new Error('dirty-day store down'));
+      try {
+        await expect(
+          call(correctionRoute, 'POST', FULL_ADMIN, {
+            query: { slug: 'web-app' },
+            body: { from: '2026-03-10T10:00:00Z', to: '2026-03-10T11:00:00Z', reason: 'Probe outage was ours' },
+          })
+        ).rejects.toThrow('dirty-day store down');
+      } finally {
+        dirtyWrite.mockRestore();
+      }
+      expect(await StatusHistoryCorrection.countDocuments()).toBe(0);
+      expect(await StatusComponent.findOne({ key: 'web-app' }).lean()).toMatchObject({ version: 1 });
+      expect(await StatusSnapshot.countDocuments()).toBe(0);
+    });
+
+    it('rolls back an incident retraction when its dirty-day write fails', async () => {
+      const incident = await publishedIncident();
+      const snapshotCount = await StatusSnapshot.countDocuments();
+      const dirtyWrite = vi.spyOn(StatusRunState, 'updateOne').mockRejectedValueOnce(new Error('dirty-day store down'));
+      try {
+        await expect(
+          call(retractRoute, 'POST', FULL_ADMIN, {
+            query: idQuery(incident.publicId),
+            body: { version: incident.version, reason: 'Incorrect incident report' },
+          })
+        ).rejects.toThrow('dirty-day store down');
+      } finally {
+        dirtyWrite.mockRestore();
+      }
+      const stored = await StatusIncident.findOne({ publicId: incident.publicId }).lean();
+      expect(stored).toMatchObject({ version: incident.version });
+      expect(stored?.retracted).toBeUndefined();
+      expect(await StatusSnapshot.countDocuments()).toBe(snapshotCount);
+    });
+
     it('stores nothing and publishes nothing when the audit entry of a publish fails', async () => {
       const created = await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody() });
       const publicId = id(created);
@@ -883,6 +922,7 @@ describe('the status page admin API', () => {
         call(publishDraftRoute, 'POST', DELEGATE, { query: idQuery(publicId), body: { version: 1 } })
       ).rejects.toThrow('audit store down');
       expect(await StatusIncident.findOne({ publicId }).lean()).toMatchObject({ published: false, version: 1 });
+      expect(await StatusRunState.findById(STATUS_RUN_STATE_ID).lean()).toBeNull();
       expect(await StatusSnapshot.countDocuments()).toBe(0);
     });
 
