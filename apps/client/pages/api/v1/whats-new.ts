@@ -1,4 +1,4 @@
-import { releaseNoteRepository, type IReleaseNoteDocument } from '@bike4mind/database';
+import { releaseNoteRepository, type IReleaseNoteDocument } from '@bike4mind/database/models/content/ReleaseNoteModel';
 import { listWhatsNewContract, type PublicReleaseNote } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';

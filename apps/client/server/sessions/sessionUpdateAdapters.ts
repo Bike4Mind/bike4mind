@@ -1,6 +1,9 @@
 import type { IUserDocument } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
-import { projectRepository, sessionRepository, fabFileRepository, cacheRepository } from '@bike4mind/database';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import type { resolveRetrievalLakeScope } from '@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope';
 

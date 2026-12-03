@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CustomCommandStore, RemoteSkillSource } from '@bike4mind/cli/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -434,5 +434,51 @@ describe('remoteSkillsKey', () => {
 
   it('is not fooled by a boundary shift between url and user id', () => {
     expect(remoteSkillsKey('https://a', 'bc')).not.toBe(remoteSkillsKey('https://ab', 'c'));
+  });
+});
+
+describe('SkillCatalog Claude config folder', () => {
+  let base: string;
+  let fakeHome: string;
+  let store: SkillCatalog;
+  let configFolder: string;
+
+  async function writeGlobalSkill(root: string, name: string): Promise<void> {
+    const dir = join(root, 'skills', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'SKILL.md'), ['---', `description: ${name}`, '---', '', 'Body.'].join('\n'), 'utf8');
+  }
+
+  const names = async () => (await store.state(null)).skills.map(skill => `${skill.source}:${skill.name}`);
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-config-')));
+    fakeHome = join(base, 'home');
+    configFolder = join(base, 'config');
+    await mkdir(fakeHome, { recursive: true });
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+    await writeGlobalSkill(join(fakeHome, '.claude'), 'from-home');
+    await writeGlobalSkill(configFolder, 'from-config');
+    store = new SkillCatalog(new ProjectTrustStore(join(base, 'trust.json')), () => null, undefined, {
+      claudeConfigDirectory: () => configFolder,
+    });
+  });
+
+  afterEach(() => {
+    store.dispose();
+    vi.restoreAllMocks();
+  });
+
+  it('lists the skills in the configured folder as global, and not those under ~/.claude', async () => {
+    expect(await names()).toEqual(['global:from-config']);
+  });
+
+  it('lists the other folder on the next read once the getter changes, and moves the revision', async () => {
+    const before = store.revision;
+    expect(await names()).toEqual(['global:from-config']);
+
+    configFolder = join(fakeHome, '.claude');
+    expect(await names()).toEqual(['global:from-home']);
+    expect(store.revision).not.toBe(before);
   });
 });

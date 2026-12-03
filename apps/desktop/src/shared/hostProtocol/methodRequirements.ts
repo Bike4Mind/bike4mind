@@ -31,6 +31,8 @@ export const hostMethodRequirements = {
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
   'session/turnCursor': { capability: 'turnCursor', sinceMinor: 6 },
   'usage/local': { capability: 'localUsage', sinceMinor: 6 },
+  'skills/list': { capability: 'skills', sinceMinor: 6 },
+  'skills/setProjectTrusted': { capability: 'skills', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 
 export type GatedHostMethod = keyof typeof hostMethodRequirements;

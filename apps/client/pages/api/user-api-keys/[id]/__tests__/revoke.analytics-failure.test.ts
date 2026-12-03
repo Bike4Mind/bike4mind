@@ -35,9 +35,7 @@ const revokeUserApiKey = vi.hoisted(() =>
   })
 );
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { revokeUserApiKey },
-}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ revokeUserApiKey }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 vi.mock('@bike4mind/database', () => ({

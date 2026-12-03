@@ -89,4 +89,25 @@ describe('CustomCommandStore skill folders', () => {
         .sort()
     ).toEqual(['global:component', 'global:review', 'global:standup', 'project:loose', 'project:ship']);
   });
+
+  it('reads global commands and skills from claudeConfigDirectory instead of ~/.claude', async () => {
+    const configDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'b4m-cmdstore-config-'));
+    try {
+      await write(configDirectory, 'skills/from-config/SKILL.md', '---\ndescription: Configured\n---\nDo it.\n');
+      await write(configDirectory, 'commands/legacy.md', '---\ndescription: Legacy\n---\nOld.\n');
+      await write(fakeHome, '.claude/skills/from-home/SKILL.md', '---\ndescription: Home\n---\nDo it.\n');
+
+      const store = new CustomCommandStore(projectRoot, { claudeConfigDirectory: configDirectory });
+      await store.loadCommands();
+
+      expect(
+        store
+          .getAllCommands()
+          .map(command => `${command.source}:${command.name}`)
+          .sort()
+      ).toEqual(['global:from-config', 'global:legacy']);
+    } finally {
+      await fs.rm(configDirectory, { recursive: true, force: true }).catch(() => {});
+    }
+  });
 });
