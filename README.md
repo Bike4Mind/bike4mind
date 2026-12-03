@@ -41,7 +41,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md#the-openclosed-boundary) for the exact o
 
 **Hosted (fastest):** sign in at **[app.bike4mind.com](https://app.bike4mind.com)** — nothing to install.
 
-**Desktop:** [Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) to chat with models on your computer using Ollama or an OpenAI-compatible inference server.
+**Desktop:** [Download Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) to chat with models on your computer using Ollama or an OpenAI-compatible inference server. Sign in to Bike4Mind's hosted service from Desktop to use all supported cloud AI providers with your account's shared credit balance.
 
 **Self-host:** run the open core on your own hardware with Docker and a cloud model provider or local Ollama. The [Self-Host Quickstart](./SELF_HOST.md) covers setup, sign-in, and your first chat.
 
