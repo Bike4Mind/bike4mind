@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { Request } from 'express';
-import { AdminSupportAccessAction, assertCanActOnAdminTarget, ISessionDocument } from '@bike4mind/common';
+import {
+  AdminSupportAccessAction,
+  assertCanActOnAdminTarget,
+  ISessionDocument,
+  type AdminPermissionRequirement,
+} from '@bike4mind/common';
 import { adminSupportAccessAuditLogRepository, sessionRepository, userRepository } from '@bike4mind/database';
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
@@ -75,11 +80,14 @@ interface SupportReadRequest {
   apiKeyInfo?: { keyId: string; scopes: readonly string[] };
 }
 
-function assertSupportReader(req: SupportReadRequest): asserts req is SupportReadRequest & { user: { id: string } } {
+function assertSupportReader(
+  req: SupportReadRequest,
+  requirement: AdminPermissionRequirement = 'support:read'
+): asserts req is SupportReadRequest & { user: { id: string } } {
   if (!req.user) {
     throw new ForbiddenError('Authentication required');
   }
-  requireAdminPermission(req, 'support:read');
+  requireAdminPermission(req, requirement);
 }
 
 function toActorContext(req: SupportReadRequest & { user: { id: string } }, supportCase: string): SupportActorContext {
@@ -97,11 +105,15 @@ function toActorContext(req: SupportReadRequest & { user: { id: string } }, supp
 }
 
 /**
- * Authorize a support read that is not scoped to one notebook: the caller must hold
- * `support:read` and name a `supportCase`. Throws before any customer content is touched.
+ * Authorize a support read that is not scoped to one notebook: the caller must meet `requirement`
+ * (`support:read` by default) and name a `supportCase`. Throws before any customer content is touched.
  */
-export function authorizeSupportCase(req: SupportReadRequest, supportCase: unknown): SupportActorContext {
-  assertSupportReader(req);
+export function authorizeSupportCase(
+  req: SupportReadRequest,
+  supportCase: unknown,
+  requirement: AdminPermissionRequirement = 'support:read'
+): SupportActorContext {
+  assertSupportReader(req, requirement);
   return toActorContext(req, SupportCaseSchema.parse(supportCase));
 }
 

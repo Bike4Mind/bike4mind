@@ -143,7 +143,7 @@ describe('GET /api/admin/dlq/all-messages', () => {
     h.restricted = new Set(['billing']);
     h.messages.billing = [sqsMessage('b-new', 300, '{"to":"a@example.com","code":"123456"}')];
     h.messages.files = [sqsMessage('f-mid', 200, '{"work":"visible"}')];
-    const { messages } = await call({ id: 'admin-1', isAdmin: false });
+    const { messages } = await call({ id: 'admin-1', isAdmin: false, adminPermissions: ['support:read'] });
     const byId = (id: string) => messages.find((m: { messageId: string }) => m.messageId === id);
     expect(byId('b-new')).toMatchObject({ body: '', bodyWithheld: true });
     expect(JSON.stringify(byId('b-new'))).not.toContain('123456');
@@ -151,10 +151,13 @@ describe('GET /api/admin/dlq/all-messages', () => {
     expect(byId('f-mid')).not.toHaveProperty('bodyWithheld');
   });
 
-  it('shows a restricted queue body to a full admin', async () => {
+  it.each([
+    ['a full admin', { id: 'admin-1', isAdmin: true }],
+    ['a logs:read_restricted delegate', { id: 'admin-1', adminPermissions: ['support:read', 'logs:read_restricted'] }],
+  ])('shows a restricted queue body to %s', async (_label, user) => {
     h.restricted = new Set(['billing']);
     h.messages.billing = [sqsMessage('b-new', 300, '{"to":"a@example.com","code":"123456"}')];
-    const { messages } = await call({ id: 'admin-1', isAdmin: true });
+    const { messages } = await call(user);
     const row = messages.find((m: { messageId: string }) => m.messageId === 'b-new');
     expect(row.body).toContain('123456');
     expect(row).not.toHaveProperty('bodyWithheld');

@@ -1,4 +1,4 @@
-import { ApiKeyScope, isFullAdmin } from '@bike4mind/common';
+import { ApiKeyScope, hasAdminPermission } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { getDlqRegistry, getDlqUrl, type RegisteredDlqDescriptor } from '@bike4mind/server-utils/utils/dlqRegistry';
@@ -134,7 +134,7 @@ const handler = adminApi({
         queue,
         logsLookup.then(logs => logs[index] ?? null),
         enrichmentDeadline,
-        isFullAdmin(req.user)
+        hasAdminPermission(req.user, 'logs:read_restricted')
       );
       return { label, messages, failed: false };
     } catch (error) {

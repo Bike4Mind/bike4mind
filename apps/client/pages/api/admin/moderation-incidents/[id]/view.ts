@@ -1,4 +1,4 @@
-import { ApiKeyScope, ForbiddenError, NotFoundError, isFullAdmin } from '@bike4mind/common';
+import { ApiKeyScope, NotFoundError } from '@bike4mind/common';
 import { imageModerationIncidentRepository, userRepository } from '@bike4mind/database';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -9,17 +9,16 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 /**
  * One reviewer view of an image moderation incident: who and what was flagged (the user, the
  * classifier labels, provider/model and the ids it was produced under) and, when a stored image exists,
- * a link that works for five minutes. Full admins on a freshly verified session only. The view is
+ * a link that works for five minutes. Needs logs:read_restricted (full admins hold it) on a freshly
+ * verified session; users:moderate alone does not open the image. The view is
  * audited before the link is signed, so a view that cannot be recorded never yields an image, and
  * the response is never cached.
  */
 const handler = adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: 'users:moderate' },
+  adminPermissions: { GET: 'logs:read_restricted' },
 }).get(async (req, res) => {
-  // Delegated admins are not reviewers: they must not see the images.
-  if (!isFullAdmin(req.user)) throw new ForbiddenError('Admin access required');
   await requireStepUp(req);
 
   const incidentId = req.query.id;

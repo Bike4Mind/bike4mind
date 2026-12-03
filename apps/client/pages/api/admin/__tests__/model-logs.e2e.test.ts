@@ -355,6 +355,24 @@ describe('GET /api/admin/model-logs', () => {
     countSpy.mockRestore();
   });
 
+  it('lets a logs:read_restricted delegate browse, and still requires a case to search', async () => {
+    const asDelegate = (query: Record<string, string | null>) => {
+      const call = run(query);
+      (call.req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
+      return call;
+    };
+    const browse = asDelegate({ model: 'no-such-model' });
+    await handler(browse.req, browse.res);
+    expect(browse.res._getStatusCode()).toBe(200);
+
+    const search = asDelegate({ search: 'claude-sonnet-5', supportCase: null });
+    await expect(handler(search.req, search.res)).rejects.toMatchObject({ name: 'ZodError' });
+  });
+
   it('answers an empty page and a zero total when nothing matches', async () => {
     const { req, res } = run({ model: 'no-such-model' });
     await handler(req, res);

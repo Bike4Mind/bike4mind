@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { meetsAdminPermissionRequirement, type AdminPermissionRequirement } from '@bike4mind/common';
 
 const m = vi.hoisted(() => ({
   findById: vi.fn(),
@@ -196,14 +197,23 @@ describe('admin/moderation-incidents/[id]/view', () => {
     expect(m.adminApiOptions).toMatchObject({ auth: 'jwtOnly' });
   });
 
-  it('refuses a delegated admin before any lookup, audit or signing', async () => {
-    await expect(
-      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['users:moderate'] } }), makeRes())
-    ).rejects.toThrow('Admin access required');
-    expect(m.findById).not.toHaveBeenCalled();
-    expect(m.findUserById).not.toHaveBeenCalled();
-    expect(m.record).not.toHaveBeenCalled();
-    expect(m.sign).not.toHaveBeenCalled();
+  it('declares logs:read_restricted, which users:moderate alone does not meet', () => {
+    const { GET } = (m.adminApiOptions as { adminPermissions: { GET: AdminPermissionRequirement } }).adminPermissions;
+    expect(GET).toBe('logs:read_restricted');
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['users:moderate'] }, GET)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['support:read'] }, GET)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ isAdmin: true }, GET)).toBe(true);
+  });
+
+  it('serves a logs:read_restricted delegate on a verified session, audited before signing', async () => {
+    const res = makeRes();
+    await runHandler(
+      makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }),
+      res
+    );
+    expect(m.requireStepUp).toHaveBeenCalled();
+    expect(m.order.slice(0, 2)).toEqual(['audit', 'sign']);
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 
   it('propagates a missing step-up without auditing or signing', async () => {

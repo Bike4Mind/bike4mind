@@ -190,7 +190,7 @@ describe('GET /api/admin/model-logs/[id]', () => {
       expect(res._isEndCalled()).toBe(false);
     });
 
-    it('refuses a caller without support:read before parsing the case', async () => {
+    it('refuses a caller without logs:read_restricted before parsing the case', async () => {
       const quest = await createLog();
       const { req, res } = run(quest.id, false, null);
       await expect(handler(req, res)).rejects.toThrow(/missing permission/i);
@@ -220,14 +220,18 @@ describe('GET /api/admin/model-logs/[id]', () => {
       findUserSpy.mockRestore();
     });
 
-    it('refuses a support:read delegate the log of an admin, and records nothing', async () => {
+    it('refuses a logs:read_restricted delegate the log of an admin, and records nothing', async () => {
       const ownerUserId = new mongoose.Types.ObjectId().toString();
       const quest = await createLog(ownerUserId);
       const findUserSpy = vi
         .spyOn(userRepository, 'findById')
         .mockResolvedValue({ isAdmin: true } as Awaited<ReturnType<typeof userRepository.findById>>);
       const { req, res } = run(quest.id);
-      (req as Record<string, unknown>).user = { id: 'delegate1', isAdmin: false, adminPermissions: ['support:read'] };
+      (req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
 
       await expect(handler(req, res)).rejects.toThrow(/only full administrators/i);
       expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
@@ -238,14 +242,54 @@ describe('GET /api/admin/model-logs/[id]', () => {
       findUserSpy.mockRestore();
     });
 
-    it('refuses a support:read delegate a log whose owner cannot be resolved', async () => {
+    it('refuses a logs:read_restricted delegate a log whose owner cannot be resolved', async () => {
       const quest = await createLog();
       await Quest.updateOne({ _id: quest._id }, { $unset: { 'promptMeta.session.userId': '' } });
       const { req, res } = run(quest.id);
-      (req as Record<string, unknown>).user = { id: 'delegate1', isAdmin: false, adminPermissions: ['support:read'] };
+      (req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
 
       await expect(handler(req, res)).rejects.toThrow(/only full administrators/i);
       expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
+    });
+
+    it('refuses a support:read-only delegate even with a case, and records nothing', async () => {
+      const quest = await createLog();
+      const findSpy = vi.spyOn(Quest, 'findById');
+      const { req, res } = run(quest.id);
+      (req as Record<string, unknown>).user = { id: 'delegate1', isAdmin: false, adminPermissions: ['support:read'] };
+
+      await expect(handler(req, res)).rejects.toThrow(/missing permission: logs:read_restricted/i);
+      expect(findSpy).not.toHaveBeenCalled();
+      expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
+      findSpy.mockRestore();
+    });
+
+    it('serves a logs:read_restricted delegate the log of a regular user and records the read', async () => {
+      const ownerUserId = new mongoose.Types.ObjectId().toString();
+      const quest = await createLog(ownerUserId);
+      const findUserSpy = vi
+        .spyOn(userRepository, 'findById')
+        .mockResolvedValue({} as Awaited<ReturnType<typeof userRepository.findById>>);
+      const { req, res } = run(quest.id);
+      (req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
+
+      await handler(req, res);
+
+      expect(res._getStatusCode()).toBe(200);
+      expect(await AdminSupportAccessAuditLog.findOne({}).lean()).toMatchObject({
+        actorUserId: 'delegate1',
+        targetUserId: ownerUserId,
+        supportCase: SUPPORT_CASE,
+      });
+      findUserSpy.mockRestore();
     });
 
     it('serves an owner with no deletion pending', async () => {

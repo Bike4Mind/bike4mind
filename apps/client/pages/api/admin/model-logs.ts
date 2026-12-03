@@ -2,7 +2,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { Quest, User } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { AdminSupportAccessAction, ApiKeyScope, isFullAdmin } from '@bike4mind/common';
+import { AdminSupportAccessAction, ApiKeyScope, isFullAdmin, MODEL_LOGS_READ } from '@bike4mind/common';
 import type { PipelineStage, Types } from 'mongoose';
 import { z } from 'zod';
 import { dateParam } from '@server/utils/dateParam';
@@ -83,7 +83,7 @@ type ModelLogSummaryRow = {
   artifacts: { type: string }[];
 };
 
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: MODEL_LOGS_READ }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   asyncHandler(async (req, res) => {
     try {
       const { startDate, endDate, model, search, supportCase, page, limit } = querySchema.parse(req.query);
@@ -91,7 +91,9 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredSc
       // A text search matches prompt text across every user, so it is a support read: a case is
       // required and the search is recorded before results are served. Browsing by date and model
       // stays case-free.
-      const searchCtx: SupportActorContext | undefined = search ? authorizeSupportCase(req, supportCase) : undefined;
+      const searchCtx: SupportActorContext | undefined = search
+        ? authorizeSupportCase(req, supportCase, MODEL_LOGS_READ)
+        : undefined;
 
       // aggregate/countDocuments skip the softDeletePlugin's find hook, so filter tombstones here.
       const query: Record<string, unknown> = { deletedAt: null };

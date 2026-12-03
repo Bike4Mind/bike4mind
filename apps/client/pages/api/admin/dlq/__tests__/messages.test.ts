@@ -329,7 +329,7 @@ describe('GET /api/admin/dlq/messages', () => {
     expect(body.messages[0].receiptHandle).toBeUndefined();
   });
 
-  it('withholds a restricted queue body from a delegated admin and shows it to a full admin', async () => {
+  it('withholds a restricted queue body without logs:read_restricted and shows it to a holder or full admin', async () => {
     h.receiveFromQueue.mockResolvedValue([{ ...message, Body: '{"to":"a@example.com","body":"code 123456"}' }]);
     for (const adminPermissions of [['support:read'], ['support:read', 'settings:manage']]) {
       const row = (await peek(adminPermissions, 'restricted')).messages[0];
@@ -342,6 +342,10 @@ describe('GET /api/admin/dlq/messages', () => {
     const row = res.json.mock.calls[0][0].messages[0];
     expect(row.body).toContain('123456');
     expect(row).not.toHaveProperty('bodyWithheld');
+
+    const delegateRow = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(delegateRow.body).toContain('123456');
+    expect(delegateRow).not.toHaveProperty('bodyWithheld');
   });
 
   it('returns one row per message id, keeping the copy with the highest receive count', async () => {
