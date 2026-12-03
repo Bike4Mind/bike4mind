@@ -238,7 +238,7 @@ const ProwlerPanel = ({ runner }: PanelProps) => {
             <LastRunFact at={snapshot.checkedAt} testId="prowler-last-run" />
           </>
         )}
-        <ScanFact>Results arrive about 10 minutes after a run starts.</ScanFact>
+        <ScanFact>Runs from an internal pipeline; results appear here after each run.</ScanFact>
       </ScanPanelHeader>
       {isLoading ? (
         <LoadingState label="Loading Prowler audit" testId="security-scans-prowler-loading" />
