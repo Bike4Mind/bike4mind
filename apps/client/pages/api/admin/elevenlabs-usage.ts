@@ -42,7 +42,7 @@ const parseCyclesBack = (raw: unknown): number => {
  * Gated by support:read; session-only (jwtOnly), like revenue.ts.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
