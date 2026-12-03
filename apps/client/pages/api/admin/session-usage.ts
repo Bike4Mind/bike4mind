@@ -3,7 +3,8 @@ import { usageEventRepository, agentExecutionRepository } from '@bike4mind/datab
 import {
   ApiKeyScope,
   CreditHolderType,
-  hasAdminPermission,
+  ANALYTICS_PAGE_READ,
+  meetsAdminPermissionRequirement,
   type ISessionAgentExecution,
   type ISessionAgentModelUsage,
   type ISessionUsageResponse,
@@ -57,8 +58,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(async (req,
   // Undefined for admins (whole session, cross-org); set for a non-admin so
   // both the usage rollup and the execution list return only their org's slice.
   let orgScope: string | undefined;
-  if (!organizationId || hasAdminPermission(req.user, 'support:read')) {
-    requireAdminPermission(req, 'support:read');
+  if (!organizationId || meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ)) {
+    requireAdminPermission(req, ANALYTICS_PAGE_READ);
   } else {
     await verifyOrgPermission(req.user, organizationId, 'viewUsage');
     const belongsToOrg = await usageEventRepository.sessionBelongsToOwner(
