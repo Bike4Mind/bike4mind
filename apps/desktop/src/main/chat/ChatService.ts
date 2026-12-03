@@ -4325,7 +4325,8 @@ export class ChatService {
           continue;
         }
         progress(cached ? 'scanning' : 'uploading');
-        const bytes = await this.deps.attachments?.read(sessionId, attachment.id);
+        // A resumed file only waits for its scan, so it needs no local bytes.
+        const bytes = cached ? Buffer.alloc(0) : await this.deps.attachments?.read(sessionId, attachment.id);
         const result = bytes
           ? await upload(
               api.getAxiosInstance(),

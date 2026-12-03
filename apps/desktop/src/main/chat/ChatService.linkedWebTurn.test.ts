@@ -554,6 +554,26 @@ describe('ChatService linked web turns', () => {
       expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a'] });
     });
 
+    it('resumes a landed file even when its local bytes are gone', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, refusal: 'cancelled', detail: 'Cancelled.', id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt');
+
+      expect(await service.send(SESSION_ID, 'read this', files)).toMatchObject({ ok: false });
+      vi.spyOn(deps.attachments as AttachmentStore, 'read').mockResolvedValue(null);
+      const retried = service.send(SESSION_ID, 'read this', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload.mock.calls[1][2].existingId).toBe('file-a');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a'] });
+    });
+
     it.each(['blocked', 'failed'])('deletes a landed file a %s refusal leaves unusable', async refusal => {
       deps.uploadWebFile = vi.fn().mockResolvedValue({ ok: false, refusal, detail: 'No.', id: 'file-x' });
       const remove = vi.fn().mockResolvedValue(undefined);
