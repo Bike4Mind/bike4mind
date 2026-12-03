@@ -284,7 +284,11 @@ export function PrStatusBar({
 
         {!fix && myReview && snapshot?.viewerReview && (
           <Tooltip
-            title={`On commit ${snapshot.viewerReview.commitSha.slice(0, 7)}`}
+            title={
+              snapshot.viewerReview.commitSha
+                ? `On commit ${snapshot.viewerReview.commitSha.slice(0, 7)}`
+                : 'Your latest review'
+            }
             size="sm"
             variant="soft"
             placement="left"
