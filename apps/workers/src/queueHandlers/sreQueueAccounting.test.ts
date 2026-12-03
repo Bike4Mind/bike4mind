@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SreAccountingContext } from '@bike4mind/services/sreAgentService';
 
 vi.mock('@bike4mind/database', () => ({ platformAttemptRepository: {}, usageEventRepository: {} }));
-vi.mock('@bike4mind/services', () => ({
+vi.mock('@bike4mind/services', async original => ({
+  ...(await original<typeof import('@bike4mind/services')>()),
   PlatformAccounting: class {},
   createPlatformAttribution: (configuration: object, execution: object) => ({
     kind: 'platform_operation',
@@ -48,6 +49,7 @@ describe('SRE queue accounting', () => {
   it('rejects missing queue identity and uses the configured environment', () => {
     expect(() => createSreQueueAccounting({ ...record, messageId: '' }, Date.now(), 'test')).toThrow();
     expect(createSreQueueAccounting(record, Date.now(), 'production').attribution.environment).toBe('production');
+    expect(createSreQueueAccounting(record, Date.now(), 'dev').attribution.environment).toBe('staging');
     expect(createSreQueueAccounting(record, Date.now(), 'preview-example').attribution.environment).toBe('development');
   });
 

@@ -28,6 +28,13 @@ export class PlatformAccountingPendingError extends Error {
   }
 }
 
+export function platformEnvironmentForStage(stage: string): IPlatformAttribution['environment'] {
+  if (stage === 'production' || stage === 'prod') return 'production';
+  if (stage === 'staging' || stage === 'dev') return 'staging';
+  if (stage === 'test') return 'test';
+  return 'development';
+}
+
 export function createPlatformAttribution(
   configuration: {
     environment: IPlatformAttribution['environment'];
