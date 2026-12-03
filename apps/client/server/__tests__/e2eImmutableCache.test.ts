@@ -26,9 +26,9 @@ function createHarness(replies: Record<string, Reply>) {
         postDataBuffer: () => null,
         isNavigationRequest: () => navigation,
       }),
-      fetch: async () => {
+      fetch: async (options?: { url?: string }) => {
         fetches++;
-        const reply = replies[url] ?? { status: 200 };
+        const reply = replies[options?.url ?? url] ?? { status: 200 };
         return {
           status: () => reply.status,
           headers: () => reply.headers ?? {},
@@ -132,6 +132,17 @@ describe('WAF bypass immutable response cache', () => {
     await harness.request(`${A}/page`, { navigation: true });
     await harness.request(`${A}/page`, { method: 'POST' });
     await harness.request(`${A}/page`, { method: 'POST' });
+    expect(harness.fetches()).toBe(4);
+  });
+
+  it('does not store a redirected 200 under the original url', async () => {
+    const harness = createHarness({
+      [`${A}/a.js`]: { status: 302, headers: { location: `${A}/b.js` } },
+      [`${A}/b.js`]: { status: 200, headers: IMMUTABLE, body: 'code' },
+    });
+    await installWafBypass(harness.context);
+    await harness.request(`${A}/a.js`);
+    await harness.request(`${A}/a.js`);
     expect(harness.fetches()).toBe(4);
   });
 
