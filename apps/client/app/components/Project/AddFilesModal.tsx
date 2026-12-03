@@ -1,11 +1,17 @@
-import { Box, Checkbox } from '@mui/joy';
-import { FC, useCallback, useMemo, useState, useEffect } from 'react';
+import { Box, Button, Checkbox, Stack, Typography } from '@mui/joy';
+import { FC, useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import AddIcon from '@mui/icons-material/Add';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
 import debounce from 'lodash/debounce';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useGetFabFiles } from '@client/app/hooks/data/fabFiles';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useAddFilesToProject } from '@client/app/hooks/data/projects';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
-import { IFabFileDocument } from '@bike4mind/common';
+import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
+import { getErrorMessage } from '@client/app/utils/error';
+import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
 import GenericAddItemsModal from './GenericAddItemsModal';
 import { useTranslation } from 'react-i18next';
 
@@ -20,6 +26,9 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
   const [search, setSearch] = useState('');
   const { data: filesData, fetchNextPage, hasNextPage, isFetchingNextPage } = useGetFabFiles(search, { projectId });
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>(value || []);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
 
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
@@ -58,6 +67,62 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
       }
     },
     [addFilesToProject, projectId, onAdd]
+  );
+
+  // Uploads from the empty state so a user with no files is not stuck; each uploaded file is
+  // pre-selected so one click on Add attaches it. Same upload path as Project/Files.tsx.
+  const handleUpload = async (picked: File[]) => {
+    setIsUploading(true);
+    const uploadedIds: string[] = [];
+    for (const file of picked) {
+      try {
+        const newFile = await createFabFileOnServerWithUpload(
+          { type: KnowledgeType.FILE, fileName: file.name, mimeType: file.type, fileSize: file.size },
+          file
+        );
+        uploadedIds.push(newFile.id);
+      } catch (error) {
+        console.error('Error uploading file %s:', file.name, error);
+        toast.error(getErrorMessage(error));
+      }
+    }
+    setIsUploading(false);
+    if (uploadedIds.length === 0) return;
+    setSelectedFileIds(prev => [...prev, ...uploadedIds.filter(id => !prev.includes(id))]);
+    await queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      handleUpload(Array.from(e.target.files));
+      e.target.value = '';
+    }
+  };
+
+  const renderEmpty = () => (
+    <Stack alignItems="center" gap={2} textAlign="center" data-testid="add-files-modal-empty-state">
+      <Typography level="body-lg" color="neutral">
+        {t('projects.modals.files.no_files_upload_hint')}
+      </Typography>
+      <Button
+        data-testid="add-files-modal-upload-btn"
+        variant="outlined"
+        startDecorator={<UploadFileIcon />}
+        loading={isUploading}
+        loadingPosition="start"
+        onClick={() => fileInputRef.current?.click()}
+      >
+        {isUploading ? t('projects.modals.files.uploading') : t('files.upload')}
+      </Button>
+      <input
+        ref={fileInputRef}
+        data-testid="add-files-modal-file-input"
+        type="file"
+        multiple
+        onChange={handleFileInputChange}
+        style={{ display: 'none' }}
+      />
+    </Stack>
   );
 
   const renderFileItem = useCallback((file: IFabFileDocument, isSelected: boolean, onSelect: () => void) => {
@@ -112,6 +177,7 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
       isLoadingMore={isFetchingNextPage}
       value={value}
       emptyResultMessage={t('projects.modals.files.no_files')}
+      renderEmpty={renderEmpty}
     />
   );
 };
