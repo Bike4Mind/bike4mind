@@ -27,6 +27,7 @@ import {
 } from '@shared/pullRequest';
 import { GhError } from './gh';
 import type { PrBindingStore } from './PrBindingStore';
+import type { ReviewTracker } from './ReviewTracker';
 import type { PrGithub } from './github';
 import { shouldAutoArchive } from './autoArchive';
 import { DEFAULT_AUTO_FIX_ATTEMPTS, parseAutoFixAttempts } from '@shared/autoFixSetting';
@@ -121,6 +122,8 @@ export interface PrMonitorDeps {
   batchWindowMs?: number;
   /** The Settings attempt budget, read at start and on each tick of the box; the default without it. */
   autoFixAttempts?: () => Promise<number>;
+  /** Review sub-sessions' GitHub outcome, fed the same tool and turn events; see ReviewTracker. */
+  reviews?: ReviewTracker;
 }
 
 /** Reads that land within this long of each other go to GitHub as one query; see readTogether. */
@@ -278,6 +281,7 @@ export class PrMonitor {
    * one can bind; see pullRequestFromShell.
    */
   observeToolEnd(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolEnd(sessionId, call);
     if (!SHELL_TOOLS.has(call.name) || call.status !== 'done') return;
     const command = typeof call.input.command === 'string' ? call.input.command : '';
     const ref = pullRequestFromShell(command, call.preview ?? '');
@@ -289,6 +293,15 @@ export class PrMonitor {
     if (isBindingCommand(command) && EXITED_CLEANLY.test(call.preview ?? '')) {
       void this.lookUpAfterShell(sessionId).catch(err => this.deps.logger.warn(`PR: branch lookup failed: ${err}`));
     }
+  }
+
+  /** A tool call started, or parked at the approval gate. Only review tracking cares. */
+  observeToolStart(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolStart(sessionId, call);
+  }
+
+  get reviews(): ReviewTracker | undefined {
+    return this.deps.reviews;
   }
 
   /** The user pasted a URL. Always replaces what was there, unless auto-merge is armed on it. */
@@ -659,6 +672,7 @@ export class PrMonitor {
    * read already in hand; and since the turn may have pushed, the next read comes soon.
    */
   turnSettled(sessionId: string): void {
+    this.deps.reviews?.turnSettled(sessionId);
     const live = this.live.get(sessionId);
     if (!live) return;
     if (live.autoFix?.status === 'waiting' && live.snapshot) {
@@ -675,6 +689,7 @@ export class PrMonitor {
 
   /** The conversation was deleted. */
   async forget(sessionId: string): Promise<void> {
+    await this.deps.reviews?.forget(sessionId);
     this.disarm(sessionId);
     this.live.delete(sessionId);
     this.branchLookups.delete(sessionId);
@@ -684,6 +699,7 @@ export class PrMonitor {
 
   dispose(): void {
     this.disposed = true;
+    this.deps.reviews?.dispose();
     for (const sessionId of this.live.keys()) this.disarm(sessionId);
     if (this.batchTimer) clearTimeout(this.batchTimer);
     this.batchTimer = undefined;

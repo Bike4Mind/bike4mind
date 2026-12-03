@@ -8,8 +8,15 @@ export const QUEST_DONE_LINGER_MS = 8000;
 /** States in which an agent's quest is still open and pinned to the board. */
 const OPEN: ReadonlySet<AgentState> = new Set<AgentState>(['working', 'needs-you']);
 
-/** `finishedAt` (ms) is set on a done note, so its fade keeps the take-down's clock however late it mounts. */
-export type QuestNote = { agent: AgentView; done: boolean; finishedAt?: number };
+/**
+ * `finishedAt` (ms) is set on a done note, so its fade keeps the take-down's clock however late it mounts.
+ * `held` marks a review whose verdict never reached GitHub: the note stays up until it does or the agent
+ * is archived (and so leaves the roster), rather than being taken down after the linger.
+ */
+export type QuestNote = { agent: AgentView; done: boolean; finishedAt?: number; held?: true };
+
+/** A stopped review child with nothing on GitHub: its quest is not over, whatever its run says. */
+export const isHeldQuest = (agent: AgentView): boolean => agent.review?.kind === 'unposted';
 
 /**
  * The quest an agent is on, short enough for a note: the first line of its task contract's outcome
@@ -100,10 +107,14 @@ export function takeDown(finished: ReadonlyMap<string, number>, now: number): Ma
   return new Map([...finished].filter(([, at]) => now - at < QUEST_DONE_LINGER_MS));
 }
 
-/** Notes in roster order: every open quest, including one on its way to done, and each finished one while it lingers. */
+/**
+ * Notes in roster order: every open quest, including one on its way to done, each finished one while it
+ * lingers, and every held review (isHeldQuest), however long ago it stopped.
+ */
 export function questNotes(agents: readonly AgentView[], ledger: QuestLedger): QuestNote[] {
   return agents.flatMap((agent): QuestNote[] => {
     if (ledger.open.has(agent.id)) return [{ agent, done: false }];
+    if (isHeldQuest(agent)) return [{ agent, done: agent.state === 'done', held: true }];
     const finishedAt = ledger.finished.get(agent.id);
     if (agent.state === 'done' && finishedAt !== undefined) return [{ agent, done: true, finishedAt }];
     return [];

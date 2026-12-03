@@ -46,6 +46,9 @@ import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
+import type { ReviewStatus } from '@shared/reviewStatus';
+import { ReviewChip } from './orchestrator/ReviewSeal';
+import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
 import { sectionOf, type SidebarSection, type SidebarSectionsState } from '@shared/sidebarSections';
 import { capRows, raisedRows, setGroupLimit, useGroupLimit } from './groupCap';
@@ -387,6 +390,8 @@ interface RowProps extends NestProps {
   selected: boolean;
   status: ChatSessionStatus;
   pr: PrSummary | undefined;
+  /** A review sub-session's outcome on GitHub; see shared/reviewStatus. */
+  review?: ReviewStatus;
   /** Every user section, for the Move to menu. The state's own array, so it is stable between changes. */
   userSections: readonly SidebarSection[];
   sectionId: string | undefined;
@@ -579,6 +584,7 @@ const SessionRow = memo(function SessionRow({
   selected,
   status,
   pr,
+  review,
   userSections,
   sectionId,
   actions,
@@ -876,6 +882,7 @@ const SessionRow = memo(function SessionRow({
               Draft
             </Typography>
           )}
+          {!editing && review && <ReviewChip review={review} />}
           {!editing && hintTitle && (
             <Typography
               level="body-xs"
@@ -1256,6 +1263,9 @@ export function SessionList({
   searchSessions?: SessionSearchFn;
 }) {
   const [query, setQuery] = useState('');
+  const reviewRecords = useReviewRecords();
+  const reviewOf = (session: ChatSessionSummary) =>
+    reviewStatusForSession(reviewRecords.get(session.id), statuses.get(session.id));
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);
@@ -1537,6 +1547,7 @@ export function SessionList({
         selected={session.id === activeId}
         status={statuses.get(session.id) ?? 'done'}
         pr={prSummaries.get(session.id)}
+        review={reviewOf(session)}
         userSections={userSections.sections}
         sectionId={sectionOf(userSections, session.id)}
         actions={actions}
@@ -1568,6 +1579,7 @@ export function SessionList({
       selected={session.id === activeId}
       status={statuses.get(session.id) ?? 'done'}
       pr={prSummaries.get(session.id)}
+      review={reviewOf(session)}
       userSections={userSections.sections}
       sectionId={sectionOf(userSections, session.id)}
       actions={actions}
