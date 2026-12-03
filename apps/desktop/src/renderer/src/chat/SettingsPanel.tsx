@@ -39,8 +39,7 @@ import {
   prAutomationDefaultsSummary,
   usePrAutomationDefaults,
 } from './PrAutomationDefaultsSettings';
-import type { PrAutomationDefaults } from '@shared/prAutomationDefaults';
-import type { PrOption } from '@shared/pullRequest';
+import type { PrAutomationDefaults, PrDefaultOption } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
 import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
@@ -242,7 +241,7 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
 
 function prAutomationDefaultsEntry(
   defaults: PrAutomationDefaults | null,
-  onChange: (option: PrOption, enabled: boolean) => void,
+  onChange: (option: PrDefaultOption, enabled: boolean) => void,
   error: string | null
 ): ConfigEntry {
   return {
