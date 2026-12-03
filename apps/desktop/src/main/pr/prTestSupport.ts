@@ -1,7 +1,15 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PrBarState, PrBindingSource, PrCheck, PrMergeMethod, PrRef, PrSnapshot } from '@shared/pullRequest';
+import type {
+  PrBarState,
+  PrBinding,
+  PrBindingSource,
+  PrCheck,
+  PrMergeMethod,
+  PrRef,
+  PrSnapshot,
+} from '@shared/pullRequest';
 import type { ReviewCommand } from '@shared/reviewStatus';
 import type { PrGithub } from './github';
 import { PrBindingStore } from './PrBindingStore';
@@ -147,6 +155,10 @@ export class TrackedMonitor extends PrMonitor {
 
   protected override lookUpAfterShell(sessionId: string): Promise<void> {
     return this.track(super.lookUpAfterShell(sessionId));
+  }
+
+  protected override applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
+    return this.track(super.applyAutomationDefaults(sessionId, bound));
   }
 
   protected override evaluateAutoFix(sessionId: string, snapshot: PrSnapshot): Promise<void> {
