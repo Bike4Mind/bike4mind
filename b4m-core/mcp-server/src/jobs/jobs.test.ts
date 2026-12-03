@@ -155,6 +155,16 @@ describe('wait_for_job', () => {
     });
   });
 
+  it("passes on the server's error code so a stale action can be told from a revoked key", async () => {
+    const transport = mockTransport(async () =>
+      json(200, { status: 'failed', error: 'The page changed', error_code: 'confirmation_stale' })
+    );
+    const res = await run(waitForJob, { jobs: [JOB] }, makeCtx({ transport }));
+    expect(res.structuredContent).toMatchObject({
+      result: { jobs: [{ state: 'failed', error: 'Confirmation failed. The page changed (confirmation_stale)' }] },
+    });
+  });
+
   it('keeps an executing confirmation pending', async () => {
     const transport = mockTransport(async () => json(200, { status: 'executing' }));
     const p = run(waitForJob, { jobs: [JOB], max_wait_seconds: 2 }, makeCtx({ transport }));

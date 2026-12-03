@@ -27,9 +27,10 @@ export const confirmationJob: JobKind = {
     if (res.status < 200 || res.status >= 300) {
       return { state: 'failed', error: `Confirmation lookup was refused with HTTP ${res.status}.` };
     }
-    const body = (res.json ?? {}) as { status?: unknown; error?: unknown };
+    const body = (res.json ?? {}) as { status?: unknown; error?: unknown; error_code?: unknown };
     const state = typeof body.status === 'string' ? (STATE[body.status] ?? 'pending') : 'pending';
-    const reason = typeof body.error === 'string' && body.error ? ` ${body.error}` : '';
+    const code = typeof body.error_code === 'string' && body.error_code ? ` (${body.error_code})` : '';
+    const reason = typeof body.error === 'string' && body.error ? ` ${body.error}${code}` : code;
     return {
       state,
       ...(state === 'failed' ? { error: `Confirmation ${String(body.status)}.${reason}` } : {}),

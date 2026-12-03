@@ -31,7 +31,7 @@ import {
 } from './publishStoredArtifact';
 import { buildPublishFileSourceResolver } from './resolvePublishFileSource';
 import { restorePublishedVersion } from './restorePublishedVersion';
-import { createShareLink } from './shareLinks';
+import { absoluteShareLinkUrl, createShareLink } from './shareLinks';
 
 /**
  * Answers an API key's frozen publish action (exposureCeiling.ts) for its owner. Approve claims the action
@@ -122,7 +122,8 @@ export async function loadMcpConfirmation(
 }
 
 function notAnswerable(doc: McpConfirmation): never {
-  if (doc.status === 'expired') {
+  // Still `pending` here means it lapsed between the load and the conditional update, which then missed it.
+  if (doc.status === 'expired' || doc.status === 'pending') {
     throw new ConflictError('This action expired before it was answered', {
       errorCode: PENDING_ACTION_EXPIRED_ERROR_CODE,
     });
@@ -238,7 +239,7 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
         expiresAt: params.expiresAt ?? undefined,
         credential,
       });
-      return { public_id: publicId, share_link_id: created.id, share_url: created.shareUrl };
+      return { public_id: publicId, share_link_id: created.id, share_url: absoluteShareLinkUrl(created.shareUrl) };
     }
     case 'restore':
       await restorePublishedVersion({
@@ -296,11 +297,16 @@ export async function approveMcpConfirmation(id: string, approverId: string, log
         ? error.additionalInfo.errorCode
         : null;
     if (!(error instanceof HTTPError)) logger.error(`[PUBLISH] confirmed action ${id} failed`, error);
-    await mcpConfirmationRepository.settle(id, {
-      status: 'failed',
-      errorCode: code,
-      error: error instanceof HTTPError ? error.message : 'The action failed',
-    });
+    // The replay threw, so the refund is owed even if recording the failure does not land.
+    try {
+      await mcpConfirmationRepository.settle(id, {
+        status: 'failed',
+        errorCode: code,
+        error: error instanceof HTTPError ? error.message : 'The action failed',
+      });
+    } catch (settleError) {
+      logger.error(`[PUBLISH] confirmed action ${id} failed and could not be recorded`, settleError);
+    }
     await refundAllowance(claimed);
     return (await mcpConfirmationRepository.findById(id)) ?? claimed;
   }

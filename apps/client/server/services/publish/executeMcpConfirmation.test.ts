@@ -70,7 +70,10 @@ vi.mock('./publishStoredArtifact', () => ({
 }));
 vi.mock('./resolvePublishFileSource', () => ({ buildPublishFileSourceResolver: m.buildResolver }));
 vi.mock('./restorePublishedVersion', () => ({ restorePublishedVersion: m.restorePublishedVersion }));
-vi.mock('./shareLinks', () => ({ createShareLink: m.createShareLink }));
+vi.mock('./shareLinks', () => ({
+  createShareLink: m.createShareLink,
+  absoluteShareLinkUrl: (path: string) => `https://app.test${path}`,
+}));
 
 import {
   approveMcpConfirmation,
@@ -177,6 +180,17 @@ describe('approveMcpConfirmation', () => {
     });
     expect(m.updatePublishedPage).not.toHaveBeenCalled();
     expect(m.repo.settle).not.toHaveBeenCalled();
+  });
+
+  it('answers an action that lapsed between load and claim with 409 action_expired', async () => {
+    rows(row(), row());
+    m.repo.claim.mockResolvedValue(null);
+
+    await expect(approveMcpConfirmation(ID, OWNER, logger)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: expect.objectContaining({ errorCode: 'action_expired' }),
+    });
+    expect(m.updatePublishedPage).not.toHaveBeenCalled();
   });
 
   it("hides another user's action as a 404", async () => {
@@ -370,7 +384,7 @@ describe('approveMcpConfirmation', () => {
       m.finalizeBundle.mockResolvedValue({ publicId: 'pg-new' });
       m.publishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
       m.republishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
-      m.createShareLink.mockResolvedValue({ id: 'link-1', shareUrl: 'https://app.test/s/x' });
+      m.createShareLink.mockResolvedValue({ id: 'link-1', shareUrl: '/s/x' });
       m.createAnnotation.mockResolvedValue({ id: 'cm-1' });
       m.updateAnnotation.mockResolvedValue({ id: 'cm-1' });
       rows(row({ operation, frozen }));
@@ -428,6 +442,18 @@ describe('approveMcpConfirmation', () => {
     expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: { public_id: 'pg1' } });
     expect(m.refund).not.toHaveBeenCalled();
     expect(doc.status).toBe('executing');
+  });
+
+  it('still refunds when the run failed and recording the failure threw', async () => {
+    rows(row(), row({ status: 'executing' }));
+    m.repo.claim.mockResolvedValue(row({ status: 'executing' }));
+    m.updatePublishedPage.mockRejectedValue(new Error('boom'));
+    m.repo.settle.mockRejectedValueOnce(new Error('connection reset'));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
   });
 });
 

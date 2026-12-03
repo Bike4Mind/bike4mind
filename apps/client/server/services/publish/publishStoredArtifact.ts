@@ -489,7 +489,7 @@ export async function unpublishStoredArtifact(input: {
     operation: 'unpublishStored',
     publicId: page.publicId,
     summary: { title: page.title, from: page.visibility as PublishVisibility },
-    frozen: { params: { artifactId } },
+    frozen: { params: { artifactId }, publicId: page.publicId },
   });
   const wasPublic = page.visibility === 'public';
   await page.softDelete(user.id);
