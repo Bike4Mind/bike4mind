@@ -15,6 +15,7 @@ import {
   formatSSEError,
   formatZodError,
   resolveApiCompletionSource,
+  requestPublicLakeScope,
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
@@ -317,6 +318,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         apiKeyBillingOwnerType: apiKeyInfo?.billingOwnerType,
         oauthClientId: apiKeyInfo?.oauthExchangeClientId,
         adminRoleWithheld: adminRoleWithheldFor(apiKeyInfo),
+        publicLakeScope: requestPublicLakeScope(Boolean(apiKeyInfo), body.public_lakes),
         contributedToolNames: new Set(Object.keys(premiumLlmTools)),
       });
       if (!quest) throw new NotFoundError('Failed to create quest');

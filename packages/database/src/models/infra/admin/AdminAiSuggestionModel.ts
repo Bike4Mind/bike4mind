@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import {
   ADMIN_AI_CONFIDENCE_BANDS,

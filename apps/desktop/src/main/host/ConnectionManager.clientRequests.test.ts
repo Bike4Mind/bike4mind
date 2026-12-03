@@ -34,7 +34,11 @@ function setUp(options: { localProtocol?: HostProtocolVersion; offerNothing?: bo
   // A test-only capability: the app registers none of its own yet.
   const clientRequests = new ClientRequestHandlers();
   const capture = vi.fn(async () => PNG);
-  if (!options.offerNothing) clientRequests.register('screenCapture', { 'client/screen.capture': capture });
+  if (!options.offerNothing)
+    clientRequests.register('screenCapture', {
+      'client/screen.capture': capture,
+      'client/screen.list': async () => ({ access: { state: 'granted' as const }, sources: [] }),
+    });
   const manager = new ConnectionManager({
     client: { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' },
     account: { current: () => ACCOUNT, onChanged: () => () => undefined },
@@ -77,6 +81,24 @@ describe('ConnectionManager: client capabilities', () => {
     for (const connection of remote.connections) {
       for (const params of initializeParams(connection)) expect(params).not.toHaveProperty('clientCapabilities');
     }
+  });
+
+  it("lists none on main's own windowless client, so no client request is routed to it", async () => {
+    const { local, manager } = setUp();
+    await settle();
+    const appClient: HostClientEndpoint = { ...windowEndpoint(-1), offersClientRequests: false };
+    const response = manager.request(appClient, LOCAL_HOST_ID, 'session/list', {});
+    await settle();
+    expect(await response).toMatchObject({ ok: true });
+    manager.windowFocused(-1);
+    await settle();
+
+    const [, appConnection] = local.connections;
+    if (!appConnection) throw new Error("expected main's own connection");
+    expect(initializeParams(appConnection)).toEqual([
+      expect.not.objectContaining({ clientCapabilities: expect.anything() }),
+    ]);
+    expect(focusReports(local)).toEqual([]);
   });
 
   it('serves a client request from the local host and refuses one from a remote host', async () => {

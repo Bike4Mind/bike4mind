@@ -23,6 +23,10 @@ export default defineConfig({
     'src/llm/backend.ts',
     // Own entry so the Next server instrumentation registers the process error handlers without the utils barrel.
     'src/lambdaErrorHandler.ts',
+    // Own entries so the API middleware every route loads (baseApi and its gates) reads admin
+    // settings without the utils barrel.
+    'src/settings.ts',
+    'src/analytics.ts',
     'src/escapeRegex.ts',
     'src/escapeHtml.ts',
     'src/safeObjectKey.ts',
@@ -36,6 +40,8 @@ export default defineConfig({
     'src/normalizeId.ts',
     'src/retrievalExclusion.ts',
     'src/registrableDomain.ts',
+    // Own entry so the database UserModel hashes email tokens without the utils barrel.
+    'src/emailToken.ts',
     // Own entry so callers that only need at-rest crypto (apps/client server routes, the
     // database repositories, migration scripts) import it without dragging the whole utils
     // barrel - which reaches artifactParser and other modules - into their graph or tests.
@@ -57,6 +63,16 @@ export default defineConfig({
     'src/decisionProviders/index.ts',
     // Batch-first embedding provider interface, registry and adapters. Same isolation as videoProviders.
     'src/embeddingProviders/index.ts',
+    // Credential resolution alone, without the embedding adapters and their SDKs.
+    'src/embeddingProviders/credentials.ts',
+    // Own entries so the services the hot API routes load sign file URLs without the utils barrel.
+    'src/signedUrlWindow.ts',
+    'src/fileContentToken.ts',
+    'src/signedUrlExpiry.ts',
+    'src/ws/ClientMessageSender.ts',
+    'src/user.ts',
+    'src/file.ts',
+    'src/cachedSignedUrl.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

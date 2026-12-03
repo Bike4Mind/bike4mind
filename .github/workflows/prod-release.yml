@@ -43,6 +43,8 @@ jobs:
   create-release:
     name: Create Production Release
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: prod-release
     env:
       NODE_OPTIONS: --max-old-space-size=14336
     permissions:

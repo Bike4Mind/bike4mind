@@ -199,13 +199,13 @@ export class HostLink {
    * Opens a further connection for a window and checks its protocol; rejects with HostConnectError,
    * or HostNeedsUserError when the connector finds the host needs an install or update first.
    */
-  async openClient(windowId: number): Promise<HostTransport> {
+  async openClient(windowId: number, { offerClientRequests = true } = {}): Promise<HostTransport> {
     const transport = await this.openTransport(windowId);
     const handshake = await initializeHost(
       transport,
       this.options.client,
       this.options.tuning.requestTimeoutMs,
-      this.options.clientRequests?.capabilities() ?? null
+      offerClientRequests ? (this.options.clientRequests?.capabilities() ?? null) : null
     );
     if (handshake.ok) return transport;
     transport.close();

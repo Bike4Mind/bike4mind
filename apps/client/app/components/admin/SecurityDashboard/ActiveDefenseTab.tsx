@@ -2,7 +2,15 @@ import { Alert, Box, Button, Stack, Typography } from '@mui/joy';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import { useAttackSimulationData, useRunAttackSimulation } from '@client/app/hooks/data/admin';
 import { useSecurityScanCooldown } from '@client/app/hooks/useSecurityScanCooldown';
-import { AdminPageHeader, DataTable, ErrorState, SectionCard, StatusChip, UpdatingBar } from '../shared';
+import {
+  AdminPageHeader,
+  AdminPermissionAction,
+  DataTable,
+  ErrorState,
+  SectionCard,
+  StatusChip,
+  UpdatingBar,
+} from '../shared';
 import { SecurityFindingsTable } from './SecurityFindingsTable';
 
 export const ACTIVE_DEFENSE_COOLDOWN_MS = 30 * 60 * 1000;
@@ -35,15 +43,19 @@ const ActiveDefenseTab = () => {
         title="Active defense"
         description="Run live probes and review reproducible findings."
         actions={
-          <Button
-            startDecorator={<PlayArrowOutlinedIcon />}
-            onClick={() => runMutation.mutate()}
-            loading={runMutation.isPending}
-            disabled={cooldown.cooldownActive || runMutation.isPending}
-            data-testid="active-defense-run-now-btn"
-          >
-            Run probes
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {blocked => (
+              <Button
+                startDecorator={<PlayArrowOutlinedIcon />}
+                onClick={() => runMutation.mutate()}
+                loading={runMutation.isPending}
+                disabled={blocked || cooldown.cooldownActive || runMutation.isPending}
+                data-testid="active-defense-run-now-btn"
+              >
+                Run probes
+              </Button>
+            )}
+          </AdminPermissionAction>
         }
       />
       <UpdatingBar active={Boolean(data) && isFetching} testId="active-defense-updating" />

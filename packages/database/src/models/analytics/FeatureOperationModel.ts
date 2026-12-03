@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import {
   COMPLETION_SOURCES,

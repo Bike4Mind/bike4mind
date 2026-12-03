@@ -141,19 +141,19 @@ describe('platform usage pricing', () => {
 });
 
 describe('platform operation attribution', () => {
-  it('creates actorless SecOps facts without changing legacy SRE attribution', () => {
-    const secops = createPlatformAttribution(
-      { environment: 'test', operation: 'secops_triage' },
-      { logicalJobId: 'security-job', executionId: 'security-execution' }
+  it('creates actorless image resolver facts without changing legacy SRE attribution', () => {
+    const image = createPlatformAttribution(
+      { environment: 'test', operation: 'image_prompt_resolution' },
+      { logicalJobId: 'image-job', executionId: 'image-execution' }
     );
-    const event = pricePlatformUsage({ ...params, attempt: { ...attempt, attribution: secops } });
-    expect(event).toMatchObject({ attribution: secops, source: 'system', creditsCharged: 0 });
+    const event = pricePlatformUsage({ ...params, attempt: { ...attempt, attribution: image } });
+    expect(event).toMatchObject({ attribution: image, source: 'system', creditsCharged: 0 });
     expect(event).not.toHaveProperty('userId');
     expect(event).not.toHaveProperty('ownerId');
     expect(attribution.operation).toBe('sre_diagnosis');
     expect(() =>
       createPlatformAttribution(
-        { environment: 'test', operation: 'unknown' as 'secops_triage' },
+        { environment: 'test', operation: 'unknown' as 'image_prompt_resolution' },
         { logicalJobId: 'job', executionId: 'execution' }
       )
     ).toThrow();

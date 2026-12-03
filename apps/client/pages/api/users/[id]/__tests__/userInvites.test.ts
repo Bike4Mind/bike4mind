@@ -30,21 +30,19 @@ const flags = vi.hoisted(() => ({ spaces: true }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (name: string) => (name === 'EnableSpaces' ? flags.spaces : false)),
 }));
-vi.mock('@bike4mind/services', () => ({
-  sharingService: { listOwnPendingInvites },
-  // Cache is a pass-through in tests: run the factory directly.
-  cacheService: { getCachedData: (_key: string, factory: () => unknown) => factory() },
+vi.mock('@bike4mind/services/sharingService', () => ({ listOwnPendingInvites }));
+// Cache is a pass-through in tests: run the factory directly.
+vi.mock('@bike4mind/services/cacheService/getCachedData', () => ({
+  getCachedData: (_key: string, factory: () => unknown) => factory(),
 }));
 // inviteRepository/cacheRepository for the handler + FabFile.. for inviteManager's load.
-vi.mock('@bike4mind/database', () => ({
-  inviteRepository: {},
-  cacheRepository: {},
-  FabFile: {},
-  Group: {},
-  Organization: {},
-  Session: {},
-  User: {},
-}));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ Organization: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
 vi.mock('@server/utils/cacheKeys', () => ({
   CacheKeys: {
     userInvites: (...args: unknown[]) => {

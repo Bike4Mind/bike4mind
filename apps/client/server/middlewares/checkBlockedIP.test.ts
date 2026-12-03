@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 
 // vitest.setup.ts passes the app surface through for every other suite.
 vi.unmock('./checkBlockedIP');
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/BlockedIPModel', () => ({
   blockedIPRepository: { isBlocked: h.isBlocked, listActiveAllScope: h.listActiveAllScope },
 }));
 vi.mock('@bike4mind/server-utils/utils/ip', () => ({ getClientIp: () => h.clientIp }));

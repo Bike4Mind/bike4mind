@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
+import { useSessionCapabilities } from '../../host/sessionCapabilities';
 import { hostForSession } from '../../host/sessionHost';
 import { CaretDownIcon } from '../icons';
 import { ToolCallList } from '../ToolCallList';
@@ -317,6 +318,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   const [actionsOpen, setActionsOpen] = useState(false);
   const [taskControlsState, setTaskControlsState] = useState<'unopened' | 'open' | 'closed'>('unopened');
   const taskControlsId = useId();
+  const capabilities = useSessionCapabilities(agent.id);
   useEffect(() => {
     setTaskControlsState('unopened');
   }, [agent.id]);
@@ -428,7 +430,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
           {loadError || actionError}
         </Typography>
       )}
-      {agent.workerTask && (
+      {agent.workerTask && capabilities.sessionActions && (
         <Box sx={{ flex: '0 1 auto !important', minHeight: 0, maxHeight: '40%', overflowY: 'auto' }}>
           <Button
             size="sm"

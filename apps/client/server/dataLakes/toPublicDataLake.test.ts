@@ -22,7 +22,7 @@ const dbLake = {
 
 describe('toPublicDataLake', () => {
   it('projects a DB lake onto the snake_case public shape with ISO timestamps', () => {
-    const resource = toPublicDataLake(dbLake, undefined, true);
+    const resource = toPublicDataLake(dbLake, undefined, true, { reason: 'owner' });
     expect(resource).toEqual({
       id: dbLake.id,
       name: 'Handbook',
@@ -39,15 +39,24 @@ describe('toPublicDataLake', () => {
       last_sync_at: '2026-01-02T03:04:05.000Z',
       created_at: '2026-01-01T00:00:00.000Z',
       updated_at: '2026-01-03T00:00:00.000Z',
+      access_reason: 'owner',
     });
     expect(DataLakeResourceSchema.safeParse(resource).success).toBe(true);
   });
 
   it('never leaks a field outside the public shape, even from a full editor document', () => {
     const editorDoc = { ...dbLake, systemPrompt: 'secret', requiredUserTag: 'vip', createdByUserId: 'u1' };
-    const resource = toPublicDataLake(editorDoc, undefined, false);
+    const resource = toPublicDataLake(editorDoc, undefined, false, { reason: 'public', isFollowed: false });
     expect(Object.keys(resource).sort()).toEqual(Object.keys(DataLakeResourceSchema.shape).sort());
     expect(JSON.stringify(resource)).not.toContain('secret');
+  });
+
+  it('carries is_followed only when the caller passes it', () => {
+    expect(toPublicDataLake(dbLake, undefined, false, { reason: 'followed', isFollowed: true })).toMatchObject({
+      access_reason: 'followed',
+      is_followed: true,
+    });
+    expect(toPublicDataLake(dbLake, undefined, false, { reason: 'public' })).not.toHaveProperty('is_followed');
   });
 
   it('returns a stored tag verbatim, even one that predates the lake organization', () => {
@@ -57,7 +66,8 @@ describe('toPublicDataLake', () => {
         datalakeTag: 'datalake:handbook',
       },
       undefined,
-      false
+      false,
+      { reason: 'public' }
     );
     expect(resource.datalake_tag).toBe('datalake:handbook');
   });
@@ -66,7 +76,8 @@ describe('toPublicDataLake', () => {
     const resource = toPublicDataLake(
       { id: dbLake.id, name: 'Bare', slug: 'bare', datalakeTag: 'datalake:bare' },
       undefined,
-      false
+      false,
+      { reason: 'public' }
     );
     expect(resource).toMatchObject({
       description: null,
@@ -89,7 +100,8 @@ describe('toPublicDataLake', () => {
         createdAt: '2026-01-01T00:00:00.000Z' as unknown as Date,
       },
       undefined,
-      false
+      false,
+      { reason: 'public' }
     );
     expect(resource.created_at).toBe('2026-01-01T00:00:00.000Z');
   });
@@ -105,7 +117,8 @@ describe('toPublicDataLake', () => {
         updatedAt: new Date(),
       },
       { fileCount: 12, totalSizeBytes: 999 },
-      true
+      true,
+      { reason: 'public' }
     );
     expect(resource).toMatchObject({
       datalake_tag: registryLake.datalakeTag,

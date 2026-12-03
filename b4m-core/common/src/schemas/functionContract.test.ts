@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FUNCTION_CONTRACT_LIMITS,
+  MAX_CONTRACT_DEPTH,
   compareFunctionOutput,
   hasFunctionEntryPoint,
   parseFunctionContract,
@@ -275,12 +276,45 @@ describe('parseFunctionContract', () => {
     expect(problemsOf(contract)).toEqual([]);
   });
 
-  it('reports nesting too deep to serialize as too deep, not as invalid JSON', () => {
-    let deep = '1';
-    for (let i = 0; i < 5000; i++) deep = `{"a":${deep}}`;
+  // Builds an object nested `levels` deep iteratively, so the helper itself is stack-safe.
+  const nestedValue = (levels: number): unknown => {
+    let value: unknown = 1;
+    for (let i = 0; i < levels; i++) value = { a: value };
+    return value;
+  };
+  const withDescriptionDepth = (levels: number) => {
     const contract = sampleContract();
-    inputProperties(contract).span.description = JSON.parse(deep);
-    expect(problemsOf(contract)).toEqual([{ path: '', message: 'FUNCTION is nested too deeply to read' }]);
+    inputProperties(contract).span.description = nestedValue(levels);
+    return contract;
+  };
+  const tooDeep = [{ path: '', message: 'FUNCTION is nested too deeply to read' }];
+
+  it('does not flag nesting at the depth limit as too deep', () => {
+    // contract > inputs > properties > span > description already takes 4 levels.
+    expect(problemsOf(withDescriptionDepth(MAX_CONTRACT_DEPTH - 4))).not.toEqual(tooDeep);
+  });
+
+  it('flags nesting one level past the depth limit as too deep', () => {
+    expect(problemsOf(withDescriptionDepth(MAX_CONTRACT_DEPTH - 3))).toEqual(tooDeep);
+  });
+
+  it('reports very deep nesting as too deep on every host', () => {
+    expect(problemsOf(withDescriptionDepth(100000))).toEqual(tooDeep);
+  });
+
+  it('walks nodes shared by many paths once, so a branching chain cannot stall the depth check', () => {
+    // 2^40 paths over 40 distinct nodes, with the over-deep branch last so the whole shared chain is walked first.
+    let shared: unknown = 1;
+    for (let i = 0; i < 40; i++) shared = { a: shared, b: shared };
+    const contract = sampleContract();
+    inputProperties(contract).span.description = { a: shared, b: nestedValue(MAX_CONTRACT_DEPTH + 1) };
+    expect(problemsOf(contract)).toEqual(tooDeep);
+  });
+
+  it('still reports a cyclic contract as not valid JSON', () => {
+    const contract = sampleContract() as Record<string, unknown>;
+    contract.self = contract;
+    expect(problemsOf(contract)).toEqual([{ path: '', message: 'FUNCTION is not valid JSON' }]);
   });
 
   it('returns every problem together', () => {

@@ -4,6 +4,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ModelInfo } from '@bike4mind/common';
 import type { RapidReplyTestResult } from './RapidReplyTestPanel';
+import { useUser } from '@client/app/contexts/UserContext';
 
 // Read at render time, so a test can set what the last run returned or how it failed.
 let lastResult: RapidReplyTestResult | undefined;
@@ -76,13 +77,38 @@ const fullResult: RapidReplyTestResult = {
   recommendations: ['Configuration looks good!'],
 };
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
+
 beforeEach(() => {
+  signIn({ isAdmin: true });
   lastResult = undefined;
   runError = null;
   mocks.mutateAsync.mockReset().mockResolvedValue({ success: true });
 });
 
 describe('RapidReplyTestPanel', () => {
+  it('keeps Run test disabled for a support reader once a model is picked', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    renderPanel();
+    pickModel('Main A');
+
+    expect(screen.getByTestId('rapid-reply-run-test-btn')).toBeDisabled();
+    expect(screen.getByTestId('admin-missing-permission-action')).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('settings:manage')
+    );
+  });
+
+  it('enables Run test for a delegate holding settings:manage', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    renderPanel();
+    pickModel('Main A');
+
+    expect(screen.getByTestId('rapid-reply-run-test-btn')).not.toBeDisabled();
+  });
+
   it('keeps Run test disabled, with the reason beside it, until a model is picked', () => {
     renderPanel();
 
@@ -249,5 +275,4 @@ describe('RapidReplyTestPanel', () => {
     expect(screen.getByText('Rapid reply TTFVT')).toBeTruthy();
     expect(screen.getByText('320 ms')).toBeTruthy();
   });
-
 });

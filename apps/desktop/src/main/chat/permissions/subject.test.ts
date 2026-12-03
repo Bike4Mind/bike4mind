@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalPrompt } from '../tools/types';
-import { everySessionRules, permissionSubject } from './subject';
+import { everySessionRules, permissionSubject, projectRules } from './subject';
 import { scanShell } from '../tools/shellScan';
 import { compileRule, parseRule, PermissionRuleSet } from './rules';
 
@@ -237,5 +237,99 @@ describe('everySessionRules', () => {
     ]);
     expect(rulesFor('web_fetch', { url: 'https://x.test/a' }, { detail: '', key: 'k' })).toEqual(['WebFetch']);
     expect(rulesFor('web_fetch', { url: 'not a url' }, { detail: '', key: 'k' })).toEqual(['WebFetch']);
+  });
+});
+
+describe('projectRules, as offered and as matched once saved', () => {
+  async function scannedSubject(command: string) {
+    const scan = await scanShell(command, place.workingDirectory, place.roots);
+    if (!scan) throw new Error(`Expected ${command} to parse`);
+    const prompt = shellPrompt(
+      scan.commands.map(entry => ({ ...entry, pattern: entry.always })),
+      scan.directories
+    );
+    return { prompt, subject: permissionSubject({ name: 'bash_execute', input: { command } }, prompt, place) };
+  }
+
+  async function offered(command: string): Promise<string[]> {
+    const { prompt, subject } = await scannedSubject(command);
+    return projectRules(everySessionRules(subject, prompt), subject);
+  }
+
+  function ruleSet(rules: readonly string[]): PermissionRuleSet {
+    return new PermissionRuleSet(
+      rules.map(text => {
+        const parsed = parseRule(text, { native: true });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        const compiled = compileRule(
+          parsed.rule,
+          'allow',
+          { id: 'project', label: 'Project' },
+          { home: '/home/test', root: place.workingDirectory, cwd: place.workingDirectory }
+        );
+        if (!compiled) throw new Error(`Expected ${text} to compile`);
+        return compiled;
+      })
+    );
+  }
+
+  async function allows(rules: readonly string[], command: string): Promise<boolean> {
+    const { subject } = await scannedSubject(command);
+    return ruleSet(rules).evaluate(subject).decision === 'allow';
+  }
+
+  it.each([
+    ['npm run build', 'Bash(npm run build:*)', 'npm run build -- --watch', 'npm run deploy'],
+    ['cargo test --lib', 'Bash(cargo test:*)', 'cargo test -p core', 'cargo build'],
+    ['ls -la src', 'Bash(ls:*)', 'ls docs', 'rm -rf src'],
+  ])('offers %s as %s, which matches the same sub-command and not a sibling', async (asked, rule, same, sibling) => {
+    expect(await offered(asked)).toEqual([rule]);
+    expect(await allows([rule], asked)).toBe(true);
+    expect(await allows([rule], same)).toBe(true);
+    expect(await allows([rule], sibling)).toBe(false);
+  });
+
+  it('offers one rule per sub-command, and the saved set covers a chain only when it covers every part', async () => {
+    const rules = await offered('mkdir -p out && touch out/a');
+    expect(rules).toEqual(['Bash(mkdir:*)', 'Bash(touch:*)']);
+    expect(await allows(rules, 'mkdir -p dist && touch dist/b')).toBe(true);
+    expect(await allows(rules, 'mkdir -p dist && rm dist/b')).toBe(false);
+  });
+
+  it('offers nothing when any part only an exact rule could name', async () => {
+    expect(await offered('docker compose up -d')).toEqual([]);
+    expect(await offered('ls && curl -s http://localhost:3000')).toEqual([]);
+  });
+
+  it.each([
+    'echo $(cat .env)',
+    'cat <(ls)',
+    'ls `pwd`',
+    'echo `date`',
+    'tee >(cat) < a.txt',
+    'echo $((1 + 2))',
+    'bash -c "ls"',
+    'sh -c "git status"',
+    'eval ls',
+    'xargs rm < list.txt',
+  ])('offers nothing for a substitution or a wrapped command: %s', async command => {
+    expect(await offered(command)).toEqual([]);
+  });
+
+  it('offers nothing on a hard-floor ask, even for a command a prefix could name', async () => {
+    const { prompt, subject } = await scannedSubject('ls -la src');
+    const floored: ApprovalPrompt = {
+      ...prompt,
+      reasons: ['Reaches a protected location.'],
+      reasonCodes: ['protected-location'],
+      stopCodes: { auto: ['protected-location'], full: ['protected-location'] },
+    };
+    expect(projectRules(everySessionRules(subject, prompt), subject)).toEqual(['Bash(ls:*)']);
+    expect(projectRules(everySessionRules(subject, floored), subject)).toEqual([]);
+  });
+
+  it('offers nothing for an irreversible call', async () => {
+    const { prompt, subject } = await scannedSubject('ls -la src');
+    expect(projectRules(everySessionRules(subject, { ...prompt, irreversible: true }), subject)).toEqual([]);
   });
 });

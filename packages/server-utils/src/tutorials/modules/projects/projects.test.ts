@@ -47,6 +47,15 @@ describe('the projects tutorial', () => {
     }
   });
 
+  // These steps ask the user to open a dialog over their anchor; the card docks clear of the button that finishes it.
+  it("keeps the card off the button of each dialog a step opens, as the dialog's own step does", () => {
+    const avoidOf = (id: string) => PROJECTS_STEPS.find(step => step.id === id)?.avoid;
+    expect(avoidOf('projects-files-tab')).toBe('[data-testid="file-browser-add-files-btn"]');
+    expect(avoidOf('projects-files-tab')).toBe(avoidOf('projects-pick-file'));
+    expect(avoidOf('projects-notebooks-tab')).toBe('[data-testid="generic-add-items-submit-btn"]');
+    expect(avoidOf('projects-notebooks-tab')).toBe(avoidOf('projects-pick-notebook'));
+  });
+
   it('keeps inviting teammates out of the required steps', () => {
     for (const step of PROJECTS_STEPS.slice(0, -1)) expect(step.body, step.id).not.toMatch(/invite|Members/i);
   });

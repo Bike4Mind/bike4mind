@@ -1,6 +1,6 @@
 import { handler as runCloudScan } from '@bike4mind/server-utils/security/cloudScan';
+import { scanFindingsQueueUrl } from '@bike4mind/server-utils/security/scanFindingsQueue';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
 
 const sqsClient = new SQSClient({});
@@ -13,9 +13,14 @@ export const handler = async (event?: { trigger?: string }): Promise<void> => {
   if (findings.length === 0) return;
 
   try {
+    const queueUrl = scanFindingsQueueUrl();
+    if (!queueUrl) {
+      Logger.debug('No scan findings queue; Cloud findings not published', { stage: snapshot.stage });
+      return;
+    }
     await sqsClient.send(
       new SendMessageCommand({
-        QueueUrl: Resource.secopsTriageQueue.url,
+        QueueUrl: queueUrl,
         MessageBody: JSON.stringify({
           stage: snapshot.stage,
           scanSource: 'cloud',
@@ -33,12 +38,12 @@ export const handler = async (event?: { trigger?: string }): Promise<void> => {
         }),
       })
     );
-    Logger.info('SecOps Triage: published Cloud findings to SQS', {
+    Logger.info('Published Cloud findings to the scan findings queue', {
       stage: snapshot.stage,
       findingCount: findings.length,
     });
   } catch (error) {
-    Logger.error('SecOps Triage: failed to publish Cloud findings to SQS (non-fatal)', {
+    Logger.error('Failed to publish Cloud findings to the scan findings queue (non-fatal)', {
       error: error instanceof Error ? error.message : String(error),
     });
   }

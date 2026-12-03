@@ -11,8 +11,11 @@ import {
   isOrgMember,
   isSpaceManager,
   isSpaceMember,
+  ForbiddenError,
+  NotFoundError,
+  secureParameters,
+  UnprocessableEntityError,
 } from '@bike4mind/common';
-import { ForbiddenError, NotFoundError, secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
 import { assertCanManageOrgGroups } from '../organizationService/groupMembership';
 import { z } from 'zod';
 

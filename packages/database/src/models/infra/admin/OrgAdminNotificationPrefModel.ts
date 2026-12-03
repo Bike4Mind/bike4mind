@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   IOrgAdminNotificationPrefDocument,
@@ -6,8 +7,9 @@ import type {
 } from '@bike4mind/common';
 import { ORG_ALERT_KINDS } from '@bike4mind/common';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { lockLiveOrgAlertUser, orgAlertOrganizationIdSchema } from '../../../utils/orgAlertUsers';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 
 const ModelName = 'OrgAdminNotificationPref';
 
@@ -74,7 +76,8 @@ class OrgAdminNotificationPrefRepository
     kinds: OrgAlertKindPrefs
   ): Promise<IOrgAdminNotificationPrefDocument | null> {
     const canonicalId = orgAlertOrganizationIdSchema.parse(organizationId);
-    await this.prefModel.init();
+    // Racing first upserts rely on the unique index to leave one row per member.
+    await assertUniqueIndexes(this.prefModel, [{ organizationId: 1, userId: 1 }]);
     return withTransaction(async session => {
       const canonicalUserId = await lockLiveOrgAlertUser(userId, session);
       if (!canonicalUserId) throw new NotFoundError('Account unavailable');

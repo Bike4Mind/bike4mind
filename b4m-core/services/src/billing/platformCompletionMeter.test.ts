@@ -21,7 +21,7 @@ const model: ModelInfo = {
   pricing: { 100000: { input: 1e-6, output: 2e-6 } },
 };
 const messages = [{ role: 'user' as const, content: 'assess' }];
-function harness(operation: 'secops_triage' | 'sre_diagnosis' = 'secops_triage') {
+function harness(operation: 'image_prompt_resolution' | 'sre_diagnosis' = 'image_prompt_resolution') {
   const attempts = new Map<string, IPlatformAttempt>();
   const accounting = {
     diagnostics: vi.fn(async () => ({ attempts: [...attempts.values()], total: attempts.size, byState: {} })),
@@ -64,9 +64,9 @@ afterEach(() => vi.useRealTimers());
 
 describe('semantic platform completion metering', () => {
   it.each([
-    ['execution', 'secops_triage', 'finding:abc'],
+    ['execution', 'image_prompt_resolution', 'resolve:first'],
     ['image-execution', 'image_prompt_resolution', 'resolve'],
-    ['unicode-identity', 'sre_diagnosis', 'health'],
+    ['unicode-identity', 'sre_diagnosis', 'resolve:second'],
   ] as const)('keeps the pure identity helper byte-identical for %s/%s/%s', (executionId, operation, key) => {
     expect(createPlatformProviderCallId({ executionId, operation }, key)).toBe(
       createHash('sha256')
@@ -75,20 +75,22 @@ describe('semantic platform completion metering', () => {
     );
   });
 
-  it('keeps finding and health identities stable when unrelated work changes their order', async () => {
+  it('keeps semantic call identities stable when unrelated work changes their order', async () => {
     const first = harness();
-    await first.meter.complete(first.backend, model, messages, {}, first.onText, 'finding:abc');
-    await first.meter.complete(first.backend, model, messages, {}, first.onText, 'health');
+    await first.meter.complete(first.backend, model, messages, {}, first.onText, 'resolve:first');
+    await first.meter.complete(first.backend, model, messages, {}, first.onText, 'resolve:second');
     const second = harness();
-    await second.meter.complete(second.backend, model, messages, {}, second.onText, 'health');
-    await second.meter.complete(second.backend, model, messages, {}, second.onText, 'finding:abc');
+    await second.meter.complete(second.backend, model, messages, {}, second.onText, 'resolve:second');
+    await second.meter.complete(second.backend, model, messages, {}, second.onText, 'resolve:first');
     const firstIds = first.accounting.register.mock.calls.map(([input]) => input.providerCallId);
     const secondIds = second.accounting.register.mock.calls.map(([input]) => input.providerCallId);
     expect(firstIds).toEqual([...secondIds].reverse());
     expect(new Set(firstIds).size).toBe(2);
-    expect(firstIds[0]).toBe(createHash('sha256').update('execution:secops_triage:finding:abc').digest('hex'));
+    expect(firstIds[0]).toBe(
+      createHash('sha256').update('execution:image_prompt_resolution:resolve:first').digest('hex')
+    );
     expect(first.accounting.settle.mock.calls[0][1]).toMatchObject({
-      attribution: expect.objectContaining({ operation: 'secops_triage' }),
+      attribution: expect.objectContaining({ operation: 'image_prompt_resolution' }),
       source: 'system',
       keySource: 'platform',
       providerInputTokens: 100,
@@ -99,13 +101,13 @@ describe('semantic platform completion metering', () => {
 
   it('refuses replacement inference for the same paid semantic call after restart', async () => {
     const h = harness();
-    await h.meter.complete(h.backend, model, messages, {}, h.onText, 'finding:abc');
+    await h.meter.complete(h.backend, model, messages, {}, h.onText, 'resolve:first');
     const restarted = new PlatformCompletionMeter(h.context);
-    await expect(restarted.complete(h.backend, model, messages, {}, h.onText, 'finding:abc')).rejects.toMatchObject({
+    await expect(restarted.complete(h.backend, model, messages, {}, h.onText, 'resolve:first')).rejects.toMatchObject({
       reason: 'admission_refused',
     });
     expect(h.complete).toHaveBeenCalledOnce();
-    await restarted.complete(h.backend, model, messages, {}, h.onText, 'health');
+    await restarted.complete(h.backend, model, messages, {}, h.onText, 'resolve:second');
     expect(h.complete).toHaveBeenCalledTimes(2);
   });
 
@@ -114,7 +116,7 @@ describe('semantic platform completion metering', () => {
     async phase => {
       const h = harness();
       h.accounting[phase].mockRejectedValueOnce(new Error('database unavailable'));
-      await expect(h.meter.complete(h.backend, model, messages, {}, h.onText, 'finding:abc')).rejects.toMatchObject({
+      await expect(h.meter.complete(h.backend, model, messages, {}, h.onText, 'resolve:first')).rejects.toMatchObject({
         reason: 'admission_failed',
       });
       expect(h.complete).not.toHaveBeenCalled();
@@ -124,7 +126,7 @@ describe('semantic platform completion metering', () => {
   it('identifies a rejected atomic dispatch claim as a refusal without a paid send', async () => {
     const h = harness();
     h.accounting.claimDispatch.mockResolvedValueOnce(false);
-    await expect(h.meter.complete(h.backend, model, messages, {}, h.onText, 'finding:abc')).rejects.toMatchObject({
+    await expect(h.meter.complete(h.backend, model, messages, {}, h.onText, 'resolve:first')).rejects.toMatchObject({
       reason: 'admission_refused',
     });
     expect(h.complete).not.toHaveBeenCalled();
@@ -142,18 +144,18 @@ describe('semantic platform completion metering', () => {
   it('rejects unaudited provider routes before durable admission', async () => {
     const h = harness();
     await expect(
-      h.meter.complete(h.backend, { ...model, backend: ModelBackend.Bedrock }, messages, {}, h.onText, 'health')
+      h.meter.complete(h.backend, { ...model, backend: ModelBackend.Bedrock }, messages, {}, h.onText, 'resolve:second')
     ).rejects.toMatchObject({ reason: 'unsupported_provider' });
     expect(h.accounting.register).not.toHaveBeenCalled();
     expect(h.complete).not.toHaveBeenCalled();
   });
 
   it('separates the same semantic key across explicit operations', async () => {
-    const secops = harness();
+    const image = harness();
     const sre = harness('sre_diagnosis');
-    await secops.meter.complete(secops.backend, model, messages, {}, secops.onText, 'health');
-    await sre.meter.complete(sre.backend, model, messages, {}, sre.onText, 'health');
-    expect(secops.accounting.register.mock.calls[0][0].providerCallId).not.toBe(
+    await image.meter.complete(image.backend, model, messages, {}, image.onText, 'resolve:second');
+    await sre.meter.complete(sre.backend, model, messages, {}, sre.onText, 'resolve:second');
+    expect(image.accounting.register.mock.calls[0][0].providerCallId).not.toBe(
       sre.accounting.register.mock.calls[0][0].providerCallId
     );
   });
@@ -173,7 +175,7 @@ describe('semantic platform completion metering', () => {
     expect(error.message).toBe('SRE accounting requires durable recovery');
   });
 
-  it('does not mislabel SecOps as SRE through the compatibility wrapper', async () => {
+  it('does not mislabel image resolver as SRE through the compatibility wrapper', async () => {
     const h = harness();
     await expect(
       new SreCompletionMeter(h.context).complete(h.backend, model, messages, {}, h.onText)
@@ -183,7 +185,7 @@ describe('semantic platform completion metering', () => {
     expect(h.complete).not.toHaveBeenCalled();
   });
 
-  it('keeps measured SecOps usage frozen and awaited before returning', async () => {
+  it('keeps measured image resolver usage frozen and awaited before returning', async () => {
     const h = harness();
     const frozenModel = structuredClone(model);
     const settled = Promise.withResolvers<void>();
@@ -194,7 +196,7 @@ describe('semantic platform completion metering', () => {
       await callback(['result'], { inputTokens: 100, outputTokens: 20 });
     });
     const done = vi.fn();
-    const pending = h.meter.complete(h.backend, frozenModel, messages, {}, h.onText, 'health').then(done);
+    const pending = h.meter.complete(h.backend, frozenModel, messages, {}, h.onText, 'resolve:second').then(done);
     await vi.waitFor(() => expect(h.accounting.settle).toHaveBeenCalledOnce());
     expect(h.accounting.settle.mock.calls[0][1].costUsd).toBeCloseTo(0.00014, 12);
     expect(done).not.toHaveBeenCalled();

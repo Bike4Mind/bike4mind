@@ -17,6 +17,7 @@ const {
   mockRecordLakeAccessEvent,
   mockCountTokens,
   mockFindMembershipOrgIds,
+  mockFollowedLakeIds,
 } = vi.hoisted(() => ({
   mockResolveScope: vi.fn(),
   mockSemanticSearch: vi.fn(),
@@ -36,6 +37,11 @@ const {
   // Cases that care about the org rung set this explicitly - and the suite's beforeEach restores it,
   // since vi.clearAllMocks() drops recorded calls but keeps whatever implementation was last set.
   mockFindMembershipOrgIds: vi.fn(async () => [] as string[]),
+  mockFollowedLakeIds: vi.fn(async (): Promise<string[] | undefined> => undefined),
+}));
+
+vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({
+  resolveCallerFollowedLakeIds: mockFollowedLakeIds,
 }));
 
 // Only the middleware chain and the seams below are mocked; @bike4mind/common stays real so
@@ -115,6 +121,13 @@ vi.mock('@bike4mind/services', async () => ({
   }))),
   dataLakeService: {
     semanticDataLakeSearch: mockSemanticSearch,
+    // Real: which lakes the follow filter keeps is what the follow cases below check.
+    sessionNamesALake: (
+      await import('../../../../../../b4m-core/services/src/dataLakeService/narrowLakeAccessToSession')
+    ).sessionNamesALake,
+    dropUnfollowedPublic: (
+      await import('../../../../../../b4m-core/services/src/dataLakeService/narrowLakeAccessToSession')
+    ).dropUnfollowedPublic,
     describeEmbeddingMismatch: (
       await import('../../../../../../b4m-core/services/src/dataLakeService/embeddingMismatch')
     ).describeEmbeddingMismatch,
@@ -447,6 +460,82 @@ describe('POST /api/data-lakes/semantic-search lake scoping', () => {
     expect(searchParams().lakeMemberships).toEqual([]);
   });
 
+  describe('unfollowed public lakes', () => {
+    const PUBLIC_LAKE = {
+      ...DYNAMIC_SCOPE.lakes[0],
+      id: 'lake-pub',
+      slug: 'pub',
+      datalakeTag: 'datalake:pub',
+      fileTagPrefix: 'pub:',
+      membership: { ...ACME_MEMBERSHIP, datalakeTag: 'datalake:pub', fileTagPrefix: 'pub:' },
+      publicOnlyReach: true as const,
+    };
+    const WITH_PUBLIC = {
+      ...DYNAMIC_SCOPE,
+      dataLakeTags: [...DYNAMIC_SCOPE.dataLakeTags, 'datalake:pub'],
+      scopedTagPrefixes: [...DYNAMIC_SCOPE.scopedTagPrefixes, 'pub:'],
+      lakes: [...DYNAMIC_SCOPE.lakes, PUBLIC_LAKE],
+    };
+    afterEach(() => mockFollowedLakeIds.mockResolvedValue(undefined));
+
+    it('searches no unfollowed public lake when the request names no lake', async () => {
+      mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+      mockFollowedLakeIds.mockResolvedValue([]);
+      await handler(makeReq({ query: 'onboarding' }), makeRes());
+      expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+    });
+
+    it('searches a followed public lake, and every lake when the follow gate is off', async () => {
+      mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+      mockFollowedLakeIds.mockResolvedValue(['lake-pub']);
+      await handler(makeReq({ query: 'onboarding' }), makeRes());
+      expect(searchParams().dataLakeTags).toContain('datalake:pub');
+
+      mockSemanticSearch.mockClear();
+      mockFollowedLakeIds.mockResolvedValue(undefined);
+      await handler(makeReq({ query: 'onboarding' }), makeRes());
+      expect(searchParams().dataLakeTags).toContain('datalake:pub');
+    });
+
+    it('keeps an unfollowed public lake the request names by tag', async () => {
+      mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+      mockFollowedLakeIds.mockResolvedValue([]);
+      await handler(makeReq({ query: 'onboarding', tags: ['datalake:pub'] }), makeRes());
+      expect(searchParams().dataLakeTags).toContain('datalake:pub');
+    });
+    describe('API-key caller', () => {
+      const KEY = { keyId: 'key-1', scopes: ['datalake:query'] };
+
+      it('keeps an unfollowed public lake by default', async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toContain('datalake:pub');
+      });
+
+      it("drops it with public_lakes: 'followed'", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'followed' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it("ignores public_lakes: 'all' from a browser caller", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'all' }), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it('rejects an unknown value', async () => {
+        const res = makeRes();
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'some' }, undefined, KEY), res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(mockSemanticSearch).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   it('hands the live request to the scope resolver, preserving its entitlement memo', async () => {
     const req = makeReq({ query: 'onboarding' });
 
@@ -479,7 +568,7 @@ describe('POST /api/data-lakes/semantic-search lake scoping', () => {
   });
 
   it('returns an empty payload with no embedding spend when no lakes are accessible', async () => {
-    mockResolveScope.mockResolvedValue({ dataLakeTags: [], dataLakeTagPrefixes: [], scopedTagPrefixes: [] });
+    mockResolveScope.mockResolvedValue({ dataLakeTags: [], dataLakeTagPrefixes: [], scopedTagPrefixes: [], lakes: [] });
     const res = makeRes();
 
     await handler(makeReq({ query: 'onboarding' }), res);
@@ -1021,7 +1110,7 @@ describe('POST /api/data-lakes/semantic-search mixed-model payload shape', () =>
   });
 
   it('empty-scope short-circuit still carries the new fields at their zero state', async () => {
-    mockResolveScope.mockResolvedValue({ dataLakeTags: [], dataLakeTagPrefixes: [], scopedTagPrefixes: [] });
+    mockResolveScope.mockResolvedValue({ dataLakeTags: [], dataLakeTagPrefixes: [], scopedTagPrefixes: [], lakes: [] });
     const res = makeRes();
 
     await handler(makeReq({ query: 'onboarding' }), res);

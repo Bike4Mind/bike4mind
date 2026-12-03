@@ -128,6 +128,7 @@ function CoreTutorialHostInner() {
         stepId: picked.step.id,
         version: tutorial.version,
         revision: tutorial.revision,
+        settledQuestIds: entry.settledQuestIds,
       });
       if (picked.earlier) toast(LANDED_EARLIER_NOTICE);
       return;

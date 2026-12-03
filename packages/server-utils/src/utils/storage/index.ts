@@ -1,4 +1,4 @@
-import { S3Storage } from '@bike4mind/fab-pipeline';
+import { S3Storage } from '@bike4mind/fab-pipeline/storage';
 import { Resource } from 'sst';
 
 let _filesStorage: S3Storage | undefined;

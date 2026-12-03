@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ scan: vi.fn(), send: vi.fn(), error: vi.fn() }));
+const h = vi.hoisted(() => ({ scan: vi.fn(), send: vi.fn(), error: vi.fn(), queueUrl: vi.fn() }));
 vi.mock('@bike4mind/server-utils/security/cloudScan', () => ({ handler: h.scan }));
-vi.mock('sst', () => ({ Resource: { secopsTriageQueue: { url: 'triage-queue' } } }));
+vi.mock('@bike4mind/server-utils/security/scanFindingsQueue', () => ({ scanFindingsQueueUrl: h.queueUrl }));
 vi.mock('@aws-sdk/client-sqs', () => ({
   SQSClient: class {
     send = h.send;
@@ -11,7 +11,7 @@ vi.mock('@aws-sdk/client-sqs', () => ({
     constructor(public input: unknown) {}
   },
 }));
-vi.mock('@bike4mind/observability', () => ({ Logger: { info: vi.fn(), error: h.error } }));
+vi.mock('@bike4mind/observability', () => ({ Logger: { info: vi.fn(), debug: vi.fn(), error: h.error } }));
 
 import { handler } from './cloudScan';
 
@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.scan.mockResolvedValue({ id: 'snapshot-1', stage: 'dev', findings });
   h.send.mockResolvedValue({});
+  h.queueUrl.mockReturnValue('findings-queue');
 });
 
 describe('cloud scan worker', () => {
@@ -36,7 +37,7 @@ describe('cloud scan worker', () => {
     expect(h.scan).toHaveBeenCalledOnce();
     expect(h.send).toHaveBeenCalledOnce();
     const message = h.send.mock.calls[0][0].input;
-    expect(message.QueueUrl).toBe('triage-queue');
+    expect(message.QueueUrl).toBe('findings-queue');
     expect(JSON.parse(message.MessageBody)).toEqual({
       stage: 'dev',
       scanSource: 'cloud',
@@ -65,9 +66,26 @@ describe('cloud scan worker', () => {
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it('keeps triage publication best-effort', async () => {
+  it('keeps publication best-effort', async () => {
     h.send.mockRejectedValue(new Error('queue unavailable'));
     await expect(handler({ trigger: 'manual' })).resolves.toBeUndefined();
     expect(h.error).toHaveBeenCalledWith(expect.stringContaining('non-fatal'), { error: 'queue unavailable' });
+  });
+
+  it('skips the publish quietly when no scan findings queue is contributed', async () => {
+    h.queueUrl.mockReturnValue(undefined);
+    await expect(handler({ trigger: 'manual' })).resolves.toBeUndefined();
+    expect(h.scan).toHaveBeenCalledOnce();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.error).not.toHaveBeenCalled();
+  });
+
+  it('logs a queue that is registered but not linked, without failing the scan', async () => {
+    h.queueUrl.mockImplementation(() => {
+      throw new Error('Missing source queue URL');
+    });
+    await expect(handler({ trigger: 'manual' })).resolves.toBeUndefined();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.error).toHaveBeenCalledWith(expect.stringContaining('non-fatal'), { error: 'Missing source queue URL' });
   });
 });

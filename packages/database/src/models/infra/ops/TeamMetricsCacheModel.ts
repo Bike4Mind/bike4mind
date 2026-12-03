@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { IMongoDocument } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

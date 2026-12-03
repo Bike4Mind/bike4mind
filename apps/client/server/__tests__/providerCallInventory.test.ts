@@ -20,9 +20,8 @@ const debt = (source = raw): ProviderEntry[] =>
 
 const SRE_INDEX = 'b4m-core/services/src/sreAgentService/index.ts';
 const PLATFORM_METER = 'b4m-core/services/src/billing/platformCompletionMeter.ts';
-const SECOPS_SERVICE = 'apps/workers/src/services/secopsTriageService.ts';
 const repositoryRoot = new URL('../../../../', import.meta.url);
-const platformFiles = [SRE_INDEX, PLATFORM_METER, SECOPS_SERVICE];
+const platformFiles = [SRE_INDEX, PLATFORM_METER];
 const platformSources = () =>
   Object.fromEntries(platformFiles.map(file => [file, readFileSync(new URL(file, repositoryRoot), 'utf8')]));
 const platformEntries = () =>
@@ -82,13 +81,13 @@ describe('reviewed platform provider boundaries', () => {
     ).toEqual(expect.arrayContaining([expect.stringContaining('Meter is outside call owner')]));
   });
 
-  it('recognizes the shared settlement and owned SRE and SecOps wrappers without retaining their debt', () => {
+  it('recognizes the shared settlement and owned SRE wrapper without retaining their debt', () => {
     const entries = platformEntries();
     const scan = scanProviderSources(platformSources());
-    expect(scan.sites.map(site => site.kind).sort()).toEqual(['completion', 'factory', 'factory']);
-    expect(entries).toHaveLength(3);
+    expect(scan.sites.map(site => site.kind).sort()).toEqual(['completion', 'factory']);
+    expect(entries).toHaveLength(2);
     expect(entries.filter(entry => entry.classification === 'metered')).toHaveLength(2);
-    expect(entries.filter(entry => entry.classification === 'forwarded')).toHaveLength(1);
+    expect(entries.filter(entry => entry.classification === 'forwarded')).toHaveLength(0);
     expect(entries.some(entry => entry.classification === 'debt')).toBe(false);
     expect(validateProviderCatalog(scan, entries, [])).toEqual([]);
   });
@@ -121,27 +120,6 @@ describe('reviewed platform provider boundaries', () => {
       before: 'context.accounting.settle',
       after: 'context.other.settle',
       error: 'Missing boundary call',
-    },
-    {
-      name: 'removing the SecOps constructor',
-      file: SECOPS_SERVICE,
-      before: 'new PlatformCompletionMeter',
-      after: 'undefined',
-      error: 'Missing boundary call',
-    },
-    {
-      name: 'calling the SecOps constructor as an ordinary function',
-      file: SECOPS_SERVICE,
-      before: 'new PlatformCompletionMeter',
-      after: 'PlatformCompletionMeter',
-      error: 'Missing boundary call',
-    },
-    {
-      name: 'bypassing the SecOps wrapper',
-      file: SECOPS_SERVICE,
-      before: 'await meter.complete(',
-      after: 'await llmInit.llm.complete(',
-      error: 'Unclassified provider site',
     },
   ])('rejects $name', ({ file, before, after, error }) => {
     const sources = platformSources();

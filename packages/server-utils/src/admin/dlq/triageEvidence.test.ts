@@ -91,6 +91,18 @@ describe('privacy-safe triage evidence', () => {
       expect(evidence.fixVerification).toBe('unavailable');
       expect(evidence.issueDraft?.body).toContain(draft);
     });
+    it.each([
+      [undefined, undefined, 'unavailable', 'no fix PR is attached'],
+      [{ repository: 'o/r', pullNumber: 1 }, 'verified', 'verified', 'consumer runs a commit that contains it'],
+      [{ repository: 'o/r', pullNumber: 1 }, 'unverified', 'unverified', 'not merged into the commit'],
+      [{ repository: 'o/r', pullNumber: 1 }, undefined, 'unverified', 'not merged into the commit'],
+      [undefined, 'verified', 'unavailable', 'no fix PR is attached'],
+    ] as const)('fix PR %o reported %s is %s', (fixPr, fixVerification, expected, draft) => {
+      const evidence = buildDlqTriageEvidence({ ...base, failure: bug(failed), fixPr, fixVerification });
+      expect(evidence.fixVerification).toBe(expected);
+      expect(evidence.issueDraft?.body).toContain(draft);
+      expect(evidence.failureSignature).toMatch(/^[0-9a-f]{16}$/);
+    });
     it('never carries an unvalidated commit string', () => {
       const evidence = buildDlqTriageEvidence({
         ...base,

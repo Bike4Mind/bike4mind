@@ -1,5 +1,6 @@
 import { isOrgServiceAccount, type IUserDocument, type ProjectResource } from '@bike4mind/common';
-import { fabFileRepository, sessionRepository } from '@bike4mind/database';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { toPublicProject, type PublicProjectSource } from './toPublicProject';
 
 type ShareableRepository = {

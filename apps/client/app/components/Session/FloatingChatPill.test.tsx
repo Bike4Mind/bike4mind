@@ -1,9 +1,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { COOKIE_BANNER_HEIGHT_VAR } from '@client/app/utils/cookieBannerSpace';
 import FloatingChatPill from './FloatingChatPill';
 
 const theme = extendTheme({ ...getThemeConfig() });
@@ -30,6 +31,7 @@ describe('FloatingChatPill', () => {
     setSessionLayout({ floatingChatPillPosition: null });
   });
   afterEach(() => {
+    document.documentElement.style.removeProperty(COOKIE_BANNER_HEIGHT_VAR);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -110,5 +112,60 @@ describe('FloatingChatPill', () => {
     expect(pill.style.transform).toBe('translate(794px,658px)');
     expect(onExpand).not.toHaveBeenCalled();
     expect(useSessionLayout.getState().floatingChatPillPosition).toEqual({ x: 794, y: 658 });
+  });
+
+  describe('with the cookie bar showing', () => {
+    const showBar = (height: string) => document.documentElement.style.setProperty(COOKIE_BANNER_HEIGHT_VAR, height);
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(128);
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(37);
+      vi.stubGlobal('innerWidth', 1280);
+      vi.stubGlobal('innerHeight', 800);
+    });
+
+    it('starts above the bar', () => {
+      showBar('50px');
+      const { pill } = renderPill();
+      expect(pill.style.transform).toBe('translate(1132px,693px)');
+    });
+
+    it('lifts a saved position that sits under the bar', () => {
+      showBar('50px');
+      setSessionLayout({ floatingChatPillPosition: { x: 1131, y: 743 } });
+      const { pill } = renderPill();
+      expect(pill.style.transform).toBe('translate(1131px,713px)');
+    });
+
+    it('stops a drag to the bottom above the bar', () => {
+      showBar('50px');
+      const { pill } = renderPill();
+      dragPill(pill, 0, 2000);
+      expect(pill.style.transform).toBe('translate(1132px,713px)');
+    });
+
+    it('moves up when the bar appears after mount', async () => {
+      const { pill } = renderPill();
+      expect(pill.style.transform).toBe('translate(1132px,743px)');
+      showBar('50px');
+      await waitFor(() => expect(pill.style.transform).toBe('translate(1132px,713px)'));
+    });
+
+    it('widens the bound back when the bar goes away', async () => {
+      showBar('50px');
+      const { pill } = renderPill();
+      dragPill(pill, 0, 2000);
+      expect(pill.style.transform).toBe('translate(1132px,713px)');
+      document.documentElement.style.removeProperty(COOKIE_BANNER_HEIGHT_VAR);
+      await waitFor(() => {
+        dragPill(pill, 0, 2000);
+        expect(pill.style.transform).toBe('translate(1132px,763px)');
+      });
+    });
+
+    it('ignores a height that is not a number', () => {
+      showBar('auto');
+      const { pill } = renderPill();
+      expect(pill.style.transform).toBe('translate(1132px,743px)');
+    });
   });
 });

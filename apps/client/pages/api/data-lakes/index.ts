@@ -22,12 +22,15 @@ import {
   ForbiddenError,
   dataLakeConfigListResponseSchema,
   dataLakeResponseSchema,
+  type ManageableDataLakeConfig,
 } from '@bike4mind/common';
 import { Request } from 'express';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { respond } from '@server/utils/respond';
 import { resolveLakeListRetrievalScope } from '@server/dataLakes/resolveLakeListRetrievalScope';
 import { labelLakeRetrievability } from '@server/dataLakes/labelLakeRetrievability';
+import { labelLakeAccessReasons } from '@server/dataLakes/lakeAccessReason';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { assertLakePlanAllowed } from '@server/entitlements/lakePlanGate';
@@ -104,8 +107,15 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         : null,
     ]);
 
+    // Admins keep the unfiltered list and no reason label (the admin branch is "every lake").
+    let rows: ManageableDataLakeConfig[] = dataLakes;
+    if (!ctx.isAdmin) {
+      const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
+      rows = labelLakeAccessReasons(dataLakes, caller, followedLakeIds !== undefined);
+    }
+
     return respond(res, dataLakeConfigListResponseSchema, {
-      data: retrievalScope ? labelLakeRetrievability(dataLakes, retrievalScope) : dataLakes,
+      data: retrievalScope ? labelLakeRetrievability(rows, retrievalScope) : rows,
     });
   })
   // POST /api/data-lakes - create a new data lake

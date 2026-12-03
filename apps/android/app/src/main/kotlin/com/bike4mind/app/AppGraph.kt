@@ -78,6 +78,11 @@ import com.bike4mind.kit.push.PushRegistrationCoordinator
 import com.bike4mind.kit.push.PushTokenWire
 import com.bike4mind.kit.realtime.RealtimeConnection
 import com.bike4mind.kit.sessions.SessionsRepository
+import com.bike4mind.kit.studio.FileGenerationStore
+import com.bike4mind.kit.studio.GenerationTracker
+import com.bike4mind.kit.studio.StudioCreateController
+import com.bike4mind.kit.studio.StudioModelCatalog
+import com.bike4mind.kit.studio.StudioWire
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
@@ -218,14 +223,30 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
 
     fun lineage(fileId: String, scope: CoroutineScope) = LineageController(fileId, media, scope)
 
+    private val studio = StudioWire(environment, http)
+
+    // Generations outlive the Studio screen that started them, so they are followed from this scope.
+    private val studioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The Studio model lists for this account, kept for the session. */
+    private val studioModels = StudioModelCatalog(studio::models, { session.accessToken()?.let(AccountProfile::userId) })
+
+    /** What Studio is making; resumed when Studio opens, one store per server like the tokens. */
+    val generations = GenerationTracker(studio, FileGenerationStore(File(appContext.filesDir, "studio"), environment), studioScope)
+
+    fun studioCreate(scope: CoroutineScope) = StudioCreateController(studio, studioModels, generations, scope)
+
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see
      * this one's gallery, from memory or disk, and its calendar trigger must never write to the next account.
      */
     suspend fun onSessionEnded() {
+        val generationReset = generations.beginReset()
         BusyBlockSyncWorker.endSession(appContext, busyBlockSyncer::reset)
         capture.discardAll()
         mediaFirstPages.invalidate()
+        studioModels.invalidate()
+        generationReset.await()
         mediaImages.clear()
         withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
     }
@@ -329,6 +350,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     fun close() {
         agentRunMonitor.stopAll()
         agentRunScope.cancel()
+        studioScope.cancel()
         authHttp.close()
         http.close()
         storageHttp.close()

@@ -51,9 +51,7 @@ const rotateUserApiKey = vi.hoisted(() =>
 const selfRevoke = { id: 'key-1', name: 'k', keyPrefix: 'b4m_live_x', holderUserId: 'admin-user', didRevoke: true };
 const revokeUserApiKey = vi.hoisted(() => vi.fn());
 const resolveOwnedApiKey = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'key-1' }));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { rotateUserApiKey, revokeUserApiKey, resolveOwnedApiKey },
-}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ rotateUserApiKey, revokeUserApiKey, resolveOwnedApiKey }));
 
 const requireStepUp = vi.hoisted(() => vi.fn(async (_req?: unknown) => undefined));
 vi.mock('@server/auth/stepUp', () => ({ requireStepUp }));

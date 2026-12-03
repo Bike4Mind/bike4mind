@@ -40,7 +40,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/WsConnectTicketModel', () => ({
   wsConnectTicketRepository: { create: mockRefs.createTicket },
 }));
 

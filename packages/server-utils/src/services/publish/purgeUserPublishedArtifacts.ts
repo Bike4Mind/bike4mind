@@ -4,7 +4,7 @@ import {
   type PublishedArtifactSources,
   type PurgedPublishedArtifact,
   type PurgeOwnerPublishedArtifactsResult,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/content/purgeOwnerPublishedArtifacts';
 import { deletePublishThumbnails } from '../../utils/publishThumbnails';
 import { invalidatePublishCdnMany, toCacheTarget } from './invalidatePublishCdn';
 import type { MinimalLogger } from './minimalLogger';

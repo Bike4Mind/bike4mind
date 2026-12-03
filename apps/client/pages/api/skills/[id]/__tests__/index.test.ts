@@ -32,6 +32,12 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: async () => undefined },
   cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockRateLimit(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: async () => undefined },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockRateLimit(...a) },
+}));
 
 const mockWithdrawSkillListings = vi.fn();
 vi.mock('@bike4mind/server-utils/skillMarket/market', async importOriginal => ({
@@ -51,6 +57,9 @@ vi.mock('@server/skillMarket/classifySkill', () => ({
 // here is org-scoped, so findById is never reached, but the import must resolve.
 const mockOrgFindById = vi.fn().mockResolvedValue(null);
 vi.mock('@bike4mind/database/infra', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
 }));
 

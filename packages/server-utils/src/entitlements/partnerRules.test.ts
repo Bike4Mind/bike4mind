@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mockFindActiveRules = vi.fn();
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: {
     findActiveRules: (...a: any[]) => mockFindActiveRules(...a),
   },

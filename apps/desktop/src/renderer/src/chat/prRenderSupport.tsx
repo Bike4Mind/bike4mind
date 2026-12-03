@@ -94,7 +94,6 @@ export function renderSidebar(
         onToggleCollapsed={() => {}}
         onSelect={() => {}}
         onCreate={() => {}}
-        onOpenArtifacts={() => {}}
         onCreateInProject={() => {}}
         onCreateInSection={() => {}}
         onDelete={() => {}}

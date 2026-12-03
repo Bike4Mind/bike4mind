@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import {
   STRIPE_DISPUTE_ADMIN_RESOLVABLE,

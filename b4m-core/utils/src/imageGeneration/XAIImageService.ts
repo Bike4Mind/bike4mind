@@ -1,7 +1,7 @@
 import { AIImageService, AIImageGenerationOptions, ImageEditOptions, ImageEditResponse } from './AIImageService';
 import OpenAI from 'openai';
 import { Logger } from '@bike4mind/observability';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import { ImageModels } from '@bike4mind/common';
 import { ImageModerationBlockedError } from './imageGenerationErrors';
 

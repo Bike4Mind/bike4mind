@@ -1,4 +1,7 @@
-import { userLimitEventRepository, type RecordUserLimitEventInput } from '@bike4mind/database';
+import {
+  userLimitEventRepository,
+  type RecordUserLimitEventInput,
+} from '@bike4mind/database/models/billing/UserLimitEventModel';
 import { Logger } from '@bike4mind/observability';
 import { isModelRequiresSubscriptionError } from '@bike4mind/services/llm/modelAdmission';
 

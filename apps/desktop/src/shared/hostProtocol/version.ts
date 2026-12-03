@@ -49,6 +49,15 @@ export const KNOWN_HOST_CAPABILITIES = [
   // Since 1.6: the host sends client/* requests to a client that lists clientCapabilities, and
   // serves client/focus.
   'clientRequests',
+  // Since 1.6, gated by the capability alone (a 1.6 host without it never serves the method):
+  // usage/local and session/turnCursor.
+  'localUsage',
+  'turnCursor',
+  // The session/clearContext, session/compact, session/setPinned and task/action methods. A surface
+  // is gated by this capability alone, so it adds no minor; the next one is the first cutover's.
+  'sessionActions',
+  // skills/list and skills/setProjectTrusted, gated by the capability alone like sessionActions.
+  'skills',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

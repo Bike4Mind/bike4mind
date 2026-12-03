@@ -1,6 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { PublishedArtifact, Project } from '@bike4mind/database';
+import { Organization, PublishedArtifact, Project } from '@bike4mind/database';
 import {
   buildListVisibilityFilter,
   buildListQuery,
@@ -63,20 +63,24 @@ const handler = baseApi({
   // reopening Publish & Share on an answer lands on the live page instead of a blank form.
   const sourceMessageId = typeof req.query.sourceMessageId === 'string' ? req.query.sourceMessageId : undefined;
 
-  // `?mine=true` scopes to the caller's OWN artifacts - the set they can manage
-  // (PATCH/restore/delete are owner-only). Otherwise apply the visibility filter.
+  // `?mine=true` scopes to the caller's OWN artifacts. Otherwise apply the visibility filter.
   const mine = req.query.mine === 'true' || req.query.mine === '1';
 
   const scope: Record<string, unknown> = { deletedAt: null };
-  if (sourceArtifactId) {
+  if (sourceArtifactId || sourceMessageId || mine) {
     scope.ownerId = userId;
-    scope['source.artifactId'] = sourceArtifactId;
-  } else if (sourceMessageId) {
-    scope.ownerId = userId;
-    scope['source.kind'] = 'reply';
-    scope['source.messageId'] = sourceMessageId;
-  } else if (mine) {
-    scope.ownerId = userId;
+    if (sourceArtifactId) {
+      scope['source.artifactId'] = sourceArtifactId;
+    } else if (sourceMessageId) {
+      scope['source.kind'] = 'reply';
+      scope['source.messageId'] = sourceMessageId;
+    }
+    // Every owner-scoped lookup lists only pages the caller still holds: an org-tier page drops out
+    // once they leave its org (publicationControl.ownerHoldsPublication).
+    const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
+      .select('_id')
+      .lean<Array<{ _id: unknown }>>();
+    scope.$or = [{ tier: { $ne: 'organization' } }, { scopeId: { $in: orgs.map(org => String(org._id)) } }];
   } else {
     // Default visibility listing is the ONLY branch that consults project visibility, so
     // resolve the caller's accessible project ids here - the owner-scoped branches above

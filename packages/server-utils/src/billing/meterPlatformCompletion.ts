@@ -37,25 +37,17 @@ import {
 } from '@bike4mind/services';
 import type { Logger } from '@bike4mind/observability';
 import {
-  createModelAdmission as createSharedModelAdmission,
-  loadFreeTierAllowedModels,
-  loadModelConfigurations,
-  type ModelAdmission,
-  type ModelAdmissionInput,
-} from '@bike4mind/services/llm/modelAdmission';
-import {
   executedModelFields,
   loadShadowTierSettings,
   recordShadowTokenUsage,
   reserveShadowTokenBudget,
   resolveShadowModelInfo,
 } from '@bike4mind/services/llm/shadowTier';
-import { getSettingsMap, getSettingsValue, usdToCredits, usdToCreditsStochastic } from '@bike4mind/utils';
+import { usdToCredits, usdToCreditsStochastic } from '@bike4mind/utils';
 import { assertApiKeyOrgMembership } from './assertApiKeyOrgMembership';
 import { assertAiAccessAllowed } from '../auth/assertAiAccessAllowed';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
-import { recordPaidPlanRefusal } from './userLimitEvents';
-import { getUserEntitlements } from '../entitlements/index';
+import { createModelAdmission, isCreditsEnforced } from './modelAdmission';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
 import { reserveRequestCredits, resolveRequestBillingOrgId, type CreditReservation } from './reserveRequestCredits';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
@@ -66,66 +58,14 @@ import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFre
  * settleCompletion on success or reservation.refund() on a throw.
  */
 
+export { createModelAdmission, isCreditsEnforced };
+
 export type MeteredRequest = Parameters<typeof reserveRequestCredits>[0]['req'] & {
   apiKeyInfo?: { keyId?: string };
   headers: IncomingHttpHeaders;
   /** Captured source for asynchronous work whose original request is no longer available. */
   usageSource?: ApiKeyCompletionSource;
 };
-
-/**
- * Model admission for one user: delegates to the single implementation in
- * b4m-core/services/src/llm/modelAdmission.ts (shared with ChatCompletionInvoke, the fallback chain,
- * executeCompletion and the agent executor). Pass the resolved catalog so a disabled model, or an
- * unpriced text model while credits are enforced, is refused too. `systemModel` skips the per-user
- * picker access rules and the free-tier gate for a model the platform chose (the operations model, a fixed default).
- * `organizationId` applies that org's model policy; a system model skips it, since the org did not pick it.
- */
-export async function createModelAdmission(
-  user: IUserDocument,
-  models?: ModelInfo[],
-  systemModel = false,
-  opts: {
-    organizationId?: string | null;
-    getOrgModelBackend?: ModelAdmissionInput['getOrgModelBackend'];
-    /** Trusted parsed snapshot already loaded for this execution; explicit null is unrestricted. */
-    orgModelPolicy?: ReadOrgModelPolicy;
-  } = {}
-): Promise<ModelAdmission> {
-  const [configs, enforceCredits, freeTierAllowedModels, org] = await Promise.all([
-    systemModel ? [] : loadModelConfigurations(adminSettingsRepository),
-    isCreditsEnforced(),
-    systemModel ? undefined : loadFreeTierAllowedModels(adminSettingsRepository),
-    systemModel || opts.orgModelPolicy !== undefined || !opts.organizationId
-      ? null
-      : organizationRepository.findById(opts.organizationId),
-  ]);
-  const admission = createSharedModelAdmission({
-    user,
-    configs,
-    getEntitlements: () => getUserEntitlements(user),
-    models,
-    enforceCredits,
-    freeTierAllowedModels,
-    orgModelPolicy: systemModel
-      ? null
-      : opts.orgModelPolicy === undefined
-        ? readOrgModelPolicy(org?.modelPolicy)
-        : opts.orgModelPolicy,
-    getOrgModelBackend: opts.getOrgModelBackend,
-  });
-  return {
-    admits: (modelId, options) => admission.admits(modelId, options),
-    async assert(modelId, options) {
-      try {
-        await admission.assert(modelId, options);
-      } catch (error) {
-        await recordPaidPlanRefusal(user.id, modelId, error);
-        throw error;
-      }
-    },
-  };
-}
 
 /**
  * Worst-case cost of one call: the full maxTokens, since settlement clamps to the hold. With
@@ -155,14 +95,6 @@ export function completionRequestCeilingUsd(
     ? geminiThinkingOutputCap(modelInfo, maxTokens).maxOutputTokens
     : maxTokens;
   return completionCeilingUsd(modelInfo, messages, providerMaxTokens, false, tools);
-}
-
-export async function isCreditsEnforced(): Promise<boolean> {
-  const settings = await getSettingsMap(
-    { adminSettings: adminSettingsRepository },
-    { names: ['enforceCredits'], skipCache: true }
-  );
-  return Boolean(getSettingsValue('enforceCredits', settings));
 }
 
 function throttleUser(req: MeteredRequest) {

@@ -1,5 +1,4 @@
-import { IChatHistoryItemRepository, ISessionRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { IChatHistoryItemRepository, ISessionRepository, NotFoundError, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const deleteSessionMessageSchema = z.object({

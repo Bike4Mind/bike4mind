@@ -4,8 +4,10 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { Request } from 'express';
 import qs from 'qs';
-import { organizationRepository, userRepository } from '@bike4mind/database';
-import { organizationService } from '@bike4mind/services';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { search as searchOrganizations } from '@bike4mind/services/organizationService/search';
+import { create as createOrganization } from '@bike4mind/services/organizationService/create';
 import { toSafeOrganization, toSafeOrganizations } from '@bike4mind/common';
 import { ensureAdmin } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -23,7 +25,7 @@ const handler = baseApi()
       params.filters = { ...(params.filters ?? {}), userId: user.id };
     }
 
-    const result = await organizationService.search(user, params, {
+    const result = await searchOrganizations(user, params, {
       db: {
         organizations: organizationRepository,
       },
@@ -42,7 +44,7 @@ const handler = baseApi()
     // can't create an org and silently move their own spend onto an unfunded balance.
     ensureAdmin(req.user?.isAdmin);
 
-    const organization = await organizationService.create(
+    const organization = await createOrganization(
       req.user,
       {
         ...req.body,

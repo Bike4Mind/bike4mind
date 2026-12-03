@@ -413,6 +413,29 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     });
     expect((forged as any).questStartParams).not.toHaveProperty('visitId');
   });
+  // questStartParams is what invokeLambda hands dispatchQuest, so a field dropped here never reaches the worker.
+  it('carries the server-set publicLakeScope onto questStartParams, and never one from the body', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-1', promptMeta: {} });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    const invoke = makeInvoke();
+    await invoke.invoke({ body, userId: OWNER_ID, authOrigin: 'apiKey', apiKeyId: 'key1', publicLakeScope: 'all' });
+    const queued = JSON.parse(JSON.stringify((invoke as unknown as { questStartParams: unknown }).questStartParams));
+    expect(QuestStartBodySchema.parse(queued).publicLakeScope).toBe('all');
+
+    const browser = makeInvoke();
+    await browser.invoke({
+      body: { ...body, publicLakeScope: 'all' } as never,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+    expect((browser as unknown as { questStartParams: unknown }).questStartParams).not.toHaveProperty(
+      'publicLakeScope'
+    );
+  });
   // A retried turn is a new request: it names the visit it was retried in, not the first attempt's.
   it("carries the retry request's visitId when a quest is retried", async () => {
     mockedGetAvailableModels.mockResolvedValue([

@@ -173,6 +173,8 @@ export interface AdminModelRow {
   keyPresent: boolean;
   access: AdminModelAccess;
   price: AdminModelPrice | null;
+  /** Set when the build bills `price` as the peak rate and this share of it off-peak (ModelInfo.offPeak). */
+  offPeakMultiplier?: number;
   lifecycle: AdminModelLifecycle;
   /** The sooner of lifecycle.deprecationDate and lifecycle.retirementDate (YYYY-MM-DD); null when it has neither. */
   sunsetDate: string | null;
