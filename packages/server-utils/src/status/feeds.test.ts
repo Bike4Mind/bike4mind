@@ -6,6 +6,8 @@ import type { PublicIncidentDetail } from '@bike4mind/common/status';
 import { buildAtomFeed, buildFeedEntries, buildRssFeed, FEED_MAX_ENTRIES, type FeedInput } from './feeds';
 
 const policy = { linkHosts: ['docs.example.com'], supportEmail: null };
+const SITE = 'https://app.example.com/status';
+const link = (n: number) => `${SITE}/incidents/a${String(n).padStart(9, '0')}`;
 
 const detail = (
   n: number,
@@ -47,7 +49,7 @@ const input = (details: PublicIncidentDetail[], extra: Partial<FeedInput> = {}):
   siteUrl: 'https://app.example.com/status',
   feedUrl: 'https://app.example.com/api/status/feed.atom',
   updatedAt: '2026-11-23T19:40:07Z',
-  entries: buildFeedEntries(details, policy),
+  entries: buildFeedEntries(details, policy, SITE),
   ...extra,
 });
 
@@ -73,9 +75,10 @@ describe('buildFeedEntries', () => {
           { id: 'u0000002', at: '2026-11-23T19:20:00Z', status: 'resolved', body: 'Fixed **now**.' },
         ]),
       ],
-      policy
+      policy,
+      SITE
     );
-    expect(entries.map(entry => entry.id)).toEqual(['a000000007#u0000002', 'a000000007#u0000001']);
+    expect(entries.map(entry => entry.id)).toEqual([`${link(7)}#u0000002`, `${link(7)}#u0000001`]);
     expect(entries[0].title).toBe('[major] Incident 7: Resolved (2026-11-23 19:20 UTC)');
     expect(entries[0].html).toBe('<p>Fixed <strong>now</strong>.</p>');
   });
@@ -89,9 +92,10 @@ describe('buildFeedEntries', () => {
           publishedAt: '2026-11-24T10:00:00Z',
         }),
       ],
-      policy
+      policy,
+      SITE
     );
-    expect(entries.map(entry => entry.id)).toEqual(['a000000003#postmortem', 'a000000003#u0000001']);
+    expect(entries.map(entry => entry.id)).toEqual([`${link(3)}#postmortem`, `${link(3)}#u0000001`]);
     expect(entries[0].title).toBe('[major] Incident 3: Postmortem (2026-11-24 10:00 UTC)');
     expect(entries[0].html).toContain('<p>Root cause.</p>');
     expect(entries[0].html).toContain('href="https://docs.example.com/pm"');
@@ -100,15 +104,51 @@ describe('buildFeedEntries', () => {
   it('skips a postmortem that is not published', () => {
     const entries = buildFeedEntries(
       [detail(3, [{}], { url: 'https://docs.example.com/pm', body: null, publishedAt: null })],
-      policy
+      policy,
+      SITE
     );
     expect(entries).toHaveLength(1);
+  });
+
+  it.each([
+    ['credentials', 'https://user:secret@docs.example.com/pm'],
+    ['a port', 'https://docs.example.com:8443/pm'],
+    ['a host off the allowlist', 'https://evil.example.net/pm'],
+  ])('keeps the entry but drops a postmortem link with %s', (_name, url) => {
+    const feed = input([detail(3, [{}], { url, body: 'Root cause.', publishedAt: '2026-11-24T10:00:00Z' })]);
+    const entry = feed.entries[0];
+    expect(entry.id).toBe(`${link(3)}#postmortem`);
+    expect(entry.html).toBe('<p>Root cause.</p>');
+    for (const xml of [buildAtomFeed(feed), buildRssFeed(feed)]) {
+      expect(xml).toContain('Root cause.');
+      expect(xml).not.toMatch(/secret|8443|evil\.example|user:/);
+    }
+  });
+
+  it('omits the impact prefix when the impact is none and keeps it otherwise', () => {
+    const maintenance = detail(5, [{ status: 'scheduled' }], null, 'Database upgrade');
+    maintenance.incident.impact = 'none';
+    const [maint] = buildFeedEntries([maintenance], policy, SITE);
+    expect(maint.title).toMatch(/^Database upgrade: Scheduled \(/);
+    const [normal] = buildFeedEntries([detail(6)], policy, SITE);
+    expect(normal.title).toMatch(/^\[major\] Incident 6: Investigating \(/);
+  });
+
+  it('gives every entry a unique id that is the same on every rebuild', () => {
+    const details = [
+      detail(1, [{}, {}]),
+      detail(2, [{}, {}], { url: null, body: 'x', publishedAt: '2026-11-25T00:00:00Z' }),
+    ];
+    const ids = buildFeedEntries(details, policy, SITE).map(entry => entry.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(buildFeedEntries(details, policy, SITE).map(entry => entry.id)).toEqual(ids);
   });
 
   it('keeps only the newest 50 entries across incidents', () => {
     const entries = buildFeedEntries(
       Array.from({ length: 30 }, (_, n) => detail(n, [{}, {}])),
-      policy
+      policy,
+      SITE
     );
     expect(entries).toHaveLength(FEED_MAX_ENTRIES);
     expect(entries.map(entry => entry.at)).toEqual([...entries.map(entry => entry.at)].sort().reverse());
@@ -125,10 +165,23 @@ describe('buildAtomFeed', () => {
     }
   });
 
+  it('uses an absolute URL for every entry id', () => {
+    const doc = parseXml(
+      buildAtomFeed(
+        input([detail(1, [{}, {}]), detail(2, [{}], { url: null, body: 'x', publishedAt: '2026-11-25T00:00:00Z' })])
+      )
+    );
+    const ids = [...doc.getElementsByTagName('entry')].map(
+      entry => entry.getElementsByTagName('id')[0].textContent ?? ''
+    );
+    expect(ids).toHaveLength(4);
+    for (const id of ids) expect(() => new URL(id)).not.toThrow();
+  });
+
   it('puts the update id, title, permalink and html content in each entry', () => {
     const doc = parseXml(buildAtomFeed(input([detail(7, [{ id: 'u0000001', at: '2026-11-23T19:07:00Z' }])])));
     const entry = doc.getElementsByTagName('entry')[0];
-    expect(entry.getElementsByTagName('id')[0].textContent).toBe('a000000007#u0000001');
+    expect(entry.getElementsByTagName('id')[0].textContent).toBe(`${link(7)}#u0000001`);
     expect(entry.getElementsByTagName('name')[0].textContent).toBe('Example Status');
     expect(entry.getElementsByTagName('link')[0].getAttribute('href')).toBe(
       'https://app.example.com/status/incidents/a000000007'
@@ -174,7 +227,7 @@ describe('buildRssFeed', () => {
       buildRssFeed(input([detail(7, [{ id: 'u0000001' }, { id: 'u0000002', at: '2026-11-23T19:30:00Z' }])]))
     );
     const guids = [...doc.getElementsByTagName('guid')];
-    expect(guids.map(guid => guid.textContent)).toEqual(['a000000007#u0000002', 'a000000007#u0000001']);
+    expect(guids.map(guid => guid.textContent)).toEqual([`${link(7)}#u0000002`, `${link(7)}#u0000001`]);
     expect(guids.every(guid => guid.getAttribute('isPermaLink') === 'false')).toBe(true);
     const item = doc.getElementsByTagName('item')[0];
     expect(item.getElementsByTagName('pubDate')[0].textContent).toBe('Mon, 23 Nov 2026 19:30:00 GMT');

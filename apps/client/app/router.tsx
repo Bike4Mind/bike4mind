@@ -1426,10 +1426,20 @@ export const qaTestRoute = createRoute({
 // bare (anonymous), and an external status site, when configured, takes them over.
 const StatusRoutePage = lazy(() => import('./routes/status/StatusRoutePage'));
 
-function leaveForExternalStatusSite({ search, preload }: { search: Record<string, unknown>; preload: boolean }) {
+interface StatusGuardContext {
+  search: Record<string, unknown>;
+  preload: boolean;
+  location: { href: string };
+}
+
+// beforeLoad runs before the navigation commits, so the target comes from `location`, not the window. Its
+// href keeps the bytes as typed; `pathname` may be decoded, and the path rules are defined on the raw path.
+const rawTargetPath = (location: { href: string }) => new URL(location.href, 'http://localhost').pathname;
+
+function leaveForExternalStatusSite({ search, preload, location }: StatusGuardContext) {
   // A hover or viewport preload must not navigate the browser away.
   if (preload) return;
-  const url = externalStatusUrl(window.location.pathname, search);
+  const url = externalStatusUrl(rawTargetPath(location), search);
   if (url) {
     window.location.replace(url);
     // Hold the router here: the browser is leaving.
@@ -1468,8 +1478,8 @@ export const statusIncidentRoute = createRoute({
 export const statusSplatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/status/$',
-  beforeLoad: ({ search, preload }) => {
-    const target = statusPathTarget(window.location.pathname, Object.keys(search));
+  beforeLoad: ({ search, preload, location }) => {
+    const target = statusPathTarget(rawTargetPath(location), Object.keys(search));
     if (target.kind === 'qa') {
       throw redirect({
         to: '/admin/qa',
@@ -1477,7 +1487,7 @@ export const statusSplatRoute = createRoute({
         replace: true,
       });
     }
-    return leaveForExternalStatusSite({ search, preload });
+    return leaveForExternalStatusSite({ search, preload, location });
   },
   component: function StatusSplatRoute() {
     const { _splat } = statusSplatRoute.useParams();

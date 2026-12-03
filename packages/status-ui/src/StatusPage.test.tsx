@@ -364,6 +364,37 @@ describe('uptime bars', () => {
     expect(container.querySelector('.su-tip')).toBeNull();
   });
 
+  it('describes the focused bar with the active day, and drops the description with the tooltip', async () => {
+    await page({ ...base(), 'uptime.json': uptimeFile(days(90, ['m', 9000, 120, 2])) });
+    const image = screen.getByRole('img');
+    const described = () => {
+      const id = image.getAttribute('aria-describedby');
+      const tip = id ? document.getElementById(id) : null;
+      return { tip, text: tip?.textContent ?? null };
+    };
+    act(() => image.focus());
+    expect(described().tip).not.toHaveAttribute('aria-hidden');
+    expect(described().text).toContain('23 Nov 2026: Major outage');
+    fireEvent.keyDown(image, { key: 'ArrowLeft' });
+    expect(described().text).toContain('22 Nov 2026: Operational');
+    fireEvent.keyDown(image, { key: 'Escape' });
+    expect(image).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('clears the active day when the 30 and 90 day views toggle', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 639px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const { container } = await page({ ...base(), 'uptime.json': uptimeFile(okDays()) });
+    act(() => screen.getByRole('img').focus());
+    expect(container.querySelector('.su-tip')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 90 days' }));
+    expect(container.querySelector('.su-tip')).toBeNull();
+  });
+
   it('opens the tooltip on tap', async () => {
     const { container } = await page({ ...base(), 'uptime.json': uptimeFile(days(90)) });
     fireEvent.click(container.querySelectorAll('.su-bar')[5]);

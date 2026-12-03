@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StatusPage } from './StatusPage';
+import { StatusErrorBoundary } from './components/ErrorBoundary';
+import type { StatusDataSource } from './dataSource';
 
 const merge = vi.hoisted(() => ({ fail: false }));
 vi.mock('@bike4mind/common/status', async importOriginal => {
@@ -16,6 +18,8 @@ vi.mock('@bike4mind/common/status', async importOriginal => {
 import { boundaryElement } from './__fixtures__/boundary';
 import {
   NOW,
+  component,
+  minutesAgo,
   detail,
   fakeSource,
   head,
@@ -197,6 +201,79 @@ describe('error boundary', () => {
       <StatusPage dataSource={fake.source} permalinkBase="https://app.example.com/status" />
     );
     await screen.findByText('The status page could not be displayed. The current data is listed below.');
-    expect(container.textContent).toContain('Status data unavailable');
+    // The fallback holds the store, so it goes on to list the data the failed page could not show.
+    expect(await screen.findByText(/Chat and AI responses:/)).toBeInTheDocument();
+    expect(container.textContent).not.toContain('Status data unavailable');
+  });
+});
+
+describe('error boundary fallback over time', () => {
+  function Boom(): never {
+    throw new Error('render failed');
+  }
+
+  /** Serves the current summary with no server clock, so staleness follows the (fake) system clock. */
+  function liveSource() {
+    const state = { probesAsOf: minutesAgo(1), polls: 0 };
+    const source: StatusDataSource = {
+      hosted: false,
+      fileUrl: path => path,
+      fetchFile: async path => {
+        if (path !== 'summary.json') return { status: 404, body: '', serverNow: null };
+        state.polls += 1;
+        const body = summary({
+          probesAsOf: state.probesAsOf,
+          components: [component({ state: 'operational', baseState: 'operational' })],
+        });
+        return { status: 200, body: JSON.stringify(body), serverNow: null };
+      },
+    };
+    return { source, state };
+  }
+
+  const flush = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('turns fresh operational rows to "not confirmed" as time passes with no new data, then follows new data', async () => {
+    const { source, state } = liveSource();
+    const { container } = render(
+      <StatusErrorBoundary source={source}>
+        <Boom />
+      </StatusErrorBoundary>
+    );
+    await flush(0);
+    expect(container.textContent).toContain('Chat and AI responses: Operational');
+    expect(container.textContent).not.toContain('Not confirmed');
+
+    // The same old probe time keeps coming back from the server.
+    await flush(10 * 60_000);
+    expect(container.textContent).toContain('Chat and AI responses: Not confirmed (data out of date)');
+    expect(container.textContent).not.toMatch(/Operational/);
+
+    state.probesAsOf = new Date(Date.now()).toISOString().replace(/\.\d+Z$/, 'Z');
+    await flush(31_000);
+    expect(container.textContent).toContain('Chat and AI responses: Operational');
+    expect(container.textContent).toContain(`(${state.probesAsOf.slice(11, 16)} UTC)`);
+  });
+
+  it('releases the store when the fallback unmounts', async () => {
+    const { source, state } = liveSource();
+    const { unmount } = render(
+      <StatusErrorBoundary source={source}>
+        <Boom />
+      </StatusErrorBoundary>
+    );
+    await flush(0);
+    await flush(61_000);
+    expect(state.polls).toBeGreaterThan(1);
+    unmount();
+    const polls = state.polls;
+    await flush(10 * 60_000);
+    expect(state.polls).toBe(polls);
   });
 });

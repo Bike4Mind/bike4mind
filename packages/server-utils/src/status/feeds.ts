@@ -1,4 +1,5 @@
 import {
+  classifyLink,
   parseMarkdown,
   renderMarkdownHtml,
   type LinkPolicyOptions,
@@ -9,7 +10,7 @@ export const FEED_MAX_ENTRIES = 50;
 
 /** One published update or postmortem attach. */
 export interface FeedEntry {
-  /** `<publicId>#<updateId>`, stable for the life of the update. */
+  /** The incident permalink plus `#<updateId>`: an absolute IRI, stable for the life of the update. */
   id: string;
   incidentId: string;
   title: string;
@@ -53,13 +54,19 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 /** Entries for every update and postmortem of the given incidents, newest first, capped. */
-export function buildFeedEntries(details: readonly PublicIncidentDetail[], policy: LinkPolicyOptions): FeedEntry[] {
+export function buildFeedEntries(
+  details: readonly PublicIncidentDetail[],
+  policy: LinkPolicyOptions,
+  siteUrl: string
+): FeedEntry[] {
   const entries: FeedEntry[] = [];
   for (const { incident, postmortem } of details) {
-    const heading = (label: string, at: string) => `[${incident.impact}] ${incident.title}: ${label} (${utc(at)})`;
+    const permalink = `${siteUrl}/incidents/${incident.id}`;
+    const prefix = incident.impact === 'none' ? '' : `[${incident.impact}] `;
+    const heading = (label: string, at: string) => `${prefix}${incident.title}: ${label} (${utc(at)})`;
     for (const update of incident.updates) {
       entries.push({
-        id: `${incident.id}#${update.id}`,
+        id: `${permalink}#${update.id}`,
         incidentId: incident.id,
         title: heading(STATUS_LABEL[update.status] ?? update.status, update.at),
         at: update.at,
@@ -67,11 +74,13 @@ export function buildFeedEntries(details: readonly PublicIncidentDetail[], polic
       });
     }
     if (postmortem?.publishedAt) {
-      const link = postmortem.url
-        ? `<p><a href="${esc(postmortem.url)}" rel="noopener noreferrer nofollow">Postmortem</a> (${esc(new URL(postmortem.url).host)})</p>`
+      // The link goes through the page's classifier; a rejected URL leaves the entry with its text only.
+      const decision = postmortem.url ? classifyLink(postmortem.url, policy) : null;
+      const link = decision?.allowed
+        ? `<p><a href="${esc(decision.href)}" rel="noopener noreferrer nofollow">Postmortem</a> (${esc(decision.host)})</p>`
         : '';
       entries.push({
-        id: `${incident.id}#postmortem`,
+        id: `${permalink}#postmortem`,
         incidentId: incident.id,
         title: heading('Postmortem', postmortem.publishedAt),
         at: postmortem.publishedAt,

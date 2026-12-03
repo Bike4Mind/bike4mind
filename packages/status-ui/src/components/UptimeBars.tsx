@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { formatBasisPoints, formatUptimePercent, type BarCode, type PublicUptime } from '@bike4mind/common/status';
 import { addUtcDays, formatUtcDay, pluralize } from '../format';
 
@@ -50,6 +50,7 @@ export function UptimeBars({ name, to, days, uptime }: UptimeBarsProps) {
   const narrow = useNarrow();
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState<number | null>(null);
+  const tipId = useId();
 
   const dayOf = (index: number) => addUtcDays(to, index - (days.length - 1));
   const offset = narrow && !expanded ? Math.max(0, days.length - NARROW_DAYS) : 0;
@@ -83,6 +84,7 @@ export function UptimeBars({ name, to, days, uptime }: UptimeBarsProps) {
           className="su-bars"
           role="img"
           aria-label={summary}
+          aria-describedby={active !== null ? tipId : undefined}
           tabIndex={0}
           onKeyDown={move}
           onFocus={() => setActive(value => value ?? shown.length - 1)}
@@ -101,7 +103,7 @@ export function UptimeBars({ name, to, days, uptime }: UptimeBarsProps) {
           ))}
         </div>
         {active !== null && shown[active] && (
-          <div className="su-tip" aria-hidden="true" style={{ left: `${((active + 0.5) / shown.length) * 100}%` }}>
+          <div id={tipId} className="su-tip" style={{ left: `${((active + 0.5) / shown.length) * 100}%` }}>
             {dayText(shown[active], dayOf(offset + active))}
           </div>
         )}
@@ -109,7 +111,14 @@ export function UptimeBars({ name, to, days, uptime }: UptimeBarsProps) {
       <div className="su-uptime-meta">
         <span>{formatUptimePercent(uptime)} uptime</span>
         {narrow && days.length > NARROW_DAYS && (
-          <button type="button" className="su-link-button" onClick={() => setExpanded(value => !value)}>
+          <button
+            type="button"
+            className="su-link-button"
+            onClick={() => {
+              setExpanded(value => !value);
+              setActive(null);
+            }}
+          >
             {expanded ? `Show ${NARROW_DAYS} days` : `Show ${days.length} days`}
           </button>
         )}

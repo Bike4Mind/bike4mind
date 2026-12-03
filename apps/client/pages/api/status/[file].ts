@@ -248,10 +248,11 @@ async function loadFeed(format: 'atom' | 'rss'): Promise<{ body: string; type: s
   }
   const appUrl = summary.page.appUrl.replace(/\/+$/, '');
   const details = present.map(file => JSON.parse(file.body as string) as PublicIncidentDetail);
-  const entries = buildFeedEntries(details, {
-    linkHosts: summary.page.linkHosts,
-    supportEmail: summary.page.supportEmail,
-  });
+  const entries = buildFeedEntries(
+    details,
+    { linkHosts: summary.page.linkHosts, supportEmail: summary.page.supportEmail },
+    `${appUrl}/status`
+  );
   const input = {
     title: summary.page.title,
     siteUrl: `${appUrl}/status`,

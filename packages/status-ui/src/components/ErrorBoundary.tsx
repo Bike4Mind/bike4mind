@@ -1,7 +1,7 @@
-import { Component, type ReactNode } from 'react';
-import type { PublicSummary } from '@bike4mind/common/status';
+import { Component, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { sharedStatusStore, type StatusDataSource } from '../dataSource';
 import { formatWithUtc } from '../format';
+import { RECOMPUTE_MS } from '../useStatusData';
 import { STATE_LABEL } from './StatePill';
 
 interface Props {
@@ -21,12 +21,25 @@ export class StatusErrorBoundary extends Component<Props, { failed: boolean }> {
 
   render() {
     if (!this.state.failed) return this.props.children;
-    const { store } = sharedStatusStore(this.props.source);
-    return <Fallback summary={store.getState().summary} now={store.serverNow()} />;
+    return <Fallback source={this.props.source} />;
   }
 }
 
-function Fallback({ summary, now }: { summary: PublicSummary | null; now: number }) {
+function Fallback({ source }: { source: StatusDataSource }) {
+  // The page that held the store has unmounted, so the fallback holds it: polling goes on, and the clock
+  // tick recomputes staleness when no new data arrives.
+  const { store, retain } = useMemo(() => sharedStatusStore(source), [source]);
+  const { summary } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const release = retain();
+    const timer = setInterval(() => setTick(value => value + 1), RECOMPUTE_MS);
+    return () => {
+      clearInterval(timer);
+      release();
+    };
+  }, [retain]);
+  const now = store.serverNow();
   // The page's own rule: past staleAfterSeconds the data is not current, so nothing reads as operational.
   const asOf = summary ? Date.parse(summary.probesAsOf) : Number.NaN;
   const stale = summary !== null && !(Number.isFinite(asOf) && (now - asOf) / 1000 <= summary.staleAfterSeconds);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { mergeStatusSources, type MergedStatus } from '@bike4mind/common/status';
 import { sharedStatusStore, type StatusDataSource, type StatusStoreState } from './dataSource';
 
-const RECOMPUTE_MS = 15_000;
+export const RECOMPUTE_MS = 15_000;
 
 export interface StatusData {
   settled: boolean;
